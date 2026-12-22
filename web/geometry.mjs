@@ -1,0 +1,171 @@
+import {vectorBindings} from './geometry-vectors.mjs';
+import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
+import {profiles,shapeExtensions} from './geometry-profile.mjs';
+import {makeSculpt} from './geometry-sdf.mjs';
+import {spatial,transforms,worldSpatial} from './geometry-spatial.mjs';
+import {point,xyz,axes,rows} from './geometry-values.mjs';
+
+export function math(I){
+  const V = {
+    add:(a,b)=>xyz(I.add(point(a),point(b))),
+    sub:(a,b)=>xyz(I.sub(point(a),point(b))),
+    mul:(v,s)=>xyz(I.mul(point(v),s)),
+    dot:(a,b)=>I.dot(point(a),point(b)),
+    cross:(a,b)=>xyz(I.cross(point(a),point(b))),
+    len:a=>I.len(point(a)),
+    norm:(v,f)=>f&&I.len(point(v))<=1e-9?f:xyz(I.unit(point(v))),
+    lerp:(a,b,t)=>xyz(I.lerp(point(a),point(b),t)),
+    mad:(a,b,s)=>xyz(I.mad(point(a),point(b),s)),
+    dist:(a,b)=>I.dist(point(a),point(b)),
+    perp:a=>xyz(I.perp(point(a)))
+  };
+  const M = {
+    id:()=>rows(I.id()),
+    rot:(axis,a)=>rows(I.rot(point(axis),a)),
+    mul:(a,b)=>rows(I.multiply(axes(a),axes(b))),
+    app:(m,v)=>xyz(I.app(axes(m),point(v))),
+    tr:m=>rows(I.tr(axes(m))),
+    axisAngle(m){
+      const {axis,angle}=I.axisAngle(axes(m));
+      return {axis:xyz(axis),angle};
+    },
+    aim:(u,v)=>rows(I.aim(point(u),point(v))),
+    stretch:(d,s,keep)=>rows(I.stretch(point(d),s,!!keep)),
+    cols:(a,b,c)=>rows(I.cols(point(a),point(b),point(c))),
+    det:m=>I.det(axes(m)),
+    inv:m=>rows(I.inv(axes(m))),
+    polar(m){
+      const values=rows(I.polar(axes(m)));
+      return ArrayBuffer.isView(m)?new m.constructor(values):values;
+    },
+    turnOf:(m,start,n)=>rows(I.turnOf(axes(m),start?axes(start):I.id(),Math.max(0,Math.ceil(n||8))))
+  };
+  let state=I.seed(0);
+  const ease={};
+  for(const name of ['linear','smooth','in','out','in3','out3','inout3','back','elastic','bounce','step'])
+    ease[name]=x=>I.ease(name,x);
+  function kf(p,keys){
+    if(keys.length<=2)return keys[1];
+    const first={time:keys[0],value:keys[1],curve:''},next=[];
+    for(let i=2;i<keys.length;){
+      const time=keys[i++],value=keys[i++];
+      const curve=typeof keys[i]==='string'&&Object.hasOwn(ease,keys[i])?keys[i++]:'smooth';
+      next.push({time,value,curve});
+    }
+    return I.kf(p,first,next);
+  }
+  function spring(initial,stiff,damp=.5){
+    const vector=Array.isArray(initial);
+    const pack=x=>vector?x:[x];
+    const body={
+      x:vector?initial.slice():initial,v:vector?initial.map(()=>0):0,stiff:stiff||60,damp,
+      step(target,dt){
+        const next=I.spring(pack(body.x),pack(body.v),pack(target),body.stiff,body.damp,dt);
+        if(vector)for(const [i,s] of next.entries()){
+          body.x[i]=s.x;body.v[i]=s.v;
+        }else{body.x=next[0].x;body.v=next[0].v;}
+        return body.x;
+      },
+      kick(dv){
+        const next=I.kick(pack(body.v),pack(dv));
+        if(vector)for(const [i,v] of next.entries())body.v[i]=v;
+        else body.v=next[0];
+      }
+    };
+    return body;
+  }
+  return {
+    V,M,clamp:I.clamp,frac:I.frac,mix:I.mix,TAU:I.tau(),ease,kf,spring,settle:I.settle,
+    seed(n){state=I.seed(n>>>0);},
+    rnd(){const draw=I.rnd(state);state=draw.state;return draw.value;},
+    hash:(a,b,c)=>I.hash(a,b||0,c||0),wobble:(t,cycles=2)=>I.wobble(t,cycles)
+  };
+}
+
+export function quaternion(I,V){
+  function check(test,why){
+    if(!test)throw new TypeError('Quaternion: '+why);
+  }
+  const valid=(q,n)=>q?.length===n&&(Array.isArray(q)||ArrayBuffer.isView(q))&&Array.from(q).every(Number.isFinite);
+  const array=q=>[q.x,q.y,q.z,q.w];
+  function input(q){
+    check(valid(q,4),'expected four finite components');
+    const value={x:q[0],y:q[1],z:q[2],w:q[3]};
+    const length=I.magnitude(value);
+    check(length>1e-12&&Number.isFinite(length),'rotation must have nonzero finite norm');
+    return value;
+  }
+  function interpolate(fn){
+    return (a,b,t)=>{
+      const p=input(a),q=input(b);
+      check(Number.isFinite(t),'interpolation coordinate must be finite');
+      return array(fn(p,q,t));
+    };
+  }
+  function spline(values,options={}){
+    const {closed=false,method='squad'}=options;
+    check(Object.keys(options).every(k=>k==='closed'||k==='method')&&typeof closed==='boolean'&&
+      (method==='squad'||method==='slerp'),'invalid spline settings');
+    check(Array.isArray(values)&&values.length>=(closed?3:2)&&values.length<=4096,
+      'spline needs 2–4096 rotations (three for a loop)');
+    const path=I.spline(Array.from(values,input),closed,method==='squad');
+    const sample=u=>{
+      check(Number.isFinite(u),'spline coordinate must be finite');
+      return I.sample(path,u);
+    };
+    return Object.freeze({closed,method,count:values.length,
+      sample:u=>array(sample(u)),matrix:u=>rows(I.toMatrix(sample(u))),
+      snapshot:()=>({rotations:path.keys.map(array),options:{closed,method}})});
+  }
+  return Object.freeze({
+    id:()=>array(I.id()),normalize:q=>array(I.normalize(input(q))),
+    nlerp:interpolate(I.nlerp),slerp:interpolate(I.slerp),spline,
+    mul:(a,b)=>array(I.mul(input(a),input(b))),inverse:q=>array(I.inverse(input(q))),
+    toMatrix:q=>rows(I.toMatrix(input(q))),
+    fromMatrix(m){
+      check(valid(m,9)&&I.proper(axes(m)),'matrix must be a proper orthonormal rotation');
+      return array(I.fromMatrix(axes(m)));
+    },
+    fromAxisAngle(axis,angle){
+      const size=valid(axis,3)?V.len(axis):0;
+      check(size>1e-12&&Number.isFinite(size)&&Number.isFinite(angle),'invalid rotation axis or angle');
+      return array(I.fromAxisAngle(point(axis),angle));
+    },
+    rotate(q,p){
+      check(valid(p,3),'expected a finite XYZ vector');
+      return xyz(I.rotate(input(q),point(p)));
+    },
+    angle:(a,b)=>I.angle(input(a),input(b))
+  });
+}
+
+export function install({ink,provide:register,original,load}){
+  const compiled=vectorBindings(ink('geometry_vectors'));
+  function provide(path,fn,options){
+    if(!compiled.has(path))register(path,fn,options);
+  }
+  for(const [path,fn] of compiled)register(path,fn);
+  const kit=math(ink('geometry_math'));
+  kit.Q=quaternion(ink('geometry_quaternion'),kit.V);
+  provide('makeSculpt',makeSculpt(ink('geometry_sdf'),kit,original('makeSculpt')),{partial:true});
+  const profile=ink('geometry_profile');
+  const {poly2,JOIN,geometry,revolvePoint}=profiles(profile,d=>load('KIT.svgPath')(d));
+  provide('KIT.revolvePoint',revolvePoint);
+  provide('KIT.sculpt',shapeExtensions(profile,original('KIT.sculpt'),(...args)=>load('KIT.mesh.solid')(...args)),{partial:true});
+  for(const [key,fn] of Object.entries(poly2))provide('KIT.poly2.'+key,fn,{partial:key==='svg'});
+  const index=ink('geometry_spatial'),placement=transforms(index,kit.M);
+  const mesh=ink('geometry_mesh'),surface=kitMesh(mesh,ink('geometry_field'),ink('geometry_look'));
+  const {gltfTransforms,...methods}=surface;
+  const procedures=proceduralMesh(mesh,surface,placement.local,{
+    clone:value=>load('KIT.procedural.data.clone')(value),freeze:value=>load('KIT.procedural.data.freeze')(value)
+  });
+  for(const [path,set] of [['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
+    ['KIT.procedural.geometry',{...geometry,...procedures}],['KIT.sdf.JOIN',JOIN],
+    ['KIT.procedural.spatial',spatial(index)],
+    ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])
+    for(const [key,fn] of Object.entries(set))provide(path+'.'+key,fn);
+  for(const [name,field] of Object.entries(kit)){
+    if(typeof field==='function')provide('KIT.'+name,field);
+    else if(typeof field==='object')for(const [key,fn] of Object.entries(field))provide('KIT.'+name+'.'+key,fn);
+  }
+}

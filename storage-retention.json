@@ -1,0 +1,1066 @@
+{
+  "schema": 1,
+  "keep": [
+    {
+      "path": ".git",
+      "reason": "Exact source revisions, selected historical baselines and active repository history"
+    },
+    {
+      "path": ".gitignore",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "LICENSE",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "LICENSE-Adafruit-GFX.txt",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "README.md",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "bench/camera.html",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/Cargo.lock",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/Cargo.toml",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/Cargo.lock",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/Cargo.toml",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/cli_flags.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/document_input.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/edit_preview.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/export_assets.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/file_edit_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/file_output.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/journal.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/journal/batch.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/journal/file.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/journal/session.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/journal_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/lib.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/main.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/palette_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/png.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/png_import.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/session_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/session_commands.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/slice_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/src/tilemap_cli.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/pixel/tests/retained_editor.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/src/contours.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/src/lib.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/src/packed_inputs.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/src/present.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "native/tests/render.rs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "scripts/build-native-bake.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "scripts/build.sh",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/bake.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/brush.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/contour_render.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/frost.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/gaussian.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/locomotion.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/marks.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/material.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/noise.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_asset_export.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_batch.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_bitmap_font.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_bitmap_text.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_brush.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_brush_capture.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_brush_motion.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_brush_paint.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_canvas.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_canvas_edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_canvas_registration.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_cel_batch.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_cel_cleanup.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_commands.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_document.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_drawing_grid.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_fault.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_frame.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_guarded_edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_guides.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_history.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_inspect.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_labels.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_mask.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_paint.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_palette_edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_palette_extract.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_png.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_png_import.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_png_input.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_preview.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_raster.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_rgba_edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_run_words.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_sample.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_selection.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_session.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_shapes.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_slices.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_tilemap.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_tilemap_render.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_timeline.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_timeline_edit.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_transform.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_values.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/pixel_workshop_stamp.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/rail.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/rig.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/rig_bake.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/sampling.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/sculpt.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/terrain.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/texture_address.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/textured_surface.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/trees.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "src/walker.ink",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/frost.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/locomotion.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/native-bake.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-brush.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-canvas.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-cel-batch.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-color-edits.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-commands.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-document.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-editor.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-file-edits.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-frame-raster.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-guarded.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-guide-edits.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-journal.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-paint.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-palette-editing.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-palette-exchange.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-png-import.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-png.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-preview.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-raster-cleanup.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-run-planes.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-selection-capacity.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-selection-raster.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-selection.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-session-commands.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-session-storage.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-session-tools.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-session.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-shapes.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-slot-planes.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-tilemap-render.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-timeline-assets.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-timeline-edits.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-transforms.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-workshop-capacity.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/pixel-workshop-stamp.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/projection.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/rail.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/sculpt.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/shoreline-fixture.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/texture-address.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/textured-surface.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/walk-translation.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "tests/webgpu.html",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/gaussian-contours.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/gaussian.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-document.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-journal.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-png-import.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-png.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-run-words.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-session-store.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-session.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-workshop.css",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-workshop.html",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "web/pixel-workshop.mjs",
+      "reason": "Required active source, asset, dependency lock or checked-in compiler output"
+    },
+    {
+      "path": "storage-retention.json",
+      "reason": "Current exact ownership and retirement rules"
+    },
+    {
+      "path": "src/present.ink",
+      "reason": "Current Ink presenter source and generated integration; superseded handwritten source retained in Git and selected proof inputs"
+    },
+    {
+      "path": "build/present/shader.wgsl",
+      "reason": "Current Ink presenter source and generated integration; superseded handwritten source retained in Git and selected proof inputs"
+    },
+    {
+      "path": "build/present/shader-source.json",
+      "reason": "Current Ink presenter source and generated integration; superseded handwritten source retained in Git and selected proof inputs"
+    },
+    {
+      "path": "build/present/shader.rs",
+      "reason": "Current Ink presenter source and generated integration; superseded handwritten source retained in Git and selected proof inputs"
+    },
+    {
+      "path": "build/present/shader.mjs",
+      "reason": "Current Ink presenter source and generated integration; superseded handwritten source retained in Git and selected proof inputs"
+    },
+    {
+      "path": "src/gaussian_graphics.ink",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "src/contour_graphics.ink",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "build/gaussian-graphics",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "build/contour-render",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "build/gpu",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "build/frost-gpu",
+      "reason": "Required Studio Ink shader source, current generated integration or exact native/browser migration proof input"
+    },
+    {
+      "path": "MIGRATION.md",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "index.cjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "package-lock.json",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "package.json",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/API.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/build-studio.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/LICENSE",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/compare.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/geometry.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/kernels.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/scalar.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/vectors.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "shaders/gaussian-contours.wgsl",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "shaders/gaussian.wgsl",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "shaders/present.wgsl",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/animation_deform.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/animation_matching.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/animation_motion.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/animation_rig.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/animation_spine.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_field.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_look.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_math.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_mesh.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_profile.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_quaternion.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_sdf.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_spatial.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/geometry_vectors.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/js_math.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/js_number.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/js_trig.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/js_vectors.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_contacts.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_environment.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_matter.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_particles.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_terrain.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_world.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/physics_xpbd.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "src/studio_scalars.ink",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/animation-deform.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/animation-matching.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/animation-motion.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/animation-rig.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/animation-spine.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/bridge.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-math.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-mesh.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-profile.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-reference.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-sdf.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/geometry-spatial.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-contacts.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-environment.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-matter.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-particles.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-reference.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-review.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-stage.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-terrain.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-world.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/physics-xpbd.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/raising-vectors.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "tests/raising.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation-deform.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation-matching.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation-motion.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation-rig.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation-spine.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/animation.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/bridge.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-mesh.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-profile.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-sdf.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-spatial.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-values.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry-vectors.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/geometry.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/numeric-values.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-contacts.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-environment.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-matter.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-particles.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-review.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-stage.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-terrain.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-world.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics-xpbd.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/physics.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "web/studio.mjs",
+      "reason": "Source, license or pinned build and replay input for the Studio port"
+    }
+  ],
+  "safe_to_remove": []
+}

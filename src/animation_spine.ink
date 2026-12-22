@@ -1,0 +1,124 @@
+module StudioAnimationSpine;
+import "rig.ink" as r;
+import "geometry_math.ink" as m;
+
+// Catmull-Rom spans with linearly extrapolated endpoint neighbours.
+// The shape callback may edit the dense points before arc-length sampling.
+fn cat(a:f64,b:f64,c:f64,d:f64,t:f64)->f64 {
+    return 0.5f64*(2f64*b+(c-a)*t+(2f64*a-5f64*b+4f64*c-d)*t*t+(3f64*b-3f64*c+d-a)*t*t*t);
+}
+pub fn curve(a:r.Point,b:r.Point,c:r.Point,d:r.Point,t:f64)->r.Point {
+    return r.point(cat(a.x,b.x,c.x,d.x,t),cat(a.y,b.y,c.y,d.y,t),cat(a.z,b.z,c.z,d.z,t));
+}
+pub fn dense(ctrl:List<r.Point>)->List<r.Point> {
+    var out:Buffer<r.Point>=Buffer.empty();
+    var i:u32=0;
+    let last=length(ctrl)-1;
+    for b in ctrl {
+        if i<last {
+            let c=ctrl.at_or(i+1,r.zero());
+            let a=if i==0 {r.sub(r.scale(b,2f64),c)} else {ctrl.at_or(i-1,r.zero())};
+            let d=if i+1==last {r.sub(r.scale(c,2f64),b)} else {ctrl.at_or(i+2,r.zero())};
+            for j in 0..25 {
+                if j!=24 || i+1==last {
+                    out=out.push(curve(a,b,c,d,f64_from_u32(j)/24f64));
+                }
+            }
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Centreline {c:List<r.Point>,arc:List<f64>,total:f64,step:f64,}
+record Cursor {i:u32,out:Buffer<r.Point>,}
+fn sample(points:List<r.Point>,arc:List<f64>,step:f64,limit:f64,state:Cursor)->Cursor {
+    let target=r.min(limit,step*f64_from_u32(state.out.len()));
+    let i=state.i;
+    let b=arc.at_or(i+1,limit);
+    if b<target {return Cursor{i:i+1,out:state.out};}
+    let a=arc.at_or(i,0f64);
+    let f=(target-a)/(if b==a {1f64} else {b-a});
+    let p=m.lerp(points.at_or(i,r.zero()),points.at_or(i+1,r.zero()),f);
+    return Cursor{i:i,out:state.out.push(p)};
+}
+pub fn line(points:List<r.Point>,n:u32)->Centreline {
+    var arc:Buffer<f64>=Buffer.empty();
+    var d:f64=0f64;
+    var prev:r.Point=points.at_or(0,r.zero());
+    for p in points {
+        d=d+m.dist(p,prev);
+        arc=arc.push(d);
+        prev=p;
+    }
+    let lengths=arc.freeze();
+    let step=d/f64_from_u32(n);
+    let limit=d-1e-6f64;
+    let start=Cursor{i:0,out:Buffer.empty()};
+    let state=repeat_until(length(points)+n+1,start,fn(q)=>q.out.len()>n,fn(i)=>fn(q)=>sample(points,lengths,step,limit,q));
+    return Centreline{c:state.out.freeze(),arc:lengths,total:d,step:step};
+}
+record Axes {d:r.Point,b:r.Point,}
+record Frame {c:r.Point,t:r.Point,d:r.Point,b:r.Point,}
+pub fn direction(a:r.Point,b:r.Point)->r.Point {return m.unit(r.sub(b,a));}
+pub fn back(t:r.Point,hint:r.Point)->Axes {
+    let d=m.norm(m.mad(hint,t,-r.dot(hint,t)),m.perp(t));
+    return Axes{d:d,b:r.cross(t,d)};
+}
+pub fn segment(l:f64,step:f64,n:f64)->f64 {return m.clamp(l/step,0f64,n-1e-4f64);}
+pub fn frame(a:Frame,b:Frame,f:f64)->Frame {
+    let t=m.unit(m.lerp(a.t,b.t,f));
+    let hint=m.lerp(a.d,b.d,f);
+    let d=m.unit(m.mad(hint,t,-r.dot(hint,t)));
+    return Frame{c:m.lerp(a.c,b.c,f),t:t,d:d,b:r.cross(t,d)};
+}
+pub fn at(f:Frame,radius:f64,angle:f64,distance:f64)->r.Point {
+    let p=m.mad(f.c,f.d,m.cos(angle)*radius);
+    return m.mad(m.mad(p,f.b,m.sin(angle)*radius),f.t,-distance);
+}
+pub fn offset(c:r.Point,d:r.Point,w:f64)->r.Point {return m.mad(c,d,-w);}
+pub fn ring_count(radius:f64,res:f64)->f64 {
+    let count=r.tau()*radius/res;let n:f64=floor(0f64-count);
+    return r.max(5f64,-n);
+}
+pub fn angle(q:f64,n:f64)->f64 {return q/n*r.tau()-r.pi();}
+pub fn nearest(c:List<r.Point>,radii:List<f64>,p:r.Point)->u32 {
+    var best:f64=1e9f64;
+    var j:u32=0;
+    var i:u32=0;
+    for v in c {
+        let d=m.dist(p,v)/radii.at_or(i,1f64);
+        if d<best {best=d;j=i;}
+        i=i+1;
+    }
+    return j;
+}
+
+// At most one advance per input bend plus one per output link. After the
+// final bend use the last non-degenerate tangent to finish the body.
+record Lay {pos:r.Point,u:r.Point,i:u32,need:f64,out:Buffer<r.Point>,}
+fn advance(want:List<r.Point>,step:f64,s:Lay)->Lay {
+    let valid=s.i<length(want);
+    let next=want.at_or(s.i,s.pos);
+    let delta=r.sub(next,s.pos);
+    let d=m.len(delta);
+    let dir=if d>1e-6f64 && valid {m.divide(delta,d)} else {s.u};
+    if d>=s.need || !valid {
+        let p=m.mad(s.pos,dir,s.need);
+        return Lay{pos:p,u:dir,i:s.i,need:step,out:s.out.push(p)};
+    }
+    return Lay{pos:next,u:dir,i:s.i+1,need:s.need-d,out:s.out};
+}
+pub fn lay(start:r.Point,want:List<r.Point>,step:f64)->List<r.Point> {
+    let n=length(want);
+    let first=Lay{pos:start,u:r.zero(),i:0,need:step,out:Buffer.empty()};
+    let result=repeat_until(n+n,first,fn(s)=>s.out.len()>=n,fn(i)=>fn(s)=>advance(want,step,s));
+    return result.out.freeze();
+}
+record Drive {a:r.Matrix,t:r.Point,}
+pub fn drive(a:r.Point,b:r.Point,rest:r.Point,twist:Bool,angle:f64,squash:Bool,scale:f64)->Drive {
+    let t=m.norm(r.sub(b,a),rest);
+    let aim=m.aim(rest,t);
+    let turned=if twist {r.multiply(aim,m.rot(rest,angle))} else {aim};
+    let result=if squash {r.multiply(turned,m.stretch(rest,scale,true))} else {turned};
+    return Drive{a:result,t:t};
+}

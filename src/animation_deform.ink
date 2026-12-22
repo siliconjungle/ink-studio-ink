@@ -1,0 +1,153 @@
+module StudioAnimationDeform;
+import "rig.ink" as r;
+import "geometry_math.ink" as m;
+import "js_math.ink" as js;
+
+pub fn basis(up:r.Point,side:r.Point,explicit:Bool)->r.Matrix {
+    let u=m.unit(up);
+    let x=r.point(1f64,0f64,0f64);
+    let a=if m.abs(u.y)>0.9f64 {x} else {r.cross(r.point(0f64,1f64,0f64),u)};
+    let b=if explicit {m.mad(side,u,-r.dot(side,u))} else {a};
+    let ax=m.norm(b,x);
+    return r.axes(ax,u,r.cross(ax,u));
+}
+pub fn plane(x:r.Point,y:r.Point)->r.Matrix {
+    let u=m.unit(x);
+    let v=m.unit(y);
+    return r.axes(u,v,r.cross(u,v));
+}
+fn local(f:r.Matrix,base:r.Point,p:r.Point)->r.Point {return r.apply(f,r.sub(p,base));}
+fn world(f:r.Matrix,base:r.Point,q:r.Point)->r.Point {
+    return m.mad(m.mad(m.mad(base,f.x,q.x),f.y,q.y),f.z,q.z);
+}
+pub fn body(f:r.Matrix,base:r.Point,p:r.Point,height:f64,waist:f64,stretch:f64,bx:f64,bz:f64)->r.Point {
+    let half=height/2f64;
+    let q=local(f,base,p);
+    let y=q.y-half;
+    let u=y/half;
+    let a=1f64-waist;
+    let s=r.max(0.05f64,stretch);
+    let norm=1f64/sqrt(s*(a*a+2f64*a*waist/3f64+waist*waist/5f64));
+    let radius=(a+waist*u*u)*norm;
+    let lean=half*(u+1f64)*(u+1f64)*0.25f64;
+    return world(f,base,r.point(q.x*radius+bx*lean,(y+half)*s,q.z*radius+bz*lean));
+}
+pub fn squash(p:r.Point,pivot:r.Point,axis:r.Point,s:f64,keep:Bool)->r.Point {
+    return r.add(pivot,r.apply(m.stretch(axis,s,keep),r.sub(p,pivot)));
+}
+pub fn fold(f:r.Matrix,origin:r.Point,p:r.Point,axis:f64,angle:f64,offset:f64,width:f64)->r.Point {
+    let q=local(f,origin,p);
+    let c=m.cos(axis);
+    let s=m.sin(axis);
+    let along=q.x*c+q.y*s;
+    let d=-q.x*s+q.y*c-offset;
+    if d<=0f64 || m.abs(angle)<1e-7f64 {return p;}
+    let sharp=width<1e-6f64;
+    let t=if sharp {angle} else {angle*r.min(d,width)/width};
+    let rad=width/angle;
+    let tail=r.max(0f64,d-width);
+    let y0=if sharp {d*m.cos(t)} else {rad*m.sin(t)+tail*m.cos(t)};
+    let h0=if sharp {d*m.sin(t)} else {rad*(1f64-m.cos(t))+tail*m.sin(t)};
+    let y=y0+(offset-q.z*m.sin(t));
+    let h=h0+q.z*m.cos(t);
+    return world(f,origin,r.point(along*c-y*s,along*s+y*c,h));
+}
+pub fn morph(f:r.Matrix,base:r.Point,p:r.Point,height:f64,inflate:f64,taper:f64,arc:f64,twist:f64)->r.Point {
+    let q=local(f,base,p);
+    let u=r.sat(q.y/height);
+    let k=(1f64+inflate*m.sin(r.pi()*u))*(1f64+taper*(2f64*u-1f64));
+    let a=twist*u;
+    let x=(q.x*m.cos(a)+q.z*m.sin(a))*k;
+    let z=(-q.x*m.sin(a)+q.z*m.cos(a))*k;
+    if m.abs(arc)<=1e-6f64 {return world(f,base,r.point(x,q.y,z));}
+    let h=m.clamp(q.y,0f64,height);
+    let theta=arc*h/height;
+    let radius=height/arc;
+    let over=q.y-h;
+    let cx=radius-(radius-x)*m.cos(theta);
+    let cy=(radius-x)*m.sin(theta);
+    return world(f,base,r.point(cx+over*m.sin(theta),cy+over*m.cos(theta),z));
+}
+pub fn smear(p:r.Point,front:r.Point,dir:r.Point,extent:f64,power:f64,size:f64)->r.Point {
+    if size==0f64 {return p;}
+    let w=js.pow(r.sat(r.dot(r.sub(front,p),dir)/extent),power);
+    return m.mad(p,dir,-size*w);
+}
+record Trail {axis:r.Point,len:f64,keep:Bool,}
+pub fn velocity(v:r.Point,threshold:f64,cap:f64,gain:f64)->Trail {
+    let speed=m.len(v);
+    return Trail{axis:if speed>1e-6f64 {r.scale(v,1f64/speed)} else {v},len:r.min(cap,r.max(0f64,speed-threshold)*gain),keep:speed<=1e-6f64};
+}
+pub fn centre(pieces:List<r.Point>)->r.Point {
+    var sum:r.Point=r.zero();
+    for p in pieces {sum=m.mad(sum,p,1f64/f64_from_u32(length(pieces)));}
+    return sum;
+}
+pub fn burst_velocity(c:r.Point,start:r.Point,i:f64,up:f64,vary:f64,speed:f64)->r.Point {
+    let h=m.frac(m.abs(m.sin(i*12.9898f64+4.1f64)*43758.5453f64));
+    let b=m.frac(m.abs(m.sin(i*78.233f64+1.7f64)*12543.123f64));
+    let delta=r.sub(c,start);
+    let edge=r.point(delta.x,0f64,delta.z);
+    let flat=if m.len(edge)>1e-6f64 {m.unit(edge)} else {r.point(m.cos(b*6.283f64),0f64,m.sin(b*6.283f64))};
+    let v=m.unit(r.point(flat.x,up+0.4f64*vary*(b-0.5f64),flat.z));
+    return r.scale(v,speed*(1f64-0.4f64*vary+0.8f64*vary*h));
+}
+pub fn nearest(p:r.Point,centres:List<r.Point>)->u32 {
+    var best:f64=1e18f64;
+    var index:u32=0;
+    var i:u32=0;
+    for c in centres {
+        let delta=r.sub(p,c);
+        let d=r.dot(delta,delta);
+        if d<best {best=d;index=i;}
+        i=i+1;
+    }
+    return index;
+}
+record Burst {point:r.Point,scale:f64,}
+pub fn burst(p:r.Point,c:r.Point,v:r.Point,t:f64,drag:f64,g:f64,shrink:f64,life:f64)->Burst {
+    let k=if drag>0f64 {(1f64-js.exp(-drag*t))/drag} else {t};
+    let s=r.max(0f64,1f64-(1f64-shrink)*js.pow(r.min(1f64,t/life),1.5f64));
+    let q=m.mad(m.lerp(c,p,s),v,k);
+    return Burst{point:r.point(q.x,q.y+0.5f64*g*t*t,q.z),scale:s};
+}
+fn jitter(c:r.Point,fr:f64,amp:f64,i:f64)->f64 {
+    return (m.hash(c.x+fr*17.3f64+i*5.1f64,c.y+i*3.7f64,c.z+fr*0.71f64)-0.5f64)*2f64*amp;
+}
+pub fn boil(p:r.Point,t:f64,fps:f64,amp:f64,cell:f64)->r.Point {
+    let frame=floor(t*fps);
+    let c=r.point(floor(p.x/cell),floor(p.y/cell),floor(p.z/cell));
+    return r.add(p,r.point(jitter(c,frame,amp,1f64),jitter(c,frame,amp,2f64),jitter(c,frame,amp,3f64)));
+}
+pub fn jacobian(a:r.Point,b:r.Point,c:r.Point,d:r.Point,e:r.Point,f:r.Point,step:f64)->r.Matrix {
+    let k=0.5f64/step;
+    return r.transpose(r.axes(r.scale(r.sub(a,b),k),r.scale(r.sub(c,d),k),r.scale(r.sub(e,f),k)));
+}
+pub fn euler(a:r.Point)->r.Matrix {
+    let k=r.pi()/180f64;
+    let x=m.rot(r.point(1f64,0f64,0f64),a.x*k);
+    let y=m.rot(r.point(0f64,1f64,0f64),a.y*k);
+    let z=m.rot(r.point(0f64,0f64,1f64),a.z*k);
+    return r.multiply(x,r.multiply(y,z));
+}
+pub fn short_angle(a:f64,b:f64)->f64 {
+    let x=b-a+540f64;
+    let first=x-360f64*floor(x/360f64);
+    let again=first+360f64;
+    return again-360f64*floor(again/360f64)-180f64;
+}
+fn closest(a:r.Point,b:r.Point)->r.Point {
+    return r.add(a,r.point(short_angle(a.x,b.x),short_angle(a.y,b.y),short_angle(a.z,b.z)));
+}
+pub fn angles(q:r.Matrix,near:r.Point,use:Bool)->r.Point {
+    let degrees=180f64/r.pi();
+    let y=js.asin(m.clamp(q.x.z,-1f64,1f64));
+    let normal=m.abs(q.x.z)<1f64-1e-12f64;
+    let z=if normal {js.atan2(-q.x.y,q.x.x)} else {near.z/degrees};
+    let x=if normal {js.atan2(-q.y.z,q.z.z)} else {js.atan2(q.z.y,q.y.y)-js.sign(y)*z};
+    let primary=r.scale(r.point(x,y,z),degrees);
+    if !use {return primary;}
+    let first=closest(near,primary);
+    let second=closest(near,r.point(primary.x+180f64,180f64-primary.y,primary.z+180f64));
+    return if m.dist(near,first)<=m.dist(near,second) {first} else {second};
+}
