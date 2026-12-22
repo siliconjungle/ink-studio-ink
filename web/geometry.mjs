@@ -1,4 +1,5 @@
 import {vectorBindings} from './geometry-vectors.mjs';
+import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
 import {profiles,shapeExtensions} from './geometry-profile.mjs';
 import {makeSculpt} from './geometry-sdf.mjs';
@@ -155,6 +156,7 @@ export function install({ink,provide:register,original,load}){
   for(const [key,fn] of Object.entries(poly2))provide('KIT.poly2.'+key,fn,{partial:key==='svg'});
   const index=ink('geometry_spatial'),placement=transforms(index,kit.M);
   const mesh=ink('geometry_mesh'),surface=kitMesh(mesh,ink('geometry_field'),ink('geometry_look'));
+  Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
   const procedures=proceduralMesh(mesh,surface,placement.local,{
     clone:value=>load('KIT.procedural.data.clone')(value),freeze:value=>load('KIT.procedural.data.freeze')(value)
