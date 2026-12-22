@@ -208,26 +208,60 @@ export function vectorExpression(node,env,context){
   if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression))return arrayMethod(node,env,context);
 }
 
-function patternType(pattern){
-  if(!ts.isArrayBindingPattern(pattern))return 'number';
-  const nested=pattern.elements.find(m=>ts.isBindingElement(m)&&ts.isArrayBindingPattern(m.name));
-  return shapeOf(nested?patternType(nested.name):'number',pattern.elements.length);
+function mergeShape(a,b){
+  if(!a)return b;
+  if(!b)return a;
+  return {width:Math.max(a.width,b.width),item:mergeShape(a.item,b.item)};
+}
+function patternShape(pattern){
+  if(!ts.isArrayBindingPattern(pattern))return;
+  let item;
+  for(const element of pattern.elements){
+    if(ts.isBindingElement(element))item=mergeShape(item,patternShape(element.name));
+  }
+  return {width:pattern.elements.length,item};
+}
+function typeOf(shape,probeWidth){
+  if(!shape)return 'number';
+  return shapeOf(typeOf(shape.item,probeWidth),shape.width||probeWidth);
 }
 
-export function inferVectorTypes(fn){
-  const params=fn.parameters.map(p=>patternType(p.name));
+// A candidate's shape is a hypothesis, never a reviewed API contract. Fill
+// unbounded iterator-only probes with the requested test width, then replay
+// each emitted function against the same unmodified JavaScript expression.
+export function inferVectorTypes(fn,{probeWidth=3}={}){
+  const shapes=fn.parameters.map(p=>patternShape(p.name));
   const names=new Map();
   for(const [i,p] of fn.parameters.entries())if(ts.isIdentifier(p.name))names.set(p.name.text,i);
-  function visit(node){
-    if(ts.isElementAccessExpression(node)&&ts.isIdentifier(node.expression)&&ts.isNumericLiteral(node.argumentExpression)){
-      const i=names.get(node.expression.text),n=Number(node.argumentExpression.text)+1;
-      if(i!==undefined&&Number.isSafeInteger(n)&&n<=MAX_WIDTH)
-        params[i]=shapeOf('number',Math.max(n,vectorShape(params[i])?.length||0));
+  function add(node,shape){
+    while(ts.isElementAccessExpression(node)){
+      const n=literalIndex(node.argumentExpression);
+      if(!(n>=0&&n<MAX_WIDTH))return;
+      shape={width:n+1,item:shape};
+      node=node.expression;
     }
+    if(ts.isIdentifier(node)&&names.has(node.text)){
+      const i=names.get(node.text);
+      shapes[i]=mergeShape(shapes[i],shape);
+    }
+  }
+  function visit(node){
+    if(ts.isElementAccessExpression(node))add(node);
+    if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)){
+      const {name,expression}=node.expression;
+      if(['map','every','some','reduce','slice','at','concat'].includes(name.text)){
+        const callback=node.arguments[0];
+        const bound=callback&&(ts.isArrowFunction(callback)||ts.isFunctionExpression(callback))
+          ?callback.parameters[name.text==='reduce'?1:0]?.name:undefined;
+        add(expression,{width:0,item:bound?patternShape(bound):undefined});
+      }
+    }
+    if(ts.isPropertyAccessExpression(node)&&node.name.text==='length')add(node.expression,{width:0});
+    if(ts.isSpreadElement(node))add(node.expression,{width:0});
     ts.forEachChild(node,visit);
   }
   if(fn.body)visit(fn.body);
-  return params;
+  return shapes.map(s=>typeOf(s,probeWidth));
 }
 
 // Parse the exact reference source, preserving the AST's parent links and

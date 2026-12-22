@@ -10,6 +10,14 @@ K.Q=quaternion(q,K.V);
 const V=calls(J.V,K.V),M=calls(J.M,K.M),Q=calls(J.Q,K.Q),scalar=calls(J,K),ease=calls(J.ease,K.ease);
 for(const name of ['V','M','Q','ease'])assert.deepEqual(Object.keys(K[name]).sort(),Object.keys(J[name]).sort());
 M('id');Q('id');
+M('polar',new Float32Array([.322,.2,.9,-1,.4,.7,.1,.7,.21]));
+for(let exponent=19;exponent<=1023;exponent+=3)for(const sign of [-1,1]){
+  const value=sign*2**exponent*1.2356711;
+  near(Math.sin(value),m.sin(value),'wide sine',3e-15);
+  near(Math.cos(value),m.cos(value),'wide cosine',3e-15);
+}
+assert.ok(Object.is(m.abs(0),0));
+assert.ok(Object.is(m.abs(-0),0));
 V('norm',[0,0,0]);V('norm',[0,0,0],[1,0,0]);V('norm',[1e300,-2e300,3e300]);
 M('inv',[1,1,1,1,1,1,1,1,1]);
 for(const axis of [[1,0,0],[0,1,0],[0,0,1],J.V.norm([-2,3,1])]){

@@ -35,7 +35,7 @@ export function math(I){
     det:m=>I.det(axes(m)),
     inv:m=>rows(I.inv(axes(m))),
     polar(m){
-      const values=rows(I.polar(axes(m)));
+      const values=rows(m instanceof Float32Array?I.polar32(axes(m)):I.polar(axes(m)));
       return ArrayBuffer.isView(m)?new m.constructor(values):values;
     },
     turnOf:(m,start,n)=>rows(I.turnOf(axes(m),start?axes(start):I.id(),Math.max(0,Math.ceil(n||8))))

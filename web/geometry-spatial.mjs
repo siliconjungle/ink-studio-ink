@@ -35,7 +35,7 @@ export function transforms(I,M){
 // these snapshots so an authored payload never enters the geometry program.
 function tree(I,items,live,attach){
   function build(rows,parent){
-    const split=I.branch(rows.map(row=>({bounds:row.bounds,rank:row.rank})),live);
+    const split=I.branch(rows.map(row=>({bounds:row.bounds,rank:row.rank??0})),live);
     const node={parent,...bounds(split.bounds)};
     if(split.left.length){
       node.rows=null;
@@ -138,10 +138,11 @@ export function worldSpatial(I){
         for(const node of batch){
           work.refits++;
           const b=I.enclose(node.rows?node.rows.map(r=>r.bounds):node.children.map(box));
-          if(node.min.every((x,i)=>x===xyz(b.min)[i]&&node.max[i]===xyz(b.max)[i]))continue;
+          const next=bounds(b);
+          if(node.min.every((x,i)=>x===next.min[i]&&node.max[i]===next.max[i]))continue;
           const weight=I.measure(b);
           energy+=weight-node.weight;
-          Object.assign(node,bounds(b),{weight});
+          Object.assign(node,next,{weight});
           if(node.parent)pending.add(node.parent);
         }
       }
@@ -184,7 +185,7 @@ export function worldSpatial(I){
           for(const row of node.rows){
             if(I.outside(lower(row),value,q))continue;
             const score=exact(row,p);
-            if(I.nearest(score,row.rank,value,!!best,best?.rank??0)){best=row;value=score;}
+            if(I.nearest(score,row.rank??0,value,!!best,best?.rank??0)){best=row;value=score;}
           }
         }else{
           const [left,right]=node.children,a=lower(left),b=lower(right);
