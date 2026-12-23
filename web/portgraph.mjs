@@ -1,5 +1,6 @@
 import {vectors} from './portgraph-vectors.mjs';
 import {installGroups} from './portgraph-groups.mjs';
+import {installOutputs} from './portgraph-outputs.mjs';
 import {rasterRuns} from './portgraph-raster.mjs';
 import {conversions} from './portgraph-conversions.mjs';
 
@@ -174,21 +175,13 @@ function broadcast(K,{arrays,mode,limit=100000}){
     throw new TypeError('Array broadcast needs named arrays');
   const keys=Object.keys(arrays).sort(),axes=keys.map(key=>arrays[key]);
   if(!axes.length||!axes.every(Array.isArray))throw new TypeError('Array broadcast needs at least one named array');
-  const sizes=axes.map(a=>a.length);
-  if(mode==='zip'&&sizes.some(n=>n!==sizes[0]))throw new RangeError('Zip requires equal array lengths');
-  if(sizes.includes(0))return {value:[]};
-  const product=mode==='cartesian'||mode==='cartesianReverse',strides=[];
-  let count=1;
-  for(const j of mode==='cartesian'?[...sizes.keys()].reverse():sizes.keys()){
-    strides[j]=count;
-    count=product?K.multiply(count,sizes[j]):K.max(count,sizes[j]);
-    if(count>limit)throw new RangeError('Array broadcast exceeds its '+limit+' row budget');
-  }
-  if(K.multiply(count,keys.length)>1000000)throw new RangeError('Array broadcast exceeds its cell budget');
-  return {value:Array.from({length:count},(_,i)=>Object.fromEntries(keys.map((key,j)=>{
-    const n=sizes[j],index=product?K.productIndex(i,strides[j],n):mode==='hold'?K.hold(i,n):K.modulo(i,n);
-    return [key,axes[j][index]];
-  })))};
+  const {status,cells}=K.alignment(axes.map(a=>a.length),mode,limit);
+  if(status===1)throw new RangeError('Zip requires equal array lengths');
+  if(status===2)throw new RangeError('Array broadcast exceeds its '+limit+' row budget');
+  if(status===3)throw new RangeError('Array broadcast exceeds its cell budget');
+  let at=0;
+  return {value:Array.from({length:cells.length/keys.length},()=>
+    Object.fromEntries(keys.map((key,j)=>[key,axes[j][cells[at++]]])))};
 }
 export function installCore({ink,provide}){
   const K=Object.fromEntries(Object.entries(ink('portgraph_core')).filter(([key])=>key.startsWith('graph_'))
@@ -214,5 +207,6 @@ export function installCore({ink,provide}){
 export function install(bridge){
   installCore(bridge);
   installGroups(bridge,{literal,valid});
+  installOutputs(bridge,literal);
 }
 export {literal,valid};

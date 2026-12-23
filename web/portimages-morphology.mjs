@@ -1,7 +1,7 @@
-// Typed storage and scan order from paq-distance-images and p68-distance-transform.
-// The mask API is 2D with unit spacing. Reuse the outside buffer for the result.
+// Descriptor and host buffer contracts from paq-distance-images.
+// Distance sweeps, seed selection and derivatives are batched in Ink.
 export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMax,fields,alphaAt,
-  convertColor,luminance,axis,derivatives}) {
+  convertColor,luminance,field}) {
   function measure(source, { channel } = {}, maxCells = 6000000) {
     const { raster: grid, descriptor: spec } = requireImage(source);
     const { width, height, channels, data } = grid;
@@ -24,60 +24,6 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     }
     return { grid, spec, width, height, sample, units: color ? 'unitless' : spec.units };
   };
-  function sweep(field, owners, size, wrapped) {
-    const capacity = Math.max(...size.map((count, axis) => wrapped[axis] ? count * 3 : count)),
-      source = new Float64Array(capacity),
-      sourceOwners = owners ? new Int32Array(capacity) : null,
-      sites = new Int32Array(capacity), boundaries = new Float64Array(capacity + 1);
-    let stride = 1;
-    for (const [axis, count] of size.entries()) {
-      const block = count * stride;
-      // Compute the envelope of three copies and write only the middle period.
-      const offset = wrapped[axis] ? count : 0, span = count + 2 * offset;
-      for (let start = 0; start < field.length; start += block) for (let lane = 0; lane < stride; lane++) {
-        const base = start + lane;
-        let last = -1;
-        for (let p = 0; p < span; p++) {
-          const i = base + (offset ? p % count : p) * stride, level = field[i];
-          source[p] = level;
-          if (sourceOwners) sourceOwners[p] = owners[i];
-          if (!Number.isFinite(level)) continue;
-          let border = -Infinity;
-          while (last >= 0) {
-            const q = sites[last];
-            border = I.crossing(p,q,level,source[q]);
-            if (border > boundaries[last]) break;
-            last--;
-          }
-          sites[++last] = p;
-          boundaries[last] = last ? border : -Infinity;
-          boundaries[last + 1] = Infinity;
-        }
-        if (last < 0) continue;
-        let selected = 0;
-        for (let p = offset; p < offset + count; p++) {
-          while (boundaries[selected + 1] < p) selected++;
-          const q = sites[selected], i = base + (p - offset) * stride;
-          field[i] = I.cost(source[q],p,q);
-          if (sourceOwners) owners[i] = sourceOwners[q];
-        }
-      }
-      stride *= count;
-    }
-  }
-
-  function transformMask(binary,size,wrapped,signed,indices) {
-    const distance=Float64Array.from(binary,on=>on?0:Infinity);
-    const nearest=indices?Int32Array.from(binary,(on,i)=>on?i:-1):null;
-    sweep(distance,nearest,size,wrapped);
-    const inside=signed?Float64Array.from(binary,on=>on?Infinity:0):null;
-    if(inside)sweep(inside,null,size,wrapped);
-    for(let i=0;i<binary.length;i++){
-      const inner=signed&&!!binary[i];
-      distance[i]=I.distance(inner?inside[i]:distance[i],inner);
-    }
-    return {distance,nearest};
-  }
   const finite = Number.isFinite, maxCells = 6000000;
   const modes = ['clamp', 'wrap', 'mirror', 'transparent'];
 
@@ -111,24 +57,14 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     if (!['pixels', 'normalized'].includes(units) || !finite(threshold) || typeof invert !== 'boolean')
       throw new RangeError('Distance needs pixels or normalized units, a finite threshold and a boolean invert flag');
     const border = borders(spec, options.border);
-    const binary = new Uint8Array(width * height);
-    for (let i = 0; i < binary.length; i++) {
-      const value = sample(i);
-      if (!finite(value)) throw new RangeError('Material morphology needs finite decoded samples');
-      binary[i] = Number(I.occupied(value,threshold,invert));
+    const samples=new Float64Array(width*height);
+    for(let p=0;p<samples.length;p++){
+      samples[p]=sample(p);
+      if(!finite(samples[p]))throw new RangeError('Material morphology needs finite decoded samples');
     }
-    const transform=transformMask(binary,[width,height],border.map(mode=>mode==='wrap'),signed,owners);
-    // Virtual outside pixels can be nearer to an occupied center than any vacant texel in the lattice.
-    if (signed && border.includes('transparent')) {
-      const [horizontal, vertical] = border;
-      for (let i = 0; i < binary.length; i++) {
-        if (!binary[i]) continue;
-        const x = i % width, y = Math.floor(i / width);
-        transform.distance[i]=I.exterior(transform.distance[i],x,y,width,height,
-          horizontal==='transparent',vertical==='transparent');
-      }
-    }
-    return { ...image, binary, transform, scale: units === 'pixels' ? 1 : Math.min(width, height),
+    const transform=I.euclidean(samples,field({width,height,channels:1},{u:border[0],v:border[1]}),
+      threshold,invert,signed,owners);
+    return {...image,transform,scale:units==='pixels'?1:Math.min(width,height),
       distanceUnits: units === 'pixels' ? 'art-px' : 'normalized' };
   }
 
@@ -137,23 +73,16 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     if (!finite(maxDistance) || maxDistance < 0 || !['float32', 'float64'].includes(precision) ||
         precision === 'float32' && !finite(Math.fround(maxDistance)))
       throw new RangeError('Distance needs a finite nonnegative cap and float32 or float64 precision');
-    const data = storage[precision].from(feature.transform.distance, n =>
-      I.bounded(I.decode(n,feature.scale),-maxDistance,maxDistance));
+    const data=storage[precision].from(I.limitDistances(feature.transform.distance,maxDistance,feature.scale));
     return plane(feature, data, { intent: 'height', units: feature.distanceUnits, precision });
   }
 
   function distance(source, options = {}) {
     const feature = features(source, options, false, true), { width, transform: { nearest } } = feature;
-    const coords = new Float32Array(nearest.length * 2), valid = new Uint8Array(nearest.length);
-    for (let i = 0; i < nearest.length; i++) {
-      const site = nearest[i];
-      coords[i * 2] = site < 0 ? -1 : site % width;
-      coords[i * 2 + 1] = site < 0 ? -1 : Math.floor(site / width);
-      valid[i] = Number(site >= 0);
-    }
+    const {coords,valid}=I.siteCoords(nearest,width);
     return {
       value: distancePlane(feature, options),
-      nearest: plane(feature, coords, { intent: 'data', units: 'art-px', precision: 'float32', layout: 'rg' }),
+      nearest: plane(feature, Float32Array.from(coords), { intent: 'data', units: 'art-px', precision: 'float32', layout: 'rg' }),
       valid: maskPlane(feature, valid, 'unorm8')
     };
   }
@@ -170,14 +99,9 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     if (width * height > maxCells || width !== owners.width || height !== owners.height || indices.layout !== 'rg' ||
         indices.units !== 'art-px' || !samePair(pivot, owners.pivot) || !samePair(spec.pixelPitchMm, indices.pixelPitchMm))
       throw new TypeError('Material propagation needs an aligned nearest-seed coordinate image');
-    const output = new storage[spec.precision](data.length);
-    for (let p = 0; p < width * height; p++) {
-      const x = owners.data[p * 2], y = owners.data[p * 2 + 1];
-      const site=I.owner(x,y,width,height,p);
-      if(site<0)throw new RangeError('Invalid nearest-seed coordinate at index ' + p);
-      const from=site*channels;
-      for (let c = 0; c < channels; c++) output[p * channels + c] = data[from + c];
-    }
+    const result=I.propagate(data,owners.data,field(grid,spec.tiling));
+    if(result.invalid>=0)throw new RangeError('Invalid nearest-seed coordinate at index '+result.invalid);
+    const output=storage[spec.precision].from(result.data);
     return wrap({ ...grid, data: output }, spec);
   }
 
@@ -185,8 +109,7 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     const { radius = 1, precision = 'float64' } = options;
     if (!finite(radius) || radius < 0) throw new RangeError('Material morphology needs a finite nonnegative radius');
     const feature = features(source, options, erode);
-    const coverage = Uint8Array.from(feature.transform.distance, value =>
-      Number(I.radiusTest(value,feature.scale,radius,erode)));
+    const coverage=I.radiusMask(feature.transform.distance,feature.scale,radius,erode);
     return maskPlane(feature, coverage, precision);
   }
 
@@ -194,15 +117,12 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     const { inner = 0, outer = 1, feather = 0, precision = 'float64' } = options;
     if (![inner, outer, feather].every(value => finite(value) && value >= 0))
       throw new RangeError('Material outline widths and feather must be finite and nonnegative');
-    const feature = features(source, options, true), { transform, binary, scale } = feature;
-    const sides = [new Float64Array(binary.length), new Float64Array(binary.length)];
-    for (let i = 0; i < binary.length; i++) {
-      const inside = binary[i], width = inside ? inner : outer;
-      sides[inside][i]=I.outline(transform.distance[i],scale,width,feather);
-    }
+    const feature=features(source,options,true);
+    const {distance}=feature.transform;
     return {
-      value: maskPlane(feature, Float64Array.from(sides[0], (value, i) => value + sides[1][i]), precision),
-      outer: maskPlane(feature, sides[0], precision), inner: maskPlane(feature, sides[1], precision)
+      value:maskPlane(feature,I.outlines(distance,feature.scale,inner,outer,feather),precision),
+      outer:maskPlane(feature,I.outlines(distance,feature.scale,0,outer,feather),precision),
+      inner:maskPlane(feature,I.outlines(distance,feature.scale,inner,0,feather),precision)
     };
   }
 
@@ -212,22 +132,12 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
     if (!['sobel', 'scharr'].includes(method) ||
         ![threshold, softness].every(value => finite(value) && value >= 0))
       throw new RangeError('Edge detection needs sobel or scharr and nonnegative threshold and softness');
-    const [ax, ay] = borders(image.spec, options.border).map(axis);
-    function read(x, y) {
-      const u = ax(x, width), v = ay(y, height);
-      return u < 0 || v < 0 ? 0 : samples[v * width + u];
-    }
-    const samples = new Float64Array(width * height);
-    const magnitude = new Float64Array(samples.length), coverage = new Float64Array(samples.length);
-    const gradient = [0, 0], slope = derivatives(method, read);
-    for (let p = 0; p < samples.length; p++) samples[p] = sample(p);
-    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-      slope(x, y, gradient);
-      const length = I.magnitude(gradient[0],gradient[1]);
-      if (!finite(length)) throw new RangeError('Edge derivative exceeds the finite sample range');
-      magnitude[i] = length;
-      coverage[i]=I.edge(length,threshold,softness);
-    }
+    const [u,v]=borders(image.spec,options.border);
+    const samples=new Float64Array(width*height);
+    for(let p=0;p<samples.length;p++)samples[p]=sample(p);
+    const result=I.edgeField(samples,field({width,height,channels:1},{u,v}),method==='sobel'?1:2,threshold,softness);
+    if(!result.magnitude.every(finite))throw new RangeError('Edge derivative exceeds the finite sample range');
+    const magnitude=Float64Array.from(result.magnitude),coverage=result.coverage;
     return { value: maskPlane(image, coverage, precision),
       magnitude: plane(image, magnitude, { intent: 'data', units: image.units, precision: 'float64' }) };
   }

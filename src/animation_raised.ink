@@ -401,6 +401,26 @@ pub fn landmark_coordinate(web_local_0:f64)->Bool {
 return ((is_finite(web_local_0))&&(numeric.abs(web_local_0)<=f64_from_bits(4696837146684686336)));
 }
 
+// phd-authored-contacts.js unit
+pub fn contact_weight(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4607182418800017408)));
+}
+
+// phd-authored-contacts.js phase
+record Shape_transfer_phase_0 {reachStart:f64,time:f64,settleEnd:f64,}
+pub fn transfer_phase(web_local_0:f64,web_local_1:Shape_transfer_phase_0)->String {
+if (web_local_0<(web_local_1).reachStart) {
+return "before";
+}
+if (web_local_0<(web_local_1).time) {
+return "reach";
+}
+if (web_local_0==(web_local_1).time) {
+return "transfer";
+}
+return choose((web_local_0<(web_local_1).settleEnd),"settle","after");
+}
+
 // CameraImpulses.hash
 pub fn camera_hash(web_local_0:f64,web_local_1:f64)->f64 {
 let web_local_2:f64=number.unsigned_right(number.bit_xor(numeric.imul(number.bit_or(web_local_0,f64_from_bits(0)),f64_from_bits(4735067061577842688)),web_local_1),f64_from_bits(0));

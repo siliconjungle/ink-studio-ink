@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {waves} from '../web/geometry-waves.mjs';
+import {fieldOutputs} from '../web/geometry-outputs.mjs';
+import {fieldViews} from '../web/geometry-views.mjs';
+import {functions as V} from '../build/geometry/views.mjs';
+import {functions as R} from '../build/geometry/recipes.mjs';
 import {contours} from '../web/geometry-contours.mjs';
 import * as W from '../build/geometry/waves.mjs';
 import {functions as S} from '../build/geometry/spectral.mjs';
 import {functions as C} from '../build/geometry/contours.mjs';
 
 const P=original.KIT.procedural,A=P.fields.spectral;
-const services={'KIT.procedural.contours.march':contours(C,P.data).march,
-  'KIT.fieldViews.source':original.KIT.fieldViews.source,'KIT.fieldOutputs.create':original.KIT.fieldOutputs.create};
+const services={'KIT.procedural.contours.march':contours(C,P.data).march};
+services['KIT.fieldViews.source']=fieldViews(V,P.data,path=>services[path]).source;
+services['KIT.fieldOutputs.create']=fieldOutputs(V,R,P.data,path=>services[path]);
 const B=waves(W,S,P.data,path=>services[path]);
 const {near,random,report}=suite('Fourier waves, driven membrane modes, analytic gradients and nodal sets');
 const world={min:[-2,-2,-2],max:[2,2,2]};

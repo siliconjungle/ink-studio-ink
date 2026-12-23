@@ -20,6 +20,14 @@ for(const time of [0,-0,-1.5,1.137,-1e6,1e6])for(const hz of [0,-.75,14.5,1e6]){
   const phase=vec()[0]*1e6;
   near(tau*((time*hz)%1)+phase%tau,decodeVector(R.timePhase(time,hz,phase)),'phase reduction',0);
 }
+for(let i=0;i<64;i++){
+  const p=vec(),n=vec(),length=Math.hypot(...n),scale=vec()[0],offset=vec()[0],value=vec()[0];
+  const rgb=vec().map(Math.abs);
+  near(rgb.reduce((a,c)=>a*256+Math.round(255*c),0),decodeVector(R.pigment(rgb)),'packed pigment',0);
+  near([p[0],offset,p[1]],decodeVector(R.toWorld(p.slice(0,2),offset)),'lift',0);
+  near(p.map((x,j)=>x+(offset+scale*value)*(n[j]/length)),decodeVector(R.relief(p,n,length,offset,scale,value)),'relief',0);
+  near(Math.max(0,value)*scale,decodeVector(R.density(value,scale)),'density',0);
+}
 // The installer removes sceneGraphSupport after capturing these transforms.
 const expectedAxes={x:([x,y,z])=>[z,y,-x],y:([x,y,z])=>[x,z,-y],z:p=>[...p]};
 for(const [axis,orient] of Object.entries(sliceAxes(R))){

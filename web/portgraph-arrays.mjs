@@ -4,34 +4,32 @@ const direction={type:'string',default:'asc'};
 const filterError='Array filter groups must return a boolean';
 
 export function arrayOperations(K,{known,compatible,identifier}){
+  const utf16=s=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i));
   function stableSort(items,key,order='asc'){
     const sign=typeof order==='string'?K.sortDirection(order):0;
     if(!sign)throw new RangeError('Array sort direction must be asc or desc');
     if(!Array.isArray(items)||!K.visitBudget(items.length,1))throw new RangeError('Array sort needs at most 100000 items');
     let type;
-    const rows=items.map((item,index)=>{
+    const keys=[],rows=[];
+    const result=items.map((item,index)=>{
       const value=key(item,index);
       type??=typeof value;
       if(typeof value!==type||type!=='string'&&!Number.isFinite(value))
         throw new TypeError('Array sort keys must all be finite numbers or all strings');
-      return {value,index,item};
+      keys.push(type==='string'?utf16(value):[value]);
+      rows.push(item);
+      return item;
     });
-    // JS strings sort by UTF-16 units. Pass the differing unit or the
-    // prefix length to the same stable ordering kernel as numeric keys.
-    return rows.sort(({value:a,index:i},{value:b,index:j})=>{
-      if(type==='number')return K.order(a,b,i,j,sign<0);
-      for(let n=0;n<a.length&&n<b.length;n++){
-        const x=a.charCodeAt(n),y=b.charCodeAt(n);
-        if(x!==y)return K.order(x,y,i,j,sign<0);
-      }
-      return K.order(a.length,b.length,i,j,sign<0);
-    }).map(row=>row.item);
+    // Native map preserves subclass and hole semantics. Sorted sparse
+    // results have all their holes at the end, after the ordered handles.
+    const length=result.length;
+    result.length=0;
+    for(const id of K.sort(keys,sign<0))result.push(rows[id]);
+    result.length=length;
+    return result;
   }
   function seedFor(key,seed){
-    const name=String(key);
-    let h=seed===undefined?2166136261:seed>>>0;
-    for(let i=0;i<name.length;i++)h=K.laneSeed(h,name.charCodeAt(i));
-    return h;
+    return K.hash(seed===undefined?2166136261:seed>>>0,utf16(String(key)));
   }
   function worker(group,kind,port,index){
     const {reducing,sorting,filtering,keyed}=kind;

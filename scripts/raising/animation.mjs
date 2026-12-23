@@ -45,7 +45,9 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
-  ['par-deformation-motion.js','coordinate','landmark_coordinate',[N]]
+  ['par-deformation-motion.js','coordinate','landmark_coordinate',[N]],
+  ['phd-authored-contacts.js','unit','contact_weight',[N]],
+  ['phd-authored-contacts.js','phase','transfer_phase',[N,'{reachStart:number,time:number,settleEnd:number}']]
 ];
 
 // Lift a private table such as FR[kind] || FR.windup. Never freeze a

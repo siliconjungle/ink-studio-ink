@@ -1,6 +1,7 @@
 // Adapted from paq-geometry-image-filters. The public vector ABI is an XYZ array.
-export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage,integerMax,precisionOf,raster,
-  fields,alignedGrid,axis,derivatives},borders) {
+import {numberValue} from './numeric-values.mjs';
+export function makeNormals({I,chunk,slice,requireImage,declare,descriptor,wrap,pack,storage,integerMax,precisionOf,raster,
+  fields,alignedGrid,field},borders) {
   const point=v=>({x:v[0],y:v[1],z:v[2]});
   const tuple3=({x,y,z})=>[x,y,z];
   const length=v=>I.length3(point(v));
@@ -15,7 +16,6 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
   const spaceOf = spec => spec.normalSpace ?? 'tangent';
   const orientationOf = spec => spec.normalOrientation ?? 'opengl';
   const sign = spec => spec.normalOrientation === 'directx' ? -1 : 1;
-  const linear = I.mix;
 
   function settings(options, keys) {
     if (!fields(options, keys)) throw new TypeError('Unexpected height or normal filter option');
@@ -64,8 +64,33 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     return wrap({ ...grid, data }, target);
   }
 
-  function reencode(image, precision, policy) {
-    return apply(image, { precision }, v => v, policy);
+  const empty={data:[],stride:3,scale:1,sign:1,premul:false,alpha:false};
+  function nativePlane(image,start,count) {
+    if(!image)return empty;
+    const {raster:{data,channels},descriptor:spec}=image;
+    return {data:slice(data,start*channels,count*channels),stride:channels,scale:integerMax(spec.precision)||1,
+      sign:sign(spec),premul:spec.alpha==='premultiplied',alpha:spec.alpha!=='none'};
+  }
+  function batch(image,overrides,options={},other=null,gate=null,policy) {
+    const {raster:grid,descriptor:spec}=image;
+    const target=descriptor(grid,{...spec,...overrides,domain:undefined});
+    const plan={op:0,axis:point(flat),degrees:0,method:0,amount:1,...options};
+    const data=new storage[target.precision](grid.data.length),size=grid.width*grid.height;
+    for(let p=0;p<size;p+=chunk){
+      const count=Math.min(chunk,size-p),weights=gate?gate(p,count):[];
+      const values=I.normalBatch(nativePlane(image,p,count),nativePlane(other,p,count),plan,weights,count);
+      for(let i=0,j=0;i<count;i++,j+=4){
+        const v=[values[j],values[j+1],values[j+2]];
+        if(!v.every(finite))throw new RangeError('Normal unassociation exceeds its numeric range');
+        if(gate&&!unit(weights[i]))throw new RangeError('Height and normal mask samples must be in [0, 1]');
+        encode(target,data,p+i,v,values[j+3],policy);
+      }
+    }
+    return wrap({...grid,data},target);
+  }
+
+  function reencode(image,precision,policy) {
+    return batch(image,{precision},{},null,null,policy);
   }
 
   function normalDecode(source, options = {}) {
@@ -88,25 +113,14 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     if (!bounded(strength) || !tuple(spacing, 2, n => finite(n) && n > 0) ||
         !['central', 'sobel', 'scharr'].includes(method) || !conventions.includes(orientation))
       throw new RangeError('Height to normal needs finite strength, positive spacing, derivative method and tangent orientation');
-    const tiling = borders(border, spec.tiling), ax = axis(tiling.u), ay = axis(tiling.v);
+    const tiling = borders(border,spec.tiling);
     const target = descriptor({ ...grid, channels: 3 }, { intent: 'normal', precision, normalSpace: 'tangent',
       normalOrientation: orientation, tiling, sampling: spec.sampling, pixelPitchMm: spec.pixelPitchMm, materialSeed: spec.materialSeed });
-    const out = new storage[precision](width * height * 3), gradient = [0, 0], normal = [0, 0, 1];
-    const slope = derivatives(method, (x, y) => {
-      const u = ax(x, width), v = ay(y, height);
-      return u < 0 || v < 0 ? 0 : data[v * width + u];
-    });
-    for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
-      if (strength) {
-        slope(x, y, gradient);
-        const nx = I.slope(-gradient[0],spacing[0],strength), ny = I.slope(gradient[1],spacing[1],strength);
-        if (!finite(nx) || !finite(ny)) throw new RangeError('Height slope exceeds its normal range');
-        const v=I.direction(nx,ny);
-        normal[0]=v.x;
-        normal[1]=v.y;
-        normal[2]=v.z;
-      }
-      encode(target, out, p, normal, 1);
+    const out=new storage[precision](width*height*3);
+    const vectors=I.normals(data,field(grid,tiling),['central','sobel','scharr'].indexOf(method),...spacing,strength);
+    for(let i=0,p=0;i<vectors.length;i+=3,p++){
+      if(!finite(vectors[i])||!finite(vectors[i+1]))throw new RangeError('Height slope exceeds its normal range');
+      encode(target,out,p,[vectors[i],vectors[i+1],vectors[i+2]],1);
     }
     return wrap({ width, height, channels: 3, data: out, pivot }, target);
   }
@@ -117,7 +131,7 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     const { fallback = flat, precision = image.descriptor.precision } = options;
     if (!tuple(fallback, 3, bounded) || length(fallback) <= 1e-9) throw new RangeError('Normal fallback needs a nonzero XYZ vector');
     const direction = normalize(fallback);
-    return apply(image, { precision }, v => normalize(v, direction));
+    return batch(image,{precision},{op:1,axis:point(direction)});
   }
 
   function normalInvert(source, options = {}) {
@@ -127,7 +141,7 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     if (typeof axes !== 'string' || !/^[xyz]{1,3}$/.test(axes) || new Set(axes).size !== axes.length)
       throw new RangeError('Normal inversion needs distinct x, y or z axes');
     const flips = Array.from('xyz', axis => axes.includes(axis) ? -1 : 1);
-    return apply(image, { precision }, v => tuple3(I.invert(point(v),point(flips))));
+    return batch(image,{precision},{op:2,axis:point(flips)});
   }
 
   function normalRotate(source, options = {}) {
@@ -136,8 +150,7 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     const { axis = flat, degrees = 0, precision = image.descriptor.precision } = options;
     if (!tuple(axis, 3, bounded) || length(axis) <= 1e-9 || !bounded(degrees))
       throw new RangeError('Normal rotation needs a nonzero XYZ axis and finite degrees');
-    const rotation = I.rotation(point(normalize(axis)),degrees);
-    return apply(image, { precision }, v => rotate(rotation, normalize(v)));
+    return batch(image,{precision},{op:3,axis:point(normalize(axis)),degrees});
   }
 
   function normalOrientation(source, options = {}) {
@@ -146,21 +159,17 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     const { orientation = 'opengl', precision = spec.precision } = options;
     if (spaceOf(spec) !== 'tangent' || !conventions.includes(orientation))
       throw new RangeError('Normal orientation is OpenGL or DirectX and applies to tangent images');
-    return apply(image, { precision, normalSpace: 'tangent', normalOrientation: orientation }, v => v);
+    return batch(image,{precision,normalSpace:'tangent',normalOrientation:orientation});
   }
 
   function weights(primary, input) {
-    if (input === null) return () => 1;
+    if (input === null) return null;
     const image = requireImage(input), { raster: { channels, data }, descriptor: spec } = image;
     if (!alignedGrid(primary, image, true) || channels !== 1 || !['data', 'mask'].includes(spec.intent) ||
         spec.units !== 'unitless' || spec.alpha !== 'none')
       throw new TypeError('Height and normal masks need aligned unitless scalar images');
     const divisor = integerMax(spec.precision) || 1;
-    return p => {
-      const value = I.decode(data[p],divisor);
-      if (!unit(value)) throw new RangeError('Height and normal mask samples must be in [0, 1]');
-      return value;
-    };
+    return (p,count)=>I.decoded(slice(data,p,count),divisor);
   }
 
   function mixVectors(base,detail,method,weight) {
@@ -177,12 +186,7 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     if (!alignedGrid(base, detail, true) || spec.units !== detail.descriptor.units || spaceOf(spec) !== spaceOf(detail.descriptor) ||
         !['rnm', 'whiteout', 'lerp'].includes(method) || method !== 'lerp' && spaceOf(spec) !== 'tangent' || !unit(amount))
       throw new RangeError('Normal combine needs aligned maps in the same space, a valid method and amount in [0, 1]');
-    const readDetail = reader(detail), gate = weights(base, mask), other = [0, 0, 0];
-    return apply(base, { precision }, (vector, p) => {
-      const fourth = readDetail(p, other);
-      const weight = I.weight(amount,gate(p),1,detail.descriptor.alpha==='none'?1:fourth);
-      return mixVectors(vector, other, method, weight);
-    });
+    return batch(base,{precision},{op:4,method:['rnm','whiteout','lerp'].indexOf(method),amount},detail,weights(base,mask));
   }
 
   function basis(normal, tangent, handedness) {
@@ -265,12 +269,16 @@ export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage
     const maskSpec = descriptor(grid, { ...spec, intent: 'mask', units: 'unitless', precision: 'float64', domain: undefined });
     const gate = weights(base, mask), count = width * height;
     const data = new storage[target.precision](count), weight = new Float64Array(count);
-    for (let p = 0; p < count; p++) {
-      const a = grid.data[p], b = I.combine(0,layer.raster.data[p],offset), m = I.mul(gate(p),opacity);
-      if (!finite(b)) throw new RangeError('Height layer offset exceeds its numeric range');
-      const w = mode === 'mix' ? m : I.heightWeight(a,b,bias,softness,m);
-      weight[p] = w;
-      data[p] = pack(linear(a, b, w), target, false, 'error');
+    for(let start=0;start<count;start+=chunk){
+      const size=Math.min(chunk,count-start),weights=gate?gate(start,size):[];
+      const values=I.heightBatch(slice(grid.data,start,size),slice(layer.raster.data,start,size),weights,
+        offset,bias,softness,opacity,mode==='mix');
+      for(let i=0;i<size;i++){
+        if(gate&&!unit(weights[i]))throw new RangeError('Height and normal mask samples must be in [0, 1]');
+        if(!finite(values[3*i]))throw new RangeError('Height layer offset exceeds its numeric range');
+        weight[start+i]=values[3*i+1];
+        data[start+i]=pack(numberValue(values[3*i+2]),target,false,'error');
+      }
     }
     return { value: wrap({ ...grid, data }, target), weight: wrap({ ...grid, data: weight }, maskSpec) };
   }

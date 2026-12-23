@@ -47,3 +47,24 @@ return [vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1),vectors.
 pub fn timePhase(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.add(number.multiply(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904)),number.remainder(number.multiply(web_local_0,web_local_1),f64_from_bits(4607182418800017408))),number.remainder(web_local_2,number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904))));
 }
+
+// p84-field-outputs.js pigment.packed
+pub fn pigment(web_local_0:List<f64>)->f64 {
+return foldl(web_local_0,f64_from_bits(0),fn(web_local_1)=>fn(web_local_3)=>number.add(number.multiply(web_local_3,f64_from_bits(4643211215818981376)),number.round(number.multiply(f64_from_bits(4643176031446892544),web_local_1))));
+}
+
+// p84-field-outputs.js twoToWorld
+pub fn toWorld(web_local_0:List<f64>,web_local_1:f64)->List<f64> {
+return [vectors.atNumber(web_local_0,0),web_local_1,vectors.atNumber(web_local_0,1)];
+}
+
+// p84-field-outputs.js relief.point
+pub fn relief(web_local_0:List<f64>,web_local_1:List<f64>,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->List<f64> {
+let web_local_6:f64=number.add(web_local_3,number.multiply(web_local_4,web_local_5));
+return (web_local_0).map_indexed(fn(web_local_7)=>fn(web_local_8)=>number.add(web_local_8,number.multiply(web_local_6,number.divide(vectors.atNumber(web_local_1,web_local_7),web_local_2))));
+}
+
+// p84-field-outputs.js density.sample
+pub fn density(web_local_0:f64,web_local_1:f64)->f64 {
+return number.multiply(numeric.max(f64_from_bits(0),web_local_0),web_local_1);
+}

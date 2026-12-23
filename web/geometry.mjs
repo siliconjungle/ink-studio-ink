@@ -16,6 +16,7 @@ import {analysis} from './geometry-spectral.mjs';
 import {waves} from './geometry-waves.mjs';
 import {fieldViews} from './geometry-views.mjs';
 import {convolution} from './geometry-lic.mjs';
+import {fieldOutputs} from './geometry-outputs.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -185,14 +186,14 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const views=fieldViews(viewMath,data,load,original('KIT.fieldViews'),convolution(compiledModule('geometry_lic')));
   for(const [name,fn] of Object.entries(views))
     provide('KIT.fieldViews.'+name,fn,{partial:!['source','fromQuery'].includes(name)});
+  provide('KIT.fieldOutputs.create',fieldOutputs(viewMath,ink('geometry_recipes'),data,load),{partial:true});
   for(const [key,fn] of Object.entries(linkGeometry(ink('geometry_links'))))
     provide('KIT.world.linkGeometry.'+key,fn);
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
   const spectral=ink('geometry_spectral');
   provide('KIT.procedural.fields.spectral.analyze',analysis(spectral));
-  // Spectral source() and outputs() use the shared field adapters.
   for(const [key,fn] of Object.entries(waves(compiledModule('geometry_waves'),spectral,data,load)))
-    provide('KIT.procedural.fields.spectral.'+key,fn,{partial:true});
+    provide('KIT.procedural.fields.spectral.'+key,fn);
   for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
     provide('KIT.procedural.contacts.'+key,fn);
   for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))

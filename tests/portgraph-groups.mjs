@@ -60,6 +60,12 @@ for(const items of [[1,2,1,-0,0],['a','aa','𐀀','\ue000','a','\ud800'],[1,''],
   },'sort '+order);
 }
 compare(sort,fn=>fn([{a:2},{a:1},{a:2,b:3}],row=>row.a,'desc'),'ties');
+for(const n of [1,2,3,7,8,9,31,64,65,257])for(const order of ['asc','desc']){
+  const items=Array.from({length:n},(_,i)=>({value:(i*29)%13,id:i}));
+  compare(sort,fn=>fn(items,row=>row.value,order),'merge '+n);
+  compare(sort,fn=>fn(items,row=>'🫐'+String(row.value),order),'UTF-16 '+n);
+}
+compare(sort,fn=>fn([,2,,1,,3],x=>x),'sparse sort');
 compare(sort,fn=>fn(Array(100001),x=>x),'sort cap');
 function op(name){
   return pair('graph.operations.'+name.replace('.','%2E')+'.specialize');

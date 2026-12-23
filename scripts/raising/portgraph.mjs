@@ -77,7 +77,6 @@ for(const [key,expr] of Object.entries({
     return t*t*(3-2*t);
   }`,
   atan2:'(y,x)=>Math.atan2(y,x)', truth:'a=>!!a', integerDivide:'(a,b)=>Math.trunc(a/b)||0',
-  productIndex:'(i,stride,size)=>Math.floor(i/stride)%size',hold:'(i,n)=>Math.min(i,n-1)',
   luminance:'(r,g,b)=>.2126*r+.7152*g+.0722*b', alpha:'(a,b,t)=>[a*(1-t)+b*t,b*t]',
   fromByte:'v=>v/255',toByte:'v=>Math.round(255*v)',fromAlpha:'v=>v*(1/255)',
   outside:'(v,n)=>v < -3.552713678800501e-15*n || v>n+3.552713678800501e-15*n',
@@ -142,6 +141,51 @@ pub fn graph_integerPower(a:f64,b:f64)->f64 {
         if f64_from_u32(i)<b { product=product*a; }
     }
     return product;
+}
+record Alignment {status:u32,cells:List<u32>,}
+fn emptyAlignment(status:u32)->Alignment {return Alignment{status:status,cells:[]};}
+pub fn graph_alignment(sizes:List<u32>,mode:String,budget:f64)->Alignment {
+    let n=length(sizes);
+    let first=sizes.at_or(0,0);
+    var empty:Bool=false;
+    var unequal:Bool=false;
+    for size in sizes {
+        empty=empty||size==0;
+        unequal=unequal||size!=first;
+    }
+    if mode=="zip"&&unequal {return emptyAlignment(1);}
+    if empty {return emptyAlignment(0);}
+    return alignSizes(sizes,mode,budget);
+}
+fn alignSizes(sizes:List<u32>,mode:String,budget:f64)->Alignment {
+    let n=length(sizes);
+    let product=mode=="cartesian"||mode=="cartesianReverse";
+    var strides:Buffer<f64>=buffer_fill(n,1f64);
+    var count:f64=1f64;
+    let lanes=sizes.map_indexed(fn(i)=>fn(v)=>i);
+    for lane in lanes {
+        let i=if mode=="cartesian" {n-1-lane} else {lane};
+        strides=strides.set(i,count);
+        let size=f64_from_u32(sizes.at_or(i,1));
+        count=if product {count*size} else {numeric.max(count,size)};
+    }
+    if count>budget {return emptyAlignment(2);}
+    if count*f64_from_u32(n)>1000000f64 {return emptyAlignment(3);}
+    return alignedCells(sizes,mode,strides.freeze(),number.uint32(count),product);
+}
+fn alignedCells(sizes:List<u32>,mode:String,strides:List<f64>,count:u32,product:Bool)->Alignment {
+    let lanes=sizes.map_indexed(fn(i)=>fn(v)=>i);
+    var cells:Buffer<u32>=Buffer.empty();
+    let rows=buffer_fill(count,0).freeze().map_indexed(fn(i)=>fn(v)=>i);
+    for row in rows {
+        for i in lanes {
+            let size=sizes.at_or(i,1);
+            let at=if product {number.uint32(floor(f64_from_u32(row)/strides.at_or(i,1f64)))} else {row};
+            let position=if mode=="hold"&&row>=size {size-1} else {rem_or(at,size,0)};
+            cells=cells.push(position);
+        }
+    }
+    return Alignment{status:0,cells:cells.freeze()};
 }`);
 writeFileSync(new URL('src/portgraph_core.ink',root),output.join('\n')+'\n');
 
@@ -244,4 +288,225 @@ raise('identifier',`(c,initial,world)=>{
   if(initial&&!world)return false;
   return c===95||c>=48&&c<=57||!initial&&(c===45||c===46);
 }`,['number','boolean','boolean']);
+output.push(`
+// Ordinal handles preserve identity across the boundary, including when
+// item values are functions. Numeric keys use one lane, strings use UTF-16.
+fn compareKeys(a:List<f64>,b:List<f64>,i:u32,j:u32,desc:Bool)->Bool {
+    let n=if length(a)<length(b) {length(a)} else {length(b)};
+    let diff=repeat_until(n,0f64,fn(v)=>v!=0f64,fn(k)=>fn(v)=>
+        graph_order(a.at_or(k,0f64),b.at_or(k,0f64),0f64,0f64,desc));
+    if diff!=0f64 {return diff<0f64;}
+    return graph_order(f64_from_u32(length(a)),f64_from_u32(length(b)),f64_from_u32(i),f64_from_u32(j),desc)<0f64;
+}
+fn leftFirst(keys:List<List<f64>>,ids:List<u32>,left:u32,right:u32,desc:Bool)->Bool {
+    let a=ids.at_or(left,0);
+    let b=ids.at_or(right,0);
+    return compareKeys(keys.at_or(a,[]),keys.at_or(b,[]),a,b,desc);
+}
+fn mergeKeys(keys:List<List<f64>>,ids:List<u32>,width:u32,desc:Bool)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var left:u32=0;
+    var right:u32=width;
+    var middle:u32=width;
+    var end:u32=width+width;
+    var at:u32=0;
+    for unused in ids {
+        if at==end {
+            left=at;
+            right=at+width;
+            middle=right;
+            end=middle+width;
+        }
+        if left<middle&&(right>=end||right>=length(ids)||leftFirst(keys,ids,left,right,desc)) {
+            out=out.push(ids.at_or(left,0));
+            left=left+1;
+        } else {
+            out=out.push(ids.at_or(right,0));
+            right=right+1;
+        }
+        at=at+1;
+    }
+    return out.freeze();
+}
+pub fn graph_sort(keys:List<List<f64>>,desc:Bool)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    // Graph array inputs are limited to 100000 elements.
+    for pass in 0..17 {
+        if width<length(keys) {ids=mergeKeys(keys,ids,width,desc);}
+        width=width+width;
+    }
+    return ids;
+}
+pub fn graph_hash(seed:f64,units:List<f64>)->f64 {
+    var result:f64=seed;
+    for c in units {result=graph_laneSeed(result,c);}
+    return result;
+}`);
 writeFileSync(new URL('src/portgraph_groups.ink',root),output.join('\n')+'\n');
+
+// Columnar kernels for the graph's simulation output family. The JS boundary
+// validates foreign buffers and passes scalar layout records to these plans.
+output.splice(0,output.length,output[0],'module StudioGraphOutputs;',...output.slice(2,5));
+const graphOutput=declarations('kit/puip-output-geometry.js');
+raise('index',graphOutput('index').getText());
+raise('channels','(length,w,h)=>length/(w*h)');
+raise('dimensions','(n,x,y,z,c,start)=>({count:x*y*z*c,origin:Array.from({length:Math.min(3,n)},()=>start),spacing:Array.from({length:Math.min(3,n)},()=>1)})');
+raise('slice',`({x,y,z,n,axis,at,lanes,channel})=>{
+  const cut=n===3;
+  const u=cut&&axis===0?1:0;
+  const v=n===1?-1:cut&&axis!==2?2:1;
+  const channels=channel<0?lanes:1;
+  const width=u===1?y:x;
+  const height=v===2?z:y;
+  const stride=axis===0?1:axis===1?x:x*y;
+  return {u,v,width,height,channels,total:width*height*channels,
+    offset:(cut?stride*at:0)*lanes+(channel<0?0:channel),
+    contiguous:(!cut||axis===2)&&(channel<0||lanes===1),
+    column:lanes*(u===0?1:x),row:lanes*(v===2?x*y:y===0?0:x)};
+}`,['{x:number,y:number,z:number,n:number,axis:number,at:number,lanes:number,channel:number}']);
+raise('window','(start,frames,a,b)=>({first:a-start,last:b-start,frames:b-a,end:start+frames})');
+raise('report','(rate,channels,total,start)=>({sampleRate:rate,channels,frames:total/channels,startSample:start,endSample:start+total/channels})');
+raise('pointCount','n=>n/3');
+raise('traceKind',`(format,pcm)=>format==='ink-studio/wave-trace'?1:
+  format==='ink-studio/resonant-mode-trace'?2:format==='ink-studio/coupled-resonant-mode-trace'?3:
+  format==='ink-studio/sensor-report'?4:format==='ink-studio/contact-excitation-trace'?5:pcm?6:0`,['string','boolean']);
+raise('traceSelection',`(kind,measure,unit)=>{
+  const wave=kind===1;
+  const coupled=kind===3;
+  const contact=kind===5;
+  const key=measure!==''?measure:wave?'pressure':coupled?'displacement':contact?'force':'';
+  const field=wave?key:kind===4?'readings':coupled&&key==='velocity'?'velocities':'pickups';
+  const fallback=key==='velocity'?'model-unit/s':'model-unit';
+  const physical=key==='force'?'N':key==='impulse'?'N*s':key==='point'?'m':'m/s';
+  return {key,field,unit:wave?(key==='pressure'?'Pa':'m^3/s'):contact?physical:unit!==''?unit:fallback};
+}`,['number','string','string']);
+raise('signalFlags','(time,seed)=>({time,seed,system:time||seed})',['boolean','boolean']);
+const simulation=declarations('kit/par-animate-base.js');
+allows('recipeKind',strings(simulation('names')));
+raise('recipe','(kind,seed,dt,maxTicks)=>({format:"ink-studio/raster-simulation",version:1,kind,seed,dt,maxTicks})',
+  ['string','number','number','number']);
+raise('validRecipe','(seed,dt,ticks)=>Number.isSafeInteger(seed)&&Number.isFinite(dt)&&dt>=.001&&dt<=.1&&Number.isSafeInteger(ticks)&&ticks>=1&&ticks<=12000');
+raise('sessionPlan','(recipe,checkpoint,every,cache)=>recipe||checkpoint||every||cache',Array(4).fill('boolean'));
+raise('sampleTick','(time,dt)=>Math.floor(time/dt+1e-8)');
+raise('clockDomain','(dt,step,frame)=>dt===step?1:dt===frame?2:0');
+raise('portableNumber','value=>value===0?0:value');
+raise('signedSeed','s=>s|0');
+raise('rgb','packed=>[(packed>>16)/255,((packed>>8)&255)/255,(packed&255)/255]');
+raise('meshCounts','(v,f)=>({vertices:v/3,faces:f/3,uv:v/3*2})');
+raise('frameCount','(a,b)=>b-a');
+raise('chooseFrame',`(mode,lower,upper,half)=>lower?0:upper?1:mode==='exact'?-1:
+  mode==='ceil'||mode==='nearest'&&half>=0?1:0`,['string','boolean','boolean','number']);
+raise('clockMode',`mode=>mode==='floor'||mode==='ceil'||mode==='nearest'||mode==='exact'`,['string']);
+raise('eventKind',`(timed,addressed,code,tick)=>timed?(addressed?1:2):code?3:tick?4:5`,Array(4).fill('boolean'));
+raise('fieldDefaults','(image)=>({origin:image?.5:0,frame:image?"art-pixels":"world"})',['boolean']);
+output.push(`
+fn sequence(n:u32)->List<u32> {
+    return buffer_fill(n,0).freeze().map_indexed(fn(i)=>fn(x)=>i);
+}
+record Layout {width:u32,height:u32,channels:u32,offset:u32,column:u32,row:u32,}
+pub fn graph_plane(data:List<f64>,p:Layout)->List<f64> {
+    let xs=sequence(p.width);
+    let cs=sequence(p.channels);
+    var values:Buffer<f64>=Buffer.empty();
+    for y in sequence(p.height) {
+        for x in xs {
+            let first=p.offset+y*p.row+x*p.column;
+            for c in cs {values=values.push(data.at_or(first+c,0f64));}
+        }
+    }
+    return values.freeze();
+}
+record Surface {positions:List<f64>,triangles:List<u32>,uvs:List<f64>,}
+record Axes {ox:f64,oy:f64,sx:f64,sy:f64,scale:f64,bias:f64,}
+pub fn graph_surface(data:List<f64>,p:Layout,a:Axes)->Surface {
+    let xs=sequence(p.width);
+    var positions:Buffer<f64>=Buffer.empty();
+    var triangles:Buffer<u32>=Buffer.empty();
+    var uvs:Buffer<f64>=Buffer.empty();
+    for y in sequence(p.height) {
+        for x in xs {
+            let i=y*p.width+x;
+            let h=data.at_or(p.offset+x*p.column+y*p.row,0f64);
+            positions=positions.push(a.ox+f64_from_u32(x)*a.sx).push(a.bias+a.scale*h).push(a.oy+f64_from_u32(y)*a.sy);
+            uvs=uvs.push(f64_from_u32(x)/f64_from_u32(p.width-1)).push(f64_from_u32(y)/f64_from_u32(p.height-1));
+            if x+1<p.width && y+1<p.height {
+                triangles=triangles.push(i).push(i+p.width).push(i+1).push(i+1).push(i+p.width).push(i+p.width+1);
+            }
+        }
+    }
+    return Surface{positions:positions.freeze(),triangles:triangles.freeze(),uvs:uvs.freeze()};
+}
+pub fn graph_flatten(rows:List<List<f64>>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for row in rows {for v in row {out=out.push(v);}}
+    return out.freeze();
+}
+record Packed {positions:List<f64>,velocities:List<f64>,flags:List<u32>,moving:Bool,}
+fn appendXYZ(dst:Buffer<f64>,row:List<f64>)->Buffer<f64> {
+    return dst.push(row.at_or(0,0f64)).push(row.at_or(1,0f64)).push(row.at_or(2,0f64));
+}
+pub fn graph_pack(points:List<List<f64>>,motion:List<List<f64>>)->Packed {
+    var positions:Buffer<f64>=Buffer.empty();
+    var velocities:Buffer<f64>=Buffer.empty();
+    var flags:Buffer<u32>=Buffer.empty();
+    var moving:Bool=false;
+    for v in motion {if length(v)>0 {moving=true;}}
+    for p in points {positions=appendXYZ(positions,p);}
+    if moving {
+        for v in motion {
+            velocities=appendXYZ(velocities,v);
+            flags=flags.push(if length(v)>0 {1} else {0});
+        }
+    }
+    return Packed{positions:positions.freeze(),velocities:velocities.freeze(),flags:flags.freeze(),moving:moving};
+}
+record Row {point:List<f64>,velocity:List<f64>,moving:Bool,}
+fn xyz(v:List<f64>,i:u32)->List<f64> {
+    return [v.at_or(i,0f64),v.at_or(i+1,0f64),v.at_or(i+2,0f64)];
+}
+pub fn graph_unpack(n:u32,p:List<f64>,v:List<f64>,flags:List<u32>)->List<Row> {
+    return sequence(n).map(fn(i)=>Row{point:xyz(p,i*3),velocity:xyz(v,i*3),
+        moving:length(v)>0&&flags.at_or(i,1)==1});
+}
+pub fn graph_interleave(rows:List<List<f64>>,frames:u32,gain:f64)->List<f64> {
+    var output:Buffer<f64>=Buffer.empty();
+    for i in sequence(frames) {
+        for samples in rows {output=output.push(gain*samples.at_or(i,0f64));}
+    }
+    return output.freeze();
+}
+pub fn graph_split(data:List<f64>,channels:u32,frames:u32)->List<List<f64>> {
+    let ids=sequence(frames);
+    return sequence(channels).map(fn(c)=>ids.map(fn(i)=>data.at_or(i*channels+c,0f64)));
+}
+pub fn graph_eventWindow(lower:List<f64>,upper:List<f64>)->List<u32> {
+    return sequence(length(lower)).filter(fn(i)=>lower.at_or(i,0f64)>=0f64&&upper.at_or(i,0f64)<0f64);
+}
+record Projection {slots:List<u32>,missing:u32,}
+pub fn graph_project(request:List<u32>,available:List<Bool>)->Projection {
+    var out:Buffer<u32>=Buffer.empty();
+    var missing:u32=length(request);
+    for i in sequence(length(request)) {
+        if i<missing {
+            let slot=request.at_or(i,0);
+            if available.at_or(slot,false) {out=out.push(slot);}
+            else {missing=i;}
+        }
+    }
+    return Projection{slots:out.freeze(),missing:missing};
+}
+record Socket {slot:u32,kind:String,}
+pub fn graph_schema(keys:List<u32>)->List<Socket> {
+    var seen:Buffer<Bool>=buffer_fill(length(keys),false);
+    var sockets:Buffer<Socket>=Buffer.empty();
+    for k in keys {
+        if !seen.at_or(k,false) {
+            sockets=sockets.push(Socket{slot:k,kind:"any"});
+            seen=seen.set(k,true);
+        }
+    }
+    return sockets.freeze();
+}
+`);
+writeFileSync(new URL('src/portgraph_outputs.ink',root),output.join('\n').trimEnd()+'\n');

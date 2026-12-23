@@ -217,4 +217,13 @@ export function workloads(add){
       return view.range[1]+view.values[i&127];
     };
   },{minSamples:4});
+  add('fields/relief over UV carrier',({KIT:{fieldOutputs}})=>{
+    const output=fieldOutputs.create({bounds:{min:[0,0],max:[1,1]},channels:{height:{}},
+      sample:(u,v)=>({height:Math.sin(u*6)*Math.cos(v*7)})});
+    const carrier={sample:([u,v])=>({p:[u,0,v],n:[0,1,0]})};
+    return i=>{
+      const grid=output.relief('height',{carrier,segments:[8,8],scale:.1+(i&63)/128});
+      return grid.points[31]+grid.triangles.length;
+    };
+  },{minSamples:8});
 }

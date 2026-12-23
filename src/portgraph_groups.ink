@@ -289,3 +289,58 @@ return false;
 }
 return (((web_local_0==f64_from_bits(4636385447633747968))||((web_local_0>=f64_from_bits(4631952216750555136))&&(web_local_0<=f64_from_bits(4633218854145753088))))||(!(web_local_1)&&((web_local_0==f64_from_bits(4631530004285489152))||(web_local_0==f64_from_bits(4631670741773844480)))));
 }
+
+// Ordinal handles preserve identity across the boundary, including when
+// item values are functions. Numeric keys use one lane, strings use UTF-16.
+fn compareKeys(a:List<f64>,b:List<f64>,i:u32,j:u32,desc:Bool)->Bool {
+    let n=if length(a)<length(b) {length(a)} else {length(b)};
+    let diff=repeat_until(n,0f64,fn(v)=>v!=0f64,fn(k)=>fn(v)=>
+        graph_order(a.at_or(k,0f64),b.at_or(k,0f64),0f64,0f64,desc));
+    if diff!=0f64 {return diff<0f64;}
+    return graph_order(f64_from_u32(length(a)),f64_from_u32(length(b)),f64_from_u32(i),f64_from_u32(j),desc)<0f64;
+}
+fn leftFirst(keys:List<List<f64>>,ids:List<u32>,left:u32,right:u32,desc:Bool)->Bool {
+    let a=ids.at_or(left,0);
+    let b=ids.at_or(right,0);
+    return compareKeys(keys.at_or(a,[]),keys.at_or(b,[]),a,b,desc);
+}
+fn mergeKeys(keys:List<List<f64>>,ids:List<u32>,width:u32,desc:Bool)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var left:u32=0;
+    var right:u32=width;
+    var middle:u32=width;
+    var end:u32=width+width;
+    var at:u32=0;
+    for unused in ids {
+        if at==end {
+            left=at;
+            right=at+width;
+            middle=right;
+            end=middle+width;
+        }
+        if left<middle&&(right>=end||right>=length(ids)||leftFirst(keys,ids,left,right,desc)) {
+            out=out.push(ids.at_or(left,0));
+            left=left+1;
+        } else {
+            out=out.push(ids.at_or(right,0));
+            right=right+1;
+        }
+        at=at+1;
+    }
+    return out.freeze();
+}
+pub fn graph_sort(keys:List<List<f64>>,desc:Bool)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    // Graph array inputs are limited to 100000 elements.
+    for pass in 0..17 {
+        if width<length(keys) {ids=mergeKeys(keys,ids,width,desc);}
+        width=width+width;
+    }
+    return ids;
+}
+pub fn graph_hash(seed:f64,units:List<f64>)->f64 {
+    var result:f64=seed;
+    for c in units {result=graph_laneSeed(result,c);}
+    return result;
+}

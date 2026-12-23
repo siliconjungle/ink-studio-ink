@@ -132,12 +132,6 @@ return !(!(number.truthy(web_local_0)));
 pub fn graph_integerDivide(web_local_0:f64,web_local_1:f64)->f64 {
 return (if number.truthy(trunc(number.divide(web_local_0,web_local_1))) {trunc(number.divide(web_local_0,web_local_1))} else {f64_from_bits(0)});
 }
-pub fn graph_productIndex(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
-return number.remainder(floor(number.divide(web_local_0,web_local_1)),web_local_2);
-}
-pub fn graph_hold(web_local_0:f64,web_local_1:f64)->f64 {
-return numeric.min(web_local_0,number.subtract(web_local_1,f64_from_bits(4607182418800017408)));
-}
 pub fn graph_luminance(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.add(number.add(number.multiply(f64_from_bits(4596827742536767164),web_local_0),number.multiply(f64_from_bits(4604617168452267173),web_local_1)),number.multiply(f64_from_bits(4589866978952703325),web_local_2));
 }
@@ -333,4 +327,49 @@ pub fn graph_integerPower(a:f64,b:f64)->f64 {
         if f64_from_u32(i)<b { product=product*a; }
     }
     return product;
+}
+record Alignment {status:u32,cells:List<u32>,}
+fn emptyAlignment(status:u32)->Alignment {return Alignment{status:status,cells:[]};}
+pub fn graph_alignment(sizes:List<u32>,mode:String,budget:f64)->Alignment {
+    let n=length(sizes);
+    let first=sizes.at_or(0,0);
+    var empty:Bool=false;
+    var unequal:Bool=false;
+    for size in sizes {
+        empty=empty||size==0;
+        unequal=unequal||size!=first;
+    }
+    if mode=="zip"&&unequal {return emptyAlignment(1);}
+    if empty {return emptyAlignment(0);}
+    return alignSizes(sizes,mode,budget);
+}
+fn alignSizes(sizes:List<u32>,mode:String,budget:f64)->Alignment {
+    let n=length(sizes);
+    let product=mode=="cartesian"||mode=="cartesianReverse";
+    var strides:Buffer<f64>=buffer_fill(n,1f64);
+    var count:f64=1f64;
+    let lanes=sizes.map_indexed(fn(i)=>fn(v)=>i);
+    for lane in lanes {
+        let i=if mode=="cartesian" {n-1-lane} else {lane};
+        strides=strides.set(i,count);
+        let size=f64_from_u32(sizes.at_or(i,1));
+        count=if product {count*size} else {numeric.max(count,size)};
+    }
+    if count>budget {return emptyAlignment(2);}
+    if count*f64_from_u32(n)>1000000f64 {return emptyAlignment(3);}
+    return alignedCells(sizes,mode,strides.freeze(),number.uint32(count),product);
+}
+fn alignedCells(sizes:List<u32>,mode:String,strides:List<f64>,count:u32,product:Bool)->Alignment {
+    let lanes=sizes.map_indexed(fn(i)=>fn(v)=>i);
+    var cells:Buffer<u32>=Buffer.empty();
+    let rows=buffer_fill(count,0).freeze().map_indexed(fn(i)=>fn(v)=>i);
+    for row in rows {
+        for i in lanes {
+            let size=sizes.at_or(i,1);
+            let at=if product {number.uint32(floor(f64_from_u32(row)/strides.at_or(i,1f64)))} else {row};
+            let position=if mode=="hold"&&row>=size {size-1} else {rem_or(at,size,0)};
+            cells=cells.push(position);
+        }
+    }
+    return Alignment{status:0,cells:cells.freeze()};
 }

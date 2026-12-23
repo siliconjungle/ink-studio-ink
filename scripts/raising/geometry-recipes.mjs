@@ -35,6 +35,50 @@ function initializer(file,source,name){
   assert.equal(matches.length,1,'Ambiguous '+file+' '+name);
   return matches[0];
 }
+function select(root,label,predicate){
+  const matches=[];
+  function walk(node){
+    if(predicate(node))matches.push(node);
+    ts.forEachChild(node,walk);
+  }
+  walk(root);
+  assert.equal(matches.length,1,'Ambiguous recipe '+label);
+  return matches[0];
+}
+function outputs(emit){
+  const file='p84-field-outputs.js',source=parse(file,readFileSync(join(kit,file),'utf8'));
+  const numeric='number',vector='number[3]';
+  const packed=select(source,'pigment.packed',n=>ts.isVariableDeclaration(n)&&n.name.getText()==='packed');
+  assert.ok(ts.isArrowFunction(packed.initializer));
+  emit(packed.initializer,file,'pigment.packed','pigment',[vector],numeric);
+  const world=initializer(file,source,'twoToWorld');
+  assert.ok(ts.isArrowFunction(world)&&world.parameters[1].initializer?.getText()==='0');
+  // Make the optional height explicit. The adapter supplies the reviewed
+  // default for callers without an authored elevation.
+  const lift=parse(file,'(point,y)=>('+world.body.getText()+')').statements[0].expression;
+  emit(lift,file,'twoToWorld','toWorld',['number[2]',numeric],vector);
+  const relief=select(source,'relief',n=>ts.isFunctionDeclaration(n)&&n.name?.text==='relief');
+  const method=select(relief,'relief.point',n=>ts.isMethodDeclaration(n)&&n.name.getText()==='point');
+  const [distance,output]=method.body.statements.slice(-2);
+  assert.ok(ts.isVariableStatement(distance)&&distance.declarationList.declarations[0].name.getText()==='distance');
+  assert.ok(ts.isReturnStatement(output)&&ts.isCallExpression(output.expression)&&
+    output.expression.expression.getText()==='Array.from');
+  // The carrier and optional projection are host callbacks. The pure
+  // displacement after those calls has an explicit, closed input list.
+  const body='(p,n,length,offset,scale,value)=>{'+distance.getText()+output.getText()+'}';
+  emit(parse(file,body).statements[0].expression,file,'relief.point','relief',
+    [vector,vector,numeric,numeric,numeric,numeric],vector);
+  const density=select(source,'density',n=>ts.isFunctionDeclaration(n)&&n.name?.text==='density');
+  const sampler=select(density,'density.sample',n=>ts.isMethodDeclaration(n)&&n.name.getText()==='sample');
+  const value=sampler.body.statements[0].expression;
+  const input=select(value,'density input',n=>ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.QuestionQuestionToken);
+  assert.equal(input.left.getText(),'field.sample(x, y, z)');
+  assert.equal(input.right.getText(),'0');
+  const numericBody=value.getText().slice(0,input.getStart()-value.getStart())+'value'+
+    value.getText().slice(input.end-value.getStart());
+  emit(parse(file,'(value,scale)=>'+numericBody).statements[0].expression,file,'density.sample','density',
+    [numeric,numeric],numeric);
+}
 export function generateRecipes(){
   const out=['module Studio.GeometryRecipes;','',
     '// Generated from the pinned Studio package by scripts/raising/geometry-recipes.mjs.',
@@ -69,6 +113,7 @@ export function generateRecipes(){
   const phase=initializer(spectral,scope,'timePhase');
   assert.ok(ts.isArrowFunction(phase));
   emit(phase,spectral,'timePhase','timePhase',['number','number','number'],'number');
+  outputs(emit);
   return out.join('\n');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

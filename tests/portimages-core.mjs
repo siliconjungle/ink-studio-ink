@@ -4,10 +4,21 @@ import {functions as I} from '../build/portimages/core.mjs';
 import {install} from '../web/portimages.mjs';
 
 import {functions as colorInk} from '../build/portcolor/core.mjs';
-import {install as installColor} from '../web/portcolor.mjs';
+import {colorSpace} from '../web/portcolor-space.mjs';
+import {curves} from '../web/portcolor-curves.mjs';
+import {numberValue} from '../web/numeric-values.mjs';
+
+// Mirror the numeric ABI of portcolor.installCore, without loading unrelated
+// palette installers. Only the actual compiled color services are available.
+const numeric={...colorInk};
+for(const key of ['lab','gamut','transform'])
+  numeric[key]=(...args)=>colorInk[key](...args).map(numberValue);
+for(const key of ['span','fraction','scale','linear','encoded','mix','sat','luminance','rgba','bezier','cycle','premul'])
+  numeric[key]=(...args)=>numberValue(colorInk[key](...args));
+const space=colorSpace(numeric),curveServices=curves(numeric,space);
 const services=new Map();
-installColor({original:key=>key.split('.').reduce((o,k)=>o[k],original),ink:key=>{assert.equal(key,'portcolor_core');return colorInk;},
-  provide:(key,fn,{partial=false}={})=>{if(!partial)services.set(key,fn);}});
+for(const [name,group] of [['ColorSpace',space],['ColorCurves',curveServices]])
+  for(const [key,fn] of Object.entries(group))services.set(name+'.'+key,fn);
 const {report,near,random}=suite('portimages');
 const axis=[.1,.2,.3],unitAxis=original.KIT.V.norm(axis),point=([x,y,z])=>({x,y,z});
 near(point(unitAxis),I.normalize(point(axis),point([0,0,1])),'axis',0);
@@ -15,11 +26,11 @@ const matrix=I.rotation(point(unitAxis),45);
 near(original.KIT.M.rot(unitAxis,Math.PI/4),Object.values(matrix).flatMap(v=>[v.x,v.y,v.z]),'rotation',0);
 const ref=original.KIT.procedural.graphImages;
 const prefix='KIT.procedural.graphImages.';
-const paths=new Map(),seen=new Set();
+const paths=new Map(),seen=new Set(),partialPaths=new Set();
 const get=(root,name)=>name.split('.').reduce((target,key)=>target[key.replaceAll('%2E','.')],root);
 install({ink:key=>{assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
   provide(path,fn,{partial=false}={}){
-    assert.equal(partial,false);
+    if(partial)partialPaths.add(path.slice(prefix.length));
     assert.ok(path.startsWith(prefix));
     const key=path.slice(prefix.length);
     assert.equal(typeof get(ref,key),'function',key);
@@ -345,6 +356,117 @@ check('textureSampling.sampleGray',larger,[.5,.5],{filter:'bad'});
 check('spatial.transform',data,{mipBias:1});
 check('warps.vectorWarp',rgba,multi,{center:[1,2],encoding:'unorm'});
 check('layerMaterials',base,{flow:{raster:multi,metadata:{}}},{},null);
+for(const [name,options] of [
+  ['bevel',{side:'both',width:2.5,profile:'smooth'}],
+  ['bevel',{side:'outside',width:1,profile:'linear'}],
+  ['emboss',{azimuth:43,elevation:65,strength:2,method:'central'}],
+  ['heightShadow',{azimuth:90,elevation:12,softness:10,reach:2.8,step:.4}],
+  ['heightShadow',{filter:'nearest',opacity:0}],
+  ['heightFrequency',{fineRadius:1,coarseRadius:3,fineGain:1.2,midGain:-.2,coarseGain:.6}],
+  ['edgeWear',{edge:'both',radius:1,depth:1.2,softness:.1}],
+  ['edgeWear',{edge:'concave',softness:0}]
+]){
+  const key='advancedHeight.'+name;
+  for(const border of ['wrap','transparent','mirror','clamp']){
+    const source=name==='bevel'?mask:height;
+    assert.ok(check(key,source,{...options,border},mask));
+    op(name,{source,options:{...options,border},mask});
+  }
+  op(name,{source:height});
+  check(key,height,{unknown:true});
+  op(name,{source:normal});
+}
+check('advancedHeight.heightFrequency',height,{fineRadius:3,coarseRadius:2});
+check('advancedHeight.heightShadow',height,{spacing:[1e308,1e308],elevation:89});
+check('advancedHeight.edgeWear',height,{},ref.uniform(1,1,1,{intent:'mask'}));
+for(const name of ['linear','soft-contrast','lifted-ink','copper-tide','silver-mist','night-signal','bad']){
+  check('transfers.preset',name);
+  op('transferPreset',{name});
+}
+for(const ramp of [ref.transfers.preset('copper-tide').value,
+    {...ref.transfers.preset('silver-mist').value,interpolationSpace:'linear'},
+    {stops:[{at:0,value:[.3,.2,.1,0]},{at:1,value:[.8,.4,.2,1]}]}]){
+  const a=ref.transfers.ramp(ramp),b=invoke('transfers.ramp',ramp);
+  assert.equal(a.colorSpace,b.colorSpace);
+  for(const t of [-.1,0,.35,.65,1,2])near(a.sample(t),b.sample(t),'ramp',0);
+  assert.ok(check('transfers.gradient',ramp,7,3,{from:[.1,.8],to:[.8,.2]}));
+  op('gradient',{ramp,width:4,height:1,options:{precision:'unorm16'}});
+  for(const source of [mask,height,rgba,premul,hdr,normal]){
+    check('transfers.gradientMap',source,ramp);
+    op('gradientMap',{source,ramp,options:{channel:'alpha'}});
+  }
+}
+for(const source of [rgb,rgba,premul,hdr,data]){
+  check('transfers.gradientFromImage',source);
+  op('gradientFromImage',{source,options:{count:5,path:[[0,0],[.1,.7],[1,1]],filter:'linear'}});
+}
+check('transfers.gradientFromImage',rgba,{path:[[0,0],[0,0]]});
+check('transfers.ramp',{stops:[]});
+check('transfers.gradient',{},1,1,{from:[0,0],to:[0,0]});
+const spot=ref.declare({width:3,height:3,data:[.1,.1,.1,.1,1,.1,.1,.1,.1]},gray);
+const flat=ref.uniform(0,2,3,{intent:'height',units:'mm'});
+for(const source of [spot,rgba,premul,normal,mask,hdr,height,larger]){
+  for(const mode of ['min','max','average']){
+    const options={distance:-2.5,samples:4,mode,border:'transparent',mapBorder:'mirror'};
+    assert.ok(check('advancedTexture.slopeBlur',source,height,options));
+    op('slopeBlur',{source,slope:height,options:{mode,filter:'nearest'}});
+  }
+  check('advancedTexture.slopeBlur',source,flat);
+  op('slopeBlur',{source,slope:mask});
+  for(const axes of ['u','v','both']){
+    check('advancedTexture.seamRepair',source,{axes,width:[1,2],strength:.72});
+    op('seamRepair',{source,options:{axes}});
+  }
+  check('advancedTexture.scanCleanup',source);
+  op('scanCleanup',{source,options:{threshold:.01,radius:2,border:'wrap',support:.55}});
+}
+const illumination=ref.declare({...grid,data:[1,1.5,2,.45,.85,.1]},gray);
+assert.ok(check('advancedTexture.scanCleanup',rgba,{illuminationStrength:.7,reference:1.2},mask,illumination));
+op('scanCleanup',{source:rgba,illumination:mask});
+check('advancedTexture.scanCleanup',spot,{radius:0});
+check('advancedTexture.seamRepair',spot,{strength:2});
+check('advancedTexture.slopeBlur',spot,height,{samples:1});
+check('advancedTexture.seamRepair',mask,{strength:0});
+// Verify prepared color services accept aliased typed output, including
+// per-channel scaling. These contracts are used in workingSamples and ramps.
+for(const [fromSpace,toSpace] of [
+  ['srgb','display-p3-linear'],['display-p3','srgb-linear'],
+  ['srgb-linear',{space:'srgb',range:[0,65535],outOfRange:'clamp'}]
+]){
+  const a=original.ColorSpace.prepare(fromSpace,toSpace);
+  const b=services.get('ColorSpace.prepare')(fromSpace,toSpace);
+  const x=new Float64Array([.05,.4,.8]),y=x.slice();
+  assert.equal(b(y,y),y);
+  near(a(x,x),y,'bound ColorSpace.prepare',0);
+}
+near(original.ColorSpace.toOKLab([.3,.25,.7]),services.get('ColorSpace.toOKLab')([.3,.25,.7]),'bound OKLab',0);
+for(const source of [data,rgba,hdr,height]){
+  check('filters.gaussianBlur',source,{radius:1,intensity:.55});
+  check('filters.anisotropicBlur',source,{radii:[0,2],angle:45,intensity:.25});
+  check('filters.variableBlur',source,mask,{intensity:.75});
+  check('filters.highPass',source,{intensity:0,bias:.3});
+}
+const raw16=ref.convert(premul,{intent:'color',precision:'unorm16'});
+check('blend',raw16,raw16,{mode:'divide',mask,opacity:.001});
+check('blend',rgba,premul,{alpha:'ignore',mode:'softLight',clamp:'none'});
+for(const border of ['transparent','wrap','clamp','mirror']){
+  const options={border,threshold:.65};
+  const seeds=check('morphology.distance',larger,options);
+  check('morphology.propagate',larger,seeds.nearest);
+  check('morphology.signedDistance',larger,options);
+  check('morphology.outline',larger,{...options,inner:2,feather:1.5});
+  check('advancedTexture.scanCleanup',larger,{border,radius:3,amount:.5,threshold:.05,support:.51});
+}
+assert.equal(partialPaths.size,55);
+for(const key of paths.keys()){
+  if(!key.startsWith('operations.'))continue;
+  const name=key.split('%2E')[1].split('.')[0];
+  const direct=[...paths.keys()].find(p=>!p.startsWith('operations.')&&p.split('.').at(-1)===name);
+  if(direct)assert.equal(partialPaths.has(key),partialPaths.has(direct),key);
+}
+for(const key of ['filters.gaussianBlur','morphology.distance','normals.normalCombine','blend',
+  'transfers.gradientMap','advancedTexture.scanCleanup','advancedHeight.heightShadow'])
+  assert.ok(!partialPaths.has(key),key);
 assert.deepEqual([...paths.keys()].filter(p=>!seen.has(p)),[]);
-assert.equal(paths.size,136);
+assert.equal(paths.size,161);
 report();

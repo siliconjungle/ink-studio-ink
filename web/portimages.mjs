@@ -7,10 +7,15 @@ import {makeNormals} from './portimages-normals.mjs';
 import {makeLayers} from './portimages-layers.mjs';
 import {makeSpatial} from './portimages-spatial.mjs';
 import {makeWarps} from './portimages-warps.mjs';
+import {makeTransfers} from './portimages-transfers.mjs';
+import {makeTexture} from './portimages-texture.mjs';
+import {makeHeight} from './portimages-height.mjs';
 import {makeFilters} from './portimages-filters.mjs';
 
 const path='KIT.procedural.graphImages.';
 export function install({ink,provide,load}) {
+  const chunk=16384;
+  const slice=(data,start,count)=>Array.isArray(data)?data.slice(start,start+count):data.subarray(start,start+count);
   const raw=ink('portimages_core'),I={...raw};
   // The compiled ABI boxes nonfinite results, including empty distance fields.
   for(const key of ['distance','exterior','combine','composite','gain','straight','decode','mul',
@@ -19,7 +24,7 @@ export function install({ink,provide,load}) {
   const service=key=>(...args)=>load(key)(...args);
   const ColorSpace={prepare:service('ColorSpace.prepare'),convert:service('ColorSpace.convert'),
     toOKLab:service('ColorSpace.toOKLab')};
-  const ColorCurves={color:service('ColorCurves.color'),scalar:service('ColorCurves.scalar')};
+  const ColorCurves={color:service('ColorCurves.color'),scalar:service('ColorCurves.scalar'),rgba:service('ColorCurves.rgba')};
   const axis=mode=>{
     const code=edges.indexOf(mode);
     return (x,size)=>I.address(code,x,size);
@@ -117,14 +122,11 @@ export function install({ink,provide,load}) {
     const actual = precisionOf(data);
     if (!Array.isArray(data) && actual !== precision) return false;
     if (max && actual && alpha !== 'premultiplied') return true;
-    for (let i = 0; i < data.length; i++) {
-      const value = data[i];
-      if (!finite(value) || precision === 'float32' &&
-          (!finite(Math.fround(value)) || serialized && Math.fround(value) !== value)) return false;
-      const opacity = alpha !== 'none' && i % width === width - 1;
-      if (alpha === 'premultiplied' && !opacity && !I.validAssociation(value,data[i-i%width+width-1],
-          spec.intent === 'color' && domain === 'unit')) return false;
-      if (!I.validSample(value,max,opacity,domain==='unit',domain==='signed-unit')) return false;
+    const contract={stride:width,alpha:alpha!=='none',premul:alpha==='premultiplied',color:spec.intent==='color',
+      maximum:max,limited:domain==='unit',signed:domain==='signed-unit',single:precision==='float32',serialized};
+    for(let i=0;i<data.length;i+=chunk*width){
+      const batch=slice(data,i,chunk*width);
+      if(!batch.every(finite)||!I.validRun(batch,contract))return false;
     }
     return true;
   }
@@ -211,9 +213,8 @@ export function install({ink,provide,load}) {
     const pixel = storage[spec.precision].from(input, (n, c) => pack(n, spec, alpha && c === last, 'error'));
     if (!samples(pixel, spec)) throw new RangeError('Uniform image samples do not match its alpha encoding');
     const data = new storage[spec.precision](width * height * channels);
-    data.set(pixel);
-    for (let filled = channels; filled < data.length; filled *= 2)
-      data.set(data.subarray(0, Math.min(filled, data.length - filled)), filled);
+    const block=I.repeatPixel(pixel,Math.min(chunk,width*height));
+    for(let i=0;i<data.length;i+=block.length)data.set(i+block.length<=data.length?block:block.slice(0,data.length-i),i);
     return wrap({ width, height, channels, data }, spec);
   }
 
@@ -303,8 +304,11 @@ export function install({ink,provide,load}) {
       const index = selectChannel(spec, selector);
       const coverage = spec.alpha !== 'none' && index === stride - 1;
       const intent = coverage || spec.intent === 'mask' ? 'mask' : spec.intent === 'height' ? 'height' : 'data';
-      const plane = new storage[spec.precision](width * height);
-      for (let p = 0; p < plane.length; p++) plane[p] = data[I.indexAt(p,stride,index)];
+      const plane=new storage[spec.precision](width*height);
+      for(let start=0;start<plane.length;start+=chunk){
+        const count=Math.min(chunk,plane.length-start);
+        plane.set(I.route([{data:slice(data,start*stride,count*stride),stride,index,scale:1,value:0}],count),start);
+      }
       return [name, declare({ width, height, pivot, channels: 1, data: plane },
         { ...spec, intent, layout: 'r', colorSpace: 'none', alpha: 'none', domain: undefined,
           units: coverage ? 'unitless' : spec.units, normalSpace: undefined, normalOrientation: undefined })];
@@ -367,10 +371,13 @@ export function install({ink,provide,load}) {
         throw new TypeError('Color packing needs matching source color spaces and RGB association. Use image.convert before routing.');
     }
     const data = new storage[spec.precision](width * height * channels);
-    for (let p = 0; p < width * height; p++) for (let c = 0; c < channels; c++) {
-      const { source, index, scale, stride, value } = assignments[c];
-      const sample = source ? I.decode(source.raster.data[I.indexAt(p,stride,index)],scale) : value;
-      data[p * channels + c] = pack(sample, spec, spec.alpha !== 'none' && c === channels - 1, 'error');
+    for(let start=0;start<width*height;start+=chunk){
+      const count=Math.min(chunk,width*height-start);
+      const rows=assignments.map(({source,stride,index,scale,value})=>source?
+        {data:slice(source.raster.data,start*stride,count*stride),stride,index,scale,value:0}:
+        {data:[],stride:0,index:0,scale:1,value});
+      const batch=I.route(rows,count);
+      for(let i=0;i<batch.length;i++)data[start*channels+i]=pack(batch[i],spec,spec.alpha!=='none'&&i%channels===channels-1,'error');
     }
     if (!samples(data, spec)) throw new RangeError('Packed channels do not match the output alpha encoding');
     return wrap({ width, height, channels, data, pivot }, spec);
@@ -401,17 +408,19 @@ export function install({ink,provide,load}) {
     const out = new storage[output.precision](data.length);
     const opcode = RasterChannelMath[operation], leftScale = integerMax(spec.precision) || 1;
     const rightScale = right ? integerMax(right.descriptor.precision) || 1 : 1;
-    const broadcast = right?.raster.channels === 1;
-    for (let i = 0; i < out.length; i++) {
-      const operand = right ? I.decode(right.raster.data[broadcast ? Math.floor(i / channels) : i],rightScale) : b;
-      const value = I.combine(opcode,I.decode(data[i],leftScale), operand);
-      if (!finite(value)) throw new RangeError('Image channel math returned a nonfinite sample at index ' + i);
-      out[i] = pack(value, output, false, outOfRange);
+    const stride=right?.raster.channels;
+    for(let start=0;start<width*height;start+=chunk){
+      const count=Math.min(chunk,width*height-start);
+      const batch=I.channelOp(slice(data,start*channels,count*channels),
+        right?slice(right.raster.data,start*stride,count*stride):[],channels,count,right?0:b,opcode,leftScale,rightScale,stride===1);
+      for(let i=0;i<batch.length;i++){
+        const value=numberValue(batch[i]),index=start*channels+i;
+        if(!finite(value))throw new RangeError('Image channel math returned a nonfinite sample at index '+index);
+        out[index]=pack(value,output,false,outOfRange);
+      }
     }
     return wrap({ width, height, channels, pivot, data: out }, output);
   }
-
-  const unitClamp = I.unit;
 
   function blendCrop(crop, width, height) {
     if (!fields(crop, ['left', 'right', 'top', 'bottom'])) throw new TypeError('Invalid image blend crop');
@@ -459,31 +468,20 @@ export function install({ink,provide,load}) {
     const backScale = integerMax(base.precision) || 1, frontScale = integerMax(paint.precision) || 1;
     const colors = color ? 3 : 1;
     const copyBackground = channels === back.channels && encoding === base.alpha;
-    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-      const b = i * back.channels, f = i * front.channels, o = i * channels;
-      const backAlpha = alphaAt(back.data, b, base), frontAlpha = alphaAt(front.data, f, paint);
-      const inside = x >= left && x < right && y >= top && y < bottom;
-      const weight = inside ? I.weight(opacity,coverage ? coverage.raster.data[i] : 1,gateScale,ignoreAlpha ? 1 : frontAlpha) : 0;
-      if (!weight && copyBackground) {
-        for (let c = 0; c < channels; c++) output[o + c] = back.data[b + c];
-        continue;
-      }
-      const outAlpha = ignoreAlpha ? backAlpha : I.coverage(backAlpha,weight);
-      if (withAlpha) output[o + 3] = pack(outAlpha, spec, true, 'clamp');
-      const association = encoding === 'premultiplied' ? output[o + 3] ? outAlpha : 0 : 1;
-      const backGain = base.alpha === 'premultiplied' ? backAlpha : 1;
-      const frontGain = paint.alpha === 'premultiplied' ? frontAlpha : 1;
-      for (let c = 0; c < colors; c++) {
-        const backSample = I.straight(back.data[b+c],backScale,backGain);
-        const frontSample = weight ? I.straight(front.data[f+c],frontScale,frontGain) : 0;
-        let result = I.composite(blend,backSample,frontSample,backAlpha,weight,outAlpha,
-          ignoreAlpha,clampMode,clampOutput,spec.domain==='unit');
-        if (spec.domain === 'unit' && packPolicy === 'error') {
-          if (result < -16 * Number.EPSILON || result > 1 + 16 * Number.EPSILON)
-            throw new RangeError('Image blend result ' + result + ' is outside [0, 1]');
-          result = unitClamp(result);
-        }
-        output[o + c] = pack(association ? I.mul(result,association) : 0, spec, false, packPolicy);
+    const settings={op:blend,opacity,gateScale,ignore:ignoreAlpha,clampMode,clampOutput,limited:spec.domain==='unit',
+      premul:encoding==='premultiplied',copy:copyBackground,maximum:integerMax(spec.precision),single:spec.precision==='float32',
+      channels,colors,left,right,top,bottom};
+    const row=(grid,descriptor,scale,y)=>({
+      data:slice(grid.data,y*width*grid.channels,width*grid.channels),channels:grid.channels,scale,
+      premul:descriptor.alpha==='premultiplied',alpha:descriptor.alpha!=='none'
+    });
+    for(let y=0;y<height;y++){
+      const gate=coverage?slice(coverage.raster.data,y*width,width):[];
+      const result=I.blendRow(row(back,base,backScale,y),row(front,paint,frontScale,y),gate,settings,width,y);
+      if(result.failed)throw new RangeError('Image blend result '+numberValue(result.error)+' is outside [0, 1]');
+      for(let i=0;i<result.samples.length;i++){
+        const alphaLane=withAlpha&&i%channels===3;
+        output[y*width*channels+i]=pack(numberValue(result.samples[i]),spec,alphaLane,alphaLane?'clamp':packPolicy);
       }
     }
     return wrap({ width, height, channels, data: output, pivot }, spec);
@@ -501,12 +499,16 @@ export function install({ink,provide,load}) {
     const convert = color && convertColor(spec, 'srgb-linear');
     const component = ['r', 'g', 'b'].indexOf(channel), rgb = [0, 0, 0];
     const out = new Float64Array(width * height), divisor = integerMax(spec.precision) || 1;
-    for (let p = 0, i = 0; p < out.length; p++, i += channels) {
-      const a = color ? convert(data, i, rgb) : 1;
-      const value = color ? channel === 'alpha' ? a : component >= 0 ? rgb[component] :
-        luminance(rgb) : I.decode(data[i],divisor);
-      out[p] = I.relief(value,scale,offset);
-      if (!finite(out[p])) throw new RangeError('Height conversion produced a nonfinite sample');
+    for(let start=0;start<out.length;start+=chunk){
+      const size=Math.min(chunk,out.length-start);
+      const input=color?new Float64Array(size):slice(data,start,size);
+      if(color)for(let p=0;p<size;p++){
+        const a=convert(data,(start+p)*channels,rgb);
+        input[p]=channel==='alpha'?a:component>=0?rgb[component]:luminance(rgb);
+      }
+      const row=I.reliefBatch(input,color?1:divisor,scale,offset);
+      if(!row.every(finite))throw new RangeError('Height conversion produced a nonfinite sample');
+      out.set(row,start);
     }
     return declare({ width, height, channels: 1, data: out, pivot },
       { intent: 'height', units, tiling: spec.tiling, sampling: spec.sampling,
@@ -521,65 +523,31 @@ export function install({ink,provide,load}) {
     const { data, channels } = grid, maximum = 2 ** bitDepth - 1;
     const out = bitDepth === 8 ? new Uint8Array(data.length) : new Uint16Array(data.length), rgb = [0, 0, 0];
     const convert = convertColor(spec, { space: 'srgb', range: [0, maximum], outOfRange });
-    for (let i = 0; i < data.length; i += channels) {
-      const opacity = convert(data, i, rgb);
-      for (let c = 0; c < 3; c++) out[i + c] = I.quantize(rgb[c],1);
-      if (channels === 4) out[i + 3] = I.quantize(opacity,maximum);
+    for(let start=0;start<data.length;start+=chunk*channels){
+      const input=new Float64Array(Math.min(chunk*channels,data.length-start));
+      for(let i=0;i<input.length;i+=channels){
+        const opacity=convert(data,start+i,rgb);
+        input.set(rgb,i);
+        if(channels===4)input[i+3]=opacity;
+      }
+      out.set(I.displayBatch(input,channels,maximum),start);
     }
     return { ...grid, data: out, colorSpace: 'srgb' };
   }
 
   const toDisplay = (source, outOfRange = 'clamp') => displaySamples(source, 8, outOfRange);
 
-  function sampler(grid, spec) {
-    const { width, height, channels, data } = grid;
-    const ax = axis(spec.tiling.u), ay = axis(spec.tiling.v);
-    function add(x, y, weight, out) {
-      const u = ax(x, width), v = ay(y, height);
-      if (u < 0 || v < 0 || !weight) return;
-      const index = (v * width + u) * channels;
-      const alpha = spec.alpha === 'straight' ? alphaAt(data, index, spec) : 1;
-      for (let c = 0; c < channels; c++)
-        out[c] = I.accumulate(out[c],weight,data[index+c],c===channels-1 ? 1 : alpha);
-    }
-    return (u, v, out) => {
-      out.fill(0);
-      const x = I.mul(u,width), y = I.mul(v,height);
-      if (spec.sampling === 'nearest') {
-        const a = ax(Math.floor(x), width), b = ay(Math.floor(y), height);
-        if (a >= 0 && b >= 0) for (let c = 0; c < channels; c++) out[c] = data[(b * width + a) * channels + c];
-        return out;
-      }
-      const {x:i,y:j,tl,tr,bl,br}=I.taps(x-.5,y-.5,1);
-      add(i,j,tl,out);
-      add(i+1,j,tr,out);
-      add(i,j+1,bl,out);
-      add(i+1,j+1,br,out);
-      if (spec.alpha === 'straight' && out[channels - 1] > 0) {
-        const alpha = I.decode(out[channels-1],integerMax(spec.precision)||1);
-        for (let c = 0; c < channels - 1; c++) out[c] = I.decode(out[c],alpha);
-      }
-      return out;
-    };
+  function native(grid,spec) {
+    return {grid:field(grid,spec.tiling),linear:spec.sampling==='linear',straight:spec.alpha==='straight',
+      alpha:spec.alpha!=='none',maximum:integerMax(spec.precision),domain:['finite','unit','signed-unit'].indexOf(spec.domain)};
   }
 
   function resize(source, width, height) {
     const { raster: grid, descriptor: spec } = requireImage(source);
     if (![width, height].every(n => Number.isSafeInteger(n) && n > 0) || !dimensions({ width, height }))
       throw new RangeError('Image resize extent exceeds the raster budget');
-    const { channels, pivot } = grid, at = sampler(grid, spec), values = Array(channels).fill(0);
-    const out = new storage[spec.precision](width * height * channels);
-    const max = integerMax(spec.precision);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      at(I.center(x,width), I.center(y,height), values);
-      const start = (y * width + x) * channels;
-      for (let c = 0; c < channels; c++) {
-        const alpha = spec.alpha !== 'none' && c === channels - 1, value = values[c];
-        out[start + c] = max ? I.quantize(I.bounded(value,0,max),1) :
-          alpha || spec.domain === 'unit' ? I.unit(value) :
-          spec.domain === 'signed-unit' ? I.bounded(value,-1,1) : value;
-      }
-    }
+    const {channels,pivot}=grid;
+    const out=storage[spec.precision].from(I.resize(grid.data,native(grid,spec),width,height),numberValue);
     return declare({ width, height, channels, data: out, pivot: pivot && [I.pivot(pivot[0],width,grid.width), I.pivot(pivot[1],height,grid.height)] }, spec);
   }
 
@@ -683,35 +651,42 @@ export function install({ink,provide,load}) {
     'image.pack': channelRouter('image.pack'),
     'image.shuffle': channelRouter('image.shuffle'),
   });
-  function derivatives(method,read) {
-    return (x,y,out)=>{
-      const l=read(x-1,y),r=read(x+1,y),t=read(x,y-1),b=read(x,y+1);
-      if(method==='central') {
-        out[0]=I.central(r,l);
-        out[1]=I.central(b,t);
-        return;
-      }
-      const tl=read(x-1,y-1),tr=read(x+1,y-1),bl=read(x-1,y+1),br=read(x+1,y+1);
-      out[0]=I.derivative(tr,r,br,tl,l,bl,method==='scharr');
-      out[1]=I.derivative(bl,b,br,tl,t,tr,method==='scharr');
-    };
-  }
-  const shared={I,record,validGray,RasterBlendModes,derivatives,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
+  const field=({width,height,channels},{u,v})=>({width,height,channels,u:edges.indexOf(u),v:edges.indexOf(v)});
+  const shared={I,chunk,slice,native,field,record,validGray,RasterBlendModes,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
     axis,ColorSpace,precisionOf,raster,alignedGrid,edges,alphaAt,luminance,ColorCurves};
+  const transfers=makeTransfers(shared);
   const morphology=makeMorphology(shared);
   const corrections=makeCorrections(shared);
   const sampling=makeSpatial(shared);
   const normals=makeNormals(shared,sampling.borders),filters=makeFilters(shared);
+  const advancedTexture=makeTexture(shared,sampling);
+  const advancedHeight=makeHeight(shared,sampling,morphology,filters,normals);
   const {spatial,textureSampling}=sampling;
   const warps=makeWarps(shared,filters,sampling);
   const layerMaterials=makeLayers(shared,normals,sampling);
   const api={layerMaterials,valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
     channelMath,blend:blendImage,toHeight,displaySamples,toDisplay,resize,toRaster,inspect};
-  const register=(key,fn)=>provide(path+key,fn);
+  // Keep aliases in sync with their public implementation. These adapters
+  // still schedule pixel operations, mip levels, selectors or layer rules.
+  const partialNames=new Set(['convert','layerMaterials','normalSpace','sampleColor','sampleGray',
+    ...Object.keys(corrections),...Object.keys(spatial),...Object.keys(warps)]);
+  const register=(key,fn)=>{
+    const name=key.startsWith('operations.')?key.split('%2E')[1].split('.')[0]:key.split('.').at(-1);
+    provide(path+key,fn,{partial:partialNames.has(name)});
+  };
   for(const [key,fn] of Object.entries(api)) register(key,fn);
   for(const [key,op] of Object.entries(operations)) register('operations.'+key.replace('.','%2E')+'.specialize',op.specialize);
   for(const [name,fn] of Object.entries(textureSampling)) register('textureSampling.'+name,fn);
+  for(const [name,fn] of Object.entries(transfers)) register('transfers.'+name,fn);
   const runs={
+    slopeBlur:({source,slope,options})=>({value:advancedTexture.slopeBlur(source,slope,options)}),
+    scanCleanup:({source,options,mask,illumination})=>advancedTexture.scanCleanup(source,options,mask,illumination),
+    transferPreset:({name})=>transfers.preset(name),
+    gradient:({ramp,width,height,options})=>({value:transfers.gradient(ramp,width,height,options)}),
+    gradientMap:({source,ramp,options})=>({value:transfers.gradientMap(source,ramp,options)}),
+    gradientFromImage:({source,options})=>({value:transfers.gradientFromImage(source,options)}),
+    heightFrequency:({source,options})=>advancedHeight.heightFrequency(source,options),
+    edgeWear:({source,options,mask})=>advancedHeight.edgeWear(source,options,mask),
     distance:({source,options})=>morphology.distance(source,options),
     outline:({source,options})=>morphology.outline(source,options),
     edgeDetect:({source,options})=>morphology.edgeDetect(source,options),
@@ -737,7 +712,7 @@ export function install({ink,provide,load}) {
     runs[name]=({source,map,direction,intensity,options})=>({value:name==='nonuniformWarp'
       ? fn(source,map,direction,options,intensity) : fn(source,map,options,intensity)});
   }
-  for(const [group,methods] of Object.entries({filters,normals,corrections,morphology,spatial})) {
+  for(const [group,methods] of Object.entries({filters,normals,corrections,morphology,spatial,advancedHeight,advancedTexture})) {
     for(const [key,fn] of Object.entries(methods)) {
       register(group+'.'+key,fn);
       if(!['reader','mixVectors','encode','reencode'].includes(key))

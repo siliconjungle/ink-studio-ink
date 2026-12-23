@@ -11,6 +11,7 @@ import {actions} from './animation-acts.mjs';
 import {reactionPlayers} from './animation-reactions.mjs';
 import {installLandmarks} from './animation-landmarks.mjs';
 import {contactSurfaces} from './animation-contact-surfaces.mjs';
+import {authoredContacts,inspectPoses} from './animation-contacts.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -40,10 +41,10 @@ export function install({ink,provide,load}){
   const E=ink('animation_events');
   const events=animationEvents(E,load);
   for(const [name,fn] of Object.entries(events))
-    provide('KIT.anim.animationEvents.'+name,fn,{partial:name==='bind'});
+    provide('KIT.anim.animationEvents.'+name,fn);
   const graph=animationMachine(ink('animation_machine'),E,anim,events,load);
-  provide('KIT.anim.machine',graph.machine,{partial:true});
-  provide('KIT.anim.animationGraph.create',graph.create,{partial:true});
+  provide('KIT.anim.machine',graph.machine);
+  provide('KIT.anim.animationGraph.create',graph.create);
   const overrides=motionLayers(ink('animation_layers'),E,anim,load);
   provide('KIT.anim.motionLayers.mix',overrides.mix);
   provide('KIT.anim.motionLayers.create',overrides.create,{partial:true});
@@ -61,11 +62,13 @@ export function install({ink,provide,load}){
     provide('KIT.anim.'+name,fn);
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
+  deform.inspectPoses=inspectPoses;
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
   installLandmarks({ink,provide,load},deform);
   const contact=contactSurfaces(ink('animation_contact_surfaces'),deform,load);
   for(const [name,fn] of Object.entries(contact))provide('KIT.anim.contactSurfaces.'+name,fn);
   provide('KIT.anim.contacts.project',contact.project);
+  provide('KIT.anim.contacts.create',authoredContacts(ink('animation_contacts'),raised,contact,deform,geometry,load));
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);
   const movement=motion(ink('animation_motion'),{kf,matching,xpbd:xpbd(ink('physics_xpbd'))});
