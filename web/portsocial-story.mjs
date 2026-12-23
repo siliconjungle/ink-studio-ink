@@ -41,6 +41,17 @@ export function stories(I,K){
   const revision=row=>timing(row).revision;
   const pending=row=>I.pending(tag(row?.handoffs?.last?.decision));
 
+
+  function dataPair(a,b,slots=[],present=true){
+    const left=a!==null&&typeof a==='object',right=b!==null&&typeof b==='object';
+    const traverse=left&&right&&a!==b;
+    const keys=traverse?Object.keys(a):[];
+    slots.push({present,same:a===b,left,right,arrayA:Array.isArray(a),arrayB:Array.isArray(b),
+      sizeA:keys.length,sizeB:traverse?Object.keys(b).length:0});
+    for(const key of keys)dataPair(a[key],b[key],slots,own(b,key));
+    return slots;
+  }
+
   const storyCommitments=(()=>{
     function pass(name,actual){
       const base=typeof name==='string'?I.pass(name):{name,status:'pass'};
@@ -154,7 +165,7 @@ export function stories(I,K){
         return {name:tag(name),status:tag(status),reason:tag(reason),same:history?.callback===rule?.callback.id,
           history:tag(history?.status),field:typeof history?.field==='string',
           applied:value===undefined?'':value===true?'yes':value===false?'no':'invalid',
-          when:!!rule&&value===true&&equal(actual.when,rule.when)};
+          when:rule&&value===true?dataPair(actual.when,rule.when):[]};
       }));
     }
 
@@ -327,9 +338,12 @@ export function stories(I,K){
   })();
   const storyChildren=(()=>{
     const waitIds = stage => stage.children?.wait?.any ?? stage.children?.wait?.all ?? [];
-    const watched = (stage, branches) => [...new Set([
-      ...(stage.children?.open ?? []), ...waitIds(stage), ...branches.flatMap(branch => Object.keys(branch.requiresChildren ?? {}))
-    ])].sort();
+    function unique(ids){
+      const words=ids.map(key=>Array.from({length:key.length},(_,i)=>key.charCodeAt(i)));
+      return I.orderedKeys(words,[]).map(i=>ids[i]);
+    }
+    const watched=(stage,branches)=>unique([...(stage.children?.open??[]),...waitIds(stage),
+      ...branches.flatMap(branch=>Object.keys(branch.requiresChildren??{}))]);
 
     function status(row) {
       if (!row) return null;
@@ -357,7 +371,7 @@ export function stories(I,K){
 
     function gate(stage,branch,results){
       const wait=waitIds(stage),conditions=branch.requiresChildren??{};
-      const ids=[...new Set([...wait,...Object.keys(conditions)])].sort();
+      const ids=unique([...wait,...Object.keys(conditions)]);
       const rows=ids.map(id=>{
         const present=own(results,id),required=own(conditions,id);
         const matches=present&&required?Object.entries(conditions[id]).map(([key,expected])=>results[id][key]===expected):[];
@@ -377,7 +391,7 @@ export function stories(I,K){
       for (const id of ids) {
         const actual = result(read(id));
         const present=own(children,id);
-        if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!equal(children[id],actual))return false;
+        if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!I.equivalent(dataPair(children[id],actual)))return false;
       }
       return !gate(stage, branch, children);
     }
@@ -777,26 +791,133 @@ export function stories(I,K){
     return {initial,checkAction,advance,validate,confirm,clearProgress,eligibility,targetOf};
   })();
   const queryRules=(()=>{
-    function condition(rule, value) {
-      if (rule === undefined) return true;
-      check(record(rule), 'Expected a condition');
-      if (own(rule,'all') || own(rule,'any')) {
-        const list = rule.all ?? rule.any;
-        check(Array.isArray(list) && list.length <= 128, 'Invalid logical condition');
-        const results = list.map(part => condition(part,value));
-        return I.logical(results.filter(()=>true),own(rule,'all'));
+    const safeKey=key=>typeof key==='string'&&key.length>0&&!['__proto__','prototype','constructor'].includes(key);
+    function selector(path) {
+      if (typeof path === 'string') {
+        check(path.startsWith('/') && !/~(?![01])/u.test(path), 'Expected a JSON Pointer or path array');
+        path = path.slice(1).split('/').map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
       }
-      if (own(rule,'not')) return !condition(rule.not,value);
-      check(Object.keys(rule).every(key => ['path','op','value'].includes(key)), 'Unknown condition property');
-      const actual = rule.path === undefined ? value : read(value,selector(rule.path));
-      const expected = rule.value, numeric = Number.isFinite(actual) && Number.isFinite(expected);
-      const op=rule.op??'eq';
-      if(!['eq','ne','exists','lt','lte','gt','gte','in'].includes(op))throw Error('Unknown condition operator '+rule.op);
-      const matched=op==='in'?Array.isArray(expected)&&expected.some(item=>equal(actual,item)):
-        (op==='eq'||op==='ne')&&equal(actual,expected);
-      return I.predicate(op,numeric,numeric?actual:0,numeric?expected:0,matched,actual!==undefined);
+      check(Array.isArray(path) && path.length > 0 && path.length <= 64 &&
+        path.every(p => safeKey(p) || Number.isSafeInteger(p) && p >= 0), 'Invalid edit path');
+      return path;
     }
-    return {condition};
+    function read(root, path) {
+      for (const key of path) {
+        if (!own(root, key)) return undefined;
+        root = root[key];
+      }
+      return root;
+    }
+
+    function condition(rule,value){
+      const rows=[];
+      function encode(rule,parent){
+        const index=rows.length;
+        const row={parent,op:'always',actual:0,expected:0,exists:false,pairs:[]};
+        rows.push(row);
+        if(rule===undefined)return;
+        check(record(rule),'Expected a condition');
+        if(own(rule,'all')||own(rule,'any')){
+          const list=rule.all??rule.any;
+          check(Array.isArray(list)&&list.length<=128,'Invalid logical condition');
+          row.op=own(rule,'all')?'all':'any';
+          list.forEach(part=>encode(part,index));
+          return;
+        }
+        if(own(rule,'not')){row.op='not';encode(rule.not,index);return;}
+        check(Object.keys(rule).every(key=>['path','op','value'].includes(key)),'Unknown condition property');
+        const actual=rule.path===undefined?value:read(value,selector(rule.path)),expected=rule.value;
+        row.op=rule.op??'eq';
+        if(!['eq','ne','exists','lt','lte','gt','gte','in'].includes(row.op))throw Error('Unknown condition operator '+rule.op);
+        row.exists=actual!==undefined;
+        row.actual=typeof actual==='number'?actual:NaN;
+        row.expected=typeof expected==='number'?expected:NaN;
+        if(row.op==='eq'||row.op==='ne')row.pairs=[dataPair(actual,expected)];
+        if(row.op==='in'&&Array.isArray(expected))expected.forEach(item=>row.pairs.push(dataPair(actual,item)));
+      }
+      encode(rule,0);
+      return I.condition(rows);
+    }
+    const W=K.world,origin=Object.freeze([0,0,0]);
+    const vector=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+    const parentOf = entity => entity?.anchor?.entity ?? entity?.parent;
+    function projection(systems) {
+      const poses=Object.entries(systems).filter(([,system])=>system.pose);
+      if(poses.some(([,system])=>typeof system.poseEntities!=='function'))return null;
+      const children=new Map();
+      let tree, current, revision, bounds;
+      function attach(parent,id) {
+        if(!parent)return;
+        const key=String(parent);
+        if(!children.has(key))children.set(key,new Set());
+        children.get(key).add(id);
+      }
+      function detach(parent,id) {
+        if(!parent)return;
+        const key=String(parent), attached=children.get(key);
+        if(!attached)return;
+        attached.delete(id);
+        if(!attached.size)children.delete(key);
+      }
+      function update(entities,states,location) {
+        const before=current;
+        if(before?.entities===entities&&poses.every(([id])=>before.states[id]===states[id]))return false;
+        // A failed or historical read can safely rebind the index to its own snapshot.
+        current=undefined;
+        const edits=revision&&revision.before===before?.entities&&revision.after===entities?revision.ids:null;
+        const rebuild=I.rebuild(!!before,before?.entities===entities,!!edits);
+        if(!rebuild){
+          const dirty=new Set(edits);
+          for(const id of dirty){
+            detach(parentOf(own(before.entities,id)?before.entities[id]:null),id);
+            attach(parentOf(own(entities,id)?entities[id]:null),id);
+          }
+          for(const [id,system] of poses){
+            if(before.states[id]===states[id])continue;
+            for(const state of [before.states[id],states[id]])
+              for(const entity of system.poseEntities(state))
+                if(typeof entity==='string'||typeof entity==='number')dirty.add(String(entity));
+          }
+          // Iteration includes new members, so parent changes reach nested attachments.
+          for(const id of dirty){
+            for(const child of children.get(id)??[])dirty.add(child);
+            set(entities,id,location);
+          }
+        }else{
+          tree=W.spatial.create();
+          bounds={min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity]};
+          children.clear();
+          for(const id of Object.keys(entities)){
+            attach(parentOf(entities[id]),id);
+            set(entities,id,location);
+          }
+        }
+        current={entities,states};
+        if(revision?.after===entities)revision=undefined;
+        return rebuild;
+      }
+      function set(entities,id,location) {
+        const row=own(entities,id)&&entities[id];
+        const p=row&&(I.localPosition(!!poses.length,!!parentOf(row))?row.position??origin:location(id)?.point);
+        if(!p||!vector(p)){tree.remove(id);return;}
+        bounds=I.extend(bounds,p);
+        tree.set(id,{min:p,max:p,value:freeze({...row,id,position:p}),rank:0});
+      }
+      function change(before,after,ids) {
+        if(current?.entities===before&&before!==after)revision={before,after,ids};
+      }
+      function spatial(entities,states,location,point,radius,where) {
+        const cold=update(entities,states,location);
+        const result=[];
+        const {min,max,wide:sceneWide}=I.region(bounds,point,radius);
+        tree.overlap(min,max,({value})=>{
+          if(I.closeTo(...point,...value.position,radius)&&condition(where,value))result.push(value);
+        },cold||sceneWide);
+        return result.sort((a,b)=>a.id.localeCompare(b.id));
+      }
+      return Object.freeze({change,spatial});
+    }
+    return {condition,projection};
   })();
   const storyEvidence=(()=>{
     const receiptLimit = 16384;

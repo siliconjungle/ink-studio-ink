@@ -79,6 +79,50 @@ pub fn validClock(web_local_0:Shape_validClock_0,web_local_1:f64,web_local_2:f64
 let web_local_3:Shape_validClock_0=web_local_0;
 return ((((((((((((((((is_finite((web_local_3).activeTicks)&&trunc((web_local_3).activeTicks)==(web_local_3).activeTicks&&numeric.abs((web_local_3).activeTicks)<=9007199254740991f64)&&((web_local_3).activeTicks>=f64_from_bits(0)))&&((web_local_3).activeTicks<=web_local_2))&&(is_finite((web_local_3).pending)&&trunc((web_local_3).pending)==(web_local_3).pending&&numeric.abs((web_local_3).pending)<=9007199254740991f64))&&((web_local_3).pending>=f64_from_bits(0)))&&((web_local_3).pending<=numeric.min(number.subtract(web_local_1,f64_from_bits(4607182418800017408)),(web_local_3).activeTicks)))&&(is_finite((web_local_3).calls)&&trunc((web_local_3).calls)==(web_local_3).calls&&numeric.abs((web_local_3).calls)<=9007199254740991f64))&&((web_local_3).calls>=f64_from_bits(0)))&&((web_local_3).calls<=number.multiply(f64_from_bits(4634204016564240384),(web_local_3).activeTicks)))&&(is_finite((web_local_3).lastTick)&&trunc((web_local_3).lastTick)==(web_local_3).lastTick&&numeric.abs((web_local_3).lastTick)<=9007199254740991f64))&&((web_local_3).lastTick>=f64_from_bits(0)))&&((web_local_3).lastTick<=web_local_2))&&(is_finite((web_local_3).lastStepTicks)&&trunc((web_local_3).lastStepTicks)==(web_local_3).lastStepTicks&&numeric.abs((web_local_3).lastStepTicks)<=9007199254740991f64))&&((web_local_3).lastStepTicks>=f64_from_bits(0)))&&((web_local_3).lastStepTicks<=numeric.min(web_local_1,(web_local_3).activeTicks)))&&choose(((web_local_3).calls>f64_from_bits(0)),(((web_local_3).lastTick>f64_from_bits(0))&&((web_local_3).lastStepTicks>f64_from_bits(0))),(((web_local_3).lastTick==f64_from_bits(0))&&((web_local_3).lastStepTicks==f64_from_bits(0)))));
 }
+
+record Order {indices:List<u32>,width:u32,}
+fn before(a:f64,b:f64)->Bool {
+    return !(a>b);
+}
+fn mergePass(keys:List<f64>,order:Order)->Order {
+    let n=length(order.indices);
+    let width=order.width;
+    var output:Buffer<u32>=Buffer.empty();
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=width;
+    var i:u32=0;
+    for unused in order.indices {
+        if i==start+width+width {
+            start=i;
+            left=i;
+            right=i+width;
+        }
+        let a=order.indices.at_or(left,0);
+        let b=order.indices.at_or(right,0);
+        if right>=n||right>=start+width+width||(left<start+width&&before(keys.at_or(a,0f64),keys.at_or(b,0f64))) {
+            output=output.push(a);
+            left=left+1;
+        } else {
+            output=output.push(b);
+            right=right+1;
+        }
+        i=i+1;
+    }
+    return Order{indices:output.freeze(),width:width+width};
+}
+pub fn orderedKeys(keys:List<f64>,enabled:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for key in keys {
+        if enabled.at_or(i,true) {indices=indices.push(i);}
+        i=i+1;
+    }
+    let initial=Order{indices:indices.freeze(),width:1};
+    let sorted=repeat_until(32,initial,fn(v)=>v.width>=length(v.indices),fn(j)=>fn(v)=>mergePass(keys,v));
+    return sorted.indices;
+}
+
 // puh7-simulation-transport.js
 record Shape_nextFrame_0 {reset:Bool,frame:f64,iteration:f64,}
 pub fn nextFrame(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:f64,web_local_4:f64)->Shape_nextFrame_0 {

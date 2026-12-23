@@ -1024,3 +1024,603 @@ export function installRevisions(I,K,provide){
 }
 `);
 }
+
+// Lower named scalar helpers from a pinned adapter. Fail generation if
+// an upstream edit removes a helper or makes its scope ambiguous.
+function scalarHelper(file,key,types){
+  const tree=parse(source(file)),functions=[];
+  function visit(node){
+    if(ts.isVariableDeclaration(node)&&node.name.getText()===key&&ts.isArrowFunction(node.initializer))
+      functions.push(node.initializer.getText());
+    ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  if(functions.length!==1)throw Error('Expected one scalar helper '+key);
+  return [key,functions[0],types];
+}
+{
+  const texture='p92-asset-textures',mesh='p91-asset-meshes';
+  const scalars=(count)=>Array(count).fill(n);
+  const channels=literalTable(texture,'channels');
+  catalog('Pixels',[
+    ['channels','()=>'+JSON.stringify(channels),[]],
+    ...['linear','srgb','inRange','mix','byte'].map((key,i)=>scalarHelper(texture,key,scalars([1,1,3,3,1][i]))),
+    scalarHelper(mesh,'rounded',[n]),
+    ['integer','(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi',scalars(3)],
+    ['component','(type,normalized)=>type===5126&&!normalized||(type===5121||type===5123)&&normalized',[n,b]],
+    ['alphaMode',"mode=>['OPAQUE','MASK','BLEND'].includes(mode)",[s]],
+    ['wrap',"mode=>['clamp','mirror','repeat'].includes(mode)",[s]],
+    ['edge',portion(texture,'function edge(','  const compiled=').trim(),[n,n,s]],
+    ['uv','(u,v,x,y,c,d,a,b)=>{const s=u*x,t=v*y;return [Math.round((a+c*s-d*t)*1e5)/1e5,Math.round((b+d*s+c*t)*1e5)/1e5]}',scalars(8)],
+    ['sample','(x,w,h)=>Math.min(w-1,Math.floor((x+.5)*w/h))',scalars(3)],
+    ['extent','(width,height,limit)=>{const scale=Math.min(1,limit/Math.max(width,height));return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))]}',scalars(3)],
+    ['quantize','x=>Math.round((x<0?0:x>1?1:x)*15)/15',[n]],
+    ['tint','x=>Math.round(x*255)',[n]],
+    ['weight','(a,b,c,w)=>w[0]*a+w[1]*b+w[2]*c',[n,n,n,v]],
+    ['opacity','(image,tint,k,mask,cut)=>{const q=image*tint*k,a=q<0?0:q>1?1:q;return mask?(a>=cut?1:0):a}',[n,n,n,b,n]],
+    ['bary','(u,v)=>[1-u-v,u,v]',[n,n]],
+    ['bounds','(x,y,z,size)=>[Math.max(0,Math.ceil(Math.min(x,y,z)-.5)),Math.min(size-1,Math.floor(Math.max(x,y,z)-.5))]',scalars(4)],
+    ['inside','(u,v)=>!(u< -1e-8||v< -1e-8||u+v>1+1e-8)',scalars(2)],
+    ['coords','(x,y,ax,ay,ux,uy,vx,vy,area)=>{const dx=x+.5-ax,dy=y+.5-ay;return [(dx*vy-dy*vx)/area,(ux*dy-uy*dx)/area]}',scalars(9)],
+    ['depth','(a,b,c,u,v)=>a+u*(b-a)+v*(c-a)',scalars(5)],
+    ['light','(x,detailed)=>detailed?.22+.78*Math.max(0,x):.46+.54*Math.max(0,x)',[n,b]],
+    ['frustum','(yaw,pitch)=>[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)]',scalars(2)],
+    ['right','yaw=>[Math.cos(yaw),0,-Math.sin(yaw)]',[n]],
+    ['screen','(x,y,size,cx,cy,scale)=>[size*.5+(x-cx)*scale,size*.5+(y-cy)*scale]',scalars(6)],
+    ['fit','(size,padding,x,y,a,b)=>[size*(1-2*padding)/Math.max(a-x,b-y),(x+a)*.5,(y+b)*.5]',scalars(6)],
+    ['budget','(vertices,triangles,indices)=>indices%3===0&&vertices<=3072&&triangles<=3072',scalars(3)],
+    ['access','(stride,row,begin,length,total,offset,count)=>Number.isSafeInteger(stride)&&stride>=row&&begin+length<=total&&offset+Math.max(0,count-1)*stride+row<=length',scalars(7)],
+    ['window','(n,size)=>Number.isSafeInteger(n)&&n>=0&&n<size',scalars(2)],
+    ['validSocket','(id,size)=>size>0&&size<=80&&id!=="__proto__"&&id!=="constructor"&&id!=="prototype"',[s,n]],
+    ['size','(width,height)=>width*height',[n,n]],
+    ['spacing','(r,n)=>Number.isFinite(r)&&r>0&&Number.isSafeInteger(n)&&n>=1',scalars(2)],
+    ['irradiance','(ambient,dot)=>ambient+(1-ambient)*Math.max(0,dot)',scalars(2)],
+    ['stamps','(area,res)=>Math.max(1,Math.ceil(area/(res*res*.68)))',scalars(2)],
+    ['pattern','(u,v)=>!(u< -1e-5||v< -1e-5||u+v>1.00001)',scalars(2)],
+    ['stampUV','(i,count)=>{const u=(i+.5)/count,v=((i+.5)*.6180339887498949)%1;return u+v>1?[1-u,1-v]:[u,v]}',scalars(2)],
+    ['radius','r=>[r*.84,r*.035]',[n]],
+    ['span','(x,y,z)=>Math.max(x,y,z)-Math.min(x,y,z)',scalars(3)],
+    ['steps','(u,v,w,h)=>Math.min(128,Math.max(1,Math.ceil(2*Math.max(u*w,v*h))))',scalars(4)],
+    ['lattice','(i,j,n)=>[i/n,j/n,(i+1)/n,(j+1)/n]',scalars(3)],
+    ['center','(a,b,c)=>(a+b+c)/3',scalars(3)],
+    ['grid','(cells,thick)=>Number.isInteger(cells)&&cells>=2&&cells<=128&&Number.isFinite(thick)&&thick>=0',scalars(2)],
+    ['threshold','x=>Number.isFinite(x)&&x>0&&x<=1',[n]],
+    ['encodedLength','(length,n,data)=>length===4*Math.ceil(n/3)&&Math.floor(data*6/8)===n',[n,n,n]],
+    ['header','(magic,version,length,total)=>magic===0x46546c67&&version===2&&length===total',scalars(4)],
+    ['chunk','(size,at,total)=>size%4===0&&at+size<=total',scalars(3)],
+    ['hierarchy','(index,count,depth,visited)=>Number.isSafeInteger(index)&&index>=0&&index<count&&depth<=48&&!visited',[n,n,n,b]],
+    ['preview','(size,padding,yaw,pitch)=>Number.isInteger(size)&&size>=8&&size<=128&&Number.isFinite(padding)&&padding>=0&&padding<=.35&&Number.isFinite(yaw)&&Number.isFinite(pitch)',scalars(4)]
+  ],`pub fn add(a:List<f64>,b:List<f64>)->List<f64> {return g.add(a,b);}
+pub fn sub(a:List<f64>,b:List<f64>)->List<f64> {return g.sub(a,b);}
+pub fn mul(a:List<f64>,x:f64)->List<f64> {return g.scale(a,x);}
+pub fn dot(a:List<f64>,b:List<f64>)->f64 {return g.dot(a,b);}
+pub fn cross(a:List<f64>,b:List<f64>)->List<f64> {return g.cross(a,b);}
+pub fn len(a:List<f64>)->f64 {return g.len(a);}
+pub fn norm(a:List<f64>)->List<f64> {
+    let magnitude=g.len(a);
+    if magnitude>1e-9f64 {return g.normalize(a,magnitude);}
+    return [0f64,1f64,0f64];
+}
+pub fn normal(a:List<f64>,b:List<f64>,c:List<f64>)->List<f64> {
+    return norm(g.cross(g.sub(b,a),g.sub(c,a)));
+}
+pub fn vector(xs:List<f64>,size:f64,lo:f64,hi:f64)->Bool {
+    var count:f64=0f64;
+    var valid:Bool=true;
+    for x in xs {valid=valid && inRange(x,lo,hi);count=count+1f64;}
+    return valid && count==size;
+}
+pub fn indices(xs:List<f64>,size:f64,lo:f64,hi:f64)->Bool {
+    var count:f64=0f64;
+    var valid:Bool=true;
+    for x in xs {valid=valid && integer(x,lo,hi);count=count+1f64;}
+    return valid && count==size;
+}
+pub fn geometry(points:List<f64>,faces:List<f64>,n:f64,count:f64)->Bool {
+    return integer(n,3f64,3072f64) && integer(count,1f64,3072f64) &&
+        vector(points,3f64*n,-12f64,12f64) && indices(faces,3f64*count,0f64,n-1f64);
+}
+pub fn colors(rows:List<List<f64>>,faces:List<f64>,count:f64)->Bool {
+    var n:f64=0f64;
+    var valid:Bool=true;
+    for row in rows {valid=valid && vector(row,3f64,0f64,1f64);n=n+1f64;}
+    return valid && n>0f64 && n<=64f64 && indices(faces,count,0f64,n-1f64);
+}
+pub fn socket(p:List<f64>,dir:List<f64>)->Bool {
+    return vector(p,3f64,-12f64,12f64) && length(dir)==3 && numeric.abs(g.len(dir)-1f64)<=1e-5f64;
+}
+pub fn area(points:List<List<f64>>,indices:List<u32>)->Bool {
+    var sum:f64=0f64;
+    var a:List<f64>=[];
+    var b:List<f64>=[];
+    var step:u32=0;
+    for i in indices {
+        let p=points.at_or(i,[]);
+        if step==0 {a=p;}
+        if step==1 {b=p;}
+        if step==2 {sum=sum+0.5f64*g.len(g.cross(g.sub(b,a),g.sub(p,a)));}
+        step=if step==2 {0} else {step+1};
+    }
+    return sum>1e-6f64 && sum<=60f64;
+}
+fn mean(a:f64,b:f64,c:f64)->f64 {return 0f64+a/3f64+b/3f64+c/3f64;}
+pub fn average(a:List<f64>,b:List<f64>,c:List<f64>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    let channels:List<u32>=[0,1,2];
+    for i in channels {
+        out=out.push(mean(a.at_or(i,0f64),b.at_or(i,0f64),c.at_or(i,0f64)));
+    }
+    return out.freeze();
+}
+record Palette {colors:List<List<f64>>,faceColors:List<u32>,}
+pub fn palette(rows:List<List<f64>>)->Palette {
+    var colors:Buffer<List<f64>>=buffer_fill(64,[]);
+    var ids:Buffer<u32>=Buffer.empty();
+    var count:u32=0;
+    for row in rows {
+        var rgb:Buffer<f64>=Buffer.empty();
+        for channel in row {rgb=rgb.push(quantize(channel));}
+        let color=rgb.freeze();
+        var best:u32=count;
+        var distance:f64=4f64;
+        var i:u32=0;
+        for unused in buffer_fill(count,false).freeze() {
+            let d=g.dist(colors.at_or(i,[]),color);
+            if d<distance {best=i;distance=d;}
+            i=i+1;
+        }
+        if distance!=0f64 && count<64 {
+            best=count;
+            colors=colors.set(count,color);
+            count=count+1;
+        }
+        ids=ids.push(best);
+    }
+    return Palette{colors:colors.freeze().take(count),faceColors:ids.freeze()};
+}
+pub fn gloss(roughness:f64)->f64 {
+    return 1f64-(if roughness<0f64 {0f64} else {if roughness>1f64 {1f64} else {roughness}});
+}
+pub fn highlight(n:List<f64>,gloss:f64,light:List<f64>,view:List<f64>)->f64 {
+    if gloss==0f64 || is_nan(gloss) || dot(n,light)<=0f64 || dot(n,view)<=0f64 {return 0f64;}
+    let axis=add(light,view);
+    let mag=len(axis);
+    let midpoint=if mag>1e-9f64 {g.normalize(axis,mag)} else {[0f64,0f64,0f64]};
+    return 0.20f64*gloss*numeric.pow(numeric.max(0f64,dot(n,midpoint)),4f64+56f64*numeric.pow(gloss,2f64));
+}
+pub fn shade(value:f64,irradiance:f64,extra:f64,emission:f64)->f64 {
+    let q=linear(value)*irradiance+extra+emission;
+    return srgb(if q<0f64 {0f64} else {if q>1f64 {1f64} else {q}});
+}
+pub fn bilinear(a:f64,b:f64,c:f64,d:f64,u:f64,v:f64)->f64 {return mix(mix(a,b,u),mix(c,d,u),v);}
+pub fn texel(x:f64,y:f64,w:f64,h:f64,nearest:Bool,s:String,t:String,stride:f64)->List<f64> {
+    let bias=if nearest {0f64} else {0.5f64};
+    let u=x*w-bias;
+    let v=y*h-bias;
+    let i=floor(u);
+    let j=floor(v);
+    let l=edge(i,w,s);
+    let r=edge(i+1f64,w,s);
+    let a=edge(j,h,t);
+    let b=edge(j+1f64,h,t);
+    return [(a*w+l)*stride,(a*w+r)*stride,(b*w+l)*stride,(b*w+r)*stride,
+        if nearest {0f64} else {u-i},if nearest {0f64} else {v-j}];
+}
+pub fn projected(u:f64,v:f64)->List<f64> {
+    let x=numeric.max(0f64,1f64-u-v);
+    let y=numeric.max(0f64,u);
+    let z=numeric.max(0f64,v);
+    return g.normalize([x,y,z],x+y+z);
+}
+pub fn factor(channel:String,values:List<f64>)->Bool {
+    let lo=if channel=="normal" {-16f64} else {0f64};
+    let hi=if channel=="normal" || channel=="emission" {16f64} else {1f64};
+    return vector(values,3f64,lo,hi);
+}
+pub fn sampler(image:f64,count:f64,x:String,y:String,filter:String)->Bool {
+    return integer(image,0f64,count-1f64) && wrap(x) && wrap(y) && (filter=="nearest" || filter=="linear");
+}
+pub fn alpha(mode:String,cut:f64,opacity:f64)->Bool {
+    return alphaMode(mode) && inRange(cut,0f64,1f64) && inRange(opacity,0f64,1f64);
+}
+pub fn embedded(mime:String,buffer:f64,start:f64,count:f64,total:f64)->Bool {
+    return (mime=="image/png" || mime=="image/jpeg") && buffer==0f64 && integer(count,1f64,total) && integer(start,0f64,total-count);
+}
+pub fn tintChannel(value:f64,tint:f64,factor:f64)->f64 {return srgb(value*tint*factor);}
+record Material {code:u32,factor:List<f64>,constant:Bool,}
+pub fn material(channel:String,base:List<f64>,glow:List<f64>,strength:f64,mode:String,
+    cutoff:f64,scale:f64,roughness:f64)->Material {
+    let invalid=Material{code:1,factor:[],constant:false};
+    if channel=="color" {
+        if !vector(base,4f64,0f64,1f64) {return invalid;}
+        if !alpha(mode,cutoff,1f64) {return Material{code:2,factor:[],constant:false};}
+        return Material{code:0,factor:base.take(3),constant:true};
+    }
+    if channel=="emission" {
+        if !vector(glow,3f64,0f64,1f64) || !inRange(strength,0f64,16f64) {return invalid;}
+        let rgb=mul(glow,strength);
+        var present:Bool=false;
+        for x in rgb {present=present || x>0f64;}
+        return Material{code:0,factor:rgb,constant:present};
+    }
+    let values=if channel=="normal" {[scale,scale,1f64]} else {[roughness,roughness,roughness]};
+    if !factor(channel,values) {return invalid;}
+    return Material{code:0,factor:values,constant:channel=="roughness" && roughness<1f64};
+}
+pub fn wrapCode(code:f64)->String {
+    if code==33071f64 {return "clamp";}
+    if code==33648f64 {return "mirror";}
+    if code==10497f64 {return "repeat";}
+    return "";
+}
+pub fn filterCode(code:f64)->String {
+    if code==9728f64 {return "nearest";}
+    if code==9729f64 {return "linear";}
+    return "";
+}
+pub fn validUV(source:f64,scale:List<f64>,offset:List<f64>,rotation:f64)->Bool {
+    return integer(source,0f64,2147483647f64) && vector(scale,2f64,-1e6f64,1e6f64) &&
+        vector(offset,2f64,-1e6f64,1e6f64) && is_finite(rotation);
+}
+record Projection {u:List<f64>,v:List<f64>,originU:f64,originV:f64,}
+pub fn project(anchor:List<f64>,second:List<f64>,third:List<f64>)->Projection {
+    let b=sub(second,anchor);
+    let c=sub(third,anchor);
+    let bb=dot(b,b);
+    let bc=dot(b,c);
+    let cc=dot(c,c);
+    let denominator=bb*cc-bc*bc;
+    if denominator<=1e-16f64 {return Projection{u:[],v:[],originU:0f64,originV:0f64};}
+    let u=mul(sub(mul(b,cc),mul(c,bc)),1f64/denominator);
+    let v=mul(sub(mul(c,bb),mul(b,bc)),1f64/denominator);
+    return Projection{u:u,v:v,originU:dot(anchor,u),originV:dot(anchor,v)};
+}
+pub fn weights(row:Projection,p:List<f64>)->List<f64> {
+    if length(row.u)==0 {return [1f64,0f64,0f64];}
+    return projected(dot(p,row.u)-row.originU,dot(p,row.v)-row.originV);
+}
+record Frame {n:List<f64>,tangent:List<f64>,bitangent:List<f64>,}
+pub fn frame(a:List<f64>,b:List<f64>,c:List<f64>,s1:f64,s2:f64,t1:f64,t2:f64)->Frame {
+    let e1=sub(b,a);
+    let e2=sub(c,a);
+    let det=s1*t2-t1*s2;
+    let n=norm(cross(e1,e2));
+    if numeric.abs(det)<=1e-12f64 {return Frame{n:n,tangent:[],bitangent:[]};}
+    return Frame{n:n,tangent:mul(sub(mul(e1,t2),mul(e2,t1)),1f64/det),
+        bitangent:mul(sub(mul(e2,s1),mul(e1,s2)),1f64/det)};
+}
+pub fn mapped(legs:Frame,authored:List<f64>,authoredT:List<f64>,geometric:List<f64>,
+    handedness:f64,texel:List<f64>,factor:List<f64>)->List<f64> {
+    var n:List<f64>=legs.n;
+    if length(authored)>0 && len(authored)>0.02f64 {n=norm(authored);}
+    let explicitT=length(authoredT)>0 && len(authoredT)>0.02f64;
+    let tangent=if explicitT {authoredT} else {legs.tangent};
+    if length(tangent)==0 || len(n)<0.01f64 {return if length(geometric)>0 {geometric} else {n};}
+    if length(geometric)>0 && dot(n,geometric)<0f64 {n=mul(n,-1f64);}
+    let flat=sub(tangent,mul(n,dot(n,tangent)));
+    if len(flat)<1e-6f64 {return n;}
+    let axis=norm(flat);
+    let side=cross(n,axis);
+    let reference=if explicitT {handedness} else {dot(side,legs.bitangent)};
+    let binormal=mul(side,if reference<0f64 {-1f64} else {1f64});
+    let x=(2f64*texel.at_or(0,0f64)-1f64)*factor.at_or(0,0f64);
+    let y=(2f64*texel.at_or(1,0f64)-1f64)*factor.at_or(1,0f64);
+    let z=(2f64*texel.at_or(2,0f64)-1f64)*factor.at_or(2,0f64);
+    let result=add(add(mul(axis,x),mul(binormal,y)),mul(n,z));
+    return if len(result)>1e-6f64 {norm(result)} else {n};
+}
+record Fragment {z:f64,opacity:f64,color:List<f64>,}
+pub fn composite(layers:List<Fragment>)->List<f64> {
+    var alpha:f64=0f64;
+    var rgb:List<f64>=[0f64,0f64,0f64];
+    var i:u32=0;
+    for layer in layers {
+        i=i+1;
+        if i==length(layers) || numeric.abs(layers.at_or(i,layer).z-layer.z)>=1e-7f64 {
+            let c=layer.color;
+            let light=[linear(c.at_or(0,0f64)/255f64),linear(c.at_or(1,0f64)/255f64),linear(c.at_or(2,0f64)/255f64)];
+            rgb=add(mul(light,layer.opacity),mul(rgb,1f64-layer.opacity));
+            alpha=layer.opacity+alpha*(1f64-layer.opacity);
+        }
+    }
+    if alpha==0f64 {return [0f64,0f64,0f64,0f64];}
+    return [tint(srgb(rgb.at_or(0,0f64)/alpha)),tint(srgb(rgb.at_or(1,0f64)/alpha)),
+        tint(srgb(rgb.at_or(2,0f64)/alpha)),tint(alpha)];
+}
+pub fn placed(p:List<f64>,a:List<f64>,b:List<f64>,u:f64,v:f64)->List<f64> {
+    return add(p,add(mul(a,u),mul(b,v)));
+}
+pub fn camera(lo:List<f64>,hi:List<f64>)->List<f64> {
+    let target=mul(add(lo,hi),0.5f64);
+    let radius=len(mul(sub(hi,lo),0.5f64));
+    return [target.at_or(0,0f64),target.at_or(1,0f64),target.at_or(2,0f64),radius*3.6f64,numeric.max(1f64,radius)];
+}
+pub fn axes(ab:List<f64>,ac:List<f64>)->List<List<f64>> {
+    let uu=dot(ab,ab);
+    let uv=dot(ab,ac);
+    let vv=dot(ac,ac);
+    let den=uu*vv-uv*uv;
+    if den<1e-16f64 {return [];}
+    return [mul(sub(mul(ab,vv),mul(ac,uv)),1f64/den),mul(sub(mul(ac,uu),mul(ab,uv)),1f64/den)];
+}
+pub fn byteTable()->List<f64> {
+    var table:Buffer<f64>=Buffer.empty();
+    var i:f64=0f64;
+    for unused in buffer_fill(256,false).freeze() {
+        table=table.push(linear(i/255f64));
+        i=i+1f64;
+    }
+    return table.freeze();
+}
+pub fn encoded(codes:List<u32>,n:f64)->Bool {
+    var count:f64=0f64;
+    var padding:f64=0f64;
+    var valid:Bool=true;
+    for c in codes {
+        if c==61 {padding=padding+1f64;}
+        else {
+            valid=valid && padding==0f64 && ((c>=65 && c<=90) || (c>=97 && c<=122) ||
+                (c>=48 && c<=57) || c==43 || c==47);
+            count=count+1f64;
+        }
+    }
+    return valid && padding<=2f64 && encodedLength(count+padding,n,count);
+}
+pub fn width(count:f64)->Bool {return count<=16f64;}
+pub fn texels(count:f64)->Bool {return count<=16384f64;}
+`,['import "portauthor_space.ink" as g;']);
+}
+
+// Extract the host-facing shell. Preserve loader callbacks, lazy decode
+// caching, typed arrays and exception order while raising repeated math.
+{
+  const file='p92-asset-textures';
+  const block=(a,b)=>portion(file,a,b);
+  const header=`
+const num=x=>typeof x==='number'?x:NaN;
+const text=x=>typeof x==='string'?x:'';
+export function textureServices(I,K){
+  const maxEdge=128,channels=I.channels();
+  const list=x=>Array.isArray(x)?Array.from(x,num):[];
+  const inRange=(x,lo,hi)=>I.inRange(num(x),lo,hi);
+  const integer=(x,lo,hi)=>I.integer(num(x),lo,hi);
+  const vector=(v,n,lo,hi)=>Array.isArray(v)&&v.length===n&&I.vector(Array.from(v,num),n,lo,hi);
+  const component=a=>I.component(num(a.componentType),!!a.normalized);
+  const V=I;
+`;
+  const checks=rewrite(block('  const wraps=', '  function edge('),[
+    [block('  const wraps=', '  const unpack='),
+      `  let linearByte;
+  const bytes=(s,n)=>typeof s==='string'&&s.length===4*Math.ceil(n/3)&&
+    I.encoded(Array.from({length:s.length},(_,i)=>s.charCodeAt(i)),n);
+`],
+    [block('  const channels=', '  function validate('),''],
+    ['images.length>maxMaps','!I.width(images.length)'],
+    ['maps.length>maxMaps','!I.width(maps.length)'],
+    ['sum>maxPixels','!I.texels(sum)'],
+    ['sum+=width*height','sum+=I.size(width,height)'],
+    ['!Array.from(bindings).every(v=>integer(v,-1,maps.length-1))','!I.indices(Array.from(bindings,num),faces,-1,maps.length-1)'],
+    [block("        const min=channel===", " throw Error('Invalid asset '+channel+' sampler')"),
+      `        if(channel==='color'&&!I.alpha(alphaMode===undefined?'OPAQUE':text(alphaMode),
+            alphaCutoff===undefined?.5:num(alphaCutoff),opacity===undefined?1:num(opacity))||
+           !Array.isArray(factor)||!I.factor(channel,Array.from(factor,num))||
+           (image!==undefined||channel==='normal')&&(!Array.isArray(wrap)||wrap.length!==2||
+             !I.sampler(num(image),images.length,text(wrap[0]),text(wrap[1]),text(filter))))`],
+    [block("    if(channel==='color'&&!vector(base", "    if(!info||!integer(info.index"),
+      `    const alphaMode=material?.alphaMode??'OPAQUE', alphaCutoff=material?.alphaCutoff??.5;
+    const {code,factor,constant}=I.material(channel,list(base),list(glow),num(strength),text(alphaMode),
+      num(alphaCutoff),num(info?.scale??1),num(pbr?.roughnessFactor??1));
+    if(code===1)throw Error('Invalid GLB '+channel+' factor');
+    if(code===2)throw Error('Invalid GLB alpha material');
+    const alpha=channel==='color'?{alphaMode,alphaCutoff,opacity:base[3]}:{};
+    if(info===undefined)return constant?{factor,...alpha}:null;
+`],
+    [block('    if(!integer(source,0,0x7fffffff)', " throw Error('Invalid GLB '+channel+' coordinates')"),
+      '    if(!I.validUV(num(source),list(scale),list(offset),num(rotation)))'],
+    [block('    const wrap=[wraps.get(', '  }\n\n  function checkPrimitive'),
+      `    const wrap=[I.wrapCode(num(sampler?.wrapS??10497)),I.wrapCode(num(sampler?.wrapT??10497))];
+    const filter=I.filterCode(num(sampler?.magFilter??9729));
+    if(!filter||wrap.includes(''))throw Error('Unsupported GLB texture sampler');
+    return {index,scale,offset,rotation,factor,...alpha,source:texture.source,wrap,filter};
+`],
+    ...['a','color'].map(x=>['('+x+'.componentType===5126&&!'+x+'.normalized||[5121,5123].includes('+x+'.componentType)&&'+x+'.normalized)','component('+x+')']),
+    [block("    if(!['image/png','image/jpeg']", " throw Error('GLB base color needs"),
+      '    if(!view||!I.embedded(text(mime),num(view.buffer),num(start),num(length),glb.bin.length))'],
+    [block('    const scale=Math.min(1,limit/', '    const rgb=new Uint8Array'), '    const [w,h]=I.extent(width,height,limit);\n'],
+    ['Math.min(width-1,Math.floor((x+.5)*width/w))','I.sample(x,width,w)'],
+    ['Math.min(height-1,Math.floor((y+.5)*height/h))','I.sample(y,height,h)'],
+    ['images.length>=maxMaps','!I.width(images.length+1)'],
+    ['layer.maps.length>=maxMaps','!I.width(layer.maps.length+1)'],
+    [block('        const u=src.get(i,0)', '      }\n    }\n    function storeFrame'),
+      `        const slot=(firstVertex+i)*2;
+        [layer.uv[slot],layer.uv[slot+1]]=I.uv(src.get(i,0),src.get(i,1),...spec.scale,c,s,...spec.offset);
+`],
+    ['{M,V}=K','{M}=K'],
+    ['const byte=n=>128+Math.round(n*127);','const byte=n=>I.byte(n);'],
+    ['Math.round(q*255)','I.tint(q)'],['Math.round(alpha*255)','I.tint(alpha)']
+  ]);
+  const sampling=rewrite(block('  const compiled=new WeakMap()', '  const specularGain='),[
+    ['=recipe, {V}=K;','=recipe;'],
+    ['      const stride=alpha?', '      if(encoded)linearByte??=I.byteTable();\n      const stride=alpha?'],
+    ['    const mix=(a,b,q)=>a+(b-a)*q;\n',''],
+    [block('        const [i,j,k]=ids(t)', '    }\n    function interpolate'),
+      `        const [i,j,k]=ids(t);
+        projection.set(t,I.project(localPoint(i),localPoint(j),localPoint(k)));
+      }
+      return I.weights(projection.get(t),[x,y,z]);
+`],
+    [block('      const [i,j,k]=vertices,[a,b,c]', '      frames.set(t,entry);'),
+      `      const [i,j,k]=vertices,uv=normalLayer.uv;
+      const entry=I.frame(localPoint(i),localPoint(j),localPoint(k),uv[2*j]-uv[2*i],uv[2*k]-uv[2*i],
+        uv[2*j+1]-uv[2*i+1],uv[2*k+1]-uv[2*i+1]);
+`],
+    [block('      const authored=normals&&', '    }\n    function at(t,u,v)'),
+      `      return I.mapped(legs,normals?decode(normals,3):[],tangents?decode(tangents,4):[],geometric||[],
+        tangents?interpolate(tangents,4,vertices,weights,3)-128:0,
+        texel(normalLayer,map,vertices,weights,false),map.factor);
+`],
+    [block('      const [a,b,c]=vertices, [wa,wb,wc]', '    }\n    function texel'),
+      `      const [a,b,c]=vertices;
+      return I.weight(values[stride*a+channel],values[stride*b+channel],values[stride*c+channel],weights);
+`],
+    [block('      const x=interpolate(layer.uv', '      return Array.from({length:count}'),
+      `      const [a,b,c,d,fx,fy]=I.texel(interpolate(layer.uv,2,vertices,weights,0),
+        interpolate(layer.uv,2,vertices,weights,1),width,height,nearest,...map.wrap,stride);
+      const offsets=[a,b,c,d];
+`],
+    ['return mix(mix(a,b,fx),mix(c,d,fx),fy);','return I.bilinear(a,b,c,d,fx,fy);'],
+    ['srgb(value*tint*map.factor[c])','I.tintChannel(value,tint,map.factor[c])'],
+    [block('      const alpha=K.clamp', '    }\n    function frame'),
+      "      return I.opacity(image,tint,map.opacity??1,map.alphaMode==='MASK',map.alphaCutoff??.5);\n"],
+    ['[1-u-v,u,v]','I.bary(u,v)'],
+    ['V.norm(V.cross(V.sub(b,a),V.sub(c,a)))','I.normal(a,b,c)']
+  ]);
+  writeFileSync('web/portauthor-textures.mjs',banner+header+checks+sampling+`
+  function highlight(normal,roughness,light,view){
+    const gloss=I.gloss(+roughness);
+    if(!gloss)return 0;
+    return I.highlight(Array.from(normal,Number),gloss,Array.from(light,Number),Array.from(view,Number));
+  }
+  function shade({color,normal,roughness=1,emission=[0,0,0]},{irradiance=1,light,view}={}){
+    const extra=normal&&light&&view?highlight(normal,roughness,light,view):0;
+    return color.map((value,i)=>I.shade(+value,+irradiance,extra,+emission[i]));
+  }
+  return {validate,checkPrimitive,read,sampler,shade,highlight,
+    baseColor:(document,part)=>binding(document,part,'color'),embeddedImage:embedded};
+}
+`);
+}
+
+{
+  const file='p91-asset-meshes',block=(a,b)=>portion(file,a,b);
+  const shell=rewrite(block('  const maxVertices =','  A.assetMeshes ='),[
+    ['Number.isSafeInteger(value) && value >= 0 && value < max','I.window(num(value),max)'],
+    [block('    if (header.getUint32(0,true)', " throw Error('Expected a complete GLB"),
+      '    if (!I.header(header.getUint32(0,true),header.getUint32(4,true),header.getUint32(8,true),bytes.byteLength))'],
+    ['length % 4 || start + length > bytes.length','!I.chunk(length,start,bytes.length)'],
+    ['!inRange(index,nodes.length) || depth > 48 || visited.has(index)','!I.hierarchy(num(index),nodes.length,depth,visited.has(index))'],
+    [block('    if (!Number.isInteger(size) || size < 8', '        !triplet(light)'),
+      '    if (!I.preview(num(size),num(padding),num(yaw),num(pitch)) ||\n'],
+    ["id.length > 0 && id.length <= 80 && !['__proto__', 'constructor', 'prototype'].includes(id)",'I.validSocket(id,id.length)'],
+    [block("        positions.length < 9", "      throw Error('Invalid triangle mesh"),
+      `        !I.geometry(positions.map(num),triangles.map(num),positions.length/3,triangles.length/3))
+`],
+    [block('    if (!Array.isArray(colors)', "      throw Error('Invalid mesh face"),
+      `    if (!Array.isArray(colors) || !Array.isArray(faceColors) ||
+        !I.colors(colors.map(row=>Array.isArray(row)?row.map(num):[]),faceColors.map(num),triangles.length/3))
+`],
+    [block('!triplet(socket?.p)', "      throw Error('Invalid mesh socket"),
+      `!Array.isArray(socket?.p) ||
+          !Array.isArray(socket.dir) || !I.socket(socket.p.map(num),socket.dir.map(num)))))
+`],
+    [block('    let area = 0;', " throw Error('Mesh surface area"),
+      `    const points=Array.from({length:positions.length/3},(_,i)=>positions.slice(3*i,3*i+3));
+    if (!I.area(points,triangles))`],
+    ['!Number.isFinite(size) || size < .05 || size > 3','!I.inRange(num(size),.05,3)'],
+    [block('    const colors = [], keys =', '    return validate({ type:'),
+      `    const rows=[];
+    for(let i=0;i<fitted.tri.length;i+=3){
+      const material=fitted.tmat?.[i/3]??0;
+      if(fitted.vcol){
+        const vertex=j=>{
+          const start=fitted.tri[i+j]*3;
+          return Array.from(fitted.vcol.slice(start,start+3));
+        };
+        rows.push(I.average(vertex(0),vertex(1),vertex(2)));
+      }else rows.push(Array.from(fitted.mats?.[material]?.rgb||[.7,.7,.7],Number));
+    }
+    const {colors,faceColors}=I.palette(rows);
+    const rounded=x=>I.rounded(x);
+`],
+    [block('      if (!Number.isSafeInteger(stride)', " throw Error('GLB accessor is out"),
+      '      if (!I.access(num(stride),row,begin,v.byteLength,bin.length,offset,a.count))'],
+    ['indices % 3 || vertices > maxVertices || triangles > maxTriangles','!I.budget(vertices,triangles,indices)'],
+    ['K.V.len(light)','I.len(light)'],
+    ['{positions,triangles}=asset, {V}=K','{positions,triangles}=asset, V=I'],
+    ['[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)]','I.frustum(yaw,pitch)'],
+    ['[Math.cos(yaw),0,-Math.sin(yaw)]','I.right(yaw)'],
+    [block('    const scale=size*(1-2*padding)', '    const pixels=new Uint8ClampedArray'),
+      `    const [scale,centerX,centerY]=I.fit(size,padding,minX,minY,maxX,maxY);
+    for (const point of points)
+      [point[0],point[1]]=I.screen(point[0],point[1],size,centerX,centerY,scale);
+`],
+    ['V.norm(V.cross(V.sub(point(ib),origin),V.sub(point(ic),origin)))','I.normal(origin,point(ib),point(ic))'],
+    ['.46+.54*Math.max(0,V.dot(n,sun))','I.light(V.dot(n,sun),false)'],
+    ['.22+.78*Math.max(0,V.dot(material.normal,sun))','I.light(V.dot(material.normal,sun),true)'],
+    [block('      const left=Math.max(0,Math.ceil', '      for (let y=top;'),
+      `      const [left,right]=I.bounds(ax,bx,cx,size),[top,bottom]=I.bounds(ay,by,cy,size);
+`],
+    ['const dx=x+.5-ax, dy=y+.5-ay, u=(dx*vy-dy*vx)/area, v=(ux*dy-uy*dx)/area;',
+      'const [u,v]=I.coords(x,y,ax,ay,ux,uy,vx,vy,area);'],
+    ['u<-1e-8 || v<-1e-8 || u+v>1+1e-8','!I.inside(u,v)'],
+    ['az+u*(bz-az)+v*(cz-az)','I.depth(az,bz,cz,u,v)'],
+    [block('    const linear = q =>', '    return {width:size,height:size,pixels};'),
+      `    for(const [pixel,layers] of fragments.entries()){
+      if(!layers.length)continue;
+      layers.sort((a,b)=>a.z-b.z);
+      pixels.set(I.composite(layers),pixel*4);
+    }
+`],
+    ['Math.round(value*gain*255)','I.tint(value*gain)'],['Math.round(v*255)','I.tint(v)']
+  ]);
+  writeFileSync('web/portauthor-meshes.mjs',banner+`
+import {numericKernels} from './portauthor-values.mjs';
+import {textureServices} from './portauthor-textures.mjs';
+import {surfaceServices} from './portauthor-surfaces.mjs';
+
+const num=x=>typeof x==='number'?x:NaN;
+export function installMeshes(functions,K,provide,{clone},original){
+  const I=numericKernels(functions),M=K.mesh;
+  const assetTextures=textureServices(I,K);
+  const {freeze,isImmutable}=K.authoring.data;
+  const A={data:{clone,freeze,isImmutable},assetTextures};
+`+shell+`  const assetMeshes={recipe,validate,fromGLB,importGLB,colorSampler,thumbnail,
+    shadeMaterial:(material,options)=>assetTextures.shade(material,options),
+    highlight:(normal,roughness,light,view)=>assetTextures.highlight(normal,roughness,light,view)};
+  const assetSurfaces=surfaceServices(I,K,{assetMeshes,assetTextures},original);
+  for(const [domain,methods] of Object.entries({assetTextures,assetMeshes,assetSurfaces}))
+    for(const [name,fn] of Object.entries(methods))
+      provide('KIT.authoring.'+domain+'.'+name,fn,{partial:!['shade','shadeMaterial','highlight','embeddedImage'].includes(name)});
+}
+`);
+}
+
+{
+  const file='p93-asset-surfaces',block=(a,b)=>portion(file,a,b);
+  const body=rewrite(block('  function fitted(', '  A.assetSurfaces ='),[
+    ['    const { V } = K;\n',''],
+    ['K.V.', 'V.'],
+    ['!(Number.isFinite(res) && res > 0) || !Number.isSafeInteger(maxSplats) || maxSplats < 1','!I.spacing(num(res),num(maxSplats))'],
+    ['!Number.isFinite(res) || res <= 0 || !Number.isSafeInteger(maxSplats) || maxSplats < 1','!I.spacing(num(res),num(maxSplats))'],
+    ['!Number.isFinite(ambient) || ambient < 0 || ambient > 1','!I.inRange(num(ambient),0,1)'],
+    ['Math.max(1, Math.ceil(area / (res * res * .68)))','I.stamps(area,res)'],
+    [block('      const uu = V.dot', '      const settings ='),
+      '      const [uAxis,vAxis]=I.axes(ab,ac);\n      if(!uAxis)continue;\n'],
+    ['u < -1e-5 || v < -1e-5 || u + v > 1.00001','!I.pattern(u,v)'],
+    ['ambient + (1 - ambient) * Math.max(0, V.dot(material.normal, light))','I.irradiance(ambient,V.dot(material.normal,light))'],
+    [block('        let u = (i + .5)', '        builder.surfaceNext('),
+      '        const [u,v]=I.stampUV(i,count),point=I.placed(p[0],ab,ac,u,v);\n'],
+    ['res * .84, res * .035','...I.radius(res)'],
+    [block('    const box = K.mesh.box', '    return builder.finish('),
+      '    const box=K.mesh.box(placed.mesh), [x,y,z,dist,radius]=I.camera(box.lo,box.hi);\n'],
+    ['cam: { target, dist: radius * 3.6','cam: { target:[x,y,z], dist'],
+    ['radius: Math.max(1, radius)','radius'],
+    [block('    if (!Number.isInteger(cells)', "      throw Error('Asset fields"),
+      '    if (!I.grid(num(cells),options.thick===undefined?0:num(options.thick)))\n'],
+    ['!Number.isFinite(cutoff) || cutoff <= 0 || cutoff > 1','!I.threshold(num(cutoff))'],
+    ['[(a[0]+b[0]+c[0])/3, (a[1]+b[1]+c[1])/3]','[I.center(a[0],b[0],c[0]),I.center(a[1],b[1],c[1])]'],
+    ['V.add(origin, V.add(V.mul(u, x), V.mul(v, y)))','I.placed(origin,u,v,x,y)'],
+    [block('        const span=axis=>', '      }\n      for (let i=0;i<steps;'),
+      '        const span=axis=>I.span(...ids.map(i=>uv[i*2+axis]));\n        steps=I.steps(span(0),span(1),image.width,image.height);\n'],
+    ['const a=[i/steps,j/steps], b=[(i+1)/steps,j/steps], c=[i/steps,(j+1)/steps];',
+      'const [x,y,u,v]=I.lattice(i,j,steps),a=[x,y],b=[u,y],c=[x,v];'],
+    ['[(i+1)/steps,(j+1)/steps]','[u,v]']
+  ]);
+  writeFileSync('web/portauthor-surfaces.mjs',banner+`
+const num=x=>typeof x==='number'?x:NaN;
+export function surfaceServices(I,K,A,original){
+  const V=I,makeBuilder=(...args)=>original('makeBuilder')(...args),makeSculpt=(...args)=>original('makeSculpt')(...args);
+`+body+`  return {splat,world,field};
+}
+`);
+}

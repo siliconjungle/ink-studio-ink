@@ -111,6 +111,15 @@ for(const loop of [undefined,{from:3,to:10,state:'restore'},{from:3,to:10,state:
     });
   }
 }
+for(let n=0;n<39;n++){
+  const cuts=Array.from({length:n},(_,i)=>({id:'cut'+i,frame:Math.floor(s.random()*10)}));
+  const rules=Object.fromEntries(cuts.map((cut,i)=>[cut.id,i%3?{state:'reset',warmup:i}:{state:'carry'}]));
+  compare('stable cut order '+n,api=>{
+    const calls=[];
+    const plan=api.simulationTransport.compile({cuts:rules},{at:frame=>{calls.push(frame);return clock.at(frame);}},cuts);
+    return {calls,locations:Array.from({length:12},(_,frame)=>plan.locate(clock.at(frame)))};
+  });
+}
 async function place(api){
   const source={id:'clock',dt:.1};
   const site=api.simulationPlace({id:'port',source,visual:false,canArrive:()=>true});

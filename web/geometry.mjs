@@ -24,6 +24,7 @@ import {planeClipping} from './geometry-planes.mjs';
 import {meshClipping} from './geometry-trim.mjs';
 import {triangulation} from './geometry-delaunay.mjs';
 import {patchSampling} from './geometry-patch.mjs';
+import {plans} from './geometry-plans.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -210,7 +211,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
     provide('KIT.procedural.fields.spectral.'+key,fn);
   for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
     provide('KIT.procedural.contacts.'+key,fn);
-  for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))
+  const footprints=plans(ink('geometry_plans'),ink('geometry_prisms'),data);
+  for(const [key,fn] of Object.entries({...routes(compiledModule('geometry_routes'),data),...footprints.routes}))
     provide('KIT.procedural.routes.'+key,fn);
   // Keep the expression factory partial until its named-stream and
   // coordinate chart dependencies are installed.
@@ -219,7 +221,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const tetrahedra=implicit(ink('geometry_implicit'),data,procedures.builder);
   const lattices=distances(ink('geometry_distance'));
   const clipping={...planeClipping(ink('geometry_planes')),...meshClipping(ink('geometry_trim'),procedures.builder)};
-  const planar=triangulation(ink('geometry_delaunay'),data);
+  const planar={...triangulation(ink('geometry_delaunay'),data),...footprints.geometry};
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);

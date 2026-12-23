@@ -16,21 +16,26 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,150);
-const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation)/.test(key));
+assert.equal(registered.size,161);
+const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,71);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,70);
 assert.equal(registered.get('KIT.world.stepDebug.firstDivergence').fn,registered.get('KIT.world.runtime.firstDivergence').fn);
-for(const key of ['query.condition','query.keyedChanges','simulationPlace','runtime.replay','storyEvents.timeline'])
+for(const key of ['query.projection','query.keyedChanges','simulationPlace','runtime.replay','storyEvents.timeline'])
   assert.equal(registered.get('KIT.world.'+key).partial,true);
 assert.equal(registered.get('KIT.world.sparseSolver').fn,registered.get('KIT.world.solvers.sparse').fn);
 for(const path of ['spatialFields.define','signalCrossings.bind'])assert.ok(registered.get('KIT.world.'+path).partial);
 const added=[...registered].filter(([path])=>/^KIT\.world\.(runtime\.|stepDebug\.|runRecords\.|simulation|storyEvents\.|query\.keyedChanges$)/.test(path));
 assert.equal(added.length,30);
 assert.deepEqual(added.filter(([,item])=>!item.partial).map(([name])=>name).sort(),
-  ['KIT.world.simulationAggregate.isAggregate','KIT.world.simulationAggregate.modelSpec']);
-for(const path of ['solvers.root','traceMeasurements.frequency','traceMeasurements.spectrum','spatialFields.grid'])
+  ['KIT.world.runRecords.difference','KIT.world.simulationAggregate.isAggregate','KIT.world.simulationAggregate.modelSpec',
+    'KIT.world.stepDebug.actionSystem']);
+for(const path of ['storyBudgets.create','storyBudgets.unrelated','storyCleanup.compile','soundEvents.describe'])
+  assert.equal(registered.get('KIT.world.'+path).partial,true);
+for(const path of ['query.condition','storyCommitments.validCallbacks','storyChildren.capture','storyChildren.inspect',
+  'storyBudgets.validate','storyCleanup.advance','storyCleanup.begin','storyCleanup.valid','soundEvents.validate','soundEvents.detailsOK',
+  'solvers.root','traceMeasurements.frequency','traceMeasurements.spectrum','spatialFields.grid'])
   assert.equal(registered.get('KIT.world.'+path).partial,false);
 const seen=new Set();
 function outcome(fn,args){

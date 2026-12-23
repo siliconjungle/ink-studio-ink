@@ -54,4 +54,11 @@ for(const [spec,method] of [[recording,'read'],[envelopes,'readEnvelopes']]){
 }
 compare('read',{...checkpoint,events:[{...events[0],system:'other'}]});
 compare('read',{...recording,events:[events[0],{...events[0],eventContext:{branch:'alt'}}]});
+const sequence=['1.111','1.02','1.2','1.0001','1.01','2.0','1.9999','1.0'];
+const ordered=compare('read',{...checkpoint,events:[],history:sequence.map(id=>({...events[0],id,tick:+id[0]}))});
+assert.deepEqual(ordered.events.map(row=>row.id),['1.0','1.0001','1.01','1.02','1.2','1.111','1.9999','2.0']);
+const many=Array.from({length:259},(_,i)=>({...events[i%events.length],tick:i+1,id:(i+1)+'.0'}));
+const crowded={...checkpoint,tick:259,events:[],history:many.reverse()};
+assert.equal(compare('timeline',crowded).markers.length,259);
+assert.equal(compare('analyze',crowded).timeline.length,259);
 s.report();

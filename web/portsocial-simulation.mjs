@@ -455,9 +455,10 @@ export function simulationServices(I,K,original){
         (rule.warmup===undefined||rule.state==='reset'&&integer(rule.warmup,max))),
       'Invalid simulation cut policy or warm-up');
       const origins=[{frame:0,tick:0,cut:null,warmup}];
-      for(const cut of cuts.slice().sort((a,b)=>a.frame-b.frame)) {
-        const rule=own(rules,cut.id)?rules[cut.id]:undefined;
-        if(rule?.state==='reset') origins.push({frame:cut.frame,tick:clock.at(cut.frame).tick,cut:cut.id,warmup:rule.warmup??0});
+      const resets=cuts.map(cut=>own(rules,cut.id)&&rules[cut.id]?.state==='reset');
+      for(const index of I.orderedKeys(cuts.map(cut=>+cut.frame),resets)){
+        const cut=cuts[index];
+        origins.push({frame:cut.frame,tick:clock.at(cut.frame).tick,cut:cut.id,warmup:rules[cut.id].warmup??0});
       }
       let firstTick=0,lastTick=0;
       if(loop!==undefined) {

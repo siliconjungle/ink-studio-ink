@@ -293,6 +293,32 @@ export function stories(I,K){
   const revision=row=>timing(row).revision;
   const pending=row=>I.pending(tag(row?.handoffs?.last?.decision));
 `];
+// Dynamic records cross the ABI as corresponding field slots. Keep
+// object identity, enumerable counts and missing keys distinct from null.
+const pairHost=`
+  function dataPair(a,b,slots=[],present=true){
+    const left=a!==null&&typeof a==='object',right=b!==null&&typeof b==='object';
+    const traverse=left&&right&&a!==b;
+    const keys=traverse?Object.keys(a):[];
+    slots.push({present,same:a===b,left,right,arrayA:Array.isArray(a),arrayB:Array.isArray(b),
+      sizeA:keys.length,sizeB:traverse?Object.keys(b).length:0});
+    for(const key of keys)dataPair(a[key],b[key],slots,own(b,key));
+    return slots;
+  }
+`;
+const pairInk=`
+record Slot {present:Bool,same:Bool,left:Bool,right:Bool,arrayA:Bool,arrayB:Bool,sizeA:u32,sizeB:u32,}
+pub fn equivalent(fields:List<Slot>)->Bool {
+    var matchAll:Bool=true;
+    for field in fields {
+        matchAll=matchAll&&field.present&&(field.same||
+            (field.left&&field.right&&field.arrayA==field.arrayB&&field.sizeA==field.sizeB));
+    }
+    return matchAll;
+}
+`;
+storyHost.push(pairHost);
+storyInk.push(pairInk);
 function storySource(name,api,start){
   select(name,'  W.'+api+' =');
   body=body.slice(body.indexOf(start));
@@ -370,7 +396,7 @@ region('  function validCallbacks','  function valid(spec',`function validCallba
       return {name:tag(name),status:tag(status),reason:tag(reason),same:history?.callback===rule?.callback.id,
         history:tag(history?.status),field:typeof history?.field==='string',
         applied:value===undefined?'':value===true?'yes':value===false?'no':'invalid',
-        when:!!rule&&value===true&&equal(actual.when,rule.when)};
+        when:rule&&value===true?dataPair(actual.when,rule.when):[]};
     }));
   }`);
 group('storyCommitments','compile,checkProposal,attempt,blocked,pass,reasons,releases,validCallbacks,valid,inspect');
@@ -443,11 +469,76 @@ region('    let assigned = row.commitment.order','    const last = saved.last;',
 edit('proof(last,saved.transfers.length,assigned,priorTick)','proof(last,tail.index,assigned(tail.index),tail.prior)');
 group('storyHandoffs','compile,revision,assignment,pending,request,update,attempt,cancel,creditAt,valid,inspect,blockers:reasons');
 
+// Stable host order is observable through read callbacks and clock.at.
+// The JS ABI supplies UTF-16 units for string keys and f64 for frame keys.
+function stableOrder(words){
+  const type=words?'List<u32>':'f64',empty=words?'[]':'0f64';
+  return `
+record Order {indices:List<u32>,width:u32,}
+fn before(a:${type},b:${type})->Bool {
+    ${words?`let n=if length(a)<length(b) {length(a)} else {length(b)};
+    let zero:u32=0;
+    let i=repeat_until(n,zero,fn(k)=>k>=n||a.at_or(k,0)!=b.at_or(k,0),fn(j)=>fn(k)=>k+1);
+    return if i==n {length(a)<=length(b)} else {a.at_or(i,0)<b.at_or(i,0)};`:'return !(a>b);'}
+}
+fn mergePass(keys:List<${type}>,order:Order)->Order {
+    let n=length(order.indices);
+    let width=order.width;
+    var output:Buffer<u32>=Buffer.empty();
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=width;
+    var i:u32=0;
+    for unused in order.indices {
+        if i==start+width+width {
+            start=i;
+            left=i;
+            right=i+width;
+        }
+        let a=order.indices.at_or(left,0);
+        let b=order.indices.at_or(right,0);
+        if right>=n||right>=start+width+width||(left<start+width&&before(keys.at_or(a,${empty}),keys.at_or(b,${empty}))) {
+            output=output.push(a);
+            left=left+1;
+        } else {
+            output=output.push(b);
+            right=right+1;
+        }
+        i=i+1;
+    }
+    return Order{indices:output.freeze(),width:width+width};
+}
+pub fn orderedKeys(keys:List<${type}>,enabled:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for key in keys {
+        if enabled.at_or(i,true) {indices=indices.push(i);}
+        i=i+1;
+    }
+    let initial=Order{indices:indices.freeze(),width:1};
+    let sorted=repeat_until(32,initial,fn(v)=>v.width>=length(v.indices),fn(j)=>fn(v)=>mergePass(keys,v));
+    ${words?`var result:Buffer<u32>=Buffer.empty();
+    var last:u32=length(keys);
+    for index in sorted.indices {
+        if last==length(keys)||!before(keys.at_or(index,[]),keys.at_or(last,[])) {result=result.push(index);}
+        last=index;
+    }
+    return result.freeze();`:'return sorted.indices;'}
+}
+`;
+}
+storyInk.push(stableOrder(true));
 storySource('pu229-story-children','storyChildren','  const waitIds');
 rule('terminal',{status:S},"return status==='completed'||status==='failed'||status==='withdrawn'||status==='expired';");
 rule('childTime',{present:B,actual:B,tick:N,leftAt:N},'return present?actual&&!(tick>leftAt):!actual||!(tick<leftAt);');
 rule('childOpened',{parent:B,parentVisit:N,visit:N,world:B,initial:B,tick:N,enteredAt:N},
   'return parent?parentVisit<=visit:world&&initial&&tick<=enteredAt;');
+region('  const watched','  function status',`function unique(ids){
+    const words=ids.map(key=>Array.from({length:key.length},(_,i)=>key.charCodeAt(i)));
+    return I.orderedKeys(words,[]).map(i=>ids[i]);
+  }
+  const watched=(stage,branches)=>unique([...(stage.children?.open??[]),...waitIds(stage),
+    ...branches.flatMap(branch=>Object.keys(branch.requiresChildren??{}))]);`);
 edit('terminal.has(observed?.status)','I.terminal(tag(observed?.status))');
 edit('terminal.has(row?.status)','I.terminal(tag(row?.status))');
 region('    const ids = waitIds(stage), pending','  function validResults',`    const ids=waitIds(stage);
@@ -456,7 +547,7 @@ region('    const ids = waitIds(stage), pending','  function validResults',`    
 
   function gate(stage,branch,results){
     const wait=waitIds(stage),conditions=branch.requiresChildren??{};
-    const ids=[...new Set([...wait,...Object.keys(conditions)])].sort();
+    const ids=unique([...wait,...Object.keys(conditions)]);
     const rows=ids.map(id=>{
       const present=own(results,id),required=own(conditions,id);
       const matches=present&&required?Object.entries(conditions[id]).map(([key,expected])=>results[id][key]===expected):[];
@@ -468,7 +559,7 @@ region('    const ids = waitIds(stage), pending','  function validResults',`    
     return {rejected:reason,[key]:indices.map(i=>ids[i])};
   }`);
 region('      if (own(children, id))','\n    }\n    return !gate',`      const present=own(children,id);
-      if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!equal(children[id],actual))return false;`);
+      if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!I.equivalent(dataPair(children[id],actual)))return false;`);
 region('      return parent ?','\n    });',`      return I.childOpened(!!parent,+parent?.visit,+visit.visit,first?.deadline?.clock==='world',
         first?.from===null,+first?.tick,+visit.enteredAt);`);
 edit('return Object.fromEntries(ids.map(id => [id, result(read(id))]).filter(([, value]) => value !== null));',
@@ -747,23 +838,117 @@ pub fn controlled(resolve:List<String>,branch:String,otherwise:Bool)->Bool {
 `);
 
 storySource('pu1-world-query','query','  function condition');
-body=body.slice(0,body.indexOf('  const parentOf'));
+body=body.slice(0,body.indexOf('  const lookFields'));
 rule('predicate',{op:S,numericPair:B,actual:N,expected:N,matched:B,existsValue:B},
   `return op==='eq'||op==='in'?matched:op==='ne'?!matched:op==='exists'?existsValue:
     !numericPair?false:op==='lt'?actual<expected:op==='lte'?actual<=expected:op==='gt'?actual>expected:actual>=expected;`);
-edit('return own(rule,\'all\') ? results.every(Boolean) : results.some(Boolean);',
-  "return I.logical(results.filter(()=>true),own(rule,'all'));");
-region("    switch (rule.op","\n  }\n",`    const op=rule.op??'eq';
-    if(!['eq','ne','exists','lt','lte','gt','gte','in'].includes(op))throw Error('Unknown condition operator '+rule.op);
-    const matched=op==='in'?Array.isArray(expected)&&expected.some(item=>equal(actual,item)):
-      (op==='eq'||op==='ne')&&equal(actual,expected);
-    return I.predicate(op,numeric,numeric?actual:0,numeric?expected:0,matched,actual!==undefined);`);
-group('queryRules','condition');
+// Preserve Studio's JSON Pointer validation and own-field reads at the ABI.
+const worldData=readFileSync('node_modules/ink-studio/src/kit/pu0-world-data.js','utf8');
+const pointer=worldData.slice(worldData.indexOf('  function selector('),worldData.indexOf('  function bindLook('));
+if(!pointer.includes('function read('))throw Error('Missing world pointer reader');
+region('  function condition','  const parentOf',`const safeKey=key=>typeof key==='string'&&key.length>0&&!['__proto__','prototype','constructor'].includes(key);
+${pointer}
+  function condition(rule,value){
+    const rows=[];
+    function encode(rule,parent){
+      const index=rows.length;
+      const row={parent,op:'always',actual:0,expected:0,exists:false,pairs:[]};
+      rows.push(row);
+      if(rule===undefined)return;
+      check(record(rule),'Expected a condition');
+      if(own(rule,'all')||own(rule,'any')){
+        const list=rule.all??rule.any;
+        check(Array.isArray(list)&&list.length<=128,'Invalid logical condition');
+        row.op=own(rule,'all')?'all':'any';
+        list.forEach(part=>encode(part,index));
+        return;
+      }
+      if(own(rule,'not')){row.op='not';encode(rule.not,index);return;}
+      check(Object.keys(rule).every(key=>['path','op','value'].includes(key)),'Unknown condition property');
+      const actual=rule.path===undefined?value:read(value,selector(rule.path)),expected=rule.value;
+      row.op=rule.op??'eq';
+      if(!['eq','ne','exists','lt','lte','gt','gte','in'].includes(row.op))throw Error('Unknown condition operator '+rule.op);
+      row.exists=actual!==undefined;
+      row.actual=typeof actual==='number'?actual:NaN;
+      row.expected=typeof expected==='number'?expected:NaN;
+      if(row.op==='eq'||row.op==='ne')row.pairs=[dataPair(actual,expected)];
+      if(row.op==='in'&&Array.isArray(expected))expected.forEach(item=>row.pairs.push(dataPair(actual,item)));
+    }
+    encode(rule,0);
+    return I.condition(rows);
+  }`);
+rule('closeTo',{x:N,y:N,z:N,a:N,b:N,c:N,radius:N},'return Math.hypot(x-a,y-b,z-c)<=radius;');
+rule('rebuild',{current:B,same:B,edits:B},'return !current||(!same&&!edits);');
+rule('localPosition',{posed:B,attached:B},'return !posed&&!attached;');
 storyInk.push(`
-pub fn logical(items:List<Bool>,all:Bool)->Bool {
+record Bounds3 {min:List<f64>,max:List<f64>,}
+record Region {min:List<f64>,max:List<f64>,wide:Bool,}
+pub fn extend(bounds:Bounds3,point:List<f64>)->Bounds3 {
+    var lo:Buffer<f64>=Buffer.empty();
+    var hi:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for x in point {
+        lo=lo.push(numeric.min(bounds.min.at_or(i,numeric.infinity()),x));
+        hi=hi.push(numeric.max(bounds.max.at_or(i,-numeric.infinity()),x));
+        i=i+1;
+    }
+    return Bounds3{min:lo.freeze(),max:hi.freeze()};
+}
+pub fn region(bounds:Bounds3,point:List<f64>,radius:f64)->Region {
+    var lo:Buffer<f64>=Buffer.empty();
+    var hi:Buffer<f64>=Buffer.empty();
+    var wide:Bool=true;
+    var i:u32=0;
+    for x in point {
+        let offset=numeric.max(numeric.abs(x),radius)*2.220446049250313e-16f64;
+        let a=x-radius-offset;
+        let b=x+radius+offset;
+        wide=wide&&a<=bounds.min.at_or(i,numeric.infinity())&&b>=bounds.max.at_or(i,-numeric.infinity());
+        lo=lo.push(a);
+        hi=hi.push(b);
+        i=i+1;
+    }
+    return Region{min:lo.freeze(),max:hi.freeze(),wide:wide};
+}
+`);
+edit('  const parentOf',`  const W=K.world,origin=Object.freeze([0,0,0]);
+  const vector=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+  const parentOf`);
+edit('!before||before.entities!==entities&&!edits','I.rebuild(!!before,before?.entities===entities,!!edits)');
+edit('!poses.length&&!parentOf(row)','I.localPosition(!!poses.length,!!parentOf(row))');
+region('      for(let axis=0;axis<3;axis++){','      tree.set(id,',`bounds=I.extend(bounds,p);`);
+region('      const min=point.map','      tree.overlap',`const {min,max,wide:sceneWide}=I.region(bounds,point,radius);`);
+edit('K.V.dist(point,value.position)<=radius','I.closeTo(...point,...value.position,radius)');
+group('queryRules','condition,projection');
+storyInk.push(`
+fn logical(items:List<Bool>,all:Bool)->Bool {
     var result:Bool=all;
     for value in items {result=if all {result&&value} else {result||value};}
     return result;
+}
+record Predicate {parent:u32,op:String,actual:f64,expected:f64,exists:Bool,pairs:List<List<Slot>>,}
+fn initialPredicate(row:Predicate)->Bool {
+    if row.op=="always"||row.op=="all" {return true;}
+    if row.op=="not"||row.op=="any" {return false;}
+    var matched:Bool=false;
+    for pair in row.pairs {matched=matched||equivalent(pair);}
+    return predicate(row.op,is_finite(row.actual)&&is_finite(row.expected),row.actual,row.expected,matched,row.exists);
+}
+fn propagate(rows:List<Predicate>,i:u32,values:Buffer<Bool>)->Buffer<Bool> {
+    let blank=Predicate{parent:0,op:"",actual:0f64,expected:0f64,exists:false,pairs:[]};
+    let parent=rows.at_or(i,blank).parent;
+    let op=rows.at_or(parent,blank).op;
+    let current=values.at_or(parent,false);
+    let value=values.at_or(i,false);
+    let next=if op=="not" {!value} else {if op=="all" {current&&value} else {current||value}};
+    return values.set(parent,next);
+}
+pub fn condition(rows:List<Predicate>)->Bool {
+    var values:Buffer<Bool>=Buffer.empty();
+    for row in rows {values=values.push(initialPredicate(row));}
+    let n=length(rows);
+    if n==0 {return true;}
+    return repeat_until(n-1,values,fn(v)=>false,fn(j)=>fn(v)=>propagate(rows,n-1-j,v)).freeze().at_or(0,false);
 }
 `);
 
@@ -884,7 +1069,7 @@ group('storyCallbacks','compile,checkUse,inspect,run');
 storyHost.push('  return {storyCallbacks,storyCommitments,storyHandoffs,storyChildren,storyBeats,storyDecisions,storyStages,storyTriggers,storyEvidence,storyDeadlines,query:queryRules};\n}');
 storyInk.push(`
 record CallbackRule {name:String,on:String,otherwise:String,}
-record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:Bool,}
+record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:List<Slot>,}
 pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
     var available:Bool=false;
     for item in checks {available=available||item.name=="availability";}
@@ -900,7 +1085,7 @@ pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
                 } else {
                     ok=ok&&(item.history=="matched"||item.history=="missed")&&item.field;
                     if callback(item.history,rule.on)=="apply" {
-                        ok=ok&&item.applied=="yes"&&item.when&&term(item.status,item.reason,rule.otherwise);
+                        ok=ok&&item.applied=="yes"&&equivalent(item.when)&&term(item.status,item.reason,rule.otherwise);
                     } else {
                         ok=ok&&item.applied=="no"&&item.status=="pass";
                     }
@@ -997,6 +1182,8 @@ export function runtimeServices(I,K){
   }
   function keyedChanges(a,b,{limit=Infinity}={}){return freeze(edits(a,b,limit,false));}
 `];
+runtimeHost.push(pairHost);
+runtimeInk.push(pairInk);
 const runtimeRule=(name,params,statements)=>rule(name,params,statements,runtimeInk);
 const runtimeGroup=(name,keys)=>group(name,keys,runtimeHost);
 
@@ -1027,8 +1214,13 @@ region('        if(last?.tick===tick)','\n      },',`const next=I.submission(tic
         if(next.merge)submissions[submissions.length-1]=next.row;
         else submissions.push(next.row);`);
 edit('dt,fromTick:origin.tick,toTick:end.tick,fromTime:origin.tick*dt,toTime:end.tick*dt','...I.range(origin.tick,end.tick,dt)');
-edit('tickOK(row.tick)&&row.tick>=log.origin.tick&&row.tick<=log.end.tick&&Number.isFinite(row.time)',
-  'I.timed(numeric(row.tick),numeric(row.time),log.origin.tick,log.end.tick)');
+region('    const timed=row=>','    const result=new Map();',`const stamps=(list,shape)=>list.filter(()=>true).map(row=>({
+      valid:record(row)&&shape(row),tick:numeric(row?.tick),time:numeric(row?.time)
+    }));
+    check(I.stamps([stamps(evidence.actions,row=>Array.isArray(row.commands)),
+      stamps(evidence.observations,row=>typeof row.status==='string'&&typeof row.observation==='string'),
+      stamps(evidence.scene.revisions,row=>typeof row.revision==='string')],log.origin.tick,log.end.tick),
+      'Invalid timed run evidence');`);
 region('    const result=new Map();','    if(isImmutable(log))',`const schedule=I.schedule(log.origin.tick,log.end.tick,
       Array.from(evidence.submissions,row=>({tick:record(row)?numeric(row.tick):NaN,count:numeric(row?.count)})),
       Array.from(commands,command=>record(command)?numeric(command.tick):NaN));
@@ -1036,16 +1228,23 @@ region('    const result=new Map();','    if(isImmutable(log))',`const schedule=
     if(schedule.error===2)throw Error('Recorded action must target a tick after its submission');
     if(schedule.error===3)throw Error('Recorded submissions do not cover the command list');
     const result=new Map(schedule.batches.map(({tick,start,end})=>[tick,commands.slice(start,end)]));`);
-region('      for(let index=0;index<Math.max(a.length,b.length);index++){','\n    };',`const matches=Array.from({length:Math.max(a.length,b.length)},(_,i)=>equal(a[i],b[i]));
-      const index=I.firstDifference(matches);
-      if(index<0)return;
-      const left=a[index],right=b[index];
-      return {kind,index,tick:num(I.earlier(+(left?.tick??actual.timing.toTick),+(right?.tick??actual.timing.toTick))),
-        expected:left??null,actual:right??null};`);
+region('      for(let index=0;index<Math.max(a.length,b.length);index++){','\n    };',`// Limit transient ABI storage for large observation logs.
+      const size=Math.max(a.length,b.length);
+      for(let start=0;start<size;start+=128){
+        const pairs=Array.from({length:Math.min(128,size-start)},(_,i)=>dataPair(a[start+i],b[start+i]));
+        const index=I.firstDifference(pairs,start);
+        if(index>=0){
+          const left=a[index],right=b[index];
+          return {kind,index,tick:num(I.earlier(+(left?.tick??actual.timing.toTick),+(right?.tick??actual.timing.toTick))),
+            expected:left??null,actual:right??null};
+        }
+      }`);
+edit('!equal(ta,tb)','!I.equivalent(dataPair(ta,tb))');
 edit('a.id!==b.id||a.seed!==b.seed','I.scene(a.id===b.id,a.seed===b.seed)');
 edit('return [scene,rows(', 'const mismatches=[scene,rows(');
-edit('.filter(Boolean).sort((a,b)=>a.tick-b.tick)[0]??null;',`.filter(Boolean);
-    return mismatches[I.earliest(mismatches.map(item=>+item.tick))]??null;`);
+edit('\n      .filter(Boolean).sort((a,b)=>a.tick-b.tick)[0]??null;',`;
+    const index=I.earliest(mismatches.map(item=>({present:!!item,tick:+item?.tick})));
+    return mismatches[index]??null;`);
 region("    const description=detail.kind===","    throw Object.assign",`const label=detail.kind==='observation'?''+(detail.expected?.observation??detail.actual?.observation):'';
     const description=I.mismatchLabel(''+detail.kind,label);`);
 runtimeGroup('runRecords','capture,playback,difference,mismatch');
@@ -1085,6 +1284,10 @@ runtimeRule('compareStep',{missing:B,system:B,fraction:B,substep:B,substeps:B,dt
 runtimeRule('preview',{array:B,object:B,string:B,size:N,bytes:N},
   "return array&&size>12?'array':object&&size>12?'record':(array||object)&&bytes>1200?'entries':string&&size>400?'string':'';");
 edit('checkpoint.tick*checkpoint.world.dt','num(I.time(checkpoint.tick,checkpoint.world.dt))');
+edit('const [system,key]=W.data.endpoint(action.action);',`const parts=typeof action.action==='string'?action.action.split('/'):[];
+    if(parts.length!==2||!parts.every(part=>/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}$/.test(part)&&
+      !['__proto__','constructor','prototype'].includes(part)))throw Error('Expected system/port, got '+action.action);
+    const [system,key]=parts;`);
 edit('if(frames.length>retain)','if(I.retain(frames.length,retain))');
 edit("if(system!=='world')return system;\n    if(key==='input')return owner(action.args.port);\n    if(key==='transfer')return owner(action.args.from);\n    return 'world';",
   "const field=I.actionField(system,key);\n    return field?owner(action.args[field]):system;");
@@ -1120,23 +1323,36 @@ pub fn actionCount(items:List<f64>)->f64 {
     for item in items {total=total+item;}
     return total;
 }
-pub fn firstDifference(matches:List<Bool>)->f64 {
+pub fn firstDifference(matches:List<List<Slot>>,start:f64)->f64 {
     var index:f64= -1f64;
-    var i:f64=0f64;
+    var i:f64=start;
     for same in matches {
-        if index<0f64&&!same {index=i;}
+        if index<0f64&&!equivalent(same) {index=i;}
         i=i+1f64;
     }
     return index;
 }
-pub fn earliest(ticks:List<f64>)->u32 {
-    var best:u32=0;
+record Difference {present:Bool,tick:f64,}
+pub fn earliest(rows:List<Difference>)->u32 {
+    var best:u32=length(rows);
+    var tick:f64=numeric.infinity();
     var i:u32=0;
-    for tick in ticks {
-        if tick<ticks.at_or(best,0f64) {best=i;}
+    for row in rows {
+        if row.present&&(best==length(rows)||row.tick<tick) {
+            best=i;
+            tick=row.tick;
+        }
         i=i+1;
     }
     return best;
+}
+record Stamp {valid:Bool,tick:f64,time:f64,}
+pub fn stamps(groups:List<List<Stamp>>,first:f64,last:f64)->Bool {
+    var valid:Bool=true;
+    for group in groups {
+        for row in group {valid=valid&&row.valid&&timed(row.tick,row.time,first,last);}
+    }
+    return valid;
 }
 record Submission {tick:f64,count:f64,}
 record Batch {tick:f64,start:u32,end:u32,}
@@ -1333,6 +1549,12 @@ edit("a.max.map((n,i)=>Math.max(n,b.max[i]))","I.union(a.max,b.max,false).map(nu
 simGroup('simulationChunks','compile,mergeWrites');
 
 storySource('puh7-simulation-transport','simulationTransport','  const fields');
+simInk.push(stableOrder(false));
+region('    for(const cut of cuts.slice().sort','    let firstTick',`const resets=cuts.map(cut=>own(rules,cut.id)&&rules[cut.id]?.state==='reset');
+    for(const index of I.orderedKeys(cuts.map(cut=>+cut.frame),resets)){
+      const cut=cuts[index];
+      origins.push({frame:cut.frame,tick:clock.at(cut.frame).tick,cut:cut.id,warmup:rules[cut.id].warmup??0});
+    }`);
 simRule('nextFrame',{frame:N,iteration:N,loop:B,from:N,to:N},
   'const reset=loop&&frame===to-1;return {reset,frame:reset?from:frame+1,iteration:reset?iteration+1:iteration};');
 simRule('insideLoop',{iteration:N,frame:N,loop:B,from:N,to:N},
@@ -1490,16 +1712,53 @@ rule('validDt',{dt:N},'return Number.isFinite(dt)&&dt>0&&dt<=1;',eventsInk);
 rule('eventTime',{tick:N,dt:N},'return tick*dt;',eventsInk);
 rule('label',{title:S,detail:S,by:S},
   "return title+(detail!==''?' · '+detail:'')+(by!==''?' ('+by+')':'');",eventsInk);
-rule('eventOrder',{tickA:N,tickB:N,a:N,b:N},'return tickA===tickB?a-b:tickA-tickB;',eventsInk);
+eventsInk.push(stableOrder(false));
+rule('detailIndex',{kind:S},
+  `return kind==='story-transition'?1:kind==='story-branch-chosen'?2:kind==='story-beat-entered'?3:
+    kind==='story-objective-resolved'?4:kind==='story-stage-entered'||kind==='story-decision-opened'||kind==='story-decision-elapsed'?5:
+    kind==='story-candidate-selected'?6:kind==='story-candidate-dispatched'?7:kind==='story-progress-rejected'?8:0;`,eventsInk);
+eventsInk.push(`
+record EventId {tick:f64,sequence:f64,}
+// Native event IDs have 1–4 sequence digits. Composite keys stay below 2^53.
+pub fn eventOrder(ids:List<EventId>)->List<u32> {
+    var keys:Buffer<f64>=Buffer.empty();
+    for item in ids {keys=keys.push(item.tick*10000f64+item.sequence);}
+    return orderedKeys(keys.freeze(),[]);
+}
+record Text {kind:String,title:String,details:List<String>,by:String,}
+pub fn labels(rows:List<Text>)->List<String> {
+    var result:Buffer<String>=Buffer.empty();
+    for row in rows {
+        let index=u32_from_f64(detailIndex(row.kind)).fold(fn(n)=>n,fn(unit)=>0);
+        let by=if index==2 {row.by} else {""};
+        result=result.push(label(row.title,row.details.at_or(index,""),by));
+    }
+    return result.freeze();
+}
+`);
 rule('cue',{index:S,tick:N,dt:N},"return {id:'story-cue-'+index,time:tick*dt};",eventsInk);
 edit('Number.isSafeInteger(tick)&&tick>=0&&tick<=W.runtime.maxTick',"typeof tick==='number'&&I.validTick(tick)");
 edit('Number.isFinite(dt)&&dt>0&&dt<=1',"typeof dt==='number'&&I.validDt(dt)");
-edit('a.tick-b.tick||sequence(a)-sequence(b)','I.eventOrder(a.tick,b.tick,sequence(a),sequence(b))');
+edit('const events = [...rows.values()].sort((a,b)=>a.tick-b.tick||sequence(a)-sequence(b));',
+  `const data=[...rows.values()];
+    const events=I.eventOrder(data.map(row=>({tick:row.tick,sequence:sequence(row)}))).map(i=>data[i]);`);
 region('    const events = [], seen = new Set();','    return freeze({...source,events});',
   `const events=checkRows(source.events,source.from,source.to,false,'Story event IDs must be unique and events must be in tick order');`);
 region('    const seen=new Set();','    return freeze(copy(source));',
   "checkRows(source.events,source.from,source.to,source.world,'Invalid committed story event');");
-edit("return title+(detail?' · '+detail:'')+(by?' ('+by+')':'');","return I.label(title,detail||'',by||'');");
+region('  function describe(event)','  function selected',`function labels(events){
+    const text=value=>typeof value==='string'?value.replace(/[\\r\\n\\t]/g,' ').slice(0,80):'';
+    const result=[];
+    for(let start=0;start<events.length;start+=256){
+      const rows=events.slice(start,start+256).map(event=>({
+        kind:event.kind,title:event.kind.replace(/-/g,' '),by:text(event.decision?.by??event.beat?.by),
+        details:['',event.outcome??event.to,event.branch,event.beat?.kind,event.objective,event.stage,
+          event.selection?.reason,event.anchor?.reason,event.reason].map(text)
+      }));
+      result.push(...I.labels(rows));
+    }
+    return result;
+  }`);
 region('    const links = new Set();','\n  }\n\n',`const ids=new Map();
     const rows=recording.events.map(event=>{
       const match=storyOf(event)===story,links=[];
@@ -1522,7 +1781,11 @@ region('    const kinds = new Map(), stories','      const receipt = event.recei
       const {status,outcome,...counts}=totals.stories[i];
       return [key,{status:status||null,...counts,...(outcome&&{outcome})}];
     });
+    const titles=labels(events);
     const timeline=events.map((event,i)=>{`);
+edit('label:describe(event)','label:titles[i]');
+edit('const markers = [], cues = [];','const markers = [], cues = [], titles=labels(events);');
+edit('label = describe(event)','label = titles[index]');
 edit('time:event.tick*recording.dt','time:num(totals.times[i])');
 edit('counts:Object.fromEntries(kinds),stories:Object.fromEntries(stories)',
   'counts:Object.fromEntries(Array.from(kinds,([key,i])=>[key,totals.counts[i]])),stories:Object.fromEntries(summary)');
@@ -1614,3 +1877,239 @@ pub fn analyze(events:List<Event>,kinds:u32,stories:u32,dt:f64)->Totals {
 `);
 writeFileSync('src/portsocial_events.ink',eventsInk.join('\n').trimEnd()+'\n');
 writeFileSync('web/portsocial-events.mjs',eventsHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');
+
+// Committed-tick policies share ABI validation, dynamic channel names,
+// provider hooks and the scalar emitter used by the replay kernels.
+const policyInk=[header,'module StudioWorldPolicy;',...ink.slice(2,4)];
+const policyHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function policies(I,K){
+  const safeKey=key=>typeof key==='string'&&key.length>0&&!['__proto__','prototype','constructor'].includes(key);
+${pointer}
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const own=(x,key)=>x!=null&&Object.hasOwn(x,key);
+  const id=x=>typeof x==='string'&&!['__proto__','prototype','constructor'].includes(x)&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}$/.test(x);
+  const tag=x=>typeof x==='string'?x:'';
+  const numeric=x=>typeof x==='number'?x:NaN;
+  function check(ok,message){if(!ok)throw Error(message);}
+`];
+policyHost.push(pairHost,'  const equal=(a,b)=>I.equivalent(dataPair(a,b));');
+policyInk.push(pairInk);
+const policyRule=(name,params,code)=>rule(name,params,code,policyInk);
+const policyGroup=(api,methods)=>group(api,methods,policyHost);
+
+storySource('pu68-sound-events','soundEvents','  const kind');
+policyRule('sound',{length:N,nonempty:B,level:N,band:S,duration:N},
+  "return length<=512&&nonempty&&Number.isFinite(level)&&level>=-200&&level<=250&&(band==='low'||band==='mid'||band==='high')&&Number.isFinite(duration)&&duration>=.001&&duration<=3600;");
+policyRule('soundFields',{cue:S,sourceLevelDb:N,band:S,duration:N},'return {cue,sourceLevelDb,band,duration};');
+policyInk.push(`
+pub fn position(values:List<f64>)->Bool {
+    var valid:Bool=true;
+    for value in values {valid=valid&&is_finite(value)&&numeric.abs(value)<=1000000f64;}
+    return valid;
+}
+`);
+region('  const kind','  function validate',`const detailsOK=row=>record(row)&&typeof row.cue==='string'&&
+    I.sound(row.cue.length,!!row.cue.trim(),numeric(row.sourceLevelDb),tag(row.band),numeric(row.duration));`);
+edit('vector(row.at)&&row.at.every(n=>Math.abs(n)<=1e6)','Array.isArray(row.at)&&row.at.length===3&&I.position(row.at.filter(()=>true).map(numeric))');
+// Preserve untyped arguments on describe, which is also used before validation.
+edit('=>({cue,at,sourceLevelDb,band,duration});',`=>{
+    if(typeof cue!=='string'||typeof band!=='string'||typeof sourceLevelDb!=='number'||typeof duration!=='number')
+      return {cue,at,sourceLevelDb,band,duration};
+    const fields=I.soundFields(cue,sourceLevelDb,band,duration);
+    return {cue:fields.cue,at,sourceLevelDb:num(fields.sourceLevelDb),band:fields.band,duration:num(fields.duration)};
+  };`);
+policyGroup('soundEvents','detailsOK,validate,describe');
+
+storySource('pu229-story-cleanup','storyCleanup','  const terminal');
+policyRule('cleanupKind',{claim:B,offer:B,site:B},"return claim?'claim':offer?'offer':site?'site':'';");
+policyRule('cleanupStart',{state:S,tick:N},
+  "return {active:state==='completed'||state==='failed'||state==='withdrawn'||state==='expired',dueTick:tick+1};");
+policyRule('settled',{state:S,reason:B},"return (state==='applied'||state==='skipped')&&reason;");
+policyRule('readyForCleanup',{due:N,tick:N},'return due===tick;');
+policyRule('pendingAction',{state:S},"return state==='pending';");
+edit('cleanup.dueTick !== tick','!I.readyForCleanup(numeric(cleanup.dueTick),numeric(tick))');
+edit("actions[rule.id].status !== 'pending'","!I.pendingAction(tag(actions[rule.id].status))");
+policyRule('cleanupAction',{status:S,reason:S,tick:N},'return {status,reason,tick};');
+policyInk.push(`
+record Retain {states:List<String>,outcomes:List<String>,}
+pub fn actions(rows:List<Retain>,state:String,outcome:String,hasOutcome:Bool)->List<String> {
+    var result:Buffer<String>=Buffer.empty();
+    for row in rows {
+        var keep:Bool=false;
+        for name in row.states {keep=keep||name==state;}
+        for name in row.outcomes {keep=keep||(hasOutcome&&name==outcome);}
+        result=result.push(if keep {"kept"} else {"pending"});
+    }
+    return result.freeze();
+}
+record CleanupRow {single:Bool,receipt:Bool,status:String,validReason:Bool,tick:f64,}
+pub fn receipts(rows:List<CleanupRow>,expected:List<String>,due:f64,tick:f64)->Bool {
+    var i:u32=0;
+    var ok:Bool=true;
+    for row in rows {
+        let state=expected.at_or(i,"");
+        if state=="kept"||tick<due {
+            ok=ok&&row.single&&row.status==state;
+        } else {
+            ok=ok&&row.receipt&&row.tick==due&&settled(row.status,row.validReason);
+        }
+        i=i+1;
+    }
+    return ok;
+}
+`);
+region('  const terminal','  function compile',`const hasKeys=(row,keys)=>record(row)&&Object.keys(row).sort().every((key,i)=>key===keys[i])&&Object.keys(row).length===keys.length;`);
+edit("['claim', 'offer', 'site'].find(key => own(rule, key))","I.cleanupKind(own(rule,'claim'),own(rule,'offer'),own(rule,'site'))||undefined");
+region('  const kept','  function advance',`function expected(rules,change){
+    return I.actions(rules.map(rule=>({states:rule.keepOn,outcomes:rule.keepOutcomes})),
+      tag(change.to),tag(change.outcome),typeof change.outcome==='string');
+  }
+  function begin(rules,change){
+    if(!rules)return;
+    const start=I.cleanupStart(tag(change.to),numeric(change.tick));
+    if(!start.active)return;
+    const states=expected(rules,change);
+    return {dueTick:num(start.dueTick),actions:Object.fromEntries(rules.map(({id},i)=>[id,{status:states[i]}]))};
+  }`);
+edit("(status === 'applied' || status === 'skipped') && W.data.id(reason)",'I.settled(tag(status),id(reason))');
+edit('const change = { status, reason, tick };','const change = I.cleanupAction(status,reason,tick);');
+region('    if (!rules || !terminal.has(end.to))','\n  }',`const start=rules&&I.cleanupStart(tag(end.to),numeric(end.tick));
+    if(!start?.active)return cleanup===undefined;
+    if(!hasKeys(cleanup,['actions','dueTick'])||cleanup.dueTick!==num(start.dueTick)||
+      !hasKeys(cleanup.actions,rules.map(rule=>rule.id)))return false;
+    return I.receipts(rules.map(rule=>{
+      const row=cleanup.actions[rule.id];
+      return {single:hasKeys(row,['status']),receipt:hasKeys(row,['reason','status','tick']),
+        status:tag(row?.status),validReason:id(row?.reason),tick:numeric(row?.tick)};
+    }),expected(rules,end),cleanup.dueTick,+tick);`);
+policyGroup('storyCleanup','compile,begin,advance,valid');
+
+storySource('pu23v-story-budgets','storyBudgets','  const maxSamples');
+policyRule('budgetSpec',{period:N,baseline:B,dependent:B},
+  'return Number.isSafeInteger(period)&&period>0&&(baseline||!dependent);');
+policyRule('probeTolerance',{value:N},'return Number.isFinite(value)&&value>=0;');
+policyRule('peak',{initial:N,previous:N,peakAt:N,value:N,tick:N},
+  'return {initial,ending:value,peak:Math.max(previous,value),peakAt:previous>=value?peakAt:tick,netGrowth:value-initial};');
+policyRule('phase',{row:'{calls:number,totalMs:number,maxMs:number}',ms:N},
+  'return {calls:row.calls+1,totalMs:row.totalMs+ms,maxMs:Math.max(row.maxMs,ms)};');
+policyRule('samplePlan',{tick:N,every:N,count:N,scheduled:N,latest:B},
+  'const due=tick%every===0;const append=latest?0:1;const keep=Math.min(count,4096-append);return {due,keep,append,omitted:scheduled+(due?0:1)-keep-append};');
+policyRule('probeDelta',{a:N,b:N,available:B,matched:B,tolerance:N,stats:'{samples:number,availableSamples:number,changedSamples:number}'},
+  `const numeric=Number.isFinite(a)&&Number.isFinite(b);
+   const delta=a-b;
+   const changed=numeric?Math.abs(delta)>tolerance:!matched;
+   return {changed,delta,emit:numeric&&Number.isFinite(delta),samples:stats.samples+1,
+     availableSamples:stats.availableSamples+(available?1:0),changedSamples:stats.changedSamples+(changed?1:0)};`);
+policyRule('profileDelta',{primary:'{calls:number,ms:number}',control:'{calls:number,ms:number}'},
+  'return {callDelta:primary.calls-control.calls,callLoss:Math.max(0,control.calls-primary.calls),totalMsDelta:primary.ms-control.ms};');
+policyInk.push(`
+record Life {present:Bool,waiting:Bool,state:String,commitment:String,handoff:String,cleanup:List<String>,
+    transitions:f64,visits:f64,accepted:f64,lost:f64,lostVisits:f64,deadline:Bool,at:f64,}
+record Candidate {status:String,at:f64,}
+record Depth {candidates:f64,admissions:f64,offers:f64,commitments:f64,handoffs:f64,cleanup:f64,requests:f64,}
+record Kept {worldEvents:f64,transitions:f64,closedVisits:f64,candidateRecords:f64,acceptedHandoffs:f64,triggerWindowEvents:f64,storyRecords:f64,}
+record Lost {worldEvents:f64,transitions:f64,closedVisits:f64,}
+record Counts {transitions:f64,visits:f64,accepted:f64,lost:f64,lostVisits:f64,}
+fn queue(q:Depth,row:Life)->Depth {
+    let available=row.state=="available";
+    let waiting=row.commitment=="deferred";
+    var cleanup:f64=q.cleanup;
+    for action in row.cleanup {if action=="pending" {cleanup=cleanup+1f64;}}
+    return Depth{candidates:0f64,requests:0f64,cleanup:cleanup,
+        admissions:q.admissions+(if row.waiting {1f64} else {0f64}),
+        offers:q.offers+(if available&&!waiting {1f64} else {0f64}),
+        commitments:q.commitments+(if available&&waiting {1f64} else {0f64}),
+        handoffs:q.handoffs+(if row.handoff=="deferred" {1f64} else {0f64})};
+}
+record Budget {depth:Depth,kept:Kept,dropped:Lost,stories:List<u32>,candidates:List<u32>,}
+pub fn observe(rows:List<Life>,incidents:List<Candidate>,windows:List<f64>,events:f64,dropped:f64,tick:f64,timed:Bool)->Budget {
+    var q:Depth=Depth{candidates:0f64,admissions:0f64,offers:0f64,commitments:0f64,handoffs:0f64,cleanup:0f64,requests:0f64};
+    var totals:Counts=Counts{transitions:0f64,visits:0f64,accepted:0f64,lost:0f64,lostVisits:0f64};
+    var stories:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        q=queue(q,row);
+        if row.present {
+            totals=Counts{transitions:totals.transitions+row.transitions,visits:totals.visits+row.visits,
+                accepted:totals.accepted+row.accepted,lost:totals.lost+row.lost,lostVisits:totals.lostVisits+row.lostVisits};
+            if timed&&row.state=="expired"&&row.at==tick&&row.deadline {stories=stories.push(i);}
+        }
+        i=i+1;
+    }
+    var misses:Buffer<u32>=Buffer.empty();
+    var pending:f64=0f64;
+    var j:u32=0;
+    for candidate in incidents {
+        if candidate.status=="blocked"||candidate.status=="ready" {pending=pending+1f64;}
+        if timed&&candidate.status=="expired"&&candidate.at==tick {misses=misses.push(j);}
+        j=j+1;
+    }
+    let records=f64_from_u32(j);
+    let triggers=total(windows);
+    let kept=Kept{worldEvents:events,transitions:totals.transitions,closedVisits:totals.visits,candidateRecords:records,
+        acceptedHandoffs:totals.accepted,triggerWindowEvents:triggers,storyRecords:totals.transitions+totals.visits+records+totals.accepted+triggers};
+    let depth=Depth{candidates:pending,admissions:q.admissions,offers:q.offers,commitments:q.commitments,handoffs:q.handoffs,
+        cleanup:q.cleanup,requests:q.admissions+q.offers+q.commitments+q.handoffs+q.cleanup};
+    return Budget{depth:depth,kept:kept,dropped:Lost{worldEvents:dropped,transitions:totals.lost,closedVisits:totals.lostVisits},
+        stories:stories.freeze(),candidates:misses.freeze()};
+}
+pub fn total(values:List<f64>)->f64 {
+    var sum:f64=0f64;
+    for value in values {sum=sum+value;}
+    return sum;
+}
+pub fn changes(counts:List<f64>)->f64 {
+    var changed:f64=0f64;
+    for value in counts {if value>0f64 {changed=changed+1f64;}}
+    return changed;
+}
+`);
+region('      (spec.sampleEvery===undefined','\n    \'Invalid story budget',`(spec.baseline===undefined||typeof spec.baseline==='string'&&spec.baseline.trim())&&
+      I.budgetSpec(spec.sampleEvery===undefined?64:numeric(spec.sampleEvery),spec.baseline!==undefined,
+        spec.systems!==undefined||spec.probes!==undefined),`);
+edit('Number.isFinite(probe.tolerance)&&probe.tolerance>=0','I.probeTolerance(numeric(probe.tolerance))');
+region('    table[key] =','\n  }',`table[key]=I.peak(old?.initial??value,old?.peak??value,old?.peakAt??tick,value,tick);`);
+region('      const depth =','      for (const [name,count] of Object.entries(depth))',`const life=Object.entries(storyLifecycle??{}),candidates=Object.entries(incidentCandidates??{});
+      const result=I.observe(life.map(([story,row])=>{
+        const end=row?row.transitions.at(-1):null;
+        return {present:!!row,waiting:!row&&storyFeasibility?.[story]?.report.ready===false,
+          state:tag(end?.to),commitment:tag(row?.commitment?.decision),handoff:tag(row?.handoffs?.last?.decision),
+          cleanup:Object.values(row?.cleanup?.actions??{}).map(action=>tag(action.status)),
+          transitions:row?.transitions?.length??0,visits:row?.flow?.route.length??0,accepted:row?.handoffs?.transfers.length??0,
+          lost:numeric(row?.dropped),lostVisits:row?.flow?.dropped??0,deadline:!!end?.deadline,at:numeric(end?.tick)};
+      }),candidates.map(([,row])=>({status:tag(row.status),at:numeric(row.terminal?.tick)})),
+        Object.values(storyTriggers??{}).flatMap(row=>Object.values(row.progress??{}).filter(Array.isArray).map(window=>window.length)),
+        frame.history.length,numeric(frame.dropped),tick,timing!==undefined);
+      const {depth,kept,dropped}=result;
+      for(const key of Object.keys(dropped))dropped[key]=num(dropped[key]);
+      dropped.worldEvents=frame.dropped;
+      for(const i of result.stories){
+        const [story,row]=life[i],{reason,deadline}=row.transitions.at(-1);
+        storyDeadlines.add(deadline.clock,{story,tick,reason,deadline});
+      }
+      for(const i of result.candidates){
+        const [story,row]=candidates[i],{reason}=row.terminal;
+        candidateDeadlines.add(reason,{story,tick,reason});
+      }`);
+region('          phase.calls++;','\n        }\n        evaluation.add','phases[name]=I.phase(phase,ms);');
+edit('        evaluation.add({tick,elapsedMs});','        elapsedMs=num(I.total(Object.values(timing)));\n        evaluation.add({tick,elapsedMs});');
+edit('if (tick%every===0)','if (I.samplePlan(tick,every,samples.length,scheduledSamples,false).due)');
+region('      const retainedSamples =','      return {scope:',`const plan=I.samplePlan(latest.tick,every,samples.length,scheduledSamples,samples.at(-1)?.tick===latest.tick);
+      const retainedSamples=samples.slice(0,plan.keep);
+      if(plan.append)retainedSamples.push(latest);`);
+edit('sampledCount-retainedSamples.length','plan.omitted');
+region('        const diff = primary.status','\n      }\n    }\n    function report',`const active=primary.status==='ok',other=control.status==='ok';
+        const {emit,delta,changed,...stats}=I.probeDelta(active?numeric(primary.value):NaN,other?numeric(control.value):NaN,
+          active||other,equal(primary,control),probe.tolerance??0,probe);
+        const result={tick,primary,baseline:control,...(emit&&{delta:num(delta)})};
+        probe.initial??=result;
+        probe.ending=result;
+        Object.assign(probe,stats);
+        if(changed)probe.firstDifference??=result;`);
+region('callDelta:primary.calls','}];','...I.profileDelta(primary,control)');
+edit('Object.values(systems).reduce((total,row)=>total+row.callLoss,0)','I.total(Object.values(systems).map(row=>row.callLoss))');
+edit('probes.filter(probe=>probe.changedSamples>0).length','I.changes(probes.map(probe=>probe.changedSamples))');
+policyGroup('storyBudgets','validate,create,unrelated');
+policyHost.push('  return {storyCleanup,storyBudgets,soundEvents};\n}');
+writeFileSync('src/portsocial_policy.ink',policyInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-policy.mjs',policyHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');

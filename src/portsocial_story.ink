@@ -2,6 +2,17 @@
 module StudioWorldStory;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
+
+record Slot {present:Bool,same:Bool,left:Bool,right:Bool,arrayA:Bool,arrayB:Bool,sizeA:u32,sizeB:u32,}
+pub fn equivalent(fields:List<Slot>)->Bool {
+    var matchAll:Bool=true;
+    for field in fields {
+        matchAll=matchAll&&field.present&&(field.same||
+            (field.left&&field.right&&field.arrayA==field.arrayB&&field.sizeA==field.sizeB));
+    }
+    return matchAll;
+}
+
 // pu234-story-commitments.js
 pub fn positive(web_local_0:f64)->Bool {
 return ((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>f64_from_bits(0)));
@@ -86,6 +97,59 @@ return (((web_local_1>=web_local_0)&&(web_local_0>=web_local_2))&&(web_local_1<=
 pub fn handoffDecision(web_local_0:String,web_local_1:String)->Bool {
 return choose((web_local_0=="deferred"),(web_local_1=="deferred"),(((web_local_0=="refused")||(web_local_0=="cancelled"))&&(web_local_1=="refused")));
 }
+
+record Order {indices:List<u32>,width:u32,}
+fn before(a:List<u32>,b:List<u32>)->Bool {
+    let n=if length(a)<length(b) {length(a)} else {length(b)};
+    let zero:u32=0;
+    let i=repeat_until(n,zero,fn(k)=>k>=n||a.at_or(k,0)!=b.at_or(k,0),fn(j)=>fn(k)=>k+1);
+    return if i==n {length(a)<=length(b)} else {a.at_or(i,0)<b.at_or(i,0)};
+}
+fn mergePass(keys:List<List<u32>>,order:Order)->Order {
+    let n=length(order.indices);
+    let width=order.width;
+    var output:Buffer<u32>=Buffer.empty();
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=width;
+    var i:u32=0;
+    for unused in order.indices {
+        if i==start+width+width {
+            start=i;
+            left=i;
+            right=i+width;
+        }
+        let a=order.indices.at_or(left,0);
+        let b=order.indices.at_or(right,0);
+        if right>=n||right>=start+width+width||(left<start+width&&before(keys.at_or(a,[]),keys.at_or(b,[]))) {
+            output=output.push(a);
+            left=left+1;
+        } else {
+            output=output.push(b);
+            right=right+1;
+        }
+        i=i+1;
+    }
+    return Order{indices:output.freeze(),width:width+width};
+}
+pub fn orderedKeys(keys:List<List<u32>>,enabled:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for key in keys {
+        if enabled.at_or(i,true) {indices=indices.push(i);}
+        i=i+1;
+    }
+    let initial=Order{indices:indices.freeze(),width:1};
+    let sorted=repeat_until(32,initial,fn(v)=>v.width>=length(v.indices),fn(j)=>fn(v)=>mergePass(keys,v));
+    var result:Buffer<u32>=Buffer.empty();
+    var last:u32=length(keys);
+    for index in sorted.indices {
+        if last==length(keys)||!before(keys.at_or(index,[]),keys.at_or(last,[])) {result=result.push(index);}
+        last=index;
+    }
+    return result.freeze();
+}
+
 // pu229-story-children.js
 pub fn terminal(web_local_0:String)->Bool {
 return ((((web_local_0=="completed")||(web_local_0=="failed"))||(web_local_0=="withdrawn"))||(web_local_0=="expired"));
@@ -334,11 +398,78 @@ pub fn controlled(resolve:List<String>,branch:String,otherwise:Bool)->Bool {
 pub fn predicate(web_local_0:String,web_local_1:Bool,web_local_2:f64,web_local_3:f64,web_local_4:Bool,web_local_5:Bool)->Bool {
 return choose(((web_local_0=="eq")||(web_local_0=="in")),web_local_4,choose((web_local_0=="ne"),!(web_local_4),choose((web_local_0=="exists"),web_local_5,choose(!(web_local_1),false,choose((web_local_0=="lt"),(web_local_2<web_local_3),choose((web_local_0=="lte"),(web_local_2<=web_local_3),choose((web_local_0=="gt"),(web_local_2>web_local_3),(web_local_2>=web_local_3))))))));
 }
+// pu1-world-query.js
+pub fn closeTo(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64)->Bool {
+return (numeric.hypot_all([number.subtract(web_local_0,web_local_3),number.subtract(web_local_1,web_local_4),number.subtract(web_local_2,web_local_5)])<=web_local_6);
+}
+// pu1-world-query.js
+pub fn rebuild(web_local_0:Bool,web_local_1:Bool,web_local_2:Bool)->Bool {
+return (!(web_local_0)||(!(web_local_1)&&!(web_local_2)));
+}
+// pu1-world-query.js
+pub fn localPosition(web_local_0:Bool,web_local_1:Bool)->Bool {
+return (!(web_local_0)&&!(web_local_1));
+}
 
-pub fn logical(items:List<Bool>,all:Bool)->Bool {
+record Bounds3 {min:List<f64>,max:List<f64>,}
+record Region {min:List<f64>,max:List<f64>,wide:Bool,}
+pub fn extend(bounds:Bounds3,point:List<f64>)->Bounds3 {
+    var lo:Buffer<f64>=Buffer.empty();
+    var hi:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for x in point {
+        lo=lo.push(numeric.min(bounds.min.at_or(i,numeric.infinity()),x));
+        hi=hi.push(numeric.max(bounds.max.at_or(i,-numeric.infinity()),x));
+        i=i+1;
+    }
+    return Bounds3{min:lo.freeze(),max:hi.freeze()};
+}
+pub fn region(bounds:Bounds3,point:List<f64>,radius:f64)->Region {
+    var lo:Buffer<f64>=Buffer.empty();
+    var hi:Buffer<f64>=Buffer.empty();
+    var wide:Bool=true;
+    var i:u32=0;
+    for x in point {
+        let offset=numeric.max(numeric.abs(x),radius)*2.220446049250313e-16f64;
+        let a=x-radius-offset;
+        let b=x+radius+offset;
+        wide=wide&&a<=bounds.min.at_or(i,numeric.infinity())&&b>=bounds.max.at_or(i,-numeric.infinity());
+        lo=lo.push(a);
+        hi=hi.push(b);
+        i=i+1;
+    }
+    return Region{min:lo.freeze(),max:hi.freeze(),wide:wide};
+}
+
+
+fn logical(items:List<Bool>,all:Bool)->Bool {
     var result:Bool=all;
     for value in items {result=if all {result&&value} else {result||value};}
     return result;
+}
+record Predicate {parent:u32,op:String,actual:f64,expected:f64,exists:Bool,pairs:List<List<Slot>>,}
+fn initialPredicate(row:Predicate)->Bool {
+    if row.op=="always"||row.op=="all" {return true;}
+    if row.op=="not"||row.op=="any" {return false;}
+    var matched:Bool=false;
+    for pair in row.pairs {matched=matched||equivalent(pair);}
+    return predicate(row.op,is_finite(row.actual)&&is_finite(row.expected),row.actual,row.expected,matched,row.exists);
+}
+fn propagate(rows:List<Predicate>,i:u32,values:Buffer<Bool>)->Buffer<Bool> {
+    let blank=Predicate{parent:0,op:"",actual:0f64,expected:0f64,exists:false,pairs:[]};
+    let parent=rows.at_or(i,blank).parent;
+    let op=rows.at_or(parent,blank).op;
+    let current=values.at_or(parent,false);
+    let value=values.at_or(i,false);
+    let next=if op=="not" {!value} else {if op=="all" {current&&value} else {current||value}};
+    return values.set(parent,next);
+}
+pub fn condition(rows:List<Predicate>)->Bool {
+    var values:Buffer<Bool>=Buffer.empty();
+    for row in rows {values=values.push(initialPredicate(row));}
+    let n=length(rows);
+    if n==0 {return true;}
+    return repeat_until(n-1,values,fn(v)=>false,fn(j)=>fn(v)=>propagate(rows,n-1-j,v)).freeze().at_or(0,false);
 }
 
 // pu228-story-evidence.js
@@ -447,7 +578,7 @@ return choose(web_local_0,"matched","missed");
 }
 
 record CallbackRule {name:String,on:String,otherwise:String,}
-record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:Bool,}
+record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:List<Slot>,}
 pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
     var available:Bool=false;
     for item in checks {available=available||item.name=="availability";}
@@ -463,7 +594,7 @@ pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
                 } else {
                     ok=ok&&(item.history=="matched"||item.history=="missed")&&item.field;
                     if callback(item.history,rule.on)=="apply" {
-                        ok=ok&&item.applied=="yes"&&item.when&&term(item.status,item.reason,rule.otherwise);
+                        ok=ok&&item.applied=="yes"&&equivalent(item.when)&&term(item.status,item.reason,rule.otherwise);
                     } else {
                         ok=ok&&item.applied=="no"&&item.status=="pass";
                     }

@@ -320,4 +320,13 @@ export function workloads(add){
     const key='terrain/嶺/patch-4/vegetation/ground';
     return i=>data.hash01(key,i);
   });
+  add('geometry/sweep an inclined perimeter',({KIT:{procedural:{geometry}}})=>{
+    const square=[[-1,-1],[1,-1],[1,1],[-1,1]];
+    const pose={R:[.8,.12,-.6,.2,.9,-.1,.6,-.28,.8],t:[.3,1.2,-.6]};
+    const perimeter=geometry.inclinedPerimeter(square,pose,{offset:.23,below:.4,above:.73,miterLimit:1.1});
+    return i=>{
+      const ring=perimeter.frame.prismFootprint(square,-1,2+(i&15)/16,{margin:.15,maxSides:7});
+      return ring.length+ring[0][0];
+    };
+  },{minSamples:8});
 }

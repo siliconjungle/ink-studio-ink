@@ -2,6 +2,17 @@
 module StudioWorldRuntime;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
+
+record Slot {present:Bool,same:Bool,left:Bool,right:Bool,arrayA:Bool,arrayB:Bool,sizeA:u32,sizeB:u32,}
+pub fn equivalent(fields:List<Slot>)->Bool {
+    var matchAll:Bool=true;
+    for field in fields {
+        matchAll=matchAll&&field.present&&(field.same||
+            (field.left&&field.right&&field.arrayA==field.arrayB&&field.sizeA==field.sizeB));
+    }
+    return matchAll;
+}
+
 // pud-simulation-run-records.js
 pub fn tickOK(web_local_0:f64)->Bool {
 return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4711630319722168320)));
@@ -92,23 +103,36 @@ pub fn actionCount(items:List<f64>)->f64 {
     for item in items {total=total+item;}
     return total;
 }
-pub fn firstDifference(matches:List<Bool>)->f64 {
+pub fn firstDifference(matches:List<List<Slot>>,start:f64)->f64 {
     var index:f64= -1f64;
-    var i:f64=0f64;
+    var i:f64=start;
     for same in matches {
-        if index<0f64&&!same {index=i;}
+        if index<0f64&&!equivalent(same) {index=i;}
         i=i+1f64;
     }
     return index;
 }
-pub fn earliest(ticks:List<f64>)->u32 {
-    var best:u32=0;
+record Difference {present:Bool,tick:f64,}
+pub fn earliest(rows:List<Difference>)->u32 {
+    var best:u32=length(rows);
+    var tick:f64=numeric.infinity();
     var i:u32=0;
-    for tick in ticks {
-        if tick<ticks.at_or(best,0f64) {best=i;}
+    for row in rows {
+        if row.present&&(best==length(rows)||row.tick<tick) {
+            best=i;
+            tick=row.tick;
+        }
         i=i+1;
     }
     return best;
+}
+record Stamp {valid:Bool,tick:f64,time:f64,}
+pub fn stamps(groups:List<List<Stamp>>,first:f64,last:f64)->Bool {
+    var valid:Bool=true;
+    for group in groups {
+        for row in group {valid=valid&&row.valid&&timed(row.tick,row.time,first,last);}
+    }
+    return valid;
 }
 record Submission {tick:f64,count:f64,}
 record Batch {tick:f64,start:u32,end:u32,}

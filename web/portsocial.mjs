@@ -8,19 +8,25 @@ import {facts} from './portsocial-facts.mjs';
 import {runtimeServices} from './portsocial-runtime.mjs';
 import {simulationServices} from './portsocial-simulation.mjs';
 import {eventServices} from './portsocial-events.mjs';
+import {policies} from './portsocial-policy.mjs';
 import {stories} from './portsocial-story.mjs';
 
 // These still walk dynamic story graphs or use Studio's validation,
 // equality, query registry, callback or checkpoint services.
 const partialMethods={
-  query:['condition','keyedChanges'],
+  query:['projection','keyedChanges'],
+  storyCleanup:['compile'],
+  storyBudgets:['create','unrelated'],
+  soundEvents:['describe'],
+  stepDebug:['capture','firstDivergence'],
+  runRecords:['capture','playback','mismatch'],
   simulationAggregate:['advance'],
   simulationChunks:['compile','mergeWrites'],
   simulationTransport:['compile'],
   storyCallbacks:['compile','inspect','checkUse'],
-  storyCommitments:['checkProposal','compile','attempt','validCallbacks','valid','inspect'],
+  storyCommitments:['checkProposal','compile','attempt','valid','inspect'],
   storyHandoffs:['compile','attempt','valid','inspect'],
-  storyChildren:['capture','validResults','inspect','opened'],
+  storyChildren:['validResults','opened'],
   storyStages:['advance','confirm','validate','eligibility','clearProgress'],
   storyTriggers:['validEvidence'],
   storyEvidence:['observe','valid'],
@@ -41,7 +47,7 @@ export function install({ink,provide,original}){
   provide('KIT.world.simulationPlace',simulationPlace,{partial:true});
   const groups={
     ...timingGroups,
-    ...run,...story,...simulation,
+    ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
     query:{...story.query,...run.query},
     storyEvents:eventServices(ink('portsocial_events'),K),
     solvers:{...direct(ink('portsocial_direct')),root:rootSolver(numerics),sparse},
@@ -54,7 +60,7 @@ export function install({ink,provide,original}){
     for(const [name,fn] of Object.entries(entries)){
       // Remaining host work includes event queues, schedule assembly,
       // frame resolution and causal signal history.
-      const partial=['runtime','stepDebug','runRecords','storyEvents'].includes(group)||
+      const partial=['runtime','storyEvents'].includes(group)||
         ['at','within','select','boundaries','schedules','policy','add','define','bind'].includes(name)||
         (partialMethods[group]?.includes(name)??false);
       provide('KIT.world.'+group+'.'+name,fn,{partial});

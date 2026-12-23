@@ -1,3 +1,4 @@
+import {installMeshes} from './portauthor-meshes.mjs';
 import {installRevisions} from './portauthor-revisions.mjs';
 import {installCatalog} from './portauthor-catalog.mjs';
 import {installPropertyPlan} from './portauthor-properties.mjs';
@@ -16,6 +17,7 @@ import {installTiles} from './portauthor-tiles.mjs';
 
 export function install({ink,provide,original}){
   const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
+  installMeshes(ink('portauthor_pixels'),K,provide,records.data,original);
   installRevisions(ink('portauthor_revisions'),K,provide);
   installCatalog(ink('portauthor_catalog'),original,provide,records.data);
   installCache(ink('portauthor_cache'),provide);

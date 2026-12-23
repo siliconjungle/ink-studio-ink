@@ -73,7 +73,8 @@ export function eventServices(I,K){
           'Invalid or conflicting retained world event');
         rows.set(event.id,event);
       }
-      const events = [...rows.values()].sort((a,b)=>I.eventOrder(a.tick,b.tick,sequence(a),sequence(b)));
+      const data=[...rows.values()];
+      const events=I.eventOrder(data.map(row=>({tick:row.tick,sequence:sequence(row)}))).map(i=>data[i]);
       return {format,version,id:frame.world.id,dt:frame.world.dt,from:0,to:frame.tick,
         coverage:'retained',dropped:frame.dropped,events};
     }
@@ -106,22 +107,18 @@ export function eventServices(I,K){
       return freeze(copy(source));
     }
 
-    function describe(event) {
-      const title = event.kind.replace(/-/g,' ');
-      function label(value) {
-        return typeof value==='string'?value.replace(/[\r\n\t]/g,' ').slice(0,80):undefined;
+    function labels(events){
+      const text=value=>typeof value==='string'?value.replace(/[\r\n\t]/g,' ').slice(0,80):'';
+      const result=[];
+      for(let start=0;start<events.length;start+=256){
+        const rows=events.slice(start,start+256).map(event=>({
+          kind:event.kind,title:event.kind.replace(/-/g,' '),by:text(event.decision?.by??event.beat?.by),
+          details:['',event.outcome??event.to,event.branch,event.beat?.kind,event.objective,event.stage,
+            event.selection?.reason,event.anchor?.reason,event.reason].map(text)
+        }));
+        result.push(...I.labels(rows));
       }
-      const {kind,stage,branch,objective,to,outcome,decision,reason,beat} = event;
-      const detail = kind==='story-transition'?label(outcome??to):
-        kind==='story-branch-chosen'?label(branch):
-        kind==='story-beat-entered'?label(beat?.kind):
-        kind==='story-objective-resolved'?label(objective):
-        kind==='story-stage-entered'||kind==='story-decision-opened'||kind==='story-decision-elapsed'?label(stage):
-        kind==='story-candidate-selected'?label(event.selection?.reason):
-        kind==='story-candidate-dispatched'&&event.anchor?label(event.anchor.reason):
-        kind==='story-progress-rejected'?label(reason):undefined;
-      const by = kind==='story-branch-chosen'&&label(decision?.by??beat?.by);
-      return I.label(title,detail||'',by||'');
+      return result;
     }
 
     function selected(recording,story) {
@@ -154,12 +151,13 @@ export function eventServices(I,K){
         const {status,outcome,...counts}=totals.stories[i];
         return [key,{status:status||null,...counts,...(outcome&&{outcome})}];
       });
+      const titles=labels(events);
       const timeline=events.map((event,i)=>{
         const receipt = event.receipt?.event?.receipt??event.receipt;
         if (receipt?.format===W.storyHosts.format&&W.storyHosts.validReceipt(receipt,receipt.attempt,receipt.tick,receipt.status))
           hostReceipts.set(receipt.system+'/'+receipt.attempt+'/'+receipt.id,receipt);
         const beatId=beat(source,recording,event);
-        return {time:num(totals.times[i]),label:describe(event),...(beatId&&{beatId}),event};
+        return {time:num(totals.times[i]),label:titles[i],...(beatId&&{beatId}),event};
       });
       return freeze({format:'ink-studio/story-event-report',version,source:{...header,events:all.length},
         ...(story!==undefined&&{story}),counts:Object.fromEntries(Array.from(kinds,([key,i])=>[key,totals.counts[i]])),stories:Object.fromEntries(summary),
@@ -174,9 +172,9 @@ export function eventServices(I,K){
     function timeline(source,{story} = {}) {
       const recording = read(source), events = selected(recording,story);
       check(events.length<=maxCues,'Story timeline exceeds 4096 cues. Select a story or a shorter recording.');
-      const markers = [], cues = [];
+      const markers = [], cues = [], titles=labels(events);
       for (const [index,event] of events.entries()) {
-        const {id:cueId,time}=I.cue(''+index,event.tick,recording.dt), label = describe(event), beatId=beat(source,recording,event);
+        const {id:cueId,time}=I.cue(''+index,event.tick,recording.dt), label = titles[index], beatId=beat(source,recording,event);
         const descriptor = Object.fromEntries(['stage','branch','objective','outcome','to'].filter(key=>id(event[key]))
           .map(key=>[key,event[key]]));
         if (Number.isSafeInteger(event.visit)&&event.visit>0) descriptor.visit = event.visit;

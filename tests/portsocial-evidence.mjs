@@ -26,6 +26,41 @@ for(const op of ['eq','ne','exists','lt','lte','gt','gte','in','bad',null,undefi
   }
 }
 for(const rule of [undefined,{},null,{all:null},{any:[]},{all:[]},{all:Array(129)},{op:'ne',extra:1}])q('condition',rule,1);
+const nested={'a/b':{'~':[1,{enabled:true}]}};
+for(const path of ['/a~1b/~0/1/enabled',['a/b','~',1,'enabled'],'/constructor','/bad~7','no',[],[''],['a/b','~',1]]){
+  for(const op of ['eq','ne','in','exists']){
+    const leaf={path,op,value:op==='in'?[true,{enabled:true},2]:true};
+    q('condition',{all:[{not:{any:[]}},{any:[leaf,{not:leaf}]}]},nested);
+    q('condition',{not:{any:[{all:[leaf,undefined]},leaf]}},nested);
+  }
+}
+for(const expected of [nested,structuredClone(nested),{'a/b':{'~':[1,{enabled:false}]}},{x:undefined},[]]){
+  q('condition',{value:expected},nested);
+  q('condition',{op:'in',value:[{},expected]},nested);
+}
+function project(api,posed){
+  const calls=[],systems=posed?{rig:{pose:true,poseEntities:state=>state.changed}}:{};
+  const projection=api.query.projection(systems);
+  const states={rig:{changed:['parent']}},next={rig:{changed:['attached',3]}};
+  const points={parent:[0,1,0],attached:[1,1,0],tip:[2,1,0],3:[2,2,2]};
+  const rows={parent:{position:points.parent},attached:{parent:'parent',enabled:true},tip:{anchor:{entity:'attached'}},
+    3:{position:points[3]},absent:{position:[NaN,0,0]}};
+  const read=id=>{calls.push(id);return {point:points[id]};};
+  const sample=(data=rows,poses=states)=>[0,1,Math.SQRT2,2,100].flatMap(radius=>
+    [undefined,{path:'/enabled',op:'exists'}].map(where=>projection.spatial(data,poses,read,[0,1,0],radius,where)));
+  const before=sample();
+  const moved={...rows,parent:{position:[20,0,0]}};
+  projection.change(rows,moved,['parent']);
+  points.parent=[20,0,0];
+  const edited=sample(moved),changed=sample(moved,next),historical=sample();
+  const empty=projection.spatial({},states,read,[0,0,0],1);
+  return {before,edited,changed,historical,empty,calls};
+}
+for(const posed of [true,false]){
+  const a=project(W,posed),b=project(port,posed);
+  assert.deepStrictEqual(b,a);s.near(a,b,'projection',0);
+}
+assert.equal(port.query.projection({rig:{pose:true}}),W.query.projection({rig:{pose:true}}));
 const triggers={a:{event:{}},b:{state:{field:'temp'}}};
 for(const events of [['1.0'],['00.0'],['00003.0001'],['1.2','3.4'],['7.0'],[null],['1.10000']]){
   t('validEvidence',triggers,{trigger:'a',evidence:{events,kind:'event'}},5);

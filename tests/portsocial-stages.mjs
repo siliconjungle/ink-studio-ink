@@ -79,6 +79,20 @@ for(const wait of [{any:['a','b']},{all:['a','b']},{all:['c','b','a']},undefined
   }
   st('eligibility',group,branch,{},read);
 }
+for(let n=0;n<45;n++){
+  const keys=['a','prefix','π','a0','0','a1','prefix-more','𐀀','\ue000','x','a'];
+  const ids=Array.from({length:n},()=>keys[Math.floor(s.random()*keys.length)]);
+  const stage={children:{open:ids,wait:{all:ids.slice(3)}},next:{x:{requiresChildren:{a:{},b:{}}}}};
+  for(const method of ['capture','inspect']){
+    const call=api=>{
+      const calls=[],lookup=id=>{calls.push(id);return {transitions:[{to:'completed',tick:3,reason:id}]};};
+      const result=api.storyChildren[method](stage,...(method==='capture'?[stage.next.x]:[]),lookup);
+      return {result,calls};
+    };
+    const a=call(W),b=call(port);
+    assert.deepStrictEqual(b,a);s.near(a,b,method,0);
+  }
+}
 c('inspect',{next:{}},read);
 c('capture',{}, {},read);
 c('opened',{children:{open:['x']}},{enteredAt:4},()=>({transitions:[{from:null,tick:3,deadline:{clock:'world'}}]}),()=>null);

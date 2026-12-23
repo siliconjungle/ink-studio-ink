@@ -59,6 +59,21 @@ for(const patch of [{},{scene:{...evidence.scene,id:'x'}},{scene:{...evidence.sc
   const mismatch=rr('difference',evidence,{...evidence,...patch});
   if(mismatch)rr('mismatch',mismatch);
 }
+const samples=Array.from({length:290},(_,i)=>({tick:i,value:{id:i,path:[i,1],enabled:false}}));
+const runWith=observations=>({...evidence,observations});
+for(const i of [0,1,127,128,129,257,289]){
+  for(const value of [null,{},[],{enabled:false,path:[i,1],id:i},{id:i,path:{0:i,1:1},enabled:false},
+    {id:i,path:[i,1],enabled:undefined},{id:i,path:[i,1],other:false}]){
+    const copy=samples.slice();
+    copy[i]={tick:i,value};
+    rr('difference',runWith(samples),runWith(copy));
+  }
+}
+for(const v of [null,undefined,NaN,1,'3',-1,Infinity]){
+  const row={tick:v,time:1,observation:'field',status:'ok'};
+  rr('playback',{...log,evidence:{...evidence,observations:[row]}});
+  rr('playback',{...log,evidence:{...evidence,observations:[{...row,tick:0,time:v}]}});
+}
 rr('difference',null,{});rr('mismatch',{kind:'checkpoint',tick:1});
 function record(service){
   const capture=service.capture(true,origin,undefined,()=>null);
@@ -102,7 +117,8 @@ function trace(service,n){
 for(const n of [0,1,2,4])same(trace(W.stepDebug,n),trace(api.stepDebug,n),'trace retention');
 dbg('capture',4097);dbg('capture',-1);
 for(const action of [undefined,{action:'air/step'},{action:'world/patch'},{action:'world/input',args:{port:'valve/a'}},
-  {action:'world/transfer',args:{from:'tank/b'}},{action:'bad'}])dbg('actionSystem',action);
+  {action:'world/transfer',args:{from:'tank/b'}},{action:'bad'},{action:'constructor/input'},{action:'a/b/c'},{action:'world/'},{action:45},
+  {action:'world/input'},{action:'world/transfer',args:{from:null}}])dbg('actionSystem',action);
 for(const key of ['runtime','stepDebug']){
   const first=test(key);
   for(const [a,b,options] of [[origin,origin],[end,changed,{limit:1}],[origin,end],[log,log],[log,undefined],[log,{...log,version:7}],

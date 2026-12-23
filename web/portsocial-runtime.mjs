@@ -43,6 +43,17 @@ export function runtimeServices(I,K){
   }
   function keyedChanges(a,b,{limit=Infinity}={}){return freeze(edits(a,b,limit,false));}
 
+
+  function dataPair(a,b,slots=[],present=true){
+    const left=a!==null&&typeof a==='object',right=b!==null&&typeof b==='object';
+    const traverse=left&&right&&a!==b;
+    const keys=traverse?Object.keys(a):[];
+    slots.push({present,same:a===b,left,right,arrayA:Array.isArray(a),arrayB:Array.isArray(b),
+      sizeA:keys.length,sizeB:traverse?Object.keys(b).length:0});
+    for(const key of keys)dataPair(a[key],b[key],slots,own(b,key));
+    return slots;
+  }
+
   const runRecords=(()=>{
     const hex=value=>value.toString(16).padStart(8,'0');
     const fingerprint=text=>hex(hash(text))+hex(hash(text,0x9e3779b9));
@@ -121,10 +132,13 @@ export function runtimeServices(I,K){
       check(record(evidence)&&evidence.version===1&&record(evidence.plan)&&record(evidence.scene)&&
         record(evidence.timing)&&['submissions','actions','observations'].every(key=>Array.isArray(evidence[key]))&&
         Array.isArray(evidence.scene.revisions),'Invalid run evidence');
-      const timed=row=>record(row)&&I.timed(numeric(row.tick),numeric(row.time),log.origin.tick,log.end.tick);
-      check(evidence.actions.every(row=>timed(row)&&Array.isArray(row.commands))&&
-        evidence.observations.every(row=>timed(row)&&typeof row.status==='string'&&typeof row.observation==='string')&&
-        evidence.scene.revisions.every(row=>timed(row)&&typeof row.revision==='string'),'Invalid timed run evidence');
+      const stamps=(list,shape)=>list.filter(()=>true).map(row=>({
+        valid:record(row)&&shape(row),tick:numeric(row?.tick),time:numeric(row?.time)
+      }));
+      check(I.stamps([stamps(evidence.actions,row=>Array.isArray(row.commands)),
+        stamps(evidence.observations,row=>typeof row.status==='string'&&typeof row.observation==='string'),
+        stamps(evidence.scene.revisions,row=>typeof row.revision==='string')],log.origin.tick,log.end.tick),
+        'Invalid timed run evidence');
       const schedule=I.schedule(log.origin.tick,log.end.tick,
         Array.from(evidence.submissions,row=>({tick:record(row)?numeric(row.tick):NaN,count:numeric(row?.count)})),
         Array.from(commands,command=>record(command)?numeric(command.tick):NaN));
@@ -139,21 +153,26 @@ export function runtimeServices(I,K){
     function difference(expected,actual){
       if(!expected)return null;
       const rows=(kind,a,b)=>{
-        const matches=Array.from({length:Math.max(a.length,b.length)},(_,i)=>equal(a[i],b[i]));
-        const index=I.firstDifference(matches);
-        if(index<0)return;
-        const left=a[index],right=b[index];
-        return {kind,index,tick:num(I.earlier(+(left?.tick??actual.timing.toTick),+(right?.tick??actual.timing.toTick))),
-          expected:left??null,actual:right??null};
+        // Limit transient ABI storage for large observation logs.
+        const size=Math.max(a.length,b.length);
+        for(let start=0;start<size;start+=128){
+          const pairs=Array.from({length:Math.min(128,size-start)},(_,i)=>dataPair(a[start+i],b[start+i]));
+          const index=I.firstDifference(pairs,start);
+          if(index>=0){
+            const left=a[index],right=b[index];
+            return {kind,index,tick:num(I.earlier(+(left?.tick??actual.timing.toTick),+(right?.tick??actual.timing.toTick))),
+              expected:left??null,actual:right??null};
+          }
+        }
       };
       const {scene:a,timing:ta}=expected,{scene:b,timing:tb}=actual;
       const scene=I.scene(a.id===b.id,a.seed===b.seed)?{kind:'scene',tick:tb.fromTick,
         expected:{id:a.id??null,seed:a.seed??null},actual:{id:b.id,seed:b.seed}}:
         rows('scene-revision',a.revisions,b.revisions);
       const mismatches=[scene,rows('actions',expected.actions,actual.actions),rows('observation',expected.observations,actual.observations),
-        !equal(ta,tb)&&{kind:'timing',tick:tb.toTick,expected:ta,actual:tb}]
-        .filter(Boolean);
-      return mismatches[I.earliest(mismatches.map(item=>+item.tick))]??null;
+        !I.equivalent(dataPair(ta,tb))&&{kind:'timing',tick:tb.toTick,expected:ta,actual:tb}];
+      const index=I.earliest(mismatches.map(item=>({present:!!item,tick:+item?.tick})));
+      return mismatches[index]??null;
     }
 
     function mismatch(detail){
@@ -265,7 +284,10 @@ export function runtimeServices(I,K){
     const owner=port=>port.split('/')[0];
     function actionSystem(action){
       if(!action)return undefined;
-      const [system,key]=W.data.endpoint(action.action);
+      const parts=typeof action.action==='string'?action.action.split('/'):[];
+      if(parts.length!==2||!parts.every(part=>/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}$/.test(part)&&
+        !['__proto__','constructor','prototype'].includes(part)))throw Error('Expected system/port, got '+action.action);
+      const [system,key]=parts;
       const field=I.actionField(system,key);
       return field?owner(action.args[field]):system;
     }

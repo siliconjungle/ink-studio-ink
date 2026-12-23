@@ -18,10 +18,73 @@ return number.multiply(web_local_0,web_local_1);
 pub fn label(web_local_0:String,web_local_1:String,web_local_2:String)->String {
 return string_concat(string_concat(web_local_0,choose((web_local_1!=""),string_concat(" · ",web_local_1),"")),choose((web_local_2!=""),string_concat(string_concat(" (",web_local_2),")"),""));
 }
-// pu23a-story-events.js
-pub fn eventOrder(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
-return choose((web_local_0==web_local_1),number.subtract(web_local_2,web_local_3),number.subtract(web_local_0,web_local_1));
+
+record Order {indices:List<u32>,width:u32,}
+fn before(a:f64,b:f64)->Bool {
+    return !(a>b);
 }
+fn mergePass(keys:List<f64>,order:Order)->Order {
+    let n=length(order.indices);
+    let width=order.width;
+    var output:Buffer<u32>=Buffer.empty();
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=width;
+    var i:u32=0;
+    for unused in order.indices {
+        if i==start+width+width {
+            start=i;
+            left=i;
+            right=i+width;
+        }
+        let a=order.indices.at_or(left,0);
+        let b=order.indices.at_or(right,0);
+        if right>=n||right>=start+width+width||(left<start+width&&before(keys.at_or(a,0f64),keys.at_or(b,0f64))) {
+            output=output.push(a);
+            left=left+1;
+        } else {
+            output=output.push(b);
+            right=right+1;
+        }
+        i=i+1;
+    }
+    return Order{indices:output.freeze(),width:width+width};
+}
+pub fn orderedKeys(keys:List<f64>,enabled:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for key in keys {
+        if enabled.at_or(i,true) {indices=indices.push(i);}
+        i=i+1;
+    }
+    let initial=Order{indices:indices.freeze(),width:1};
+    let sorted=repeat_until(32,initial,fn(v)=>v.width>=length(v.indices),fn(j)=>fn(v)=>mergePass(keys,v));
+    return sorted.indices;
+}
+
+// pu23a-story-events.js
+pub fn detailIndex(web_local_0:String)->f64 {
+return choose((web_local_0=="story-transition"),f64_from_bits(4607182418800017408),choose((web_local_0=="story-branch-chosen"),f64_from_bits(4611686018427387904),choose((web_local_0=="story-beat-entered"),f64_from_bits(4613937818241073152),choose((web_local_0=="story-objective-resolved"),f64_from_bits(4616189618054758400),choose((((web_local_0=="story-stage-entered")||(web_local_0=="story-decision-opened"))||(web_local_0=="story-decision-elapsed")),f64_from_bits(4617315517961601024),choose((web_local_0=="story-candidate-selected"),f64_from_bits(4618441417868443648),choose((web_local_0=="story-candidate-dispatched"),f64_from_bits(4619567317775286272),choose((web_local_0=="story-progress-rejected"),f64_from_bits(4620693217682128896),f64_from_bits(0)))))))));
+}
+
+record EventId {tick:f64,sequence:f64,}
+// Native event IDs have 1–4 sequence digits. Composite keys stay below 2^53.
+pub fn eventOrder(ids:List<EventId>)->List<u32> {
+    var keys:Buffer<f64>=Buffer.empty();
+    for item in ids {keys=keys.push(item.tick*10000f64+item.sequence);}
+    return orderedKeys(keys.freeze(),[]);
+}
+record Text {kind:String,title:String,details:List<String>,by:String,}
+pub fn labels(rows:List<Text>)->List<String> {
+    var result:Buffer<String>=Buffer.empty();
+    for row in rows {
+        let index=u32_from_f64(detailIndex(row.kind)).fold(fn(n)=>n,fn(unit)=>0);
+        let by=if index==2 {row.by} else {""};
+        result=result.push(label(row.title,row.details.at_or(index,""),by));
+    }
+    return result.freeze();
+}
+
 // pu23a-story-events.js
 record Shape_cue_0 {id:String,time:f64,}
 pub fn cue(web_local_0:String,web_local_1:f64,web_local_2:f64)->Shape_cue_0 {
