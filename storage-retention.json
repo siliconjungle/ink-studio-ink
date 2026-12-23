@@ -1296,6 +1296,18 @@
     {
       "path": "web/geometry-fields.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_routes.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-routes.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-routes.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []
