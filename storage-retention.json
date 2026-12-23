@@ -3036,6 +3036,154 @@
     {
       "path": "web/geometry-visuals.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_bones.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_boundary.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_contract.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_input.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_interaction.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_power.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_processor.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portagents_transitions.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_gesture.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_models.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_patches.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_recipe.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_clips.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_clock.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_live.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_raised.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/animation-bones.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portagents-input.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portagents-interaction.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portagents-processor.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmedia-bank.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmedia-recipe.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-clips.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-clock.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-live.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-bones.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portagents-boundary.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portagents-input.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portagents-interaction.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portagents-processor.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-bank.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-models.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-patches.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-recipe.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-clips.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-clock.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-live.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

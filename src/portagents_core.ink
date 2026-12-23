@@ -1,4 +1,6 @@
 module StudioWorldAgents;
+import "portagents_power.ink" as power;
+import "portagents_contract.ink" as contract;
 import "js_number.ink" as num;
 import "rig.ink" as r;
 import "geometry_math.ink" as v;
@@ -118,16 +120,9 @@ pub fn validRule(kind:String)->Bool {
 pub fn demand(resource:Bool,value:f64)->Bool {return resource&&bounded(value,0f64,1e6f64);}
 pub fn units(trimmed:f64,size:f64)->Bool {return trimmed>0f64&&size<=64f64;}
 
-// Dispatch is ordered by power source, then hop count, then layout index.
-pub fn supplyOrder(a:Bool,b:Bool,da:f64,db:f64,i:f64,j:f64)->f64 {
-    if a!=b {return if a {1f64} else {-1f64};}
-    return if da!=db {da-db} else {i-j};
+pub fn dispatch(grid:power.Grid,supply:List<f64>,demand:List<f64>,dt:f64)->power.Dispatch {
+    return power.dispatch(grid,supply,demand,dt);
 }
-pub fn stored(limit:f64,energy:f64,efficiency:f64,dt:f64)->f64 {
-    return m.min(limit,energy*efficiency/dt);
-}
-pub fn chargeLimit(limit:f64,capacity:f64,energy:f64,efficiency:f64,dt:f64)->f64 {
-    return m.min(limit,(capacity-energy)/(efficiency*dt));
-}
-pub fn watts(need:f64,available:f64)->f64 {return m.min(need,available);}
-pub fn flow(previous:f64,power:f64,orientation:f64)->f64 {return previous+power*orientation;}
+pub fn zeros(size:u32)->List<f64> {return buffer_fill(size,0f64).freeze();}
+
+pub fn identifier(name:String)->Bool {return contract.identifier(name,false);}

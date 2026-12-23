@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import {original,suite} from './geometry-reference.mjs';
+import {functions as I} from '../build/portagents/input.mjs';
+import {installInput} from '../web/portagents.mjs';
+
+const {near,report}=suite('world input scores');
+const W=original.KIT.world,installed={},pending=new Set();
+installInput({ink(name){assert.equal(name,'portagents_input');return I;},
+  original(path){assert.equal(path,'KIT');return original.KIT;},
+  provide(path,fn,{partial}){
+    const [, ,group,key]=path.split('.');
+    assert.equal(typeof W[group][key],'function');
+    assert.equal(partial,!['numeric','header','channelId','lane'].includes(key));
+    assert(!pending.has(path));
+    pending.add(path);
+    (installed[group]??={})[key]=fn;
+  }});
+function attempt(run){try{return {value:run()};}catch(e){return {error:[e.name,e.message]};}}
+function compare(group,name,call){
+  const path='KIT.world.'+group+'.'+name;
+  const before=attempt(()=>call(W[group][name])),after=attempt(()=>call(installed[group][name]));
+  assert.deepEqual(after,before,path);
+  near(before,after,path,0);
+  if(!after.error)pending.delete(path);
+  return after.value;
+}
+const score=(key,...args)=>compare('inputScoreData',key,fn=>fn(...args));
+for(const name of ['a','a:t1.ch2','0','_x','-','foo:','a/b','😀','x'.repeat(96),'x'.repeat(97),'constructor',null])
+  score('channelId',name);
+for(const value of [true,false,4,-0,Infinity,NaN,[1,2],[0,1,-1],[],[1,2,3,4],[NaN,0],null])
+  compare('inputSourceAdapters','numeric',fn=>fn('pad',value));
+for(const lane of [{},{interpolation:'linear',initial:-1},{interpolation:'hold'},{initial:Infinity},null])
+  score('lane',lane);
+for(const raw of [0,.5,1/3,-1,1e10])score('point',raw,undefined,'sample');
+for(const time of [[1n,3n],[0n,1n],[-1n,2n],[4n,1n]]){
+  score('stamp',time);
+  score('stamp',time,'end','endTimecode');
+}
+const controller={kind:'controller',recording:{initial:{x:0,button:false},events:[
+  {time:.5,channel:'x',kind:'set',value:.5},{time:1,channel:'x',kind:'set',value:1}]}};
+const cues={kind:'cues',items:[
+  {id:'a',time:0,end:3,controls:{speed:1}},
+  {id:'b',time:1,end:2,controls:{speed:2}},
+  {id:'c',time:1.5,controls:{speed:4}},
+  {id:'d',time:2,end:4,controls:{speed:3}},
+  {id:'e',time:4,controls:{speed:6}}
+]};
+const track=[0,255,81,3,7,161,32,0,176,1,64,0,192,4,0,208,99,0,224,0,64,0,160,64,32,
+  0,144,60,100,96,128,60,0,0,255,47,0];
+const midi={kind:'midi',bytes:[77,84,104,100,0,0,0,6,0,0,0,1,0,96,77,84,114,107,0,0,0,track.length,...track]};
+for(const source of [controller,{...controller,channels:['x']},cues,midi,{...midi,channels:[2]}, {...midi,bytes:[1]}]){
+  compare('inputSourceAdapters',source.kind,fn=>{
+    const calls=[];
+    const end=fn(source,{name:'test',atZero:true,channelId:W.inputScoreData.channelId,
+      initial:(...a)=>calls.push(['initial',a]),add:e=>calls.push(['add',e]),warn:e=>calls.push(['warn',e])});
+    return {end,calls};
+  });
+}
+const plan={format:'ink-studio/input-compile-plan',version:1,id:'take',sources:{stage:cues,pad:controller,keys:midi},
+  lanes:{'pad:x':{interpolation:'linear'},speed:{initial:-1}}};
+const asset=score('compile',plan);
+assert(asset&&Object.isFrozen(asset));
+assert.deepEqual(asset.curves.speed.keys.map(k=>k.value),[1,2,2,3,3,6]);
+score('compile',{...plan,sources:{}});
+score('compile',{...plan,sources:{stage:{kind:'cues',items:Array.from({length:257},(_,i)=>({
+  id:'x'+i,time:0,end:1,controls:{speed:i}}))}}});
+for(const count of [1,8,256]){
+  const items=Array.from({length:count},(_,i)=>({id:'p'+i,time:i/4,end:100+(i*17)%count,
+    controls:{strength:i}}));
+  const result=score('compile',{...plan,sources:{stage:{kind:'cues',items}}});
+  assert(result.curves.strength.keys.length>0);
+}
+score('events',asset.events);
+score('events',[asset.events[0],asset.events[0]]);
+score('header',asset);score('header',{...asset,revision:0});
+const patches=[{op:'move',id:'stage.a',time:.25},{op:'set',id:'stage.d',patch:{end:null}},
+  {op:'delete',id:'stage.e'},{op:'add',id:'manual',event:{source:'pad',channel:'speed',kind:'set',time:3.25,value:2}}];
+const edited=score('edit',asset,patches);
+assert(edited);
+score('edit',asset,[{op:'delete',id:'missing'}]);
+for(const key of ['compile','edit']){
+  assert.equal(installed.inputCompilers[key],installed.inputScoreData[key]);
+  compare('inputCompilers',key,fn=>key==='compile'?fn(plan):fn(asset,patches));
+}
+for(const input of [asset,edited]){
+  const run=compare('inputCompilers','prepare',fn=>{
+    const session=fn(input);
+    return {samples:[0,.125,.75,1,1.75,2,3,4].map(t=>session.sample(t,['speed','pad:x'])),
+      edges:session.edgeCount,through:session.through(1),all:session.events(),range:session.events({after:1,through:2}),
+      slice:session.slice(0,2),recording:session.recording(),has:session.has('speed'),
+      gestures:attempt(()=>session.gestures({bindings:{speed:{curve:'speed'}}})),
+      invalid:attempt(()=>session.events({after:3,through:2})),missing:attempt(()=>session.sample(1,['missing']))};
+  });
+  assert(run?.edges>0);
+}
+assert.deepEqual([...pending],[]);
+report();

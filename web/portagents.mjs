@@ -1,3 +1,6 @@
+import {input} from './portagents-input.mjs';
+import {interactions} from './portagents-interaction.mjs';
+import {processor} from './portagents-processor.mjs';
 import {incidents} from './portagents-incidents.mjs';
 import {output} from './portagents-output.mjs';
 import {numberValue} from './numeric-values.mjs';
@@ -23,10 +26,16 @@ export function installCore({ink,original,provide}){
     for(const [key,fn] of Object.entries(methods))
       provide('KIT.world.'+name+'.'+key,fn,{partial:partial.includes(key)});
   }
-  const {influenceChoices,populationModel}=choices(I,world);
+  const id=value=>typeof value==='string'&&I.identifier(value);
+  function endpoint(value){
+    const parts=typeof value==='string'?value.split('/'):[];
+    if(parts.length!==2||!parts.every(id))throw Error('Expected system/port, got '+value);
+    return parts;
+  }
+  const {influenceChoices,populationModel}=choices(I,world.query,id,endpoint);
   group('influenceChoices',influenceChoices,['configure','rank']);
-  group('populationModel',populationModel,['definitions','at','actor']);
-  group('perceptionSensors',sensors(I,world.data.endpoint),['profile']);
+  group('populationModel',populationModel,['definitions']);
+  group('perceptionSensors',sensors(I,endpoint));
   group('hydraulicFlow',hydraulic(I));
   group('powerDispatch',power(I));
 }
@@ -35,7 +44,7 @@ export function installOutput({ink,original,provide}){
   const adapters=output(functions(ink('portagents_output')),original('KIT'));
   for(const [group,methods] of Object.entries(adapters))
     for(const [key,fn] of Object.entries(methods))
-      provide('KIT.world.'+group+'.'+key,fn,{partial:true});
+      provide('KIT.world.'+group+'.'+key,fn,{partial:['validate','surface','fieldMesh','trace','audio','points'].includes(key)});
 }
 
 export function installIncidents({ink,original,provide}){
@@ -45,7 +54,33 @@ export function installIncidents({ink,original,provide}){
       provide('KIT.world.'+group+'.'+key,fn,{partial:!['before','draw','active','publish'].includes(key)});
 }
 
+export function installProcessor({ink,provide}){
+  const api=processor(functions(ink('portagents_processor')));
+  for(const [group,methods] of Object.entries(api))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:key==='create'});
+}
+
+export function installInteraction({ink,provide,original}){
+  const {components,...actions}=interactions(functions(ink('portagents_interaction')),original('KIT'));
+  for(const [key,fn] of Object.entries(actions))provide('KIT.world.interactions.'+key,fn);
+  for(const [key,fn] of Object.entries(components)){
+    provide('KIT.world.interactionComponents.'+key,fn,{partial:true});
+    provide('KIT.world.interactions.components.'+key,fn,{partial:true});
+  }
+}
+
+export function installInput({ink,provide,original}){
+  const methods=input(functions(ink('portagents_input')),original('KIT'));
+  for(const [group,entries] of Object.entries(methods))
+    for(const [name,fn] of Object.entries(entries))
+      provide('KIT.world.'+group+'.'+name,fn,{partial:!['channelId','lane','numeric','header'].includes(name)});
+}
+
 export function install(studio){
+  installInput(studio);
+  installInteraction(studio);
+  installProcessor(studio);
   installIncidents(studio);
   installCore(studio);
   installOutput(studio);

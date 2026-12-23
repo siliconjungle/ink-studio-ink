@@ -119,3 +119,19 @@ pub fn fade_kind(v:Voice,choke_at:f64,fade:f64)->u32 {
     return if number.truthy(fade) {2} else {1};
 }
 pub fn sounding_frame(at:f64,first:f64,v:Voice)->Bool {return !(at<first || at>=v.last);}
+
+pub fn in_edit(windows:List<Span>,beat:f64)->Bool {
+    var result:Bool=false;
+    for row in windows {result=result || inside(beat,row.from,row.to);}
+    return result;
+}
+// Mutable lane arrays are host-owned. Request only the adjacent row needed
+// to advance or rewind, retaining the insertion order of simultaneous starts.
+record Cursor {index:u32,forward:Bool,done:Bool,value:f64,}
+pub fn seek(i:u32,forward:Bool,frame:f64,start:f64,end:f64,a:f64,b:f64,next:f64)->Cursor {
+    if !forward && i>0 && start>frame {return Cursor{index:i-1,forward:false,done:false,value:1f64};}
+    if next<=frame {return Cursor{index:i+1,forward:true,done:false,value:1f64};}
+    let x=if start<=frame {gain(a,b,start,end,frame)} else {1f64};
+    return Cursor{index:i,forward:true,done:true,value:x};
+}
+pub fn combine(values:List<f64>)->f64 {return foldl(values,1f64,fn(x)=>fn(g)=>g*x);}

@@ -1,3 +1,6 @@
+import {installClips} from './portmusic-clips.mjs';
+import {installLive} from './portmusic-live.mjs';
+import {installClock} from './portmusic-clock.mjs';
 import {installExpression} from './portmusic-expression.mjs';
 import {installEffects} from './portmusic-effects.mjs';
 import {installMotif} from './portmusic-motif.mjs';
@@ -72,7 +75,7 @@ function harmony(I){
     if(!integer(degree,1,64)||!integer(size,1,8)||!integer(inversion,0,size-1))
       throw new RangeError('Scale chords need a one-based degree, bounded size, and valid inversion');
     const v=I.voicing(base,steps,degree,size,inversion);
-    const quality=Object.keys(shapes).find(k=>shapes[k].length===size&&shapes[k].every((x,i)=>x===v.shape[i]))??'custom';
+    const quality=Object.keys(shapes)[I.quality(v.shape,Object.values(shapes))]??'custom';
     return {root:midi(v.root),notes:v.notes.map(midi),quality};
   }
   function mapScale(mode,rounding='nearest'){
@@ -113,13 +116,8 @@ function harmony(I){
       const a=previous[i],b=notes[j],equal=a===b,rest=a===null||b===null;
       return {equal,rest,a:equal||rest?0:+a,b:equal||rest?0:+b};
     }));
-    const choices=I.lead(pairs);
-    let mask=0;
-    return previous.map(()=>{
-      const slot=choices[mask]??0;
-      mask|=1<<slot;
-      return notes[slot];
-    });
+    const choices=I.lead(pairs,Array.from({length:previous.length},(_,i)=>i in previous));
+    return previous.map((_,i)=>notes[choices[i]]);
   }
   return {midi,pitchClass,pitchName,fifths,chord,scaleSteps,scale,scaleChord,mapScale,quantizePitch,ratio,interval,roughness,lead};
 }
@@ -138,7 +136,7 @@ function harmonicBridge(I){
     return {track,lead,steps,velocity,range:range.slice()};
   }
   function chord(score,entry){
-    const changes=score.program.events,at=changes.findLastIndex(row=>I.reached(row.time,entry));
+    const changes=score.program.events,at=I.last_change(changes.map(row=>row.time),entry)-1;
     const row=changes[at];
     if(!row)return null;
     const pitches=row.voices.map(v=>v.midi).filter(x=>x!==null);
@@ -154,7 +152,24 @@ function harmonicBridge(I){
   return {compile,chord,line};
 }
 
-export function install({ink,provide,original}){
+// These paths still use host-side decisions in addition to the Ink kernels.
+// Keep this inventory at the public boundary so alias coverage stays identical.
+const mixed=new Set([
+  'musicCompositionMoves.intervals', // chord selection and deduplication
+  'musicHarmonicBridge.chord',       // voice filtering
+  'musicNoteExpression.compile',     // lane precedence and knot union
+  'musicLayerGain.curves',           // mutable lane registration and reader lifetime
+  'musicGestures.perform','musicGestures.automate', // field selection and mixer lanes
+  'musicCueMap.cursor','musicCueMap.equalizer'      // transport and reset logic
+].map(k=>'KIT.procedural.'+k));
+for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
+  for(const key of ['applyChokes','prepareVoice','meters','loudness'])mixed.add(base+'.'+key);
+}
+export function install({ink,provide:register,original,load}){
+  const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installClips(ink('portmusic_clips'),provide,load,original);
+  installClock(ink('portmusic_clock'),provide,original);
+  installLive(ink('portmusic_live'),provide,original);
   installMotif(ink('portmusic_motif'),provide,original);
   installExpression(ink('portmusic_expression'),provide);
   installEffects(ink('portmusic_effects'),provide);

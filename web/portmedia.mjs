@@ -1,3 +1,5 @@
+import {installRecipe} from './portmedia-recipe.mjs';
+import {installBank} from './portmedia-bank.mjs';
 import {installLive} from './portmedia-live.mjs';
 import {installMonitor} from './portmedia-monitor.mjs';
 import {installMusic} from './portmedia-music.mjs';
@@ -205,8 +207,8 @@ export function install({ink,provide,original}){
     const result=I.pitch(values,min,max,threshold);
     return numberValue(result.period)?result:null;
   }
-  function detectTransients(input,settings={}){
-    const source=audio(input),{sampleRate}=source;
+  function transientSettings(source,settings={}){
+    const {sampleRate}=source;
     const {size=I.transient_size(sampleRate),hop=size/4,minGap=.075,minStrength=.035,sensitivity=2.5,
       channel='all',name='Hit'}=settings;
     if(!int(size,16,8192)||(size&(size-1))||!int(hop,1,size/2)||!range(minGap,0,10)||
@@ -215,6 +217,12 @@ export function install({ink,provide,original}){
     const take=layout(source,channel),frames=source.samples.length/source.channels;
     const count=frames?Math.ceil(frames/hop)+1:0;
     if(count>600000||count*take.length*size*Math.log2(size)>1.8e9)fail('Transient scan exceeds its transform budget');
+    return {size,hop,count,minGap,minStrength,sensitivity,take,name};
+  }
+  function detectTransients(input,settings={}){
+    const source=audio(input),{sampleRate}=source;
+    const {size,hop,count,minGap,minStrength,sensitivity,take,name}=transientSettings(source,settings);
+    const frames=source.samples.length/source.channels;
     const {plan}=setup(sampleRate,{size},size,take.length),prior=take.map(()=>[]);
     const strength=new Array(count).fill(0),strongest=new Uint8Array(count);
     for(let j=0;j<count;j++){
@@ -255,6 +263,8 @@ export function install({ink,provide,original}){
   register('pcmReader',pcmReader,false);
   register('yinPitchLag',yinPitchLag,false);
   operations(op,api,mediaTime);
+  installRecipe({kernels:()=>ink('portmedia_recipe'),register,op,plain,int,range});
+  installBank({I,register,op,plain,int,range,audio,transientSettings});
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   installMusic(op,()=>ink('portmedia_music'));

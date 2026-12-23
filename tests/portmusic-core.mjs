@@ -18,9 +18,19 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,93);
-assert.equal(partial.size,14);
-for(const path of partial)assert.match(path,/\.makePhrase$|\.motif\.|\.musicMotif\./);
+assert.equal(registered.size,115);
+const expectedPartial=new Set();
+for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])expectedPartial.add(name+'.makePhrase');
+for(const name of ['KIT.music.composer.motif','KIT.procedural.musicComposer.motif','KIT.procedural.musicMotif'])
+  for(const fn of ['motif','inspect','vary','generate'])expectedPartial.add(name+'.'+fn);
+for(const name of ['KIT.music.production','KIT.procedural.musicProduction'])
+  for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay'])
+    expectedPartial.add(name+'.'+fn);
+for(const key of ['CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
+  'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',
+  'Ambience.open','LiveScoring.open','Timing.compile','Timing.resolveItems','TimingEdits.compile'])
+  expectedPartial.add('KIT.procedural.music'+key);
+assert.deepEqual(partial,expectedPartial);
 for(const notes of [undefined,[],[null],['C4',60,'D5',null,74],['G#9']]){
   const score={arrangement:{score:{harmonies:{key:{notes}}}}};
   for(const chord of [null,{harmony:'key',root:'B3',quality:'dominant7'}]){
@@ -71,7 +81,7 @@ for(const base of ['KIT.music.score.harmony','KIT.procedural.musicScore.harmony'
   for(let i=0;i<30;i++)compare('interval',random()*500,random()*500,{maxTerm:32});
   for(const spectra of [[],[[]],[[[220,1]],[[220,0]]],[[[220,1],[440,.5]],[[231,.3]],[[512,2]]],[[[1,33]]],null])
     compare('roughness',spectra);
-  for(const args of [[[],[]],[[1],[]],[[1,2,3],[2,1]],[[60,null,67],[null,67,59]],[[60,60],[61,59]],
+  for(const args of [[[],[]],[[1],[]],[[1,2,3],[2,1]],[[60,null,67],[null,67,59]],[[60,60],[61,59]],[[60,,62],[59,61,65]],
     [new Uint8Array([60,67]),[68,59]],[[null,null],[null,64]]])compare('lead',...args);
   const voices=()=>Array.from({length:5},()=>random()<.2?null:Math.floor(random()*24)+48);
   for(let i=0;i<15;i++)compare('lead',voices(),voices());

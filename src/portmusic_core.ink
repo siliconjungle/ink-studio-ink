@@ -170,12 +170,17 @@ fn extend(table:Buffer<Choice>,mask:u32,pairs:List<List<Pair>>)->Buffer<Choice> 
     }
     return table.set(mask,best);
 }
-pub fn lead(pairs:List<List<Pair>>)->List<u32> {
+pub fn lead(pairs:List<List<Pair>>,present:List<Bool>)->List<u32> {
     let full:u32=wrapping_shl(1,length(pairs))-1;
     let initial=buffer_fill(full+1,empty()).set(full,Choice{cost:0f64,slot:0});
     let choices=repeat_until(full,initial,fn(old)=>false,fn(i)=>fn(old)=>extend(old,full-1-i,pairs)).freeze();
     var out:Buffer<u32>=Buffer.empty();
-    for item in choices {out=out.push(item.slot);}
+    var mask:u32=0;
+    for used in present {
+        let slot=choices.at_or(mask,empty()).slot;
+        out=out.push(slot);
+        if used {mask=word_or(mask,wrapping_shl(1,slot));}
+    }
     return out.freeze();
 }
 
@@ -225,4 +230,29 @@ pub fn bridge(voices:List<Voice>,target:List<f64>,low:f64,high:f64,steps:f64)->L
     let start=Line{prev:anchor(voices,target),notes:[],available:candidates,done:false};
     return repeat_until(length(fresh),start,fn(s)=>s.done || !(f64_from_u32(length(s.notes))<steps),
         fn(i)=>fn(s)=>advance_line(s)).notes;
+}
+
+pub fn quality(shape:List<f64>,options:List<List<f64>>)->u32 {
+    var index:u32=0;
+    var answer:u32=length(options);
+    for option in options {
+        var same:Bool=length(shape)==length(option);
+        var i:u32=0;
+        for offset in option {
+            same=same && offset==shape.at_or(i,0f64);
+            i=i+1;
+        }
+        if same && answer==length(options) {answer=index;}
+        index=index+1;
+    }
+    return answer;
+}
+pub fn last_change(times:List<f64>,entry:f64)->u32 {
+    var slot:u32=0;
+    var i:u32=0;
+    for time in times {
+        i=i+1;
+        if reached(time,entry) {slot=i;}
+    }
+    return slot;
 }

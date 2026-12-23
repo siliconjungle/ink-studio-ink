@@ -151,3 +151,197 @@ tables.push('}');
 writeFileSync(new URL('web/portmedia-harmony.mjs',root),tables.join('\n')+'\n');
 writeFileSync(new URL('src/portmedia_raised.ink',root),ink.join('\n')+'\n');
 writeFileSync(new URL('web/portmedia-operations.mjs',root),adapters.join('\n')+'\n');
+
+
+// Specialize each excitation model against the exact authored parameter
+// schema. Stateful delay lines and RNG stepping are explicit Ink kernels.
+const modelSource=parse('par-audio-gesture-synthesis.js');
+const gestureAnalysis=parse('par-audio-gesture-analysis.js');
+const models=declaration(modelSource,'models');
+const get=(literal,key)=>literal.properties.find(p=>p.name?.text===key);
+const modelCode=[header,'module StudioMediaModels;','import "js_number.ink" as number;',
+  'import "js_math.ink" as numeric;','import "js_vectors.ink" as vectors;'];
+const generated=[header];
+function literal(node){
+  if(ts.isNumericLiteral(node))return Number(node.text);
+  if(ts.isPrefixUnaryExpression(node)&&node.operator===ts.SyntaxKind.MinusToken)return -literal(node.operand);
+  if(ts.isArrayLiteralExpression(node))return node.elements.map(literal);
+  if(ts.isObjectLiteralExpression(node))return Object.fromEntries(node.properties.map(p=>[p.name.text,literal(p.initializer)]));
+  throw Error('Unexpected data in media table '+node.getText());
+}
+const schemas={};
+function modelKernel(name,args,body){
+  const names=Object.keys(args);
+  const expression='('+names.join(',')+')=>{'+body.replace(/\btau\b/g,String(2*Math.PI)).replaceAll('Math.PI',String(Math.PI))+'}';
+  const arrow=parse(name+'.js','const f='+expression).statements[0].declarationList.declarations[0].initializer;
+  modelCode.push(emitScalarInk(arrow,name,{types:Object.values(args)}).source);
+}
+const numericArgs=keys=>Object.fromEntries(keys.split(' ').map(k=>[k,'number']));
+const expr=(node,key)=>declaration(node,key).getText();
+const declarations=(node,keys)=>keys.split(' ').map(key=>'const '+key+'='+expr(node,key)+';').join('');
+const ring=functionBody(parse('../contact-pulse.js'),'resonator');
+modelKernel('coefficients',numericArgs('rate hz t60'),declarations(ring,'r a b')+'return {a,b};');
+modelKernel('ring',numericArgs('input a y b z'),'return '+expr(ring,'out')+';');
+for(const property of models.properties){
+  const name=property.name.text,model=property.initializer,create=get(model,'create').body;
+  const parameters=literal(get(model,'parameters').initializer);
+  schemas[name]={duration:literal(get(model,'duration').initializer),parameters};
+  const tick=create.statements.at(-1).expression.body;
+  const result=tick.statements.at(-1).expression.getText();
+  const scalar=(keys,body)=>modelKernel(name+'_'+keys.split(' ')[0],numericArgs(keys),body);
+  if(name==='breath'){
+    scalar('rate',declarations(create,'airWeight driftWeight')+'return {airWeight,driftWeight};');
+    scalar('pitchStart pitchEnd u drift','return '+expr(tick,'hz')+';');
+    scalar('phase air cloud voice fray',declarations(tick,'vowel turbulence focused excite')+'return {excite,turbulence};');
+    scalar('envelope excite color fray turbulence','return '+result+';');
+    scalar('i rate u','return '+expr(tick,'envelope').replace('clamp(i/(rate*.048))','Math.min(1,i/(rate*.048))')
+      .replace('clamp((1-u)*11)','Math.min(1,(1-u)*11)')+';');
+    const bands=declaration(create,'bands').expression.expression;
+    scalar('throat','return '+bands.getText()+';');
+  }else if(name==='scrape'){
+    scalar('grain rate','return '+expr(create,'friction')+';');
+    const add=find(tick,n=>ts.isBinaryExpression(n)&&n.left.getText()==='slip'&&n.operatorToken.kind===ts.SyntaxKind.PlusEqualsToken);
+    scalar('u speed grain r rate',declarations(tick,'travel contact')+'return {contact,increment:'+add.right.getText()+'};');
+    scalar('strike pressure texture drag grain','return '+expr(tick,'excite')+';');
+    scalar('contact reflex texture pressure strike','return '+result+';');
+    scalar('body','return '+declaration(create,'modes').expression.expression.getText().replace('[1,','[body,')
+      .replace('[2.43,','[body*2.43,').replace('[4.13,','[body*4.13,')+';');
+  }else if(name==='metal'){
+    const mode=declaration(create,'modes').expression.expression.arguments[0].body;
+    scalar('ratio i body strike hardness rate draw',declarations(mode,'hz shape gain').replace('random()','draw')+
+      'return {hz,gain:'+get(mode.statements.at(-1).expression,'gain').initializer.getText()+'};');
+    scalar('rate hardness','return '+expr(create,'length')+';');
+    scalar('i length draw','return '+expr(tick,'contact').replace('random()','draw')+';');
+    scalar('u ring contact length hardness','return '+result.replace('clamp((1-u)*40)','Math.min(1,(1-u)*40)')+';');
+    modelKernel('metal_ratios',{},'return '+declaration(create,'modes').expression.expression.expression.expression.getText()+';');
+  }else throw Error('Unreviewed gesture '+name);
+}
+modelKernel('room_taps',{},'return '+expr(functionBody(modelSource,'synthesize'),'taps')+';');
+// Parse the pinned phrase grammar as data, then resolve the decoded tokens
+// to descriptor targets in Ink. Preserve declaration order for result keys.
+const uses=functionBody(gestureAnalysis,'phrase').statements.filter(s=>ts.isExpressionStatement(s)&&
+  ts.isCallExpression(s.expression)&&s.expression.expression.getText()==='use');
+if(uses.length!==4)throw Error('Changed gesture phrase grammar');
+const patterns=[];
+modelCode.push('record Hint {key:String,value:f64,weight:f64,}',
+  'pub fn hint(word:String)->Hint {');
+for(const statement of uses){
+  const [regex,action]=statement.expression.arguments;
+  const words=regex.getText().match(/\(([a-z|]+)\)/)?.[1].split('|');
+  if(!words||!ts.isRegularExpressionLiteral(regex))throw Error('Expected a finite gesture vocabulary');
+  patterns.push(regex.getText());
+  const assignment=action.body.statements[0].expression;
+  if(assignment.left.getText()==='filters.articulation'){
+    if(assignment.right.getText()!=='word')throw Error('Unexpected articulation');
+    continue;
+  }
+  const key=assignment.left.name.text,value=get(assignment.right,'value').initializer;
+  const weight=literal(get(assignment.right,'weight').initializer);
+  for(const word of words){
+    const x=ts.isConditionalExpression(value)?literal(value.condition.right.text===word?value.whenTrue:value.whenFalse):
+      literal(get(value.expression,word).initializer);
+    modelCode.push('    if word=="'+word+'" {return Hint{key:"'+key+'",value:'+x+'f64,weight:'+weight+'f64};}');
+  }
+}
+modelCode.push('    return Hint{key:"articulation",value:0f64,weight:0f64};','}');
+generated.push('export const vocabulary=['+patterns.join(',')+'];');
+generated.push('export const models='+JSON.stringify(schemas)+';',
+  'export const coordinates='+JSON.stringify(literal(declaration(gestureAnalysis,'coordinates')))+';');
+const instrument=parse('par-audio-instrument-analysis.js');
+modelKernel('midi',numericArgs('hz'),'return '+declaration(instrument,'midi').body.getText()+';');
+const analysisBody=functionBody(instrument,'analyzeTake');
+modelKernel('probe',numericArgs('sampleRate probeRate frames'),declarations(analysisBody,'stride rate probeLength')+
+  'return {stride,rate,probeLength};');
+modelKernel('lags',numericArgs('rate highHz lowHz windowMs hopMs probeLength'),
+  declarations(analysisBody,'min max width hop')+'return {min,max,width,hop};');
+modelKernel('audition_gain',numericArgs('maxGainDb targetRmsDb peakDb rms peak'),
+  'return '+expr(declaration(functionBody(gestureAnalysis,'audition'),'clips'),'gain').replace(/db\((\w+)\)/g,'(10**($1/20))')+';');
+const familyOps=new Set(['describeGesture','searchGestures','auditionGestures','synthesizeGesture','analyzeInstrumentSamples']);
+generated.push('export function gestureOperations(op,api){');
+for(const field of ops.properties){
+  const key=field.name.text;
+  if(!key.startsWith('audio.')||!familyOps.delete(key.slice(6)))continue;
+  const run=get(field.initializer,'run'),body=run.body.getText().replace(/\s/g,'');
+  if(!/^\{(?:constvalue=)?(?:return(?:\{value:)?)?A\.(?:gestureBank\.(?:describe|audition|search)|sampleInstrument\.analyze|synthesizeGesture)\([a-zA-Z.,{}]+\)[;a-zA-Z:{}.,]*\}$/.test(body))
+    throw Error('Unreviewed operation '+key);
+  generated.push("  op('"+key+"',("+run.parameters.map(x=>x.getText()).join(',')+")=>"+run.body.getText().replace('A.','api.')+");");
+}
+if(familyOps.size)throw Error('Missing audio operation '+[...familyOps]);
+generated.push('}');
+writeFileSync(new URL('src/portmedia_models.ink',root),modelCode.join('\n')+'\n');
+writeFileSync(new URL('web/portmedia-models.mjs',root),generated.join('\n')+'\n');
+
+
+// Lower every one-shot patch and spectrum to typed Ink constants. Reject
+// unfamiliar layer constructors instead of evaluating arbitrary Studio code.
+const recipes=parse('par-audio-sound-recipe.js'),controls=parse('par-audio-sound-controls.js');
+const patches=[header,'module StudioMediaPatches;','import "js_number.ink" as number;',
+  'import "js_math.ink" as numeric;','import "js_vectors.ink" as vectors;',
+  'record Layer {start:f64,stop:f64,base:f64,end:f64,gain:f64,motion:f64,filter:f64,decay:f64,swell:Bool,partials:List<f64>,}'];
+const recipeABI=[header];
+const spectra=literal(declaration(recipes,'spectra'));
+const real=x=>String(x)+'f64';
+function layer(raw){
+  const swell=ts.isObjectLiteralExpression(raw);
+  if(swell){
+    if(raw.properties.length!==2||!ts.isSpreadAssignment(raw.properties[0])||get(raw,'swell').initializer.kind!==ts.SyntaxKind.TrueKeyword)
+      throw Error('Unreviewed voice modifier');
+    raw=raw.properties[0].expression;
+  }
+  if(!ts.isCallExpression(raw)||!['tone','air'].includes(raw.expression.getText()))throw Error('Unknown voice constructor');
+  const tone=raw.expression.getText()==='tone';
+  const [span,pitch,gain,color,motion]=raw.arguments;
+  const [start,stop]=literal(span),[base,end]=tone?literal(pitch):[0,0];
+  const partials=tone?spectra[color?.text??'round']:[];
+  const row={start,stop,base,end,gain:literal(gain),motion:motion?literal(motion):1,
+    filter:tone?0:literal(pitch),decay:tone?1.18:literal(color)};
+  return 'Layer{'+Object.entries(row).map(([k,v])=>k+':'+real(v)).join(',')+
+    ',swell:'+swell+',partials:['+partials.map(real).join(',')+']}';
+}
+const durations={};
+patches.push('pub fn layers(family:String)->List<Layer> {');
+for(const family of declaration(recipes,'families').properties){
+  const name=family.name.text,voices=get(family.initializer,'voices').initializer;
+  durations[name]=literal(get(family.initializer,'duration').initializer);
+  patches.push('    if family=="'+name+'" {return [\n        '+voices.elements.map(layer).join(',\n        ')+'];}');
+}
+patches.push('    return [];','}');
+patches.push('pub fn duration(family:String)->f64 {');
+for(const [key,value] of Object.entries(durations))
+  patches.push('    if family=="'+key+'" {return '+real(value)+';}');
+patches.push('    return 0f64;','}');
+const recipeLimits=literal(declaration(recipes,'controls'));
+const spread=literal(declaration(recipes,'defaultSpread'));
+const locks=Object.fromEntries(declaration(recipes,'lockControls').properties.map(p=>[p.name.text,p.initializer.elements.map(e=>e.text)]));
+recipeABI.push('export const durations='+JSON.stringify(durations)+';',
+  'export const defaults='+JSON.stringify(literal(declaration(recipes,'shapeDefaults')))+';',
+  'export const limits='+JSON.stringify(recipeLimits)+';','export const locks='+JSON.stringify(locks)+';');
+patches.push('record Limit {lo:f64,hi:f64,spread:f64,}','pub fn limits(duration:f64)->List<Limit> {return [');
+patches.push(Object.entries(recipeLimits).map(([k,[lo,hi]])=>
+  '    Limit{lo:'+real(lo)+',hi:'+real(hi)+',spread:'+(k==='duration'?'duration*0.2f64':real(spread[k]??0))+'}').join(',\n'));
+patches.push('];}');
+const startModel=modelCode.length;
+const noiseFn=functionBody(parse('p06g-music-instruments.js'),'noise');
+modelKernel('noise',numericArgs('index salt'),noiseFn.statements.map(s=>s.getText()).join('\n'));
+modelKernel('cubic',numericArgs('a b c d u'),functionBody(parse('par-audio-mixer-design.js'),'cubic').statements.map(s=>s.getText()).join('\n'));
+const weights=declaration(functionBody(controls,'pulseWeights'),'harmonic').parent.parent.parent.parent;
+modelKernel('pulse',numericArgs('width brightness index'),weights.statements.map(s=>s.getText()).join('\n'));
+const windows=functionBody(controls,'windows');
+modelKernel('window',numericArgs('at next gate frames')/* bool flag selected by Ink */,
+  'const until='+expr(windows,'until').replace('(positions[index + 1] ?? 1)','next')+';'+declarations(windows,'start end')+
+  'return {start,frames:end-start,minimum:Math.floor(until*frames-at*frames)};');
+const osc=functionBody(recipes,'oscillator');
+modelKernel('hz',numericArgs('from to progress motion sweep tuning'),'return '+expr(osc,'hz').replace('voice.motion','motion')+';');
+const recipeOps=['audio.renderSoundRecipe','audio.mutateSoundRecipe'];
+recipeABI.push('export function recipeOperations(op,api){');
+for(const name of recipeOps){
+  const run=get(get(ops,name).initializer,'run');
+  const method=name==='audio.renderSoundRecipe'?'render':'mutate';
+  if(run.body.getText().replace(/\s/g,'')!=='{returnA.soundRecipe.'+method+'('+(method==='render'?'recipe':'recipe,options')+');}')
+    throw Error('Changed recipe operation '+name);
+  recipeABI.push("  op('"+name+"',("+run.parameters[0].getText()+")=>"+run.body.getText().replace('A.soundRecipe.','api.')+");");
+}
+recipeABI.push('}');
+patches.push(...modelCode.slice(startModel));
+writeFileSync(new URL('src/portmedia_patches.ink',root),patches.join('\n')+'\n');
+writeFileSync(new URL('web/portmedia-patches.mjs',root),recipeABI.join('\n')+'\n');

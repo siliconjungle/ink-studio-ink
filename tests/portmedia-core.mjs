@@ -22,7 +22,7 @@ install({ink:name=>{assert.equal(name,'portmedia_core');return I;},original:guar
   assert.ok(path.startsWith(base)&&!ports.has(path));
   assert.equal(typeof lookup(path),'function');
   assert.equal(flags.partial,partial.has(path.slice(base.length)),path);
-  if(!path.startsWith(base+'operations.music%2E'))ports.set(path,fn);
+  if(!path.startsWith(base+'operations.music%2E')&&!/[sS]oundRecipe|gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples/.test(path))ports.set(path,fn);
 }});
 function compare(name,args,invoke=fn=>fn(...args)){
   active=name;
@@ -312,7 +312,7 @@ for(const invoke of [f=>f({now:1}),f=>f({origin:1}).write([],0),f=>f({origin:0})
 const isolated=new Map();
 install({ink:()=>I,original(path){assert.fail('Unexpected service '+path);},
   provide(path,fn){isolated.set(path.slice(base.length),fn);}});
-assert.equal(isolated.size,46);
+assert.equal(isolated.size,61);
 const offline=(name,...args)=>isolated.get(name)(...args);
 for(const name of ['audioWindow','analyze','fft','series']){
   const options={fps,channel:'mix',offset:.001};

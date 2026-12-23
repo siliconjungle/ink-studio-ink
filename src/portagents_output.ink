@@ -2,6 +2,16 @@
 module StudioAgentOutput;
 import "js_number.ink" as number;
 import "js_math.ink" as numeric;
+import "portagents_boundary.ink" as b;
+pub fn pointer(units:List<u32>)->b.Pointer {return b.pointer(units);}
+pub fn safe(name:String)->Bool {return b.safe(name);}
+pub fn gridLayout(shape:List<f64>,spacing:List<f64>,count:f64,size:f64)->Bool {return b.grid(shape,spacing,count,size);}
+pub fn rasterLayout(w:f64,h:f64,channels:f64,size:f64)->Bool {return b.raster(w,h,channels,size);}
+pub fn pointLayout(count:f64,size:f64)->Bool {return b.points(count,size);}
+pub fn traceLayout(rate:f64,start:f64,frames:f64,channels:f64)->Bool {return b.trace(rate,start,frames,channels);}
+pub fn audioLayout(rate:f64,channels:f64,size:f64)->Bool {return b.audio(rate,channels,size);}
+pub fn plane(shape:List<u32>,count:u32,direction:u32,at:u32,component:u32)->b.Plane {return b.plane(shape,count,direction,at,component);}
+pub fn addresses(p:b.Plane,first:u32,count:u32)->List<u32> {return b.addresses(p,first,count);}
 pub fn inBounds(n:f64,limit:f64)->Bool {return n>=0f64&&n<limit;}
 pub fn inRange(n:f64,lo:f64,hi:f64)->Bool {return n>=lo&&n<=hi;}
 // Object.keys(channels).length<=64

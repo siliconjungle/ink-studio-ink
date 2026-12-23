@@ -15,7 +15,7 @@ installCore({
     assert(!pending.has(path));
     pending.add(path);
     (installed[key]??={})[method]=fn;
-    assert.equal(partial,['profile','configure','rank','definitions','at','actor'].includes(method));
+    assert.equal(partial,['configure','rank','definitions'].includes(method));
   }
 });
 function outcome(call){
@@ -107,6 +107,7 @@ for(const dt of [0,.01,.05,.051,.4,20])for(const boost of [-10,0,15])
 hydro('advance',{nodes:[],pipes:[],leaks:[]},{volume:[],position:[]},{},1);
 
 const dispatch=method('powerDispatch');
+for(const rows of [[],[1,2],Array(3),new Float32Array(4)])dispatch('zeros',rows);
 const battery={capacity:20,chargeWatts:4,dischargeWatts:6,chargeEfficiency:.8,dischargeEfficiency:.9};
 const layout={buses:[0,1,2,3],lines:[{from:0,to:1},{from:2,to:1},{from:2,to:3},{from:0,to:3}],
   generators:[{bus:0},{bus:2}],batteries:[{...battery,bus:3},{...battery,bus:1}],
@@ -114,6 +115,20 @@ const layout={buses:[0,1,2,3],lines:[{from:0,to:1},{from:2,to:1},{from:2,to:3},{
 for(const closed of [[false,false,false,false],[true,true,true,false],[true,true,true,true]])
   for(const demand of [[10,3],[0,0],[5,30]])for(const dt of [.1,10])
     dispatch('dispatch',layout,{energy:[1,19]},{supply:[5,6],demand},closed,dt);
+
+for(let i=0;i<45;i++){
+  const graph={...layout,lines:[...layout.lines,{from:1,to:3},{from:2,to:0}]};
+  const result=dispatch('dispatch',graph,{energy:vec(2,10).map(n=>n+10)},{
+    supply:vec(2,4).map(n=>n+4),demand:vec(2,7).map(n=>n+7)},graph.lines.map(()=>number()>-.5),.1+i/5);
+  assert(result.allocations);
+  let previous;
+  for(const {to} of result.allocations){
+    if(previous?.kind===to.kind&&previous.index===to.index)assert.equal(to,previous);
+    previous=to;
+  }
+}
+dispatch('dispatch',{lines:[],generators:[],loads:[],batteries:[],buses:[],loadOrder:[]},
+  {energy:[]},{supply:[],demand:[]},[],1);
 
 const choice=method('influenceChoices'),population=method('populationModel');
 for(const [a,b] of [['a','ab'],['z','a'],['😀','\ue000'],[2,1],[0,0],[NaN,0]]){
@@ -152,6 +167,11 @@ for(const bag of [{},{z:2,a:3},{a:1e20,c:-1e20,b:.5}]){
   population('entries',bag);population('numbers',bag);
 }
 for(const at of [[1,2,3],[],{entity:'room'},{entity:'room',socket:'bad/id'},null])population('at',at);
+for(const name of ['_','9','a.b-c','😀','constructor','prototype','__proto__','a'.repeat(96),'a'.repeat(97),'x:y']){
+  population('actor',{system:name,agent:'ok'});
+  population('at',{entity:name});
+  sensor('profile',{hearing:{range:1,field:name+'/sound'}});
+}
 for(const generation of [undefined,0,1,Number.MAX_SAFE_INTEGER,1.5,Infinity]){
   const actor={system:'roster',agent:'a',generation};
   population('actor',actor);population('actorKey',actor);

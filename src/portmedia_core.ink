@@ -3,6 +3,8 @@ import "js_math.ink" as m;
 import "js_number.ink" as num;
 
 import "portmedia_raised.ink" as raised;
+import "portmedia_models.ink" as models;
+import "portmedia_gesture.ink" as gestures;
 pub fn clock(time:f64,origin:f64,p:f64,q:f64,index:f64,automatic:Bool)->raised.Shape_bounds_0 {
     let frame=if automatic {raised.snapped((time-origin)*p/q)} else {index};
     return raised.bounds(frame,p,q,origin);
@@ -185,12 +187,15 @@ fn error_at(data:List<f64>,i:u32,lag:u32)->f64 {
     return d*d;
 }
 pub fn differences(data:List<f64>,width:u32,count:u32)->List<f64> {
+    return window_diff(data,0,width,count);
+}
+fn window_diff(data:List<f64>,first:u32,width:u32,count:u32)->List<f64> {
     var total:f64=0f64;
     var result:Buffer<f64>=Buffer.empty();
     result=result.push(1f64);
     for index in indices(count) {
         let lag=index+1;
-        let error=repeat_until(width,0f64,fn(x)=>false,fn(i)=>fn(x)=>x+error_at(data,i,lag));
+        let error=repeat_until(width,0f64,fn(x)=>false,fn(i)=>fn(x)=>x+error_at(data,first+i,lag));
         total=total+error;
         result=result.push(if total>1e-20f64 {error*f64_from_u32(lag)/total} else {1f64});
     }
@@ -616,4 +621,446 @@ pub fn microphone(spectrum:List<f64>,rate:f64,size:f64,low:f64,high:f64)->f64 {
         i=i+1f64;
     }
     return m.pow(10f64,highest/20f64);
+}
+
+
+// One-shot bank geometry, resampling and shared/individual matching.
+fn idx(v:f64)->u32 {return u32_from_f64(v).fold(fn(x)=>x,fn(unit)=>0);}
+pub fn synthesize(model:String,units:List<f64>,key:f64,p:gestures.Settings,room:f64)->gestures.Sound {
+    return gestures.synth(model,units,key,p,room);
+}
+pub fn frames_for(rate:f64,duration:f64)->f64 {return num.round(duration*rate);}
+pub fn instrument_input(rate:f64,channels:f64,samples:f64)->Bool {
+    return channels<=2f64 && rate>=8000f64 && rate<=96000f64 && samples>0f64 && samples/channels<=rate*15f64;
+}
+record ClipInput {rate:f64,frames:f64,}
+record ClipSpan {startSample:f64,endSample:f64,step:f64,}
+record Reel {clips:List<ClipSpan>,frames:f64,gap:f64,valid:Bool,}
+pub fn reel(rows:List<ClipInput>,rate:f64,gapSeconds:f64)->Reel {
+    let gap=num.round(gapSeconds*rate);
+    var count:f64=0f64;
+    var work:f64=0f64;
+    var clips:Buffer<ClipSpan>=Buffer.empty();
+    for row in rows {
+        let step=row.rate/rate;
+        let size=m.max(1f64,num.round(row.frames/step));
+        clips=clips.push(ClipSpan{startSample:count,endSample:count+size,step:step});
+        count=count+size+gap;
+        work=work+size*filter(step).cost;
+    }
+    return Reel{clips:clips.freeze(),frames:count-gap,gap:gap,valid:count<=90f64*rate+gap && work<=1e8f64};
+}
+record Pair {l:f64,r:f64,}
+fn stereo_read(data:List<f64>,channels:u32,i:u32)->Pair {
+    let x=data.at_or(i*channels,0f64);
+    return Pair{l:x,r:if channels==1 {x} else {data.at_or(i*channels+1,0f64)}};
+}
+fn stereo_sinc(data:List<f64>,channels:u32,pos:f64,f:Filter)->Pair {
+    let base=floor(pos);
+    if f.cutoff==1f64 && base==pos {return stereo_read(data,channels,idx(base));}
+    let first=m.max(0f64,base-f.radius+1f64);
+    let end=m.min(f64_from_u32(length(data))/f64_from_u32(channels),base+f.radius+1f64);
+    var left:f64=0f64;
+    var right:f64=0f64;
+    var total:f64=0f64;
+    for j in indices(idx(end-first)) {
+        let x=first+f64_from_u32(j)-pos;
+        let w=raised.sinc(x*f.cutoff)*raised.sinc(x/f.radius);
+        let pair=stereo_read(data,channels,idx(first)+j);
+        left=left+w*pair.l;
+        right=right+w*pair.r;
+        total=total+w;
+    }
+    return Pair{l:left/total,r:right/total};
+}
+record Playback {samples:List<f64>,power:f64,peak:f64,}
+pub fn playback(data:List<f64>,channels:u32,step:f64,start:u32,count:u32,offset:u32,initial:f64,prior:f64)->Playback {
+    let f=filter(step);
+    var samples:Buffer<f64>=Buffer.empty();
+    var power:f64=initial;
+    var peak:f64=prior;
+    for j in indices(count) {
+        let pair=stereo_sinc(data,channels,f64_from_u32(start+j)*step-f64_from_u32(offset),f);
+        samples=samples.push(pair.l).push(pair.r);
+        power=power+pair.l*pair.l+pair.r*pair.r;
+        peak=m.max(peak,m.max(m.abs(pair.l),m.abs(pair.r)));
+    }
+    return Playback{samples:samples.freeze(),power:power,peak:peak};
+}
+record ClipLevel {power:f64,peak:f64,}
+record Heard {startSample:f64,endSample:f64,gain:f64,peak:f64,rms:f64,}
+record MixLevels {clips:List<Heard>,sharedGain:f64,}
+fn audition_level(clip:ClipSpan,x:ClipLevel,maxDb:f64,target:f64,limit:f64)->Heard {
+    let rms=sqrt(x.power/((clip.endSample-clip.startSample)*2f64));
+    return Heard{startSample:clip.startSample,endSample:clip.endSample,
+        gain:models.audition_gain(maxDb,target,limit,rms,x.peak),peak:x.peak,rms:rms};
+}
+fn heard(row:Heard,amount:f64)->Heard {
+    return Heard{startSample:row.startSample,endSample:row.endSample,gain:amount,peak:row.peak*amount,rms:row.rms*amount};
+}
+pub fn audition_levels(clips:List<ClipSpan>,levels:List<ClipLevel>,maxDb:f64,target:f64,limit:f64,shared:Bool)->MixLevels {
+    let rows=clips.map_indexed(fn(i)=>fn(c)=>audition_level(c,levels.at_or(i,ClipLevel{peak:0f64,power:0f64}),maxDb,target,limit));
+    var common:f64=m.infinity();
+    for row in rows {if row.rms>0f64 {common=m.min(common,row.gain);}}
+    let scale=if is_finite(common) {common} else {1f64};
+    return MixLevels{clips:rows.map(fn(r)=>heard(r,if shared {scale} else {r.gain})),sharedGain:scale};
+}
+
+// Number(toFixed(d)) on bounded descriptor ranges. Resolve a product
+// rounded to exactly .5 using the sign of its full-precision residual.
+fn decimal(x:f64,factor:f64)->f64 {
+    let mag=m.abs(x);
+    let scaled=mag*factor;
+    let base=floor(scaled);
+    let fraction=scaled-base;
+    let up=fraction>0.5f64 || (fraction==0.5f64 && m.fused(mag,factor,-scaled)>=0f64);
+    let value=(if up {base+1f64} else {base})/factor;
+    return if x<0f64 {-value} else {value};
+}
+record ProbeSettings {lowHz:f64,highHz:f64,threshold:f64,attackMs:f64,probeRate:f64,windowMs:f64,hopMs:f64,}
+record Probe {mono:List<f64>,power:List<f64>,peak:f64,rate:f64,stride:f64,frames:f64,}
+fn probe_sample(data:List<f64>,from:u32,stride:u32,channels:u32)->f64 {
+    return repeat_until(stride,0f64,fn(x)=>false,fn(j)=>fn(x)=>
+        x+data.at_or(from+j*channels,0f64)/f64_from_u32(stride));
+}
+fn downsample(data:List<f64>,channels:u32,frames:f64,clock:models.Shape_probe_0)->Probe {
+    let energies=powers(data,channels,idx(frames),Powers{left:0f64,right:0f64,product:0f64,mono:0f64,peak:0f64});
+    let channel:u32=if channels==2 && energies.right>energies.left {1} else {0};
+    let stride=idx(clock.stride);
+    let mono=indices(idx(clock.probeLength)).map(fn(i)=>probe_sample(data,i*stride*channels+channel,stride,channels));
+    let peak=repeat_until(idx(frames),0f64,fn(x)=>false,fn(i)=>fn(x)=>m.max(x,m.abs(data.at_or(i*channels+channel,0f64))));
+    var sum:f64=0f64;
+    var power:Buffer<f64>=Buffer.empty();
+    power=power.push(0f64);
+    for x in mono {sum=sum+x*x;power=power.push(sum);}
+    return Probe{mono:mono,power:power.freeze(),peak:peak,rate:clock.rate,stride:clock.stride,frames:frames};
+}
+record Voice {sample:f64,hz:f64,midi:f64,confidence:f64,weight:f64,}
+record Region {fromSample:f64,toSample:f64,}
+record Scan {noisy:Buffer<Region>,voiced:Buffer<Voice>,level:f64,active:f64,first:f64,last:Region,}
+fn noisy(s:Scan,from:f64,to:f64)->Scan {
+    let connected=s.last.toSample==from;
+    let flush=s.last.toSample>0f64 && !connected;
+    return Scan{noisy:if flush {s.noisy.push(s.last)} else {s.noisy},voiced:s.voiced,level:s.level,active:s.active,
+        first:s.first,last:Region{fromSample:if connected {s.last.fromSample} else {from},toSample:to}};
+}
+fn probe_pitch(p:Probe,at:f64,l:models.Shape_lags_0,threshold:f64)->Pitch {
+    let start=m.min(m.max(0f64,num.round(at+l.hop/2f64-l.width/2f64-l.max/3f64)),
+        f64_from_u32(length(p.mono))-l.width-l.max-1f64);
+    if start<0f64 {return Pitch{period:0f64,confidence:0f64};}
+    let diff=window_diff(p.mono,idx(start),idx(l.width),idx(l.max)+1);
+    return pitch(diff,idx(l.min),idx(l.max),threshold);
+}
+fn probe_step(p:Probe,l:models.Shape_lags_0,o:ProbeSettings,at:f64,s:Scan)->Scan {
+    let n=f64_from_u32(length(p.mono));
+    let end=m.min(n,at+l.hop);
+    let rms=sqrt(m.max(0f64,p.power.at_or(idx(end),0f64)-p.power.at_or(idx(at),0f64))/(end-at));
+    let level=m.max(s.level,rms);
+    if rms<m.max(0.0015f64,p.peak*0.075f64) {
+        return Scan{noisy:s.noisy,voiced:s.voiced,level:level,active:s.active,first:s.first,last:s.last};
+    }
+    let sample=at*p.stride;
+    let first=if s.active==0f64 {sample} else {s.first};
+    let result=probe_pitch(p,at,l,o.threshold);
+    let hz=p.rate/result.period;
+    if result.period>0f64 && hz>=o.lowHz && hz<=o.highHz {
+        let center=m.min(p.frames-1f64,sample+floor((end-at)*p.stride/2f64));
+        let row=Voice{sample:center,hz:hz,midi:models.midi(hz),confidence:result.confidence,weight:rms*result.confidence};
+        return Scan{noisy:s.noisy,voiced:s.voiced.push(row),level:level,active:s.active+1f64,first:first,last:s.last};
+    }
+    return noisy(Scan{noisy:s.noisy,voiced:s.voiced,level:level,active:s.active+1f64,first:first,last:s.last},
+        sample,if end==n {p.frames} else {end*p.stride});
+}
+
+
+fn empty_voice()->Voice {return Voice{sample:0f64,hz:0f64,midi:0f64,confidence:0f64,weight:0f64};}
+fn voice_rank(rows:List<Voice>,row:Voice)->u32 {
+    var rank:u32=0;
+    for v in rows {
+        if v.midi<row.midi || (v.midi==row.midi && v.sample<row.sample) {rank=rank+1;}
+    }
+    return rank;
+}
+record Root {hz:f64,midi:f64,suggestedNote:f64,confidence:f64,spreadCents:f64,}
+fn root_estimate(rows:List<Voice>,fraction:f64)->Root {
+    var sorted:Buffer<Voice>=buffer_fill(length(rows),empty_voice());
+    var total:f64=0f64;
+    for v in rows {
+        sorted=sorted.set(voice_rank(rows,v),v);
+        total=total+v.weight;
+    }
+    let order=sorted.freeze();
+    let span=order.at_or(length(rows)-1,empty_voice()).midi-order.at_or(0,empty_voice()).midi;
+    var middle:f64=0f64;
+    var candidate:Voice=empty_voice();
+    for v in order {
+        if middle<total/2f64 {candidate=v;}
+        middle=middle+v.weight;
+    }
+    var agreeing:f64=0f64;
+    var periodic:f64=0f64;
+    for v in order {
+        if m.abs(v.midi-candidate.midi)<=0.65f64 {agreeing=agreeing+v.weight;}
+        periodic=periodic+v.confidence*v.weight;
+    }
+    return Root{hz:decimal(candidate.hz,1000f64),midi:decimal(candidate.midi,1000f64),suggestedNote:num.round(candidate.midi),
+        confidence:decimal(periodic/total*sqrt(agreeing/total*fraction),1000f64),spreadCents:decimal(100f64*span,10f64)};
+}
+record Track {sample:f64,hz:f64,confidence:f64,}
+record Analysis {root:Root,voicedFraction:f64,peak:f64,peakRms:f64,protectedFrames:f64,pitchTrack:List<Track>,noisy:List<Region>,}
+fn analyzed(p:Probe,s:Scan,attack:f64)->Analysis {
+    let rows=s.voiced.freeze();
+    let fraction=f64_from_u32(length(rows))/m.max(1f64,s.active);
+    let empty=Root{hz:0f64,midi:0f64,suggestedNote:0f64,confidence:0f64,spreadCents:0f64};
+    let root=if fraction>=0.2f64 {root_estimate(rows,fraction)} else {empty};
+    let spans=if s.last.toSample>0f64 {s.noisy.push(s.last)} else {s.noisy};
+    let protected=if p.peak>0f64 {m.min(p.frames,s.first+attack)} else {0f64};
+    return Analysis{root:root,voicedFraction:decimal(fraction,1000f64),peak:p.peak,peakRms:s.level,
+        protectedFrames:protected,pitchTrack:rows.map(fn(v)=>Track{sample:v.sample,hz:decimal(v.hz,1000f64),
+        confidence:decimal(v.confidence,1000f64)}),noisy:spans.freeze()};
+}
+pub fn pitch_bounds(rate:f64,probeRate:f64,high:f64,low:f64)->Bool {
+    return high>low && high<=models.probe(rate,probeRate,0f64).rate*0.4f64;
+}
+pub fn instrument_take(data:List<f64>,rate:f64,channels:u32,o:ProbeSettings)->Analysis {
+    let frames=f64_from_u32(length(data))/f64_from_u32(channels);
+    let c=models.probe(rate,o.probeRate,frames);
+    let p=downsample(data,channels,frames,c);
+    let l=models.lags(c.rate,o.highHz,o.lowHz,o.windowMs,o.hopMs,c.probeLength);
+    let initial=Scan{noisy:Buffer.empty(),voiced:Buffer.empty(),level:0f64,active:0f64,first:0f64,last:Region{fromSample:0f64,toSample:0f64}};
+    let scan=repeat_until(idx(ceil(c.probeLength/l.hop)),initial,fn(s)=>false,
+        fn(i)=>fn(s)=>probe_step(p,l,o,f64_from_u32(i)*l.hop,s));
+    return analyzed(p,scan,num.round(rate*o.attackMs/1000f64));
+}
+
+record ToneLevel {rms:f64,peak:f64,brightness:f64,}
+fn tone_level(data:List<f64>,channels:u32,rate:f64,start:u32)->ToneLevel {
+    let weight=1f64-m.exp(-6.283185307179586f64*1600f64/rate);
+    var low:Buffer<f64>=buffer_fill(channels,0f64);
+    var power:f64=0f64;
+    var high:f64=0f64;
+    var peak:f64=0f64;
+    var c:u32=0;
+    for i in indices(length(data)-start) {
+        let x=data.at_or(start+i,0f64);
+        let prior=low.at_or(c,0f64);
+        let y=prior+weight*(x-prior);
+        low=low.set(c,y);
+        power=power+x*x;
+        high=high+(x-y)*(x-y);
+        peak=m.max(peak,m.abs(x));
+        c=if c+1==channels {0} else {c+1};
+    }
+    return ToneLevel{rms:sqrt(power/f64_from_u32(length(data)-start)),peak:peak,
+        brightness:m.min(1f64,sqrt(high/(if power==0f64 {1f64} else {power})))};
+}
+record Slice {full:ToneLevel,tail:ToneLevel,tailAt:f64,frames:f64,}
+pub fn slice_levels(data:List<f64>,channels:u32,rate:f64)->Slice {
+    let frames=f64_from_u32(length(data))/f64_from_u32(channels);
+    let tail=floor(frames*2f64/3f64);
+    return Slice{full:tone_level(data,channels,rate,0),tail:tone_level(data,channels,rate,idx(tail)*channels),tailAt:tail,frames:frames};
+}
+fn median_track(rows:List<Track>,start:u32,count:u32)->f64 {
+    let empty=Track{sample:0f64,hz:0f64,confidence:0f64};
+    let order=indices(count).map(fn(i)=>f64_bits(rows.at_or(start+i,empty).hz)).sort();
+    return f64_from_bits(order.at_or(wrapping_shr(count,1),0));
+}
+fn motion(rows:List<Track>,rate:f64,frames:f64)->f64 {
+    let count=length(rows);
+    if count<4 {return m.nan();}
+    let empty=Track{sample:0f64,hz:0f64,confidence:0f64};
+    if rows.at_or(count-1,empty).sample-rows.at_or(0,empty).sample<m.min(rate*0.12f64,frames*0.35f64) {return m.nan();}
+    let third=idx(floor(f64_from_u32(count)/3f64));
+    let delta=12f64*m.log2(median_track(rows,count-third,third)/median_track(rows,0,third));
+    return decimal(m.max(-48f64,m.min(48f64,delta)),100000f64);
+}
+record Descriptor {duration:f64,pitchMotion:f64,tailRoughness:f64,brightness:f64,tailLevel:f64,attackRate:f64,}
+pub fn descriptor(s:Slice,rate:f64,track:List<Track>,ranges:List<Region>,attacks:f64)->Descriptor {
+    var noisy_tail:f64=0f64;
+    for row in ranges {noisy_tail=noisy_tail+m.max(0f64,row.toSample-m.max(s.tailAt,row.fromSample));}
+    let rough=0.8f64*noisy_tail/(s.frames-s.tailAt)+0.2f64*s.tail.brightness;
+    let relative=s.tail.rms/(if s.full.rms==0f64 {1f64} else {s.full.rms});
+    return Descriptor{duration:s.frames/rate,pitchMotion:motion(track,rate,s.frames),
+        tailRoughness:decimal(m.min(1f64,m.max(0f64,rough)),100000f64),brightness:decimal(s.full.brightness,100000f64),
+        tailLevel:decimal(m.max(-120f64,m.min(24f64,decibels(relative))),100000f64),
+        attackRate:decimal(m.min(1000f64,attacks*rate/s.frames),100000f64)};
+}
+
+
+// Rank the corpus in Ink. IDs are compared as UTF-16 units to preserve
+// JavaScript's ordering even for non-BMP text. Indexed output lets the ABI
+// retain additional caller-owned fields and the identity of nested records.
+record Target {value:f64,weight:f64,tolerance:f64,}
+record Entry {id:List<u32>,values:List<f64>,fields:List<List<String>>,}
+record Score {index:u32,distance:f64,distances:List<f64>,}
+fn matches(entry:Entry,filters:List<String>)->Bool {
+    var found:Bool=true;
+    var i:u32=0;
+    for filter_value in filters {
+        let choices=entry.fields.at_or(i,[]);
+        var hit:Bool=false;
+        for v in choices {hit=hit || v==filter_value;}
+        found=found && hit;
+        i=i+1;
+    }
+    return found;
+}
+fn distances(entry:Entry,targets:List<Target>,index:u32)->Score {
+    var parts:Buffer<f64>=Buffer.empty();
+    var weight:f64=0f64;
+    var sum:f64=0f64;
+    var i:u32=0;
+    for t in targets {
+        let x=entry.values.at_or(i,m.nan());
+        let delta=if is_nan(x) {1f64} else {m.min(1f64,m.abs(x-t.value)/t.tolerance)};
+        let part=decimal(t.weight*delta,100000f64);
+        sum=sum+part;
+        parts=parts.push(part);
+        weight=weight+t.weight;
+        i=i+1;
+    }
+    return Score{index:index,distance:if weight>0f64 {decimal(sum/weight,100000f64)} else {0f64},distances:parts.freeze()};
+}
+fn earlier(a:List<u32>,b:List<u32>)->Bool {
+    let count=if length(a)<length(b) {length(a)} else {length(b)};
+    let pos=repeat_until(count,count,fn(v)=>v<count,fn(i)=>fn(v)=>if a.at_or(i,0)!=b.at_or(i,0) {i} else {count});
+    return if pos<count {a.at_or(pos,0)<b.at_or(pos,0)} else {length(a)<length(b)};
+}
+fn id_at(entries:List<Entry>,i:u32)->List<u32> {
+    return entries.at_or(i,Entry{id:[],values:[],fields:[]}).id;
+}
+fn first_score(entries:List<Entry>,a:Score,b:Score)->Bool {
+    if a.distance!=b.distance {return a.distance<b.distance;}
+    return earlier(id_at(entries,a.index),id_at(entries,b.index));
+}
+fn merge_scores(rows:List<Score>,entries:List<Entry>,width:u32)->List<Score> {
+    var out:Buffer<Score>=Buffer.empty();
+    var left:u32=0;
+    var right:u32=width;
+    var split:u32=width;
+    let empty=Score{index:0,distance:0f64,distances:[]};
+    for i in indices(length(rows)) {
+        if i==split+width {
+            left=i;
+            right=i+width;
+            split=right;
+        }
+        let a=rows.at_or(left,empty);
+        let b=rows.at_or(right,empty);
+        if left<split && (right>=length(rows) || right>=split+width || first_score(entries,a,b)) {
+            out=out.push(a);
+            left=left+1;
+        } else {
+            out=out.push(b);
+            right=right+1;
+        }
+    }
+    return out.freeze();
+}
+record Search {total:u32,items:List<Score>,}
+pub fn search_bank(entries:List<Entry>,filters:List<String>,targets:List<Target>,offset:u32,limit:u32)->Search {
+    var hits:Buffer<Score>=Buffer.empty();
+    var i:u32=0;
+    for entry in entries {
+        if matches(entry,filters) {hits=hits.push(distances(entry,targets,i));}
+        i=i+1;
+    }
+    let rows=hits.freeze();
+    let total=length(rows);
+    let one:u32=1;
+    let sorted=repeat_until(14,rows,fn(v)=>false,fn(k)=>fn(v)=>
+        if wrapping_shl(one,k)<total {merge_scores(v,entries,wrapping_shl(1,k))} else {v});
+    let end=if offset+limit<total {offset+limit} else {total};
+    let count=if end>offset {end-offset} else {0};
+    return Search{total:total,items:indices(count).map(fn(j)=>sorted.at_or(offset+j,Score{index:0,distance:0f64,distances:[]}))};
+}
+
+
+pub fn gesture_hint(word:String)->models.Hint {return models.hint(word);}
+// Bound each ABI transfer to just the required PCM interval plus filter taps.
+record ReadRange {first:u32,end:u32,}
+pub fn read_range(step:f64,start:u32,count:u32,frames:u32)->ReadRange {
+    let radius=filter(step).radius;
+    let first=m.max(0f64,floor(f64_from_u32(start)*step)-radius+1f64);
+    let end=m.min(f64_from_u32(frames),floor(f64_from_u32(start+count-1)*step)+radius+1f64);
+    return ReadRange{first:idx(first),end:idx(end)};
+}
+
+
+// Bounded instrument takes are already resident in Ink. Keep their transient
+// scan, refinement and gap selection in the same program as the YIN track.
+record Detection {size:u32,hop:u32,count:u32,minGap:f64,minStrength:f64,sensitivity:f64,take:List<u32>,}
+record Recording {samples:List<f64>,channels:u32,frames:f64,rate:f64,}
+fn recorded(r:Recording,first:f64,count:u32,c:u32)->List<f64> {
+    return indices(count).map(fn(i)=>if first+f64_from_u32(i)<0f64 {0f64}
+        else {read(r.samples,r.channels,idx(first+f64_from_u32(i)),c)});
+}
+record Rise {strength:List<f64>,channel:List<u32>,}
+fn channel_flux(r:Recording,d:Detection,p:Plan,c:u32,prior:Rise)->Rise {
+    var state:List<f64>=[];
+    var strength:Buffer<f64>=Buffer.empty();
+    var channel:Buffer<u32>=Buffer.empty();
+    for i in indices(d.count) {
+        let first=f64_from_u32(i*d.hop)-f64_from_u32(d.size)/2f64;
+        let bins=spectrum(recorded(r,first,d.size,c),p,true);
+        let frame=flux(bins,state);
+        state=frame.levels;
+        let before=prior.strength.at_or(i,0f64);
+        strength=strength.push(m.max(frame.strength,before));
+        channel=channel.push(if frame.strength>before {c} else {prior.channel.at_or(i,c)});
+    }
+    return Rise{strength:strength.freeze(),channel:channel.freeze()};
+}
+record Detected {sample:f64,strength:f64,}
+fn refine_hit(r:Recording,d:Detection,v:Rise,i:u32)->Detected {
+    let center=f64_from_u32(i*d.hop);
+    let half=f64_from_u32(d.size)/2f64;
+    let first=m.max(0f64,center-2f64*f64_from_u32(d.hop));
+    let end=m.min(r.frames,center+half+1f64);
+    let step=idx(m.max(1f64,num.round(r.rate*0.0015f64)));
+    let data=recorded(r,first-half-1f64,idx(end-first+half+1f64),v.channel.at_or(i,0));
+    let fallback=m.max(0f64,m.min(r.frames-1f64,center));
+    let sample=onset(data,idx(half),idx(end-first),step,fallback,center+half>r.frames,first);
+    return Detected{sample:sample,strength:v.strength.at_or(i,0f64)};
+}
+fn select_attacks(hits:List<Detected>,gap:f64)->List<Detected> {
+    let order=hits.map_indexed(fn(i)=>fn(h)=>wrapping_shl(word_widen_u32_to_u64(idx(h.sample)),32) | word_widen_u32_to_u64(i)).sort();
+    let empty=Detected{sample: -1f64,strength:0f64};
+    var selected:Buffer<Detected>=Buffer.empty();
+    var last:Detected=empty;
+    for key in order {
+        let row=hits.at_or(word_narrow_u64_to_u32(key),empty);
+        if row.sample>=0f64 {
+            if last.sample<0f64 {last=row;} else {
+                let choice=select_hit(row.sample-last.sample,gap,last.strength,row.strength);
+                if choice==1 {selected=selected.push(last);}
+                if choice>0 {last=row;}
+            }
+        }
+    }
+    return if last.sample<0f64 {[]} else {selected.push(last).freeze()};
+}
+fn transient_track(r:Recording,d:Detection)->List<Detected> {
+    let p=plan(d.size,"hann");
+    var fluxes:Rise=Rise{strength:[],channel:[]};
+    for c in d.take {fluxes=channel_flux(r,d,p,c,fluxes);}
+    let history=idx(m.max(4f64,num.round(0.24f64*r.rate/f64_from_u32(d.hop))));
+    let frames=attacks(fluxes.strength,history,d.minStrength,d.sensitivity);
+    let all=fluxes;
+    let hits=frames.map(fn(i)=>refine_hit(r,d,all,i));
+    return select_attacks(hits,m.max(1f64,ceil(d.minGap*r.rate)));
+}
+record TakeResult {analysis:Analysis,attacks:List<Detected>,}
+pub fn analyze_take(data:List<f64>,rate:f64,channels:u32,o:ProbeSettings,d:Detection)->TakeResult {
+    let recording=Recording{samples:data,channels:channels,frames:f64_from_u32(length(data))/f64_from_u32(channels),rate:rate};
+    return TakeResult{analysis:instrument_take(data,rate,channels,o),attacks:transient_track(recording,d)};
+}
+record Description {full:ToneLevel,analysis:Analysis,attacks:u32,features:Descriptor,}
+pub fn describe_take(data:List<f64>,rate:f64,channels:u32,o:ProbeSettings,d:Detection)->Description {
+    let s=slice_levels(data,channels,rate);
+    let pcm=if s.full.peak>0f64 && s.full.peak!=1f64 {adjust(data,s.full.peak,true)} else {data};
+    let result=analyze_take(pcm,rate,channels,o,d);
+    let a=result.analysis;
+    let count=length(result.attacks);
+    return Description{full:s.full,analysis:a,attacks:count,features:descriptor(s,rate,a.pitchTrack,a.noisy,f64_from_u32(count))};
 }

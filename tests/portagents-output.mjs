@@ -10,7 +10,7 @@ installOutput({
   original(path){assert.equal(path,'KIT');return original.KIT;},
   provide(path,fn,{partial}){
     const [, ,group,key]=path.split('.');
-    assert.equal(partial,true);
+    assert.equal(partial,['validate','surface','fieldMesh','trace','audio','points'].includes(key));
     assert.equal(typeof W[group][key],'function');
     assert(!pending.has(path));
     pending.add(path);
@@ -39,6 +39,12 @@ function compare(key,...args){
   return value;
 }
 
+for(const path of [undefined,'/a~1b/~0key/0',['a/b','~key',0],'/bad~2','/bad~','/constructor','/missing','',[],[''],['😀']])
+  check('outputGeometry','select',[{'a/b':{'~key':[{status:'ok',value:3}]},'😀':true},path]);
+for(const [type,value] of [['number',42],['gridField',{}],['pointBuffer',null],['raster',{}],['trace',{}],['audio',{}],['unknown',{}]])
+  check('outputGeometry','validate',[type,value]);
+for(const path of ['/x~01','/😀','/x~2','/a/~1',Array(65).fill('a')])
+  check('outputGeometry','select',[{'x~1':2,'😀':true,a:{'/':123}},path]);
 const image={width:2,height:2,data:new Uint8Array([1,2,3,4,5,6,7,8]),colorSpace:'srgb'};
 const raster=compare('raster',{status:'ok',value:{img:image}},{path:'/img'});
 assert.notEqual(raster.data,image.data);
@@ -66,6 +72,10 @@ for(const shape of [[4],[3,2],[2,3,4]])for(const components of [1,2]){
   compare('slice',field,{index:-1});
   compare('slice',field,{component:.5});
 }
+// Cross the chunk boundary with both a strided cut and a contiguous view.
+const large=compare('grid',{shape:[65,65,2],data:Float64Array.from({length:8450},(_,i)=>i)});
+for(const opts of [{axis:'z',index:1,share:true},{axis:'z',index:1},{axis:'x',index:64}])
+  compare('slice',large,opts);
 for(const input of [[],[0,1,2],new Float32Array([0,1,2,3,4,5]),[[1,2],[3,4,5]],
   [{point:[1,2],velocity:[1,2,3],id:'p'},{position:[2,3,4]}],
   {positions:[1,2,3],velocities:[2,3,4],ids:['a']}]){

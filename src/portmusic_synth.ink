@@ -69,6 +69,20 @@ pub fn midpoint(web_local_0:f64,web_local_1:f64)->f64 {
 return number.multiply(number.add(web_local_0,web_local_1),f64_from_bits(4602678819172646912));
 }
 
+record Zone {low:f64,high:f64,minVelocity:f64,maxVelocity:f64,specific:Bool,fallback:Bool,}
+pub fn zone_for(zones:List<Zone>,midi:f64,velocity:f64)->u32 {
+    var i:u32=0;
+    var primary:u32=0;
+    var fallback:u32=0;
+    for row in zones {
+        i=i+1;
+        if matches(midi,velocity,row.low,row.high,row.minVelocity,row.maxVelocity) {
+            if row.specific && primary==0 {primary=i;}
+            if row.fallback && fallback==0 {fallback=i;}
+        }
+    }
+    return if primary!=0 {primary} else {fallback};
+}
 record Filter {lastHz:f64,lastQ:f64,delays:Shape_filter_step_0,}
 pub fn init_filter()->Filter {
     let nan=f64_from_bits(9221120237041090560);

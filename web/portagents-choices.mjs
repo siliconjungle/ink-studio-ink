@@ -1,8 +1,8 @@
 // Adapted from pu73-influence-choices and pu76-population-model.
 import {point,vector} from './geometry-values.mjs';
 
-export function choices(I,{data,query:Q}){
-  const {id,endpoint,own}=data;
+export function choices(I,Q,id,endpoint){
+  const own=(object,key)=>object!=null&&Object.hasOwn(object,key);
   function check(ok,message){if(!ok)throw Error(message);}
   const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
   const keys=(value,names)=>record(value)&&Object.keys(value).every(key=>

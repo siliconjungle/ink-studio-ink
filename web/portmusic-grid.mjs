@@ -7,7 +7,7 @@ export function installGrid(I,provide){
   function subtract({from,to},blocks){
     return I.subtract(from,to,Array.from(blocks,row=>({from:row.from,to:row.to})));
   }
-  const inEdit=(ctx,beat)=>ctx.windows.some(row=>I.inside(beat,row.from,row.to));
+  const inEdit=(ctx,beat)=>I.in_edit(ctx.windows.map(({from,to})=>({from,to})),beat);
   register('ArrangementLocks',{subtract,inEdit});
 
   function sample(points,time){
@@ -50,12 +50,17 @@ export function installGrid(I,provide){
       const readers=Array.from(lanes.values(),rows=>{
         let i=0;
         return frame=>{
-          while(i>0&&rows[i].startFrame>frame)i--;
-          while(i+1<rows.length&&rows[i+1].startFrame<=frame)i++;
-          return rows[i]?.startFrame<=frame?at(rows[i],frame):1;
+          let cursor={index:i,forward:false};
+          do {
+            const row=rows[cursor.index];
+            cursor=I.seek(cursor.index,cursor.forward,frame,+row.startFrame,+row.endFrame,+row.from,+row.target,
+              +rows[cursor.index+1]?.startFrame);
+          }while(!cursor.done);
+          i=cursor.index;
+          return num(cursor.value);
         };
       });
-      return frame=>readers.reduce((gain,read)=>num(I.multiply(gain,read(frame))),1);
+      return frame=>num(I.combine(readers.map(read=>read(frame))));
     }
     return {append,start,read};
   }

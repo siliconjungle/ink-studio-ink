@@ -16,9 +16,10 @@ export function installSynth(I,provide){
     return num(I.phase(+frequency,+(from||0),+bend,+glide,+vibrato,+time,+travel));
   }
   function zoneFor(zones,midi,velocity,articulation){
-    const matches=row=>I.matches(midi,velocity,row.low,row.high,row.velocity[0],row.velocity[1]);
-    const find=key=>zones.find(row=>row.articulation===key&&matches(row));
-    return (articulation===undefined?undefined:find(articulation))??find(undefined);
+    const packed=zones.map(row=>({low:+row.low,high:+row.high,minVelocity:+row.velocity[0],maxVelocity:+row.velocity[1],
+      specific:articulation!==undefined&&row.articulation===articulation,fallback:row.articulation===undefined}));
+    const slot=I.zone_for(packed,+midi,+velocity);
+    return slot?zones[slot-1]:undefined;
   }
   function duration(travel,span){
     if(!travel||span===0)return span;
