@@ -1,29 +1,10 @@
 // Adapted from paq-geometry-image-filters. The public vector ABI is an XYZ array.
 export function makeNormals({I,requireImage,declare,descriptor,wrap,pack,storage,integerMax,precisionOf,raster,
-  fields,alignedGrid,axis,edges}) {
+  fields,alignedGrid,axis,derivatives},borders) {
   const point=v=>({x:v[0],y:v[1],z:v[2]});
   const tuple3=({x,y,z})=>[x,y,z];
   const length=v=>I.length3(point(v));
   const rotate=(matrix,v)=>tuple3(I.rotate(matrix,point(v)));
-  function borders(border, fallback) {
-    if (typeof border !== 'string' && !fields(border, ['u', 'v'])) throw new RangeError('Invalid image border policy');
-    const { u = fallback.u, v = fallback.v } = typeof border === 'string' ? { u: border, v: border } : border;
-    if (!edges.includes(u) || !edges.includes(v)) throw new RangeError('Unknown image border policy');
-    return { u, v };
-  }
-  function derivatives(method,read) {
-    return (x,y,out)=>{
-      const l=read(x-1,y),r=read(x+1,y),t=read(x,y-1),b=read(x,y+1);
-      if(method==='central') {
-        out[0]=I.central(r,l);
-        out[1]=I.central(b,t);
-        return;
-      }
-      const tl=read(x-1,y-1),tr=read(x+1,y-1),bl=read(x-1,y+1),br=read(x+1,y+1);
-      out[0]=I.derivative(tr,r,br,tl,l,bl,method==='scharr');
-      out[1]=I.derivative(bl,b,br,tl,t,tr,method==='scharr');
-    };
-  }
   const flat = [0, 0, 1], tangentX = [1, 0, 0], origin = ['tangent', 'world'], conventions = ['opengl', 'directx'];
   const finite = Number.isFinite;
   const bounded = n => finite(n) && Math.abs(n) <= 1e6;

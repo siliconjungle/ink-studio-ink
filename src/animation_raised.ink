@@ -396,6 +396,11 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// par-deformation-motion.js coordinate
+pub fn landmark_coordinate(web_local_0:f64)->Bool {
+return ((is_finite(web_local_0))&&(numeric.abs(web_local_0)<=f64_from_bits(4696837146684686336)));
+}
+
 // CameraImpulses.hash
 pub fn camera_hash(web_local_0:f64,web_local_1:f64)->f64 {
 let web_local_2:f64=number.unsigned_right(number.bit_xor(numeric.imul(number.bit_or(web_local_0,f64_from_bits(0)),f64_from_bits(4735067061577842688)),web_local_1),f64_from_bits(0));

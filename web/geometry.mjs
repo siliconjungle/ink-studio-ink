@@ -12,6 +12,7 @@ import {hermite} from './geometry-hermite.mjs';
 import {dualSurfaces} from './geometry-dual.mjs';
 import {octree} from './geometry-octree.mjs';
 import {transitions} from './geometry-transitions.mjs';
+import {analysis} from './geometry-spectral.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -180,6 +181,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   for(const [key,fn] of Object.entries(linkGeometry(ink('geometry_links'))))
     provide('KIT.world.linkGeometry.'+key,fn);
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
+  const spectral=ink('geometry_spectral');
+  provide('KIT.procedural.fields.spectral.analyze',analysis(spectral));
   for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
     provide('KIT.procedural.contacts.'+key,fn);
   for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))

@@ -44,6 +44,9 @@ const kernels=[
     {},{marker:{index:0,field:'landAt'}}],
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
+const privateKernels=[
+  ['par-deformation-motion.js','coordinate','landmark_coordinate',[N]]
+];
 
 // Lift a private table such as FR[kind] || FR.windup. Never freeze a
 // public object. Admit literal rows, a direct alias to an earlier entry,
@@ -175,6 +178,22 @@ export function generateAnimation(api,layouts={}){
   const frames=files.get('kj-acts.js').get(Function.prototype.toString.call(api.KIT.acts.frames));
   assert.ok(frames,'Unknown or ambiguous source for KIT.acts.frames');
   lines.push('// KIT.acts.frames',emitNumberTable(frames,{name:'FR',id:'act_rows',width:6}),'');
+  for(const [file,local,id,types] of privateKernels){
+    const ast=ts.createSourceFile(file,readFileSync(join(kit,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+    assert.equal(ast.parseDiagnostics.length,0);
+    const candidates=[];
+    function inspect(node){
+      if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.name.text===local&&
+         node.parent.flags&ts.NodeFlags.Const&&node.initializer&&ts.isArrowFunction(node.initializer))
+        candidates.push(node.initializer);
+      if(ts.isFunctionDeclaration(node)&&node.name?.text===local)candidates.push(node);
+      ts.forEachChild(node,inspect);
+    }
+    inspect(ast);
+    assert.equal(candidates.length,1,'Unknown or ambiguous helper '+file+' '+local);
+    const {source}=emitScalarInk(candidates[0],id,{types,link:true});
+    lines.push('// '+file+' '+local,source,'');
+  }
   // The camera sampler's hash and noise functions are private to its
   // closure. Resolve them in that file so Math, smooth and local captures
   // follow the same binding checks as exported Studio methods.

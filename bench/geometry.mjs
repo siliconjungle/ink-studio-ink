@@ -176,4 +176,12 @@ export function workloads(add){
       return mesh.work.transitionFaces+mesh.triangles.length+mesh.errors[0];
     };
   },{minSamples:4});
+  add('fields/measure 16 frequency bins',({KIT:{procedural:{fields:{spectral}}}})=>{
+    const samples=Float32Array.from(sequence(512,i=>Math.sin(i*.115)+.33*Math.cos(i*.35)));
+    const options={sampleRate:8000,frequencies:sequence(16,i=>i*200)};
+    return i=>{
+      const bin=spectral.analyze(samples,options)[i&15];
+      return bin.amplitude+bin.phase;
+    };
+  },{minSamples:16});
 }

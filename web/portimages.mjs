@@ -1,14 +1,25 @@
-// Host contracts adapted from the pinned paq-graph-images module. Studio
-// supplies schema validators and color transforms. Ink works on decoded samples.
+// Host contracts adapted from paq-graph-images and pap-graph-types.
+// Resolve the Ink color ports lazily so installer order is immaterial.
+import {numberValue} from './numeric-values.mjs';
 import {makeCorrections} from './portimages-corrections.mjs';
+import {makeMorphology} from './portimages-morphology.mjs';
 import {makeNormals} from './portimages-normals.mjs';
+import {makeLayers} from './portimages-layers.mjs';
+import {makeSpatial} from './portimages-spatial.mjs';
+import {makeWarps} from './portimages-warps.mjs';
 import {makeFilters} from './portimages-filters.mjs';
 
 const path='KIT.procedural.graphImages.';
-export function install({ink,provide,original}) {
-  const I=ink('portimages_core');
-  const ColorSpace=original('ColorSpace');
-  const {validator}=original('KIT.procedural.graphTypes');
+export function install({ink,provide,load}) {
+  const raw=ink('portimages_core'),I={...raw};
+  // The compiled ABI boxes nonfinite results, including empty distance fields.
+  for(const key of ['distance','exterior','combine','composite','gain','straight','decode','mul',
+    'accumulate','mix','relief','slope','detail','sharpen','magnitude','normalRead','stops','elevation','layerValue','layerColor'])
+    I[key]=(...args)=>numberValue(raw[key](...args));
+  const service=key=>(...args)=>load(key)(...args);
+  const ColorSpace={prepare:service('ColorSpace.prepare'),convert:service('ColorSpace.convert'),
+    toOKLab:service('ColorSpace.toOKLab')};
+  const ColorCurves={color:service('ColorCurves.color'),scalar:service('ColorCurves.scalar')};
   const axis=mode=>{
     const code=edges.indexOf(mode);
     return (x,size)=>I.address(code,x,size);
@@ -20,20 +31,31 @@ export function install({ink,provide,original}) {
   const RasterBlendModes={...opcodes(arithmetic.slice(0,7)),...opcodes(modes,11)};
   const format = 'ink-studio/graph-image';
   const version = 1;
-  const record = validator('record'), raster = validator('raster');
+  const record=value=>value!==null && typeof value==='object' && !Array.isArray(value) &&
+    [Object.prototype,null].includes(Object.getPrototypeOf(value));
+  function raster(value) {
+    if(!Number.isSafeInteger(value?.width)||value.width<=0||!Number.isSafeInteger(value.height)||value.height<=0||
+        !Number.isSafeInteger(value.width*value.height))return false;
+    const {data,width,height}=value;
+    if(!Array.isArray(data)&&!(ArrayBuffer.isView(data)&&typeof data.length==='number'))return false;
+    const channels=count(value);
+    if(typeof channels!=='number'||!I.rasterShape(width,height,channels,data.length))return false;
+    if(data instanceof Uint8Array||data instanceof Uint8ClampedArray)return true;
+    for(let i=0;i<data.length;i++)if(!Number.isFinite(data[i]))return false;
+    return true;
+  }
   const intents = ['color', 'height', 'normal', 'mask', 'data'];
   const storage = { unorm8: Uint8Array, unorm16: Uint16Array, float32: Float32Array, float64: Float64Array };
   const colors = ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear'];
   const edges = ['clamp', 'transparent', 'wrap', 'mirror'];
   const specKeys = ['intent', 'layout', 'precision', 'units', 'colorSpace', 'alpha', 'tiling', 'sampling', 'domain'];
   const optionalSpecKeys = [...specKeys, 'pixelPitchMm', 'materialSeed', 'normalSpace', 'normalOrientation'];
-  const maxPixels = 16777216;
   const own = Object.hasOwn;
   const finite = Number.isFinite;
   const unit = value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 64;
   const integerMax = precision => precision === 'unorm8' ? 255 : precision === 'unorm16' ? 65535 : 0;
   const fields = (value, keys) => record(value) && Object.keys(value).every(key => keys.includes(key));
-  const dimensions = ({ width, height }) => width <= 8192 && height <= 8192 && width * height <= maxPixels;
+  const dimensions = ({ width, height }) => I.extent(width,height);
   const validPivot = pivot => pivot === undefined || Array.isArray(pivot) && pivot.length === 2 &&
     finite(pivot[0]) && finite(pivot[1]);
   const count = source => source.channels ?? source.data.length / (source.width * source.height);
@@ -661,16 +683,39 @@ export function install({ink,provide,original}) {
     'image.pack': channelRouter('image.pack'),
     'image.shuffle': channelRouter('image.shuffle'),
   });
-  const shared={I,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
-    axis,ColorSpace,precisionOf,raster,alignedGrid,edges,alphaAt,luminance,ColorCurves:original('ColorCurves')};
+  function derivatives(method,read) {
+    return (x,y,out)=>{
+      const l=read(x-1,y),r=read(x+1,y),t=read(x,y-1),b=read(x,y+1);
+      if(method==='central') {
+        out[0]=I.central(r,l);
+        out[1]=I.central(b,t);
+        return;
+      }
+      const tl=read(x-1,y-1),tr=read(x+1,y-1),bl=read(x-1,y+1),br=read(x+1,y+1);
+      out[0]=I.derivative(tr,r,br,tl,l,bl,method==='scharr');
+      out[1]=I.derivative(bl,b,br,tl,t,tr,method==='scharr');
+    };
+  }
+  const shared={I,record,validGray,RasterBlendModes,derivatives,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
+    axis,ColorSpace,precisionOf,raster,alignedGrid,edges,alphaAt,luminance,ColorCurves};
+  const morphology=makeMorphology(shared);
   const corrections=makeCorrections(shared);
-  const normals=makeNormals(shared),filters=makeFilters(shared);
-  const api={valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
+  const sampling=makeSpatial(shared);
+  const normals=makeNormals(shared,sampling.borders),filters=makeFilters(shared);
+  const {spatial,textureSampling}=sampling;
+  const warps=makeWarps(shared,filters,sampling);
+  const layerMaterials=makeLayers(shared,normals,sampling);
+  const api={layerMaterials,valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
     channelMath,blend:blendImage,toHeight,displaySamples,toDisplay,resize,toRaster,inspect};
-  const register=(key,fn,partial=true)=>provide(path+key,fn,{partial});
+  const register=(key,fn)=>provide(path+key,fn);
   for(const [key,fn] of Object.entries(api)) register(key,fn);
   for(const [key,op] of Object.entries(operations)) register('operations.'+key.replace('.','%2E')+'.specialize',op.specialize);
+  for(const [name,fn] of Object.entries(textureSampling)) register('textureSampling.'+name,fn);
   const runs={
+    distance:({source,options})=>morphology.distance(source,options),
+    outline:({source,options})=>morphology.outline(source,options),
+    edgeDetect:({source,options})=>morphology.edgeDetect(source,options),
+    propagate:({source,nearest})=>({value:morphology.propagate(source,nearest)}),
     autoLevels:({source,options})=>corrections.autoLevels(source,options),
     curve:({source,curve,options})=>({value:corrections.curve(source,curve,options)}),
     colorSelect:({source,color,options})=>({value:corrections.colorSelect(source,color,options)}),
@@ -687,9 +732,14 @@ export function install({ink,provide,original}) {
     normalSpace:({source,surface,tangent,handedness,options})=>({value:normals.normalSpace(source,options,surface,tangent,handedness)}),
     heightBlend:({base,layer,mask,options})=>normals.heightBlend(base,layer,options,mask)
   };
-  for(const [group,methods] of Object.entries({filters,normals,corrections})) {
+  for(const [name,fn] of Object.entries(warps)) {
+    register('warps.'+name,fn);
+    runs[name]=({source,map,direction,intensity,options})=>({value:name==='nonuniformWarp'
+      ? fn(source,map,direction,options,intensity) : fn(source,map,options,intensity)});
+  }
+  for(const [group,methods] of Object.entries({filters,normals,corrections,morphology,spatial})) {
     for(const [key,fn] of Object.entries(methods)) {
-      register(group+'.'+key,fn,!['reader','mixVectors','encode'].includes(key));
+      register(group+'.'+key,fn);
       if(!['reader','mixVectors','encode','reencode'].includes(key))
         runs[key]??=({source,options})=>({value:fn(source,options)});
     }

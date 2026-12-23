@@ -284,3 +284,172 @@ pub fn radiusReach(x:f64,y:f64,width:f64,height:f64)->f64 {
 }
 pub fn zoom(t:f64)->f64 {return 1f64+m.max(-1f64,t);}
 pub fn snap(x:f64)->f64 {return if m.abs(x)<1e-15f64 {0f64} else {x};}
+
+pub fn extent(width:f64,height:f64)->Bool {
+    return width<=8192f64 && height<=8192f64 && width*height<=16777216f64;
+}
+pub fn rasterShape(width:f64,height:f64,channels:f64,size:f64)->Bool {
+    if width<=0f64 || height<=0f64 || width*height>9007199254740991f64 { return false; }
+    return channels>=1f64 && channels<=4f64 && floor(channels)==channels && width*height*channels==size;
+}
+
+// Exact unit-spacing Euclidean distance. Each crossing separates two
+// parabolas of a one-dimensional lower envelope. Ties go to the earlier site.
+pub fn crossing(p:f64,q:f64,a:f64,b:f64)->f64 {
+    return (p+q)*0.5f64+(a-b)/(2f64*(p-q));
+}
+pub fn cost(value:f64,p:f64,q:f64)->f64 { return value+(p-q)*(p-q); }
+pub fn distance(value:f64,inside:Bool)->f64 { return if inside {-sqrt(value)} else {sqrt(value)}; }
+pub fn occupied(x:f64,threshold:f64,flip:Bool)->Bool { return (x>=threshold)!=flip; }
+pub fn exterior(value:f64,x:f64,y:f64,width:f64,height:f64,h:Bool,v:Bool)->f64 {
+    let u=if h {m.min(x+1f64,width-x)} else {m.infinity()};
+    let t=if v {m.min(y+1f64,height-y)} else {m.infinity()};
+    return -m.min(-value,m.min(u,t));
+}
+pub fn radiusTest(value:f64,scale:f64,radius:f64,erode:Bool)->Bool {
+    return if erode {value/scale < -radius} else {value/scale<=radius};
+}
+fn smooth(t:f64)->f64 { return t*t*(3f64-2f64*t); }
+pub fn outline(d:f64,scale:f64,width:f64,feather:f64)->f64 {
+    let x=m.abs(d)/scale;
+    if width==0f64 || x==m.infinity() {return 0f64;}
+    if feather==0f64 {return if x>width {0f64} else {1f64};}
+    return 1f64-smooth(unit(0.5f64+(x-width)/feather));
+}
+pub fn edge(value:f64,threshold:f64,softness:f64)->f64 {
+    if softness==0f64 {return if value>=threshold {1f64} else {0f64};}
+    return smooth(unit((value-threshold)/softness));
+}
+pub fn owner(x:f64,y:f64,width:f64,height:f64,p:f64)->f64 {
+    if x== -1f64 && y== -1f64 {return p;}
+    if x<0f64 || y<0f64 || x>=width || y>=height || floor(x)!=x || floor(y)!=y {return -1f64;}
+    return y*width+x;
+}
+
+// Sampling and inverse coordinate maps.
+record UV { x:f64,y:f64, }
+fn uv(x:f64,y:f64)->UV {return UV{x:x,y:y,};}
+pub fn area(left:f64,right:f64,i:f64,size:f64)->f64 {
+    return (m.min(right,i+1f64)-m.max(left,i))/size;
+}
+pub fn coordinate(x:f64,mode:u32)->f64 {
+    if mode==0 {return unit(x);}
+    if mode==1 {return bounded(x,-1f64,2f64);}
+    if m.abs(x)<=2f64 {return x;}
+    return n.remainder(x,if mode==2 {1f64} else {2f64});
+}
+pub fn reflected(x:f64,size:f64)->f64 {
+    return if m.abs(n.remainder(floor(x/size),2f64))==1f64 {-1f64} else {1f64};
+}
+pub fn stepUV(x:f64,extentValue:f64,unwrap:Bool)->f64 {
+    return (if unwrap {x-n.round(x)} else {x})*extentValue;
+}
+pub fn longer(ax:f64,ay:f64,bx:f64,by:f64)->Bool {return ax*ax+ay*ay>bx*bx+by*by;}
+pub fn footprint(x:f64,y:f64,u:f64,v:f64)->f64 {
+    let a=x*x+y*y;
+    let b=u*u+v*v;
+    let cross=x*u+y*v;
+    return 0.5f64*m.log2(m.max(1f64,(a+b+m.hypot(a-b,2f64*cross))*0.5f64));
+}
+pub fn lod(level:f64,bias:f64,maximum:f64)->f64 {
+    let value=bounded(level+bias,0f64,maximum);
+    let rounded=n.round(value);
+    return if m.abs(value-rounded)<1e-10f64 {rounded} else {value};
+}
+pub fn merge(a:f64,b:f64,count:f64,mode:u32)->f64 {
+    if mode==1 {return m.min(a,b);}
+    if mode==2 {return m.max(a,b);}
+    return a+b/count;
+}
+pub fn cropPivot(x:f64,origin:f64,size:f64,scale:f64)->f64 {return (x-origin*size)/scale;}
+pub fn symmetry(x:f64,p:f64,sign:f64)->f64 {return p+sign*m.abs(x-p);}
+fn tau()->f64 {return 6.283185307179586f64;}
+pub fn phase(degrees:f64)->f64 {return n.remainder(degrees,360f64)/360f64;}
+pub fn polar(u:f64,v:f64,cx:f64,cy:f64,sx:f64,sy:f64,radius:f64,shiftValue:f64,toPolar:Bool)->UV {
+    if toPolar {
+        let angle=tau()*(u+shiftValue);
+        let len=radius*v;
+        return uv(cx+sx*len*m.cos(angle),cy+sy*len*m.sin(angle));
+    }
+    let x=(u-cx)/sx;
+    let y=(v-cy)/sy;
+    let turn=(if x==0f64 && y==0f64 {0f64} else {m.atan2(y,x)/tau()})-shiftValue;
+    return uv(turn-floor(turn),m.hypot(x,y)/radius);
+}
+pub fn affine(a:r.Point,b:r.Point,fx:f64,fy:f64,px:f64,py:f64,ox:f64,oy:f64,sx:f64,sy:f64,degrees:f64)->r.Matrix {
+    let rad=n.remainder(degrees,360f64)*3.141592653589793f64/180f64;
+    let co=snap(m.cos(rad));
+    let si=snap(m.sin(rad));
+    let x=r.sub(r.scale(a,co*fx),r.scale(b,si*fy));
+    let y=r.add(r.scale(a,si*fx),r.scale(b,co*fy));
+    let tx=x.z+px+ox-x.x*px-x.y*py;
+    let ty=y.z+py+oy-y.x*px-y.y*py;
+    return r.axes(r.point(x.x,x.y*sy/sx,tx/sx),r.point(y.x*sx/sy,y.y,ty/sy),r.point(0f64,0f64,1f64));
+}
+pub fn convex(x:f64,y:f64,u:f64,v:f64)->Bool {
+    return x*v-y*u>1e-12f64*m.hypot(x,y)*m.hypot(u,v);
+}
+pub fn quad(a:UV,b:UV,c:UV,d:UV)->r.Matrix {
+    let dx=b.x-c.x;
+    let ex=d.x-c.x;
+    let dy=b.y-c.y;
+    let ey=d.y-c.y;
+    let ax=a.x-b.x+c.x-d.x;
+    let ay=a.y-b.y+c.y-d.y;
+    let det=dx*ey-ex*dy;
+    let k=(ax*ey-ex*ay)/det;
+    let h=(dx*ay-ax*dy)/det;
+    return r.axes(r.point(b.x-a.x+k*b.x,d.x-a.x+h*d.x,a.x),
+        r.point(b.y-a.y+k*b.y,d.y-a.y+h*d.y,a.y),r.point(k,h,1f64));
+}
+pub fn inverse(matrix:r.Matrix)->r.Matrix {
+    let a=r.cross(matrix.y,matrix.z);
+    let b=r.cross(matrix.z,matrix.x);
+    let c=r.cross(matrix.x,matrix.y);
+    return r.transpose(r.axes(a,b,c));
+}
+pub fn singular(row:r.Point,adj:r.Matrix)->Bool {
+    let a=row.x*adj.x.x;
+    let b=row.y*adj.y.x;
+    let c=row.z*adj.z.x;
+    return m.abs(a+b+c)<=1e-12f64*(m.abs(a)+m.abs(b)+m.abs(c));
+}
+pub fn project(matrix:r.Matrix,u:f64,v:f64)->UV {
+    let p=r.apply(matrix,r.point(u,v,1f64));
+    let z=matrix.z;
+    if m.abs(p.z)<=2.220446049250313e-16f64*(m.abs(z.x*u)+m.abs(z.y*v)+m.abs(z.z)) {
+        return uv(1e10f64,1e10f64);
+    }
+    return uv(p.x/p.z,p.y/p.z);
+}
+pub fn heading(degrees:f64)->UV {
+    let a=n.remainder(degrees,360f64)*tau()/360f64;
+    return uv(snap(m.cos(a)),snap(m.sin(a)));
+}
+pub fn turns(turn:f64,scale:f64,angle:f64)->f64 {return 360f64*n.remainder(turn*scale,1f64)+angle;}
+pub fn driver(x:f64,centerValue:f64,gainValue:f64)->f64 {return (x-centerValue)*gainValue;}
+pub fn displace(u:f64,strength:f64,scale:f64,x:f64)->f64 {return u-strength*scale*x;}
+pub fn gradient(a:f64,b:f64,size:f64,target:f64)->f64 {return (a-b)*0.5f64*size/target;}
+
+// Layer transforms use the forward map for flow and inverse transpose for normals.
+pub fn determinant(a:f64,b:f64,c:f64,d:f64)->f64 {return a*d-b*c;}
+pub fn flow(a:f64,b:f64,c:f64,d:f64,u:f64,v:f64)->UV {return uv(a*u+b*v,c*u+d*v);}
+pub fn tangent(a:f64,b:f64,c:f64,d:f64,u:f64,v:f64)->UV {return uv(a*u-c*v,-b*u+d*v);}
+pub fn layerGate(amount:f64,bounds:f64,extentValue:f64,local:Bool)->f64 {
+    return unit(amount)*(if local {m.min(1f64,bounds/extentValue)} else {unit(bounds)});
+}
+pub fn strength(alpha:f64,gate:f64,opacity:f64,channel:f64)->f64 {
+    return unit(alpha)*gate*opacity*channel;
+}
+pub fn elevation(top:f64,offset:f64,base:f64,bias:f64)->f64 {return top+offset-base+bias;}
+pub fn layerColor(op:u32,old:f64,x:f64,a:f64,w:f64,alpha:f64,limited:Bool)->f64 {
+    if alpha==0f64 {return 0f64;}
+    let blended=if w!=0f64 && a!=0f64 {combine(op,old,x)} else {x};
+    let target=if limited && w!=0f64 {unit(blended)} else {blended};
+    return (old*a*(1f64-w)+w*(x*(1f64-a)+target*a))/alpha;
+}
+pub fn layerValue(op:u32,old:f64,x:f64,offset:f64,w:f64,limited:Bool)->f64 {
+    if w==0f64 {return old;}
+    let value=combine(op,old,x+offset);
+    return mix(old,if limited {unit(value)} else {value},w);
+}

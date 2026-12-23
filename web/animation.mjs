@@ -8,6 +8,7 @@ import {motionLayers} from './animation-layers.mjs';
 import {cameraImpulses} from './animation-camera.mjs';
 import {actions} from './animation-acts.mjs';
 import {reactionPlayers} from './animation-reactions.mjs';
+import {installLandmarks} from './animation-landmarks.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -55,6 +56,7 @@ export function install({ink,provide,load}){
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
+  installLandmarks({ink,provide,load},deform);
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);
   const movement=motion(ink('animation_motion'),{kf,matching,xpbd:xpbd(ink('physics_xpbd'))});

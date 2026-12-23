@@ -3,6 +3,11 @@ import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portimages/core.mjs';
 import {install} from '../web/portimages.mjs';
 
+import {functions as colorInk} from '../build/portcolor/core.mjs';
+import {install as installColor} from '../web/portcolor.mjs';
+const services=new Map();
+installColor({original:key=>key.split('.').reduce((o,k)=>o[k],original),ink:key=>{assert.equal(key,'portcolor_core');return colorInk;},
+  provide:(key,fn,{partial=false}={})=>{if(!partial)services.set(key,fn);}});
 const {report,near,random}=suite('portimages');
 const axis=[.1,.2,.3],unitAxis=original.KIT.V.norm(axis),point=([x,y,z])=>({x,y,z});
 near(point(unitAxis),I.normalize(point(axis),point([0,0,1])),'axis',0);
@@ -12,8 +17,9 @@ const ref=original.KIT.procedural.graphImages;
 const prefix='KIT.procedural.graphImages.';
 const paths=new Map(),seen=new Set();
 const get=(root,name)=>name.split('.').reduce((target,key)=>target[key.replaceAll('%2E','.')],root);
-install({ink:key=>{assert.equal(key,'portimages_core');return I;},original:key=>get(original,key),
-  provide(path,fn){
+install({ink:key=>{assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
+  provide(path,fn,{partial=false}={}){
+    assert.equal(partial,false);
     assert.ok(path.startsWith(prefix));
     const key=path.slice(prefix.length);
     assert.equal(typeof get(ref,key),'function',key);
@@ -225,6 +231,120 @@ for(const border of ['wrap','mirror','transparent','clamp']){
   check('normals.normalCombine',normal,detail,{method:'whiteout',amount:random()});
   check('blend',source,source,{mode:'softLight',mask});
 }
+for(const invalid of [null,[],new Date(),new DataView(new ArrayBuffer(4)),[0,NaN,1,0,1,0],
+    [1,,0,0,1,1],new Uint16Array(7),new BigUint64Array(6)]){
+  check('declare',{...grid,data:invalid},gray);
+  check('valid',{...data,raster:{...data.raster,data:invalid}});
+}
+for(const channels of [null,'1',0,2,1.5,Infinity,NaN])check('declare',{...raster,channels},gray);
+check('declare',raster,Object.assign(Object.create(null),gray));
+check('declare',raster,Object.assign(Object.create({}),gray));
+for(const source of [mask,rgba,hdr,normal,ref.uniform(0,3,3,gray),ref.uniform(1,1,3,gray),
+    ref.declare({width:5,height:3,data:[1,0,0,0,1,0,0,0,0,0,1,0,0,0,1]},gray)]){
+  for(const border of ['wrap','transparent',{u:'mirror',v:'wrap'},'bad']){
+    const options={border,units:'normalized',feather:.1,inner:.3,outer:.4,softness:.3,method:'scharr'};
+    for(const name of ['distance','signedDistance','outline','erode','dilate','edgeDetect']){
+      const result=check('morphology.'+name,source,options);
+      op(name,{source,options});
+      if(name==='distance'&&result){
+        check('morphology.propagate',source,result.nearest);
+        op('propagate',{source,nearest:result.nearest});
+      }
+    }
+  }
+}
+op('propagate',{source:mask,nearest:mask});
+check('morphology.propagate',mask,ref.uniform([1.5,0],3,2,{intent:'data',layout:'rg',units:'art-px'}));
+check('morphology.distance',rgba,{channel:'luminance',precision:'float32'});
+check('morphology.outline',mask,{inner:1,precision:'unorm16'});
+const cache=invoke('textureSampling.createCache'),beforeCache=ref.textureSampling.createCache();
+assert.ok(cache.entries instanceof WeakMap);
+assert.equal(cache.bytes,beforeCache.bytes);
+for(const source of [data,mask,rgba,premul,hdr,normal,bad]){
+  for(const kind of ['grayImage','colorImage']){
+    near(ref.textureSampling.valid(kind,source,beforeCache),invoke('textureSampling.valid',kind,source,cache));
+    const method=kind==='grayImage'?'sampleGray':'sampleColor';
+    for(const uv of [[.22,.9],[-12.5,4.3],[0,1],[NaN,0]]){
+      check('textureSampling.'+method,source,uv,{filter:'linear',mip:.72,wrapU:'mirror',wrapV:'wrap'});
+      check('textureSampling.'+method,source,uv);
+    }
+  }
+}
+for(const [source,method] of [[data,'sampleGray'],[rgba,'sampleColor']]){
+  for(const uv of [[0,0],[.3,.5],[.9,-.1]]){
+    const opts={mip:1,filter:'linear'};
+    near(ref.textureSampling[method](source,uv,opts,beforeCache),
+      invoke('textureSampling.'+method,source,uv,opts,cache),method,0);
+    assert.equal(cache.bytes,beforeCache.bytes);
+  }
+}
+for(const [name,options] of [
+  ['transform',{rotation:37,offset:[1,-1],scale:[.91,.7],matrix:[[1,.1,0],[0,1,1]]}],
+  ['crop',{rect:[-.25,.25,1.5,.5],units:'normalized'}],
+  ['polar',{mode:'fromPolar',rotation:20}],['polar',{mode:'toPolar',rotation:-60}],
+  ['perspective',{corners:[[.2,.1],[.9,0],[1,.9],[.1,1]]}],
+  ['symmetry',{axis:'both',side:'high',pivot:[.3,.9]}]
+]){
+  for(const source of [rgba,hdr,premul,data,normal]){
+    check('spatial.'+name,source);
+    check('spatial.'+name,source,{...options,width:5,height:4,filter:'linear',mip:'linear',border:'mirror'});
+    op(name,{source,options:{...options,mip:.45}});
+    op(name,{source,options:{...options,mip:'nearest',filter:'nearest'}});
+  }
+  check('spatial.'+name,data,{unknown:true});
+}
+check('spatial.transform',mask,{matrix:[[0,0,0],[1,2,3]]});
+check('spatial.perspective',data,{corners:[[0,0],[0,0],[1,1],[0,1]]});
+check('spatial.crop',data,{rect:[0,0,0,1]});
+for(const [name,map,opts] of [['directionalWarp',data,{angle:30}],['nonuniformWarp',mask,{directionScale:1.5}],
+  ['vectorWarp',multi,{encoding:'unorm',yAxis:'up'}],['slopeWarp',height,{slope:'uphill'}],
+  ...['chain','average','min','max'].map(combine=>['multiDirectionalWarp',mask,{axes:2,angle:16,combine}])]){
+  const args=name==='nonuniformWarp'?[map,data]:[map];
+  for(const source of [rgba,hdr,data]){
+    check('warps.'+name,source,...args);
+    check('warps.'+name,source,...args,{...opts,mapBorder:'mirror',smooth:1,filter:'linear',mip:'linear'},mask);
+    op(name,{source,map,direction:data,intensity:mask,options:{...opts,amount:-1}});
+    op(name,{source,map,direction:data,options:{amount:0}});
+  }
+  op(name,{source:data,map:normal,direction:mask});
+}
+const material=rows=>Object.fromEntries(Object.entries(rows).map(([key,raster])=>[key,{raster,metadata:{texCoord:0}}]));
+const flow=ref.convert(multi,{intent:"data",precision:"float64"});
+const base=material({baseColor:rgba,height,normal,roughness:mask,flow});
+const layer=material({baseColor:premul,normal:detail,height:ref.toHeight(mask,{scale:2,units:'mm'}),
+  emission:hdr,roughness:data,flow,opacity:mask});
+for(const border of ['transparent','mirror','wrap','clamp']){
+  for(const maskSpace of ['base','layer']){
+    const options={opacity:.75,maskSpace,channels:{baseColor:{mode:'screen'},roughness:{mode:'multiply',opacity:.4},
+      normal:{mode:'whiteout'},flow:{mode:'add'}},transform:{scale:[1.1,.7],rotation:23,filter:'linear',border}};
+    const result=check('layerMaterials',base,layer,options,mask);
+    assert.equal(Object.keys(result.maps).length,7);
+    assert.equal(result.metadata.opacity,layer.opacity.metadata);
+    assert.ok(check('layerMaterials',base,layer,{...options,height:{offset:1,bias:.1,softness:.6}},null));
+  }
+}
+assert.ok(check('layerMaterials',{},layer,{},null));
+check('layerMaterials',base,layer,{defaultMode:'keep',channels:{roughness:{mode:'copy'}}},null);
+check('layerMaterials',base,layer,{channels:{unknown:{}}},null);
+check('layerMaterials',base,layer,{transform:{scale:0}},null);
+check('layerMaterials',base,layer,{},normal);
+check('layerMaterials',base,layer,{},null);
+check('layerMaterials',base,layer);
+check('layerMaterials',base,{normal:{raster:detail,metadata:{texCoord:1}}},{},null);
+const larger=ref.declare({width:9,height:7,data:Float64Array.from({length:63},random)},gray);
+for(const mip of [1.87,'nearest','linear']){
+  assert.ok(check('spatial.transform',larger,{width:2,height:3,rotation:25,mip}));
+  assert.ok(check('spatial.perspective',larger,{width:3,height:2,mip,corners:[[0,0],[.81,.1],[1,1],[.2,.9]]}));
+  assert.ok(check('warps.multiDirectionalWarp',larger,mask,{width:3,height:2,axes:4,combine:'average',mip}));
+}
+const owners=ref.morphology.distance(mask).nearest;
+check('morphology.propagate',mask,{...owners,raster:{...owners.raster,data:new Float32Array(12).fill(.5)}});
+check('textureSampling.sampleGray',larger,[1e20,-2e23],{wrapU:'wrap',wrapV:'mirror',mip:2.2});
+check('textureSampling.sampleColor',rgba,[.25,.5],{mip:-1});
+check('textureSampling.sampleGray',larger,[.5,.5],{filter:'bad'});
+check('spatial.transform',data,{mipBias:1});
+check('warps.vectorWarp',rgba,multi,{center:[1,2],encoding:'unorm'});
+check('layerMaterials',base,{flow:{raster:multi,metadata:{}}},{},null);
 assert.deepEqual([...paths.keys()].filter(p=>!seen.has(p)),[]);
-assert.equal(paths.size,97);
+assert.equal(paths.size,136);
 report();
