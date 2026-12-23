@@ -1407,3 +1407,142 @@ pub fn reliefBatch(data:List<f64>,divisor:f64,scale:f64,offset:f64)->List<f64> {
 pub fn displayBatch(data:List<f64>,stride:u32,maximum:f64)->List<f64> {
     return data.map_indexed(fn(i)=>fn(x)=>quantize(x,if stride==4 && word_and(i,3)==3 {maximum} else {1f64}));
 }
+
+// Stream decoded lanes in bounded batches. The histogram retains the
+// observed range independently of the clipped domain used for binning.
+record Statistics {count:u32,below:u32,above:u32,min:f64,max:f64,inMin:f64,inMax:f64,counts:List<u32>,}
+pub fn statistics(values:List<f64>,previous:Statistics,low:f64,high:f64)->Statistics {
+    let bins=length(previous.counts);
+    var counts:Buffer<u32>=Buffer.empty();
+    for c in previous.counts {counts=counts.push(c);}
+    var stats:Statistics=previous;
+    for x in values {
+        let inside=stats.count-stats.below-stats.above;
+        let current=Statistics{..stats,count:stats.count+1,
+            min:if stats.count==0 {x} else {m.min(stats.min,x)},max:if stats.count==0 {x} else {m.max(stats.max,x)}};
+        if x<low {stats=Statistics{..current,below:current.below+1};}
+        else {
+            if x>high {stats=Statistics{..current,above:current.above+1};}
+            else {
+                stats=Statistics{..current,inMin:if inside==0 {x} else {m.min(stats.inMin,x)},
+                    inMax:if inside==0 {x} else {m.max(stats.inMax,x)}};
+                if bins>0 {
+                    let i=g.unsigned(histIndex(x,low,high,f64_from_u32(bins),false));
+                    let k=counts.at_or(i,0);
+                    counts=counts.set(i,k+1);
+                }
+            }
+        }
+    }
+    return Statistics{..stats,counts:counts.freeze()};
+}
+pub fn distribution(counts:List<u32>)->List<f64> {
+    var first:u32=0;
+    var total:u32=0;
+    for k in counts {
+        if first==0 {first=k;}
+        total=total+k;
+    }
+    if first==total {return [];}
+    var sum:u32=0;
+    var output:Buffer<f64>=Buffer.empty();
+    for k in counts {
+        sum=sum+k;
+        output=output.push(cumulative(f64_from_u32(sum),f64_from_u32(first),f64_from_u32(total-first)));
+    }
+    return output.freeze();
+}
+pub fn equalize(value:f64,low:f64,high:f64,left:f64,right:f64,cdf:List<f64>)->f64 {
+    if value<low || value>high {return value;}
+    if value<=left {return low;}
+    if value>=right {return high;}
+    let bin=histIndex(value,low,high,f64_from_u32(length(cdf)),true);
+    let a=cdf.at_or(g.unsigned(floor(bin)),0f64);
+    let b=cdf.at_or(g.unsigned(0f64-floor(0f64-bin)),0f64);
+    return mix(low,high,mix(a,b,bin-floor(bin)));
+}
+
+// A box mip is a weighted area average, with alpha applied to each
+// individual tap before multiplying its straight linear color.
+record MipGrid {width:u32,height:u32,outWidth:u32,outHeight:u32,channels:u32,straight:Bool,}
+record MipSpan {left:f64,right:f64,size:f64,start:u32,count:u32,}
+fn mipSpan(index:u32,src:u32,dst:u32)->MipSpan {
+    let size=f64_from_u32(src)/f64_from_u32(dst);
+    let left=f64_from_u32(index)*size;
+    let right=f64_from_u32(index+1)*size;
+    let start=g.unsigned(floor(left));
+    let end=g.unsigned(m.min(f64_from_u32(src),0f64-floor(0f64-right)));
+    return MipSpan{left:left,right:right,size:size,start:start,count:end-start};
+}
+pub fn mipRows(start:u32,count:u32,grid:MipGrid)->List<u32> {
+    let a=mipSpan(start,grid.height,grid.outHeight);
+    let b=mipSpan(start+count-1,grid.height,grid.outHeight);
+    return [a.start,b.start+b.count];
+}
+fn mipWeight(span:MipSpan,i:u32)->f64 {return area(span.left,span.right,f64_from_u32(i),span.size);}
+fn mipPixel(data:List<f64>,grid:MipGrid,x:MipSpan,y:MipSpan,row:u32,c:u32)->f64 {
+    var sum:f64=0f64;
+    for j in seq(y.count) {
+        let wy=mipWeight(y,j+y.start);
+        for i in seq(x.count) {
+            let base=((j+y.start-row)*grid.width+x.start+i)*grid.channels;
+            let w=mipWeight(x,i+x.start)*wy;
+            let gain=if grid.straight && c+1<grid.channels {w*data.at_or(base+grid.channels-1,0f64)} else {w};
+            sum=sum+gain*data.at_or(base+c,0f64);
+        }
+    }
+    return sum;
+}
+pub fn mipBatch(data:List<f64>,grid:MipGrid,start:u32,count:u32,row:u32)->List<f64> {
+    let xs=seq(grid.outWidth).map(fn(i)=>mipSpan(i,grid.width,grid.outWidth));
+    let channels=seq(grid.channels);
+    var output:Buffer<f64>=Buffer.empty();
+    for j in seq(count) {
+        let y=mipSpan(start+j,grid.height,grid.outHeight);
+        for x in xs {
+            for c in channels {output=output.push(mipPixel(data,grid,x,y,row,c));}
+        }
+    }
+    return output.freeze();
+}
+pub fn centers(size:u32)->List<f64> {
+    return seq(size).map(fn(i)=>center(f64_from_u32(i),f64_from_u32(size)));
+}
+
+record Adjustment {mode:u32,args:List<f64>,cdf:List<f64>,palette:List<r.Point>,}
+fn adjustLane(value:f64,op:Adjustment)->f64 {
+    let a=op.args.at_or(0,0f64);
+    let b=op.args.at_or(1,0f64);
+    let c=op.args.at_or(2,0f64);
+    let d=op.args.at_or(3,0f64);
+    if op.mode==0 {return levels(value,a,b,c,d,op.args.at_or(4,1f64));}
+    if op.mode==1 {return shift(value,a,b,c);}
+    if op.mode==2 {return fade(a-value,b);}
+    if op.mode==3 {return interval(value,a,b,c);}
+    if op.mode==4 {return equalize(value,a,b,c,d,op.cdf);}
+    if op.mode==5 {return value*a;}
+    if op.mode==6 {return contrast(value,a,b);}
+    if op.mode==7 {return flip(value,a);}
+    return posterize(value,a,b,c);
+}
+fn nearestSwatch(p:r.Point,colors:List<r.Point>)->r.Point {
+    var selected:r.Point=colors.at_or(0,p);
+    var best:f64=paletteDistance(p,selected);
+    for entry in colors {
+        let d=paletteDistance(p,entry);
+        if d<best {best=d;selected=entry;}
+    }
+    return selected;
+}
+pub fn adjust(values:List<f64>,op:Adjustment)->List<f64> {
+    if op.mode<9 {return values.map(fn(x)=>adjustLane(x,op));}
+    var output:Buffer<f64>=Buffer.empty();
+    for i in seq(quot_or(length(values),3,0)) {
+        let p=r.Point{x:values.at_or(i*3,0f64),y:values.at_or(i*3+1,0f64),z:values.at_or(i*3+2,0f64)};
+        let q=nearestSwatch(p,op.palette);
+        output=output.push(q.x);
+        output=output.push(q.y);
+        output=output.push(q.z);
+    }
+    return output.freeze();
+}

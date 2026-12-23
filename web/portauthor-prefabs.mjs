@@ -238,7 +238,7 @@ export function prefabServices(I,K,services,records){
       if(!from||!to||!(from.generation||to.generation)||equal(from,to))continue;
       const generation=K.procedural.model.compare(from,to);
       const rows=(instance.overrides??[]).map(edit=>{
-        const path=K.world.data.selector(edit.path),[table,key]=path;
+        const path=records.world.selector(edit.path),[table,key]=path;
         return {path,entry:generation.sections[table]?.[key],exists:own(to[table],key)};
       });
       const {statuses,ok}=I.review(generation.ok,rows.map(({entry,exists})=>({status:entry?.status??'',exists})));

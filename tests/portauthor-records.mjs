@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portauthor/records.mjs';
+import {installPropertyPlan} from '../web/portauthor-properties.mjs';
 import {installRecords} from '../web/portauthor.mjs';
 import {graphOrder} from '../web/portauthor-records.mjs';
 
 const {near,report}=suite('authoring document graphs and custom properties');
 const called=new Set(),api={};
-installRecords(I,(path,fn)=>{
+const services=installRecords(I,(path,fn,{partial})=>{
+  if(path.endsWith('.project'))assert.equal(partial,false);
   const [,,domain,key]=path.split('.');
   const ref=original.KIT.authoring[domain][key];
   assert.equal(fn.length,ref.length,path);
@@ -80,4 +82,38 @@ const links=[['a',{propertyValues:{wet:false,kind:'wall',height:1,color:[.1,.2]}
   ['b',{propertyValues:{wet:false,kind:'roof',color:[.1,.2]},propertySources:{wet:'project'}}]];
 p.combine(links);p.combine([]);p.combine([['x',{}]]);
 assert.equal(called.size,11);
+services.world.selector=original.KIT.world.data.selector;
+installPropertyPlan(I,original.KIT,services,(path,fn,{partial})=>{
+  assert.equal(path,'KIT.authoring.customProperties.plan');
+  assert.equal(partial,true);
+  const ref=original.KIT.authoring.customProperties.plan;
+  assert.equal(fn.length,ref.length);
+  function plan(scene,env,request){
+    let expected;
+    try{expected=ref(scene,env,request)}
+    catch(error){assert.throws(()=>fn(scene,env,request),{name:error.name,message:error.message});return;}
+    const actual=fn(scene,env,request);
+    near(expected,actual,path,0);
+    assert.equal(Object.isFrozen(actual.report),true);
+    return actual;
+  }
+  const scene={id:'market',solids:[],customProperties:raw,
+    prefabs:{cabin:{revision:3,solids:{},parts:{roof:{joint:[0,2,0]}},properties:{wet:true},points:{top:{position:[0,2,0]}}}},
+    instances:{gate:{prefab:'cabin',overrides:[{op:'set',path:'/parts/roof/joint',value:[1,2,3]}]},
+      left:{prefab:'cabin',properties:{wet:false}},right:{mirror:{source:'left',plane:{origin:[0,0,0],normal:[1,0,0]}}}}};
+  plan(scene,{});
+  plan(scene,{}, {values:{height:4}});
+  plan(scene,{}, {definitions:{light:{type:'boolean'}},values:{light:true}});
+  plan(scene,{}, {definitions:{kind:null}});
+  plan(scene,{}, {scope:'instance',instance:'left',values:{wet:null}});
+  plan(scene,{}, {scope:'instance',instance:'left',values:{height:7}});
+  plan(scene,{}, {scope:'instance',instance:'right',values:{height:2}});
+  plan(scene,{}, {scope:'prefab',prefab:'cabin',revision:2,values:{wet:false}});
+  const changed=plan(scene,{}, {scope:'prefab',prefab:'cabin',revision:3,values:{wet:false}});
+  assert.equal(changed.report.afterPrefabRevision,4);
+  assert.equal(changed.patch.instances.gate.overrides[0].path,'/parts/roof/joint');
+  plan(scene,{}, {scope:'bad'});
+  plan({...scene,customProperties:'catalog'},{customProperties:raw},{values:{height:2}});
+  plan({...scene,prefabs:undefined},{prefabs:scene.prefabs},{scope:'prefab',prefab:'cabin',values:{wet:false}});
+});
 report();

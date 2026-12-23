@@ -89,4 +89,25 @@ for(const mode of ['normal','large','duplicate','tiny','expensive']){
     if(mode==='normal')assert(result.events.length>=8);
   }
 }
+// Hooks can observe a pending request and attempt a forbidden reentrant call.
+// Invalid timings should leave existing averages unchanged.
+for(const duration of [0,2,3,-1,NaN,Infinity]){
+  const result=compare('create',fn=>{
+    const calls=[];
+    let clock=0,session;
+    const spec={processing:capacity,inputs:{},outputs:{flag:{type:'bool',default:false}},
+      prepare(){return {workPerSample:0,process(ctx){
+        calls.push(session.report(),attempt(()=>session.process(1)),attempt(()=>session.reset()),
+          attempt(()=>ctx.charge(-1)),attempt(()=>session.rollbackLast()));
+        ctx.output.flag=true;
+        clock+=duration;
+      }};}};
+    session=fn(spec,{id:'s',dt:1,seed:2},{arrays:{},maxStateBytes:8,clock:()=>clock});
+    calls.push(session.report(),session.process(4,true),session.report());
+    session.rollbackLast();
+    calls.push(session.output.flag,session.report(),session.process(Number.MAX_SAFE_INTEGER),session.report());
+    return calls;
+  });
+  assert(result);
+}
 report();

@@ -1,3 +1,6 @@
+import {lifecycle} from './portagents-lifecycle.mjs';
+import {models} from './portagents-models.mjs';
+import {modelChanges} from './portagents-changes.mjs';
 import {input} from './portagents-input.mjs';
 import {interactions} from './portagents-interaction.mjs';
 import {processor} from './portagents-processor.mjs';
@@ -74,10 +77,31 @@ export function installInput({ink,provide,original}){
   const methods=input(functions(ink('portagents_input')),original('KIT'));
   for(const [group,entries] of Object.entries(methods))
     for(const [name,fn] of Object.entries(entries))
-      provide('KIT.world.'+group+'.'+name,fn,{partial:!['channelId','lane','numeric','header'].includes(name)});
+      provide('KIT.world.'+group+'.'+name,fn,{partial:!['channelId','lane','numeric','header','decode','decodeMIDI'].includes(name)});
+}
+
+export function installChanges({ink,original,provide}){
+  provide('KIT.world.modelChanges.create',modelChanges(functions(ink('portagents_changes')),original('KIT')),{partial:true});
+}
+
+export function installModels({ink,original,provide}){
+  const api=models(functions(ink('portagents_models')),original('KIT'));
+  provide('KIT.world.manifest',api.manifest,{partial:true});
+  for(const [key,fn] of Object.entries(api.models))
+    provide('KIT.world.models.'+key,fn,{partial:key!=='system'});
+}
+
+export function installLifecycle({ink,original,provide}){
+  const groups=lifecycle(functions(ink('portagents_lifecycle')),original('KIT'));
+  for(const [group,entries] of Object.entries(groups))
+    for(const [key,fn] of Object.entries(entries))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:!['begin','validate','reservation','deferred'].includes(key)});
 }
 
 export function install(studio){
+  installLifecycle(studio);
+  installModels(studio);
+  installChanges(studio);
   installInput(studio);
   installInteraction(studio);
   installProcessor(studio);

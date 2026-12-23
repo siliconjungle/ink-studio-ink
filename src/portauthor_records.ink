@@ -10,6 +10,59 @@ record Traversal {
     marks:Buffer<u32>,stack:Buffer<u32>,cursor:Buffer<u32>,sorted:Buffer<u32>,
     root:u32,depth:u32,cycle:Bool,
 }
+
+// Custom property documents may be inline, external, absent or invalid.
+pub fn projectSource(namedFile:Bool,usable:Bool,loaded:Bool,missing:Bool)->u32 {
+    if namedFile {return if usable && loaded {2} else {3};}
+    return if missing {0} else {1};
+}
+pub fn schemaSize(n:u32)->Bool {return n<=256;}
+pub fn propertyFields(kind:String,fields:List<String>)->Bool {
+    var valid:Bool=true;
+    for key in fields {
+        valid=valid && (key=="type" || (kind=="enum" && key=="choices") ||
+            (kind=="number" && (key=="min" || key=="max")));
+    }
+    return valid;
+}
+pub fn definitionChoices(names:List<u32>,strings:List<Bool>)->Bool {
+    var seen:Buffer<Bool>=buffer_fill(length(names),false);
+    var ok:Bool=length(names)>0 && length(names)<=128;
+    var i:u32=0;
+    for name in names {
+        ok=ok && strings.at_or(i,false) && !seen.at_or(name,true);
+        seen=seen.set(name,true);
+        i=i+1;
+    }
+    return ok;
+}
+pub fn editScope(scope:String,hasPrefab:Bool,validPrefab:Bool,hasInstance:Bool,validInstance:Bool,
+    definitions:Bool,revision:Bool,rev:f64)->Bool {
+    if scope!="project" && scope!="instance" && scope!="prefab" {return false;}
+    if hasPrefab!=(scope=="prefab") || hasInstance!=(scope=="instance") {return false;}
+    if (hasPrefab && !validPrefab) || (hasInstance && !validInstance) {return false;}
+    if definitions && scope!="project" {return false;}
+    return !revision || (scope=="prefab" && rev>=1f64 && rev<=9007199254740991f64 && floor(rev)==rev);
+}
+pub fn editDecision(scope:String,stale:Bool,write:Bool,external:Bool,inline:Bool,mirror:Bool)->String {
+    if stale {return "stale-prefab-revision";}
+    if !write {return "inspect";}
+    if scope=="project" && external {return "edit-project-properties-file";}
+    if scope=="prefab" && !inline {return "publish-prefab-library-revision";}
+    if mirror {return "edit-live-mirror-source";}
+    return scope;
+}
+pub fn nextRevision(before:f64)->f64 {return before+1f64;}
+record Impact {values:Bool,sources:Bool,}
+pub fn affected(rows:List<Impact>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if !row.values || !row.sources {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
 fn enter(t:Traversal,node:u32)->Traversal {
     let mark=t.marks.at_or(node,2);
     if mark==2 {return t;}

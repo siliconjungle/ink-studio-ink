@@ -10,7 +10,7 @@ installInput({ink(name){assert.equal(name,'portagents_input');return I;},
   provide(path,fn,{partial}){
     const [, ,group,key]=path.split('.');
     assert.equal(typeof W[group][key],'function');
-    assert.equal(partial,!['numeric','header','channelId','lane'].includes(key));
+    assert.equal(partial,!['numeric','header','decode','decodeMIDI','channelId','lane'].includes(key));
     assert(!pending.has(path));
     pending.add(path);
     (installed[group]??={})[key]=fn;
@@ -48,6 +48,31 @@ const cues={kind:'cues',items:[
 const track=[0,255,81,3,7,161,32,0,176,1,64,0,192,4,0,208,99,0,224,0,64,0,160,64,32,
   0,144,60,100,96,128,60,0,0,255,47,0];
 const midi={kind:'midi',bytes:[77,84,104,100,0,0,0,6,0,0,0,1,0,96,77,84,114,107,0,0,0,track.length,...track]};
+function file(...tracks){
+  const chunks=tracks.flatMap(row=>[77,84,114,107,0,0,row.length>>8,row.length&255,...row]);
+  return Uint8Array.from([0,77,84,104,100,0,0,0,6,0,Number(tracks.length>1),0,tracks.length,0,96,...chunks,0]).subarray(1,-1);
+}
+const running=[0,144,63,127,1,63,100,1,64,50,1,63,0,1,128,63,100,1,65,10,1,64,11,0,255,47,0];
+const long=[128,128,128,1,144,60,100,255,255,255,127,128,60,0];
+const sysex=[0,240,3,1,2,3,1,247,1,5,2,255,1,1,3,0,255,47,0,255];
+const inputs=[null,[],new Uint8Array(14),Uint8Array.from(midi.bytes),file(track,running,long),file(sysex,[]),
+  file([],running,track),file([0,144,60,1,0,60,0]),file([0,144,60,100]),
+  file(Array.from({length:140},()=>[0,128,10,0]).flat()),
+  ...[[0],[128,128,128,128],[0,1],[0,144,128],[0,144,45,128],[0,255,81,3,0,0,0],
+    [0,255,81,1,4],[0,255,47,1,0],[0,255],[0,240,5,1],[0,244],[0,144,1,2,0,255,1,0,1,3,4]].map(row=>file(row))];
+for(const index of [0,4,8,10,12,14,18]){
+  const data=file(track);
+  data[index]=255;inputs.push(data);
+}
+for(let n=14;n<midi.bytes.length;n++)inputs.push(Uint8Array.from(midi.bytes.slice(0,n)));
+for(const bytes of inputs){
+  for(const options of [undefined,{performance:true}])compare('midiFiles','decode',fn=>fn(bytes,options));
+  compare('inputCompilers','decodeMIDI',fn=>fn(bytes));
+}
+const multi=installed.inputCompilers.decodeMIDI(file(track,running,long));
+assert.equal(multi.tracks,3);
+assert.equal(multi.warnings.length,1);
+assert.deepEqual(multi.notes.filter(note=>note.pitch===63).map(note=>note.endTick),[3,4]);
 for(const source of [controller,{...controller,channels:['x']},cues,midi,{...midi,channels:[2]}, {...midi,bytes:[1]}]){
   compare('inputSourceAdapters',source.kind,fn=>{
     const calls=[];
@@ -93,5 +118,17 @@ for(const input of [asset,edited]){
   });
   assert(run?.edges>0);
 }
+// Verify simultaneous end, held value and new span precedence after moving keys.
+const mix=score('compile',{...plan,sources:{stage:{kind:'cues',items:[
+  {id:'a',time:1,end:2,controls:{speed:2,turn:1}},
+  {id:'b',time:2,end:3,controls:{speed:7,turn:8}},
+  {id:'c',time:2,controls:{speed:4,turn:5}}
+]}}});
+assert.deepEqual(mix.curves.turn.keys.map(row=>row.value),[1,8,5]);
+for(const patch of [
+  {op:'move',id:'stage.c',time:0},{op:'set',id:'stage.a',patch:{end:null}},
+  {op:'set',id:'stage.a',patch:{time:2}},{op:'add',id:'stage.a',event:{}},
+  {op:'delete',id:'stage.b'},{op:'move',id:'stage.a',timecode:{numerator:1,denominator:3}}
+])score('edit',mix,[patch]);
 assert.deepEqual([...pending],[]);
 report();

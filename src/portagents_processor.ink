@@ -44,7 +44,11 @@ pub fn randomAt(sample:f64,stream:f64,seed:u32)->f64 {
     let b=(a^wrapping_shr(a,15))*2221713035;
     return f64_from_u32(b^wrapping_shr(b,16))/4294967296f64;
 }
-pub fn charge(refused:Bool,units:f64,limit:f64,work:f64)->Bool {return !refused&&units<=limit-work;}
+record Charge {refused:Bool,work:f64,}
+pub fn charge(previous:Charge,units:f64,limit:f64)->Charge {
+    let refused=previous.refused||units>limit-previous.work;
+    return Charge{refused:refused,work:if refused {previous.work} else {previous.work+units}};
+}
 record Request {end:f64,work:f64,valid:Bool,representable:Bool,status:String,}
 pub fn request(position:f64,count:f64,block:f64,rate:f64,maximum:f64,limit:f64)->Request {
     let end=position+count;
@@ -61,10 +65,57 @@ pub fn progress(stats:Counters,count:f64,work:f64,rollback:Bool)->Counters {
         peakSamples:if rollback {stats.peakSamples} else {m.max(stats.peakSamples,count)},
         peakWork:if rollback {stats.peakWork} else {m.max(stats.peakWork,work)}};
 }
-record Timing {elapsed:f64,peak:f64,total:f64,late:Bool,valid:Bool,}
-pub fn timing(start:f64,end:f64,peak:f64,total:f64,deadline:f64)->Timing {
-    let elapsed=end-start;
-    return Timing{elapsed:elapsed,peak:m.max(peak,elapsed),total:total+elapsed,late:elapsed>deadline,
-        valid:is_finite(elapsed)&&elapsed>=0f64};
+// Reports can be read inside a host hook. Admission records the requested
+// work immediately. Failures, commits and the final clock sample are distinct
+// transitions, so a failed input check never appears as a processor fault.
+record History {requests:f64,sampleOverruns:f64,workOverruns:f64,faults:f64,deadlines:f64,}
+record Measurement {peakMs:f64,lastMs:f64,totalMs:f64,timedBlocks:f64,meanMs:f64,}
+record State {history:History,measurement:Measurement,requested:f64,lastWork:f64,undo:f64,status:String,}
+pub fn start()->State {
+    return State{history:History{requests:0f64,sampleOverruns:0f64,workOverruns:0f64,faults:0f64,deadlines:0f64},
+        measurement:Measurement{peakMs:-1f64,lastMs:-1f64,totalMs:0f64,timedBlocks:0f64,meanMs:-1f64},
+        requested:0f64,lastWork:-1f64,undo:0f64,status:"ready"};
 }
-pub fn mean(total:f64,count:f64)->f64 {return total/count;}
+fn addIf(count:f64,condition:Bool)->f64 {return if condition {count+1f64} else {count};}
+fn update(h:History,status:String,requesting:Bool)->History {
+    return History{requests:addIf(h.requests,requesting),
+        sampleOverruns:addIf(h.sampleOverruns,status=="sample-capacity"),
+        workOverruns:addIf(h.workOverruns,status=="work-capacity"),
+        faults:addIf(h.faults,status=="fault"),deadlines:addIf(h.deadlines,status=="deadline")};
+}
+pub fn admit(s:State,count:f64,plan:Request)->State {
+    let prev=s.measurement;
+    let measurement=Measurement{peakMs:prev.peakMs,lastMs:-1f64,totalMs:prev.totalMs,
+        timedBlocks:prev.timedBlocks,meanMs:prev.meanMs};
+    return State{history:update(s.history,plan.status,true),measurement:measurement,
+        requested:count,lastWork:if plan.representable {plan.work} else {-1f64},undo:0f64,
+        status:if plan.status=="run" {s.status} else {plan.status}};
+}
+pub fn settle(s:State,charge:Charge,fault:Bool,pair:Bool)->State {
+    let status=if fault {"fault"} else {if charge.refused {"work-capacity"} else {"publish"}};
+    return State{history:update(s.history,status,false),measurement:s.measurement,requested:s.requested,
+        lastWork:if fault {s.lastWork} else {charge.work},
+        undo:if pair&&status=="publish" {s.requested} else {0f64},
+        status:if status=="publish" {s.status} else {status}};
+}
+pub fn clearUndo(s:State,rolledBack:Bool)->State {
+    return State{history:s.history,measurement:s.measurement,requested:s.requested,lastWork:s.lastWork,undo:0f64,
+        status:if rolledBack {"rolled-back"} else {s.status}};
+}
+fn measure(prev:Measurement,elapsed:f64)->Measurement {
+    if !is_finite(elapsed)||elapsed<0f64 {return prev;}
+    let count=prev.timedBlocks+1f64;
+    let sumMs=prev.totalMs+elapsed;
+    return Measurement{peakMs:m.max(m.max(prev.peakMs,0f64),elapsed),lastMs:elapsed,totalMs:sumMs,
+        timedBlocks:count,meanMs:sumMs/count};
+}
+pub fn finish(s:State,startMs:f64,endMs:f64,deadline:f64)->State {
+    let measurement=measure(s.measurement,endMs-startMs);
+    let status=if measurement.lastMs>=0f64&&measurement.lastMs>deadline {"deadline"} else {"ok"};
+    return State{history:update(s.history,status,false),measurement:measurement,requested:s.requested,lastWork:s.lastWork,
+        undo:s.undo,status:status};
+}
+record Deadline {startSample:f64,endSample:f64,elapsedMs:f64,deadlineMs:f64,}
+pub fn deadline(position:f64,s:State,threshold:f64)->Deadline {
+    return Deadline{startSample:position-s.requested,endSample:position,elapsedMs:s.measurement.lastMs,deadlineMs:threshold};
+}

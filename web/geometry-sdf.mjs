@@ -89,37 +89,87 @@ export function makeSculpt(I,metadata,math,create){
       if(measure&&path.segments.length)item.geometryBounds=bounds(I.tubeBounds(model));
       return S.add(item,mat,o);
     };
-    bindField(I,S,B,positive,negative,ghosts);
+    const cuts=bindField(I,S,B,positive,negative,ghosts);
+    bindExport(metadata,S,B,build,positive,negative,ghosts,cuts);
     return S;
   };
 }
 
+function bindExport(I,S,B,build,positive,negative,ghosts,cuts){
+  const {n3:noise,P:palette}=B;
+  function detach(bodies,cutouts=[]){
+    const field=build(B,{positive:bodies,negative:cutouts});
+    field.ready();
+    return field;
+  }
+  S.modelSource=()=>{
+    const items=[...positive,...ghosts];
+    const plan=I.partition(items.map((p,i)=>({
+      ghost:i>=positive.length,overlay:!!p.paintOverlay,analytic:!!p.analytic,
+      separate:p.model==='separate'||!!p.model?.separate
+    })));
+    if(!plan.valid)throw Error('A separate sculpt model requires an analytic primitive');
+    if(!plan.field.length&&!plan.parts.length&&!plan.layers.length)throw Error('Model export needs an unbaked sculpt');
+    const parts=plan.parts.map(i=>items[i]);
+    const paintLayers=plan.layers.map(i=>{
+      const p=items[i];
+      return {sculpt:detach([p]),name:p.renderTarget?.entity,resolution:p.res,bounds:p.geometryBounds,clipped:p.clippedPaint};
+    });
+    const bodies=plan.field.map(i=>items[i]),carving=[...negative,...cuts];
+    const field=bodies.length?detach(bodies,carving):null;
+    const materials=[...bodies,...carving].map(p=>p.mat);
+    const maskNames=[...new Set(materials.flatMap(mat=>[
+      ...(mat.surfaceState?.maskNames??[]),...Object.keys(mat.model?.masks??{})
+    ]))];
+    const paintedOpacity=materials.some(mat=>mat.surfaceState?.hasOpacity||mat.opacityAt);
+    return {field,parts,paintLayers,noise,maskNames,paintedOpacity,palette};
+  };
+}
+
 function bindField(I,S,B,positive,negative,ghosts){
-  const {ready,bake,freeze,sdf,shadowSdf,proxySdf,surfaceAt,heightAt}=S;
+  const {ready,bake,freeze,sdf,shadowSdf,proxySdf,surfaceAt,renderSurface,heightAt}=S;
+  const cuts=[];
+  const cutAt=id=>id<=negative.length?negative[id-1]:cuts[id-negative.length-1];
   let grid,rows,always,byCell;
-  S.ready=()=>{
-    // The retained renderer and its material passes keep their own grid.
-    ready();
-    const spheres=positive.map(sphere);
+  function index(bodies){
+    const spheres=bodies.map(sphere);
     grid=I.grid(spheres);
     byCell=new Map();always=[];
     const groups=new Map();
-    rows=positive.map((p,i)=>{
+    rows=bodies.map((p,i)=>{
       if(!groups.has(p.g))groups.set(p.g,groups.size+1);
       const b=spheres[i],row={p,b,id:i+1,group:groups.get(p.g)};
-      if(b.radius>1e8)always.push(row);
+      if(b.radius>1e8){
+        always.push(row);
+        return row;
+      }
       for(const cell of I.buckets(grid,b)){
         if(!byCell.has(cell))byCell.set(cell,[]);
         byCell.get(cell).push(row);
       }
       return row;
     });
+    // Global surfaces need no entries for unoccupied cells. Keep the same
+    // group order when a query also intersects finite geometry.
+    if(always.length)for(const bucket of byCell.values()){
+      for(const row of always)bucket.push(row);
+      bucket.sort((a,b)=>a.id-b.id);
+    }
+  }
+  S.ready=()=>{
+    // The retained renderer and its material passes keep their own grid.
+    ready();
+    index(positive);
   };
   function consume(fn){
-    // A bake may consume the entire live list and retain its cutouts.
+    // Both freeze and bake publish the last live field. Openings also
+    // apply to later batches, even when a new positive grid replaces it.
+    const bodies=positive.slice(),carving=negative.slice();
     grid=rows=always=byCell=null;
     const result=fn();
     ghosts.length=0;
+    for(const cut of carving)cuts.push(cut);
+    index(bodies.sort((a,b)=>a.g-b.g));
     return result;
   }
   S.bake=()=>consume(bake);
@@ -142,7 +192,10 @@ function bindField(I,S,B,positive,negative,ghosts){
       state=I.union(state,id,S.psd(p,x,y,z));
     }
     let hit=I.finish(state);
-    for(const [i,p] of negative.entries())if(I.cuts(sphere(p),site))hit=I.remove(hit,i+1,S.psd(p,x,y,z));
+    for(let i=1;i<=negative.length+cuts.length;i++){
+      const p=cutAt(i);
+      if(I.cuts(sphere(p),site))hit=I.remove(hit,i,S.psd(p,x,y,z));
+    }
     return hit;
   }
   S.sdf=(x,y,z)=>grid?field(x,y,z).distance:sdf(x,y,z);
@@ -154,12 +207,17 @@ function bindField(I,S,B,positive,negative,ghosts){
   };
   S.surfaceAt=(x,y,z,provenance=false)=>{
     if(!grid)return surfaceAt(x,y,z,provenance);
-    const hit=field(x,y,z),cut=negative[hit.cut-1],body=rows[hit.surface-1]?.p;
+    const hit=field(x,y,z),cut=cutAt(hit.cut),body=rows[hit.surface-1]?.p;
     const source=cut?.mat?.r?cut:body;
     const material=source&&source===cut&&body?.mat.sdfSpray?
       {...source.mat,sdfSpray:body.mat.sdfSpray}:source?.mat;
     return {distance:hit.distance,material,tag:cut?.tag||body?.tag||null,
       ...(provenance&&{owner:source?.renderOwner,target:source?.renderTarget})};
+  };
+  S.renderSurface=(x,y,z)=>{
+    if(!grid)return renderSurface(x,y,z);
+    const hit=field(x,y,z),cut=cutAt(hit.cut),body=rows[hit.surface-1]?.p??null;
+    return {body,owner:cut?.mat?.r?cut:body};
   };
   S.heightAt=(x,z,y0,depth)=>{
     if(!grid)return heightAt(x,z,y0,depth);
@@ -173,4 +231,5 @@ function bindField(I,S,B,positive,negative,ghosts){
     }
     return -1e9;
   };
+  return cuts;
 }

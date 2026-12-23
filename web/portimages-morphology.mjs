@@ -142,7 +142,7 @@ export function makeMorphology({I,requireImage,descriptor,wrap,storage,integerMa
       magnitude: plane(image, magnitude, { intent: 'data', units: image.units, precision: 'float64' }) };
   }
 
-  return Object.freeze({ distance, signedDistance, propagate,
+  return {measure,morphology:Object.freeze({ distance, signedDistance, propagate,
     dilate: (source, options = {}) => morphology(source, options, false),
-    erode: (source, options = {}) => morphology(source, options, true), outline, edgeDetect });
+    erode: (source, options = {}) => morphology(source, options, true), outline, edgeDetect })};
 };

@@ -1,3 +1,4 @@
+import {midiDecoder} from './portagents-midi.mjs';
 // Adapted from puia, puib and puic. Keep exact BigInt time pairs and
 // immutable Studio media objects on the host side of the scalar ABI.
 export function input(I,K){
@@ -57,39 +58,44 @@ export function input(I,K){
   }
 
   function eventControls(row,end){
-    if(row.controls!==undefined)return row.controls;
-    if(row.kind==='set')return numeric(row.channel,row.value);
-    if(row.kind==='note'&&end&&finite(row.value?.velocity))return {[row.channel]:row.value.velocity};
+    const source=I.source(row.kind,row.controls!==undefined,!!end,finite(row.value?.velocity));
+    if(source==='controls')return row.controls;
+    if(source==='numeric')return numeric(row.channel,row.value);
+    if(source==='velocity')return {[row.channel]:row.value.velocity};
     return {};
   }
 
   function buildCurves(list,definitions){
     check(record(definitions)&&Object.keys(definitions).length<=maxChannels&&Object.keys(definitions).every(channelId),
       'Invalid input curve table');
-    const compiled=new Map(Object.entries(definitions).map(([name,raw])=>[name,{profile:lane(raw),edges:[]}]));
+    const compiled=new Map(Object.entries(definitions).map(([name,raw])=>[name,{profile:lane(raw),controls:[]}]));
     let work=0;
-    for(const [order,{row,start,end}] of list.entries())for(const [name,value] of Object.entries(eventControls(row,end))){
+    for(const {row,start,end} of list)for(const [name,value] of Object.entries(eventControls(row,end))){
       if(!compiled.has(name)){
         check(compiled.size<maxChannels,'Input score exceeds its curve lane budget');
-        compiled.set(name,{profile:lane({}),edges:[]});
+        compiled.set(name,{profile:lane({}),controls:[]});
       }
-      const {edges}=compiled.get(name);
-      const slot=edges.length+1;
-      edges.push({time:start,order,id:row.id,slot,kind:end?1:0,value});
-      if(end)edges.push({time:end,order,id:row.id,slot,kind:2});
       work=I.step(work,!!end);
       check(work<=maxControls,'Input score exceeds its curve edge budget');
+      compiled.get(name).controls.push({start,end,id:row.id,value});
     }
-    return Object.fromEntries([...compiled].map(([name,{profile,edges}])=>{
-      edges.sort((a,b)=>T.compare(a.time,b.time)||I.order(a.order,b.order));
-      const result=I.sweep(edges.map(({time,slot,kind},i)=>({
-        slot,kind,last:i+1===edges.length||T.compare(time,edges[i+1].time)!==0
-      })));
+    return Object.fromEntries([...compiled].map(([name,{profile,controls}])=>{
+      // Preserve exact BigInt addresses, including fractions that round to
+      // the same binary64 second. Ink orders and combines edges by rank.
+      const times=[],rank=new Map();
+      const ordered=controls.flatMap(({start,end})=>end?[start,end]:[start]).sort(T.compare);
+      for(const time of ordered){
+        if(!times.length||T.compare(times.at(-1),time)!==0)times.push(time);
+        rank.set(time,times.length-1);
+      }
+      const result=I.curve(controls.map(({start,end,value})=>({
+        start:rank.get(start),end:rank.get(end)??0,span:!!end,value
+      })),profile.initial);
       check(result.valid,'Input curve exceeds its overlapping span budget on '+name);
-      const keys=result.keys.map(({first,end,winner})=>{
-        const row=edges[winner-1],causes=edges.slice(first,end).map(edge=>edge.id);
-        return {...stamp(edges[first].time),value:row?.value??profile.initial,...(row&&{event:row.id}),causes};
-      });
+      const keys=result.keys.map(({time,value,event,causes})=>({
+        ...stamp(times[time]),value,...(event<controls.length&&{event:controls[event].id}),
+        causes:causes.map(index=>controls[index].id)
+      }));
       return [name,{...profile,keys}];
     }));
   }
@@ -188,6 +194,7 @@ export function input(I,K){
     return assemble({...asset,revision:I.next(asset.revision)},[...rows.values()]);
   }
 
+  const decode=midiDecoder(I);
   function midiClock(division,tempos){
     const denominator=1000000n*BigInt(division);
     const rows=[{tick:0,elapsed:0n,micros:500000}];
@@ -220,7 +227,7 @@ export function input(I,K){
     };
     check(bytes instanceof Uint8Array||Array.isArray(bytes)&&bytes.length<=W.midiFiles.maxBytes&&
       Array.from(bytes).every(n=>integer(n,0,255)),'MIDI input needs Standard MIDI File bytes');
-    const {ppq,notes,channelEvents,tempos,trackEnds,warnings}=W.midiFiles.decode(
+    const {ppq,notes,channelEvents,tempos,trackEnds,warnings}=decode(
       bytes instanceof Uint8Array?bytes:Uint8Array.from(bytes),{performance:true});
     const tracks=select(trackList,trackEnds.length-1,256,0,'track'), channels=select(channelList,16,16,1,'channel');
     const accepted=row=>(!tracks||tracks.has(row.track))&&(!channels||channels.has(row.channel));
@@ -437,6 +444,6 @@ export function input(I,K){
   return {
     inputSourceAdapters:adapters,
     inputScoreData:{channelId,point,stamp,events,header,compile,edit,lane},
-    inputCompilers:{compile,edit,prepare}
+    midiFiles:{decode},inputCompilers:{compile,edit,prepare,decodeMIDI:bytes=>decode(bytes,{performance:true})}
   };
 }

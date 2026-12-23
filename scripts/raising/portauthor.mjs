@@ -692,3 +692,184 @@ export function planners(I,services,{id,own,record,equal,clone,freeze,expand,obj
   return {planReparent,planMirror,plan};
 }
 `);
+
+// Read immutable route and channel tables as data. Reject expressions,
+// spreads and shorthand fields instead of evaluating Studio modules.
+function literalTable(file,name){
+  const tree=parse(source(file));
+  function read(node){
+    if(ts.isStringLiteral(node))return node.text;
+    if(ts.isArrayLiteralExpression(node))return node.elements.map(read);
+    if(ts.isObjectLiteralExpression(node))return Object.fromEntries(node.properties.map(p=>{
+      if(!ts.isPropertyAssignment(p)||!ts.isIdentifier(p.name))throw Error('Expected a named field');
+      return [p.name.text,read(p.initializer)];
+    }));
+    if(ts.isCallExpression(node)&&node.expression.getText()==='Object.freeze'&&node.arguments.length===1)
+      return read(node.arguments[0]);
+    throw Error('Expected a literal table at '+node.getStart());
+  }
+  let result;
+  function visit(node){
+    if(ts.isVariableDeclaration(node)&&node.name.getText()===name){
+      if(result!==undefined)throw Error('Ambiguous '+name);
+      result=read(node.initializer);
+    }
+    ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  if(result===undefined)throw Error('Missing '+name);
+  return result;
+}
+const assetFile='p23z-asset-references';
+const visualSlots=literalTable(assetFile,'visualSlots');
+const routes=Object.entries(visualSlots).map(([kind,entries])=>
+  '    if category=='+JSON.stringify(kind)+' {return ['+entries.map(([type,path])=>
+    'Route{kind:'+JSON.stringify(type)+',path:'+JSON.stringify(path)+'}').join(',')+'];}').join('\n');
+const kinds=literalTable(assetFile,'kinds');
+const channels=literalTable('p23-bake-cache','channels');
+const globals=literalTable('p23-bake-cache','globals');
+catalog('Tables',[
+  ['assetKey',"(asset,revision)=>asset+'@'+revision",[s,s]],
+  ['kind','name=>'+JSON.stringify(kinds)+'.includes(name)',[s]],
+  ['format',`(kind,file)=>kind==='sound'?file.endsWith('.wav')||file.endsWith('.sound.json'):
+    file.endsWith(kind==='voice'?'.wav':'.json')`,[s,s]],
+  ['isReference','(own,stringId,numericRevision)=>own&&(stringId||numericRevision)',[b,b,b]],
+  ['cacheChannels','()=>'+JSON.stringify(channels),[]],
+  ['cacheGlobals','()=>'+JSON.stringify(globals),[]]
+],`
+record Route {kind:String,path:List<String>,}
+pub fn routes(category:String)->List<Route> {
+${routes}
+    return [];
+}
+`);
+
+// Retain the document's transaction and callback protocol. Translate the
+// graph once per operation rather than walking entity objects in Ink.
+const groupFile='p77-retained-groups';
+const batchEdits=rewrite(portion(groupFile,'  function capture(','  A.groups='),[
+  ['V.mul(entries.reduce((sum,e)=>V.add(sum,e.pose.t),[0,0,0]),1/entries.length)','I.center(entries.map(e=>e.pose.t))'],
+  [portion(groupFile,'    const R=M.rot','\n  }'),'    return I.delta(translate,yaw,pivot);'],
+  ['raw+change.yaw',"(typeof raw==='number'?I.yaw(raw,change.yaw):raw+change.yaw)"],
+  [portion(groupFile,'    const scale=original.scale','    return {parameters:{transform:{position:pose.t,rotation}}};'),
+    '    const scale=original.scale??1, s=Array.isArray(scale)?scale:[scale,scale,scale];\n    const rotation=I.euler(pose.R,s);\n'],
+  ['T.combine(motion,pose)','I.combine(motion,{R:pose.R,t:pose.t})'],
+  ['T.point(move,f.p)','I.point(move,f.p)'],
+  ['M.app(move.R,f[key])','I.direction(move.R,f[key])'],
+  ['graph.closure.some(id=>entities[id].derived&&!selected.has(entities[id].derived.owner))','orphans.has(graph)'],
+  [portion(groupFile,'        const members=[...new Set','\n      }));'),
+   `        const ids=e.members.filter(id=>typeof id==='string');
+        const keys=[...new Set(ids)],index=new Map(keys.map((id,i)=>[id,i]));
+        const chosen=I.bookmark(ids.map(id=>index.get(id)),keys.map(id=>owns(s.entities,id)));
+        return {id:e.id,name:e.name,members:chosen.members.map(i=>keys[i]),active:chosen.active.map(i=>keys[i])};`],
+  ['!name.trim()||name.length>120||!members.length','!I.bookmarkName(name.length,name.trim().length,members.length)'],
+  ['if(current.length>=128&&!current.some(e=>e.id===id))','const update=I.replace(current.map(e=>e.id),id);\n    if(update.full)'],
+  ['store(doc,[...current.filter(e=>e.id!==id)','store(doc,[...update.slots.map(i=>current[i])'],
+  ['const current=bookmarks(doc), next=current.filter(e=>e.id!==id);\n    if(next.length===current.length)return false;',
+   "const current=bookmarks(doc);\n    if(typeof id!=='string')return false;\n    const update=I.replace(current.map(e=>e.id),id);\n    if(!update.found)return false;\n    const next=update.slots.map(i=>current[i]);"]
+]);
+writeFileSync('web/portauthor-groups.mjs',banner+`
+export function installGroups(I,A,data,provide){
+  const {clone,derivedId}=data,{freeze}=A.data;
+  const orphans=new WeakSet();
+`+rewrite(portion(groupFile,'  const xyz=','  function select('),[
+  ['M.det(p.R)!==0','I.invertible(p.R)'],
+  ["id.length>0&&id.length<=80&&!['__proto__','prototype','constructor'].includes(id)",'I.bookmarkKey(id,id.length)']
+])+`
+  function select(source,ids){
+    const {entities}=snapshot(source);
+    if(!Array.isArray(ids)||ids.length>1024||ids.some(id=>typeof id!=='string'||!owns(entities,id)))
+      throw Error('Groups need existing entity IDs');
+    const names=Object.keys(entities),slots=new Map(names.map((id,i)=>[id,i]));
+    const address=id=>slots.get(id)??names.length;
+    const rows=names.map(id=>{
+      const e=entities[id];
+      return {parent:address(e.parent),anchor:address(e.anchor?.host),owner:address(e.derived?.owner)};
+    });
+    const result=I.select(rows,ids.map(address));
+    if(result.cycle)throw Error('Cyclic group transform ancestry');
+    const idsOf=list=>list.map(i=>names[i]);
+    const graph=freeze({members:idsOf(result.members),roots:idsOf(result.roots),closure:idsOf(result.closure)});
+    if(result.orphan)orphans.add(graph);
+    return graph;
+  }
+
+`+batchEdits.replace('fields=A.data.merge','fields=data.merge').trimEnd()+`
+
+  const methods={select,capture,delta,apply,copy,remove,bookmarks,remember,forget};
+  for(const [name,fn] of Object.entries(methods))
+    provide('KIT.authoring.groups.'+name,fn,{partial:name!=='delta'});
+}
+`);
+
+// Property-only revisions leave all member tables unchanged. Replay each
+// path against one baseline, then refresh retained mesh revision headers.
+// Source geometry edits require the separate three-way mesh rebase.
+const propertyFile='p23-custom-properties';
+const memberTables=literalTable('p23-scene-prefab-rebase','tables');
+const propertyPlan=rewrite(portion(propertyFile,'  function inspect(','  function stored(')+
+  portion(propertyFile,'  function plan(','  A.customProperties ='),[
+  ['    const {id,own,equal} = K.world.data, {clone} = K.procedural.data;\n',''],
+  [portion(propertyFile,"        !['project','prefab','instance'].includes(scope)","      throw new TypeError('Inspect or edit project"),
+   `        !I.editScope(typeof scope==='string'?scope:'',prefab!==undefined,id(prefab),instance!==undefined,id(instance),
+          definitions!==undefined,revision!==undefined,typeof revision==='number'?revision:0))
+`],
+  [portion(propertyFile,'    if (revision!==undefined && revision!==definition.revision)','    let patch, context=base'),
+   `    const action=I.editDecision(scope,revision!==undefined&&revision!==definition?.revision,
+      definitions!==undefined||values!==undefined,typeof scene.customProperties==='string',inline,!!link?.mirror);
+    if(action==='inspect'){report.canCommit=true;return finish({});}
+    if(action!==scope){
+      const details=action==='edit-project-properties-file'?{file:scene.customProperties}:
+        action==='publish-prefab-library-revision'?{prefab:selected}:
+        action==='edit-live-mirror-source'?{source:link.mirror.source}:{};
+      return block(action,details);
+    }
+
+`],
+  ['definition.revision+1','I.nextRevision(definition.revision)'],
+  [portion(propertyFile,'            const result = prefabSourceRebase.instance','          }\n          patch = {prefabs:'),
+   `            const result=rebase(row,definition,nextDefinition);
+            if(!result)return block('prefab-overrides-need-review',{instance:id});
+            instances[id]=result;
+`],
+  [portion(propertyFile,'        for (const [id,row] of after.instances)','      }\n    } catch (error)'),
+   `        const rows=[...after.instances];
+        const impacts=rows.map(([id,row])=>{
+          const from=expanded.instances.get(id);
+          return {values:equal(from.propertyValues,row.propertyValues),sources:equal(from.propertySources,row.propertySources)};
+        });
+        for(const index of I.affected(impacts)){
+          const [id,row]=rows[index];
+          report.affectedInstances.push(id);
+          report.instances.push({instance:id,objects:[...row.solids,...Array.from(row.meshes.values(),entry=>entry.object)]});
+        }
+`]
+]);
+writeFileSync('web/portauthor-properties.mjs',banner+`
+const tables=${JSON.stringify(memberTables)};
+export function installPropertyPlan(I,K,services,provide){
+  const A=K.authoring,{freeze}=K.procedural.data,{clone}=services.data;
+  const {schema,world:{id,own,record,equal,selector}}=services;
+  const {project,resolve,patchMap,stored,validate}=services.customProperties;
+  const fields=(row,keys)=>record(row)&&Object.keys(row).every(key=>keys.includes(key));
+  function rebase(entry,definition,next){
+    let base=Object.fromEntries(tables.map(table=>[table,definition[table]??{}]));
+    for(const edit of entry.overrides??[]){
+      const path=selector(edit.path);
+      if(!own(base[path[0]],path[1]))return;
+      try{base=K.world.apply(base,[edit],{validate:null}).world;}
+      catch{return;}
+    }
+    if(entry.meshOverrides===undefined)return {...entry};
+    const meshOverrides={};
+    for(const [member,override] of Object.entries(entry.meshOverrides??{})){
+      const row=base.topologyMeshes[member];
+      if(!row)return;
+      meshOverrides[member]={revision:next.revision,base:K.meshTopology.revision(row.document),mesh:override.mesh};
+    }
+    return {...entry,meshOverrides};
+  }
+`+propertyPlan.trimEnd()+`
+  provide('KIT.authoring.customProperties.plan',plan,{partial:true});
+}
+`);

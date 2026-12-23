@@ -2,6 +2,11 @@
 // Resolve the Ink color ports lazily so installer order is immaterial.
 import {numberValue} from './numeric-values.mjs';
 import {makeCorrections} from './portimages-corrections.mjs';
+import {makeGenerators} from './portimages-generators.mjs';
+import {makeTiles} from './portimages-tiles.mjs';
+import {makeSplatter} from './portimages-splatter.mjs';
+import {makeScatter} from './portimages-scatter.mjs';
+import {makeRegions} from './portimages-regions.mjs';
 import {makeMorphology} from './portimages-morphology.mjs';
 import {makeNormals} from './portimages-normals.mjs';
 import {makeLayers} from './portimages-layers.mjs';
@@ -652,33 +657,60 @@ export function install({ink,provide,load}) {
     'image.shuffle': channelRouter('image.shuffle'),
   });
   const field=({width,height,channels},{u,v})=>({width,height,channels,u:edges.indexOf(u),v:edges.indexOf(v)});
-  const shared={I,chunk,slice,native,field,record,validGray,RasterBlendModes,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
+  const shared={load,P:ink('portimages_patterns'),I,chunk,slice,native,field,record,validGray,RasterBlendModes,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
     axis,ColorSpace,precisionOf,raster,alignedGrid,edges,alphaAt,luminance,ColorCurves};
   const transfers=makeTransfers(shared);
-  const morphology=makeMorphology(shared);
+  const {measure,morphology}=makeMorphology(shared);
   const corrections=makeCorrections(shared);
   const sampling=makeSpatial(shared);
+  const regions=makeRegions(shared,measure,sampling);
   const normals=makeNormals(shared,sampling.borders),filters=makeFilters(shared);
   const advancedTexture=makeTexture(shared,sampling);
   const advancedHeight=makeHeight(shared,sampling,morphology,filters,normals);
   const {spatial,textureSampling}=sampling;
   const warps=makeWarps(shared,filters,sampling);
   const layerMaterials=makeLayers(shared,normals,sampling);
-  const api={layerMaterials,valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
+  const scatter=makeScatter(shared,sampling);
+  const {noise,shape}=makeGenerators(shared,sampling);
+  const {tileGenerator,tileSampler}=makeTiles(shared,sampling);
+  const shapeSplatter=makeSplatter(shared,sampling,scatter);
+  const api={shapeSplatter,tileGenerator,tileSampler,noise,shape,layerMaterials,valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
     channelMath,blend:blendImage,toHeight,displaySamples,toDisplay,resize,toRaster,inspect};
   // Keep aliases in sync with their public implementation. These adapters
   // still schedule pixel operations, mip levels, selectors or layer rules.
-  const partialNames=new Set(['convert','layerMaterials','normalSpace','sampleColor','sampleGray',
+  const partialNames=new Set(['shapeSplatter','tileGenerator','tileSampler','noise','shape','regionLookup','convert','layerMaterials','normalSpace','sampleColor','sampleGray',
     ...Object.keys(corrections),...Object.keys(spatial),...Object.keys(warps)]);
   const register=(key,fn)=>{
     const name=key.startsWith('operations.')?key.split('%2E')[1].split('.')[0]:key.split('.').at(-1);
-    provide(path+key,fn,{partial:partialNames.has(name)});
+    provide(path+key,fn,{partial:key.startsWith('scatterMappers.')||name.startsWith('scatter')||partialNames.has(name)});
   };
   for(const [key,fn] of Object.entries(api)) register(key,fn);
   for(const [key,op] of Object.entries(operations)) register('operations.'+key.replace('.','%2E')+'.specialize',op.specialize);
   for(const [name,fn] of Object.entries(textureSampling)) register('textureSampling.'+name,fn);
   for(const [name,fn] of Object.entries(transfers)) register('transfers.'+name,fn);
+  for(const [key,fn] of Object.entries(regions)) register('regions.'+key,fn);
+  for(const [key,fn] of Object.entries(scatter)) register('scatterMappers.'+key,fn);
+  const scatterMapping=kind=>({source,base,textures,selection,options},{seed})=>scatter[kind](source,base,textures,selection,options,seed);
   const runs={
+    shapeSplatter:({width,height,columns,rows,shapes,volumes,options,time,edits,...maps},{seed})=>
+      shapeSplatter(width,height,columns,rows,shapes,volumes,maps,options,seed,time,edits),
+    tileGenerator:({width,height,columns,rows,stamp,options},{seed})=>tileGenerator(width,height,columns,rows,stamp,options,seed),
+    tileSampler:({width,height,columns,rows,stamps,options,controls,...maps},{seed})=>
+      tileSampler(width,height,columns,rows,stamps,maps,options,controls,seed),
+    scatterSurface:inputs=>({value:scatter.surface(inputs)}),
+    scatterColor:scatterMapping('color'),
+    scatterGrayscale:scatterMapping('grayscale'),
+    scatterMask:({source,options},{seed})=>scatter.mask(source,options,seed),
+    scatterInspect:({source,options})=>scatter.inspect(source,options),
+    scatterEdit:({selection,options})=>({value:scatter.edit(selection,options)}),
+    noise:({family,width,height,options,time},{seed})=>noise(family,width,height,options,seed,time),
+    shape:({source,width,height,options})=>shape(source,width,height,options),
+    floodRegions:({source,options},context)=>{
+      const value=regions.floodRegions(source,options,context.seed);
+      return {value,labels:value.labels,regions:value.regions};
+    },
+    regionMap:({source,kind,options})=>({value:regions.regionMap(source,kind,options)}),
+    regionLookup:({regions:field,source,options})=>({value:regions.regionLookup(field,source,options)}),
     slopeBlur:({source,slope,options})=>({value:advancedTexture.slopeBlur(source,slope,options)}),
     scanCleanup:({source,options,mask,illumination})=>advancedTexture.scanCleanup(source,options,mask,illumination),
     transferPreset:({name})=>transfers.preset(name),

@@ -1,6 +1,6 @@
 module StudioWorldInput;
 import "portagents_contract.ink" as contract;
-import "js_math.ink" as m;
+import "portagents_midi.ink" as midi;
 
 pub fn id(name:String)->Bool {return contract.identifier(name,false);}
 pub fn channelId(name:String)->Bool {return contract.identifier(name,true);}
@@ -84,4 +84,55 @@ pub fn sweep(edges:List<Edge>)->Curve {
         }
     }
     return Curve{valid:valid,keys:keys.freeze()};
+}
+
+pub fn decodeMidi(words:List<u32>,size:u32,performance:Bool)->midi.ResultData {
+    return midi.decode(words,size,performance);
+}
+
+// Times are interned by exact rational comparison at the takeTime boundary.
+// One input event contributes at most one control to a given lane. The
+// order field preserves input order for coincident starts and releases.
+record Control {start:u32,end:u32,span:Bool,value:f64,}
+record LaneKey {time:u32,value:f64,event:u32,causes:List<u32>,}
+record Compiled {valid:Bool,keys:List<LaneKey>,}
+fn tagged(time:u32,order:u32,off:Bool)->u64 {
+    let index=order*2+(if off {1} else {0});
+    return wrapping_shl(word_widen_u32_to_u64(time),32)|word_widen_u32_to_u64(index);
+}
+fn rank(tag:u64)->u32 {return word_narrow_u64_to_u32(wrapping_shr(tag,32));}
+fn controlId(tag:u64)->u32 {return wrapping_shr(word_narrow_u64_to_u32(tag),1);}
+fn ordered(controls:List<Control>)->List<u64> {
+    var tags:Buffer<u64>=Buffer.empty();
+    var i:u32=0;
+    for item in controls {
+        tags=tags.push(tagged(item.start,i,false));
+        if item.span {tags=tags.push(tagged(item.end,i,true));}
+        i=i+1;
+    }
+    return tags.freeze().sort();
+}
+fn emptyControl()->Control {return Control{start:0,end:0,span:false,value:0f64};}
+fn eventEdge(tags:List<u64>,controls:List<Control>,i:u32,tag:u64)->Edge {
+    let index=controlId(tag);
+    let item=controls.at_or(index,emptyControl());
+    let last=i+1==length(tags)||rank(tags.at_or(i+1,0))!=rank(tag);
+    return Edge{slot:index+1,kind:if !item.span {0} else {if (tag&1)==0 {1} else {2}},last:last};
+}
+fn renderKey(tags:List<u64>,controls:List<Control>,initial:f64,key:Key)->LaneKey {
+    let id=if key.winner==0 {length(controls)} else {controlId(tags.at_or(key.winner-1,0))};
+    let value=if id==length(controls) {initial} else {controls.at_or(id,emptyControl()).value};
+    let causes=buffer_fill(key.end-key.first,0).freeze().map_indexed(fn(i)=>fn(unused)=>controlId(tags.at_or(key.first+i,0)));
+    return LaneKey{time:rank(tags.at_or(key.first,0)),value:value,event:id,causes:causes};
+}
+pub fn curve(controls:List<Control>,initial:f64)->Compiled {
+    let tags=ordered(controls);
+    let result=sweep(tags.map_indexed(fn(i)=>fn(tag)=>eventEdge(tags,controls,i,tag)));
+    return Compiled{valid:result.valid,keys:result.keys.map(fn(key)=>renderKey(tags,controls,initial,key))};
+}
+pub fn source(kind:String,authored:Bool,span:Bool,velocity:Bool)->String {
+    if authored {return "controls";}
+    if kind=="set" {return "numeric";}
+    if kind=="note"&&span&&velocity {return "velocity";}
+    return "none";
 }

@@ -1,3 +1,7 @@
+import {installPropertyPlan} from './portauthor-properties.mjs';
+import {installCache} from './portauthor-cache.mjs';
+import {installGroups} from './portauthor-groups.mjs';
+import {installPaths} from './portauthor-paths.mjs';
 import {prefabServices} from './portauthor-prefabs.mjs';
 import {recordServices} from './portauthor-records.mjs';
 import {numericKernels} from './portauthor-values.mjs';
@@ -10,6 +14,11 @@ import {installTiles} from './portauthor-tiles.mjs';
 
 export function install({ink,provide,original}){
   const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
+  installCache(ink('portauthor_cache'),provide);
+  installGroups(ink('portauthor_groups'),K.authoring,records.data,provide);
+  const paths=installPaths(ink('portauthor_paths'),provide);
+  records.world.selector=paths.selector;
+  installPropertyPlan(ink('portauthor_records'),K,records,provide);
   const services={};
   const prefabs=installPrefabs(ink('portauthor_prefabs'),K,provide,services,records);
   services.sceneInstances=prefabs.sceneInstances;
@@ -37,7 +46,7 @@ export function installRecords(I,provide){
   const services=recordServices(I);
   for(const domain of ['data','customProperties']){
     for(const [key,fn] of Object.entries(services[domain])){
-      const partial=domain==='data'?['clone','merge','validate'].includes(key):['project','combine'].includes(key);
+      const partial=domain==='data'?['clone','merge','validate'].includes(key):key==='combine';
       provide('KIT.authoring.'+domain+'.'+key,fn,{partial});
     }
   }

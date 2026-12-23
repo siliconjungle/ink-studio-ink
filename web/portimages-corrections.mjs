@@ -1,6 +1,7 @@
 // Correction image contracts from paq-color-corrections. Studio supplies
 // authored curve evaluation, color conversion and swatch parsing.
-export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alphaAt,integerMax,
+import {numberValue} from './numeric-values.mjs';
+export function makeCorrections({I,chunk,requireImage,descriptor,wrap,storage,pack,alphaAt,integerMax,
   convertColor,luminance,ColorSpace,ColorCurves}) {
   const point=v=>({x:v[0],y:v[1],z:v[2]});
   const mix=I.mix,fade=I.fade;
@@ -43,34 +44,54 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     const readNative = sameSpace ? read : input.read();
     const rgb = [0, 0, 0], adjusted = [0, 0, 0];
     const hasAlpha = spec.alpha !== 'none';
-    for (let i = 0; i < data.length; i += channels) {
-      const alpha = alphaAt(data, i, spec);
-      if (hasAlpha) output[i + 3] = pack(alpha, result, true, 'error');
-      let changed = false;
-      if (grade && alpha) {
-        read(i, rgb);
-        changed = grade(rgb, adjusted) !== false;
+    const batch=typeof grade==='object';
+    const lanes=batch?new Float64Array(Math.min(width*height,chunk)*components):null;
+    for(let start=0;start<data.length;start+=chunk*channels){
+      const end=Math.min(data.length,start+chunk*channels);
+      let graded;
+      if(batch){
+        let pos=0;
+        for(let i=start;i<end;i+=channels){
+          if(!alphaAt(data,i,spec))continue;
+          read(i,rgb);
+          for(let c=0;c<components;c++)lanes[pos++]=rgb[c];
+        }
+        graded=I.adjust(lanes.subarray(0,pos),grade);
       }
-      if (!changed && precision === spec.precision) {
-        for (let c = 0; c < components; c++) output[i + c] = data[i + c];
-        continue;
+      let cursor=0;
+      for(let i=start;i<end;i+=channels){
+        const alpha = alphaAt(data, i, spec);
+        if (hasAlpha) output[i + 3] = pack(alpha, result, true, 'error');
+        let changed = false;
+        if (grade && alpha) {
+          if(batch){
+            for(let c=0;c<components;c++)adjusted[c]=numberValue(graded[cursor++]);
+            changed=true;
+          }else{
+            read(i,rgb);
+            changed=grade(rgb,adjusted)!==false;
+          }
+        }
+        if (!changed && precision === spec.precision) {
+          for (let c = 0; c < components; c++) output[i + c] = data[i + c];
+          continue;
+        }
+        if (changed) {
+          if (encode) encode(adjusted, adjusted);
+        } else {
+          readNative(i, adjusted);
+          if (encodeNative) encodeNative(adjusted, adjusted);
+        }
+        const association = spec.alpha === 'premultiplied' ? output[i + 3] ? alpha : 0 : 1;
+        for (let c = 0; c < components; c++)
+          output[i + c] = pack(association ? I.mul(adjusted[c],association) : 0, result, false, outOfRange);
       }
-      if (changed) {
-        if (encode) encode(adjusted, adjusted);
-      } else {
-        readNative(i, adjusted);
-        if (encodeNative) encodeNative(adjusted, adjusted);
-      }
-      const association = spec.alpha === 'premultiplied' ? output[i + 3] ? alpha : 0 : 1;
-      for (let c = 0; c < components; c++)
-        output[i + c] = pack(association ? I.mul(adjusted[c],association) : 0, result, false, outOfRange);
     }
     return wrap({ width, height, channels, pivot, data: output }, result);
   }
 
-  const each = (input, options, operation, space) => apply(input, options, (rgb, out) => {
-    for (let c = 0; c < input.components; c++) out[c] = operation(rgb[c]);
-  }, space);
+  // Mode numbers follow Adjustment in portimages_core.
+  const plan=(mode,args,cdf=[],palette=[])=>({mode,args,cdf,palette});
 
   function measure(input, channel) {
     if (!['all', 'luminance', 'r', 'g', 'b', 'alpha', 'value'].includes(channel) ||
@@ -98,24 +119,26 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     return { at, visit };
   }
 
+  function statistics(read,includeTransparent,name,bins=0,low=0,high=1){
+    let state={count:0,below:0,above:0,min:0,max:0,inMin:0,inMax:0,counts:Array(bins).fill(0)};
+    const values=new Float64Array(chunk);
+    let used=0;
+    read.visit(x=>{
+      if(!finite(x))throw new RangeError(name+' needs finite decoded samples');
+      values[used++]=x;
+      if(used===chunk){
+        state=I.statistics(values,state,low,high);
+        used=0;
+      }
+    },includeTransparent);
+    return used?I.statistics(values.subarray(0,used),state,low,high):state;
+  }
+
   function histogramStats(input, { channel = 'luminance', bins = 256, range: domain = [0, 1], includeTransparent = false } = {}) {
     if (!Number.isSafeInteger(bins) || bins < 2 || bins > 4096 || !range(domain) || typeof includeTransparent !== 'boolean')
       throw new RangeError('Material histogram needs 2–4096 bins, an increasing finite range and a boolean transparency flag');
-    const [low, high] = domain, counts = Array(bins).fill(0);
-    let count = 0, below = 0, above = 0, min = Infinity, max = -Infinity, inMin = Infinity, inMax = -Infinity;
-    measure(input, channel).visit(value => {
-      if (!finite(value)) throw new RangeError('Material histogram needs finite decoded samples');
-      count++;
-      min = I.combine(4,min,value);
-      max = I.combine(5,max,value);
-      if (value < low) below++;
-      else if (value > high) above++;
-      else {
-        inMin = Math.min(inMin, value);
-        inMax = Math.max(inMax, value);
-        counts[I.histIndex(value,low,high,bins,false)]++;
-      }
-    }, includeTransparent);
+    const {counts,count,below,above,min,max,inMin,inMax}=statistics(measure(input,channel),includeTransparent,
+      'Material histogram',bins,...domain);
     return { channel, range: domain.slice(), counts, count, below, above, min: count ? min : null, max: count ? max : null,
       inRange: count > below + above ? [inMin, inMax] : null };
   }
@@ -124,24 +147,18 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     const exponent = 1 / gamma;
     if (!range(input) || !tuple(output, 2) || !finite(output[1] - output[0]) || !finite(gamma) || gamma <= 0 || !finite(exponent))
       throw new RangeError('Material levels need finite input and output ranges and positive gamma');
-    return value => I.levels(value,input[0],input[1],output[0],output[1],exponent);
+    return plan(0,[...input,...output,exponent]);
   }
 
   function levels(source, options = {}) {
-    return each(frame(source), options, levelsCurve(options));
+    return apply(frame(source), options, levelsCurve(options));
   }
 
   function autoLevels(source, options = {}) {
     const input = frame(source), { channel = 'all', percentiles = [.01, .99] } = options;
     if (!range(percentiles) || !percentiles.every(unit)) throw new RangeError('Auto levels needs increasing percentiles from 0 to 1');
     const read = measure(input, channel), endpoints = percentiles[0] === 0 && percentiles[1] === 1;
-    let count = 0, min = Infinity, max = -Infinity;
-    read.visit(value => {
-      if (!finite(value)) throw new RangeError('Auto levels needs finite decoded samples');
-      min = I.combine(4,min,value);
-      max = I.combine(5,max,value);
-      count++;
-    });
+    const {count,min,max}=statistics(read,false,'Auto levels');
     let bounds = count ? [min, max] : null;
     if (bounds && !endpoints && min !== max) {
       if (count > maxQuantileSamples) throw new RangeError('Exact auto levels exceeds its percentile sample budget. Use [0, 1] percentiles.');
@@ -156,7 +173,7 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     }
     const flat = bounds === null || bounds[0] === bounds[1];
     const grade = levelsCurve({ ...options, inputRange: flat ? [0, 1] : bounds });
-    const value = flat ? apply(input, options) : each(input, options, grade);
+    const value = flat ? apply(input, options) : apply(input, options, grade);
     return { value, report: { channel, percentiles: percentiles.slice(), bounds, count, flat } };
   }
 
@@ -168,27 +185,15 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     const [low, high] = domain;
     const start = position - span / 2, end = position + span / 2;
     switch (mode) {
-      case 'range': return each(input, options, levelsCurve({ inputRange: domain, outputRange: [start, end] }));
-      case 'shift': return each(input, options, value => I.shift(value,low,high,offset));
-      case 'scan': return each(input, options, value => fade(position - value, softness));
-      case 'select': return each(input, options, value => I.interval(value,start,end,softness));
+      case 'range': return apply(input, options, levelsCurve({ inputRange: domain, outputRange: [start, end] }));
+      case 'shift': return apply(input, options, plan(1,[low,high,offset]));
+      case 'scan': return apply(input, options, plan(2,[position,softness]));
+      case 'select': return apply(input, options, plan(3,[start,end,softness]));
       case 'equalize': {
-        const { counts, count, below, above, inRange } = histogramStats(input, { channel: 'all', range: domain, bins });
-        const nonempty = counts.find(n => n > 0), span = count - below - above - nonempty;
-        if (!(span > 0)) return apply(input, options);
-        let sum = 0;
-        const cdf = counts.map(n => {
-          sum += n;
-          return I.cumulative(sum,nonempty,span);
-        });
-        return each(input, options, value => {
-          if (value < low || value > high) return value;
-          if (value <= inRange[0]) return low;
-          if (value >= inRange[1]) return high;
-          const bin = I.histIndex(value,low,high,bins,true);
-          const left = Math.floor(bin), right = Math.ceil(bin);
-          return mix(low, high, mix(cdf[left], cdf[right], bin - left));
-        });
+        const {counts,inRange}=histogramStats(input,{channel:'all',range:domain,bins});
+        const cdf=I.distribution(counts);
+        if(!cdf.length)return apply(input,options);
+        return apply(input,options,plan(4,[low,high,...inRange],cdf));
       }
       default: throw new RangeError('Unknown material histogram adjustment ' + mode);
     }
@@ -243,20 +248,20 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
     const input = frame(source), { stops = 0 } = options, gain = I.stops(stops);
     if (!finite(stops) || !finite(gain)) throw new RangeError('Material exposure needs finite stops and gain');
     const native = input.spec.colorSpace, space = input.color && !native.endsWith('-linear') ? native + '-linear' : native;
-    return stops === 0 ? apply(input, options) : each(input, options, value => I.mul(value,gain), space);
+    return stops === 0 ? apply(input, options) : apply(input, options, plan(5,[gain]), space);
   }
 
   function contrast(source, options = {}) {
     const { factor = 1, pivot = .5 } = options;
     if (!finite(factor) || factor < 0 || !finite(pivot)) throw new RangeError('Material contrast needs a nonnegative factor and finite pivot');
     const input = frame(source);
-    return factor === 1 ? apply(input, options) : each(input, options, value => I.contrast(value,pivot,factor));
+    return factor === 1 ? apply(input, options) : apply(input, options, plan(6,[pivot,factor]));
   }
 
   function invert(source, options = {}) {
     const { pivot = .5 } = options;
     if (!finite(pivot)) throw new RangeError('Material inversion needs a finite pivot');
-    return each(frame(source), options, value => I.flip(value,pivot));
+    return apply(frame(source), options, plan(7,[pivot]));
   }
 
   function swatch(value, space) {
@@ -271,20 +276,12 @@ export function makeCorrections({I,requireImage,descriptor,wrap,storage,pack,alp
           palette.length * input.grid.width * input.grid.height > 64e6)
         throw new RangeError('Material posterize needs a palette within its swatch visit budget');
       const entries = Array.from(palette, color => swatch(color, input.spec.colorSpace));
-      return apply(input, options, (rgb, out) => {
-        let selected=entries[0],distance=Infinity;
-        const sample=point(rgb);
-        for(const entry of entries) {
-          const d=I.paletteDistance(sample,point(entry));
-          if(d<distance) {distance=d;selected=entry;}
-        }
-        for (let c = 0; c < 3; c++) out[c] = selected[c];
-      });
+      return apply(input,options,plan(9,[],[],entries.map(point)));
     }
     if (!Number.isSafeInteger(steps) || steps < 2 || steps > 65536 || !range(domain))
       throw new RangeError('Material posterize needs 2–65536 steps and an increasing finite range');
     const [low, high] = domain;
-    return each(input, options, value => I.posterize(value,low,high,steps));
+    return apply(input, options, plan(8,[low,high,steps]));
   }
 
   function colorMatch(input, from, options) {

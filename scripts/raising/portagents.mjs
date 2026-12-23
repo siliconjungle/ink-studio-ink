@@ -183,3 +183,34 @@ transition('hit','remaining','state,amount',['{remaining:number}','number'],
   'remaining,changed:remaining!==state.remaining,broken:remaining===0');
 transition('press','active','state,ticks',['{active:boolean}','number'],'active,timed:ticks>0');
 writeFileSync(new URL('src/portagents_transitions.ink',root),actions.join('\n')+'\n');
+
+// The control key and output sample are copied into fixed records. Omitted
+// keys and typed array access remain at the ABI boundary.
+const changes=ts.createSourceFile('changes.js',read('puh8-model-changes'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const math=['// Generated from puh8-model-changes by scripts/raising/portagents.mjs',
+  'module StudioControlMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function findOne(tree,test){
+  const matches=[];
+  function scan(node){
+    if(test(node))matches.push(node);
+    ts.forEachChild(node,scan);
+  }
+  scan(tree);
+  if(matches.length!==1)throw Error('Expected a unique control expression');
+  return matches[0];
+}
+function control(name,params,types,body){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+params+'){'+body+'}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(body);
+  math.push(emitScalarInk(file.statements[0],name,{types}).source);
+}
+const keyBody=findOne(changes,node=>ts.isFunctionDeclaration(node)&&node.name.text==='valueAt').body.statements;
+if(keyBody[0].getText()!=='if (!key) return lane.initial;')throw Error('Unexpected empty key behavior');
+control('valueAt','key,sample',['{sample:number,end:number,from:number,value:number,curve:string}','number'],
+  keyBody.slice(1).map(node=>node.getText()).join('\n'));
+const publish=findOne(changes,node=>ts.isFunctionDeclaration(node)&&node.name.text==='publish');
+const weight=findOne(publish,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='weight').initializer;
+const blend=findOne(publish,node=>ts.isBinaryExpression(node)&&node.left.getText()==='result[j]'&&node.right.getText().includes('weight'));
+control('blend','cursor,j,fade,duration,old,fresh',['number','number','{sample:number}','number','number','number'],
+  'const weight='+weight.getText()+';return '+blend.right.getText().replaceAll('[j]','')+';');
+writeFileSync(new URL('src/portagents_controlmath.ink',root),math.join('\n')+'\n');

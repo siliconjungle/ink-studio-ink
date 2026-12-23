@@ -108,19 +108,13 @@ export function processor(I){
     Object.seal(staged);
     const levels=Object.freeze(Object.defineProperties({},Object.fromEntries(outputPorts.map(([name])=>[name,
       {get:()=>published[name],enumerable:true}]))));
-    let position=0, end=0, requests=0, completed=0, processedSamples=0,
-      sampleOverruns=0, workOverruns=0, deadlines=0, faults=0,
-      peakSamples=0,peakWork=0,peakMs=null,lastMs=null,timedBlocks=0,totalMs=0,firstDeadline=null,
-      status='ready', work=0, refused=false, lastRequestedSamples=0, lastWork=null, undoCount=0;
-    const context=Object.freeze({get start(){return position;},get end(){return end;},dt,input,output:staged,
+    let stats={position:0,processed:0,completed:0,peakSamples:0,peakWork:0};
+    let receipt=I.start(),charge={work:0,refused:false},end=0,firstDeadline=null;
+    const context=Object.freeze({get start(){return stats.position;},get end(){return end;},dt,input,output:staged,
       charge(units) {
         check(running && Number.isSafeInteger(units) && units>=0,'Invalid prepared work charge');
-        if (!I.charge(refused,units,capacity.maxWork,work)) {
-          refused=true;
-          return false;
-        }
-        work=I.budget(work,units);
-        return true;
+        charge=I.charge(charge,units,capacity.maxWork);
+        return !charge.refused;
       },
       randomAt(sample,stream=0) {
         return I.randomAt(+sample,+stream,randomKey);
@@ -145,48 +139,35 @@ export function processor(I){
       for (const [name,port] of outputPorts) staged[name]=port.default;
       prepared.reset?.(staged);
       publish();
-      position=0;
-      undoCount=0;
+      stats.position=0;
+      receipt=I.clearUndo(receipt,false);
     }
     function install(buffers,outputs,at) {
       check(!running,'Prepared kernel is already processing');
       for (const name of Object.keys(state)) state[name].set(buffers[name]);
       for (const [name] of outputPorts) published[name]=outputs[name];
-      position=at;
-      undoCount=0;
+      stats.position=at;
+      receipt=I.clearUndo(receipt,false);
     }
     function restoreWorkingBuffers() {
       for (let i=0;i<backups.length;i++) backups[i][0].set(backups[i][1]);
     }
-    function progress(count,rollback){
-      const stats=I.progress({position,processed:processedSamples,completed,peakSamples,peakWork},count,work,rollback);
-      ({position,processed:processedSamples,completed,peakSamples,peakWork}=stats);
-    }
     function rollbackLast() {
-      check(!running && undoCount>0,'No prepared block to roll back');
+      check(!running && receipt.undo>0,'No prepared block to roll back');
       restoreWorkingBuffers();
       for (let i=0;i<outputPorts.length;i++) {
         const name=outputPorts[i][0];
         published[name]=previous[name];
       }
-      progress(undoCount,true);
-      undoCount=0;
-      status='rolled-back';
+      stats=I.progress(stats,receipt.undo,charge.work,true);
+      receipt=I.clearUndo(receipt,true);
     }
     function process(count,forPair=false) {
-      const plan=typeof count==='number'&&I.request(position,count,+workPerBlock,workPerSample,capacity.maxSamples,effectiveMaxSamples);
+      const plan=typeof count==='number'&&I.request(stats.position,count,+workPerBlock,workPerSample,capacity.maxSamples,effectiveMaxSamples);
       check(!running && plan.valid,
         'Invalid prepared process range');
-      undoCount=0;
-      requests++;
-      lastRequestedSamples=count;
-      lastWork=plan.representable?plan.work:null;
-      lastMs=null;
-      if(plan.status!=='run'){
-        if(plan.status==='sample-capacity')sampleOverruns++;
-        if(plan.status==='work-capacity')workOverruns++;
-        return status=plan.status;
-      }
+      receipt=I.admit(receipt,count,plan);
+      if(plan.status!=='run')return receipt.status;
       const start=readClock();
       for (let i=0;i<inputPorts.length;i++) {
         const port=inputPorts[i];
@@ -199,56 +180,45 @@ export function processor(I){
         staged[name]=undefined;
       }
       end=plan.end;
-      work=plan.work;
-      refused=false;
+      charge={work:plan.work,refused:false};
       running=true;
       try {
         const returned=prepared.process(context);
         check(returned===undefined,'Prepared process must write to provided outputs and return undefined');
-        if (refused) {
-          restoreWorkingBuffers();
-          lastWork=work;
-          workOverruns++;
-          return status='work-capacity';
-        }
-        publish();
+        if(charge.refused)restoreWorkingBuffers();
+        else publish();
       } catch(error) {
         restoreWorkingBuffers();
-        faults++;
-        status='fault';
+        receipt=I.settle(receipt,charge,true,false);
         throw error;
       } finally {
         running=false;
       }
-      if (forPair) undoCount=count;
-      progress(count,false);
-      lastWork=work;
+      receipt=I.settle(receipt,charge,false,!!forPair);
+      if(charge.refused)return receipt.status;
+      stats=I.progress(stats,count,charge.work,false);
       const finish=readClock();
-      const timing=I.timing(+start,+finish,peakMs??0,totalMs,capacity.deadlineMs??Infinity);
-      if(timing.valid){
-        const {elapsed}=timing;
-        lastMs=elapsed;
-        peakMs=timing.peak;
-        timedBlocks++;
-        totalMs=timing.total;
-        if(timing.late){
-          deadlines++;
-          firstDeadline??=Object.freeze({startSample:position-count,endSample:position,elapsedMs:elapsed,deadlineMs:capacity.deadlineMs});
-          return status='deadline';
-        }
-      }
-      return status='ok';
+      receipt=I.finish(receipt,+start,+finish,capacity.deadlineMs??Infinity);
+      if(receipt.status==='deadline')
+        firstDeadline??=Object.freeze(I.deadline(stats.position,receipt,capacity.deadlineMs));
+      return receipt.status;
     }
 
     const memory=Object.freeze({allocatedBytes,stateBytes,rollbackBytes,
       buffers:Object.freeze(Object.fromEntries(Object.entries(layout).map(([name,row])=>[name,Object.freeze(row)])))});
     const planned=Object.freeze({...capacity,effectiveMaxSamples,workPerSample,workPerBlock,clockAvailable:now!==undefined});
-    const report=()=>({capacity:planned,memory,
-      observed:{requests,completed,cursor:position,processedSamples,peakSamples,peakWork,peakMs,
-        lastMs,timedBlocks,totalMs,meanMs:timedBlocks?I.mean(totalMs,timedBlocks):null,firstDeadline,
-        lastRequestedSamples,lastWork,status,overruns:{samples:sampleOverruns,work:workOverruns,deadline:deadlines},faults}});
+    const optional=n=>n<0?null:n;
+    function report(){
+      const {requests,sampleOverruns,workOverruns,deadlines,faults}=receipt.history;
+      const {peakMs,lastMs,timedBlocks,totalMs,meanMs}=receipt.measurement;
+      const {completed,position:cursor,processed:processedSamples,peakSamples,peakWork}=stats;
+      return {capacity:planned,memory,observed:{requests,completed,cursor,processedSamples,peakSamples,peakWork,
+        peakMs:optional(peakMs),lastMs:optional(lastMs),timedBlocks,totalMs,meanMs:optional(meanMs),firstDeadline,
+        lastRequestedSamples:receipt.requested,lastWork:optional(receipt.lastWork),status:receipt.status,
+        overruns:{samples:sampleOverruns,work:workOverruns,deadline:deadlines},faults}};
+    }
     return Object.freeze({process,rollbackLast,reset,install,input,output:levels,buffers:Object.freeze(publicBuffers),state:Object.freeze(state),
-      report,capacity:planned,position:()=>position});
+      report,capacity:planned,position:()=>stats.position});
   }
 
   return {kernelProcessing:{limits,create},kernels:{stateBytes,inspectBuffers}};

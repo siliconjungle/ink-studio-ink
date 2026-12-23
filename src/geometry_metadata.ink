@@ -71,3 +71,29 @@ pub fn rescale(d:Dimensions,scale:f64,envelope:f64)->Dimensions {
 pub fn scaled(p:r.Point,scale:f64)->r.Point {return r.scale(p,scale);}
 pub fn distance(value:f64,scale:f64)->f64 {return scale*value;}
 pub fn spacing(value:f64,envelope:f64)->f64 {return value/envelope;}
+
+// Export carries object identities by index. Positive solids precede the
+// separate render layers, matching the order used by the sculpt renderer.
+record ExportItem { ghost:Bool,overlay:Bool,separate:Bool,analytic:Bool, }
+record ExportPlan { valid:Bool,field:List<u32>,parts:List<u32>,layers:List<u32>, }
+pub fn partition(items:List<ExportItem>)->ExportPlan {
+    var ok:Bool=true;
+    var field:Buffer<u32>=Buffer.empty();
+    var parts:Buffer<u32>=Buffer.empty();
+    var layers:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for item in items {
+        if item.ghost && item.overlay {layers=layers.push(i);}
+        else {
+            if item.separate && item.analytic {parts=parts.push(i);}
+            else {
+                if !item.ghost {
+                    if item.separate {ok=false;}
+                    else {field=field.push(i);}
+                }
+            }
+        }
+        i=i+1;
+    }
+    return ExportPlan{valid:ok,field:field.freeze(),parts:parts.freeze(),layers:layers.freeze()};
+}

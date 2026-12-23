@@ -1,7 +1,8 @@
 // Adapted from paq-coordinate-sampling. Each texture owns its mip readers.
 // Sampling and downsampling share the same associated linear-light lanes.
+import {numberValue} from './numeric-values.mjs';
 import {makeMaps} from './portimages-maps.mjs';
-export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,descriptor,wrap,storage,
+export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescriptor,descriptor,wrap,storage,
   pack,integerMax,alphaAt,convertColor,dimensions,fields,ColorSpace,axis,edges}) {
   const TypedImageSpatialGeometry=makeMaps(I);
   const maxBytes = 192 * 1024 * 1024;
@@ -24,9 +25,9 @@ export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,desc
     const max = integerMax(spec.precision) || 1, alpha = spec.alpha !== 'none', count = alpha ? channels - 1 : channels;
     const rgb = new Float64Array(3), encoded = new Float64Array(3);
 
-    function read(i, out, weight) {
+    function read(i, out, weight, raw=false) {
       const coverage = readColor ? readColor(data, i, rgb) : alpha ? I.decode(data[i+count],max) : 1;
-      const gain = I.mul(weight,spec.alpha==='premultiplied'&&!convert?1:coverage);
+      const gain = I.mul(weight,raw===true||spec.alpha==='premultiplied'&&!convert?1:coverage);
       for (let c = 0; c < count; c++) out[c]=I.accumulate(out[c],gain,readColor?rgb[c]:I.decode(data[i+c],max),1);
       if (alpha) out[count]=I.accumulate(out[count],weight,coverage,1);
     }
@@ -49,23 +50,26 @@ export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,desc
       }
     }
 
-    return { read, write };
+    return {read,write,straight:alpha&&(spec.alpha!=='premultiplied'||convert)};
   }
 
   function boxLevel(source, width, height, channels) {
     const data = new Float64Array(width * height * channels);
-    const sx = source.width / width, sy = source.height / height, sum = new Float64Array(channels);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      const left = x * sx, right = (x + 1) * sx, top = y * sy, bottom = (y + 1) * sy;
-      sum.fill(0);
-      for (let j = Math.floor(top); j < Math.min(source.height, Math.ceil(bottom)); j++)
-        for (let i = Math.floor(left); i < Math.min(source.width, Math.ceil(right)); i++) {
-          const weight=I.mul(I.area(left,right,i,sx),I.area(top,bottom,j,sy));
-          source.accumulate((j * source.width + i) * channels, sum, weight);
-        }
-      data.set(sum, (y * width + x) * channels);
+    const grid={width:source.width,height:source.height,outWidth:width,outHeight:height,channels,straight:!!source.straight};
+    const stride=source.width*channels, batch=Math.max(1,Math.floor(chunk/stride));
+    const lanes=new Float64Array(channels);
+    for(let start=0;start<height;start+=batch){
+      const count=Math.min(batch,height-start);
+      const [first,end]=I.mipRows(start,count,grid);
+      const input=source.data?.subarray(first*stride,end*stride)??new Float64Array((end-first)*stride);
+      if(!source.data)for(let i=0;i<input.length;i+=channels){
+        lanes.fill(0);
+        source.accumulate(first*stride+i,lanes,1,true);
+        input.set(lanes,i);
+      }
+      data.set(I.mipBatch(input,grid,start,count,first).map(numberValue),start*width*channels);
     }
-    return { width, height, accumulate(i, out, weight) {
+    return { width, height, data, accumulate(i, out, weight) {
       for (let c = 0; c < channels; c++) out[c]=I.accumulate(out[c],weight,data[i+c],1);
     } };
   }
@@ -125,14 +129,14 @@ export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,desc
     const color = type === 'colorImage', channels = color ? 4 : 1;
     const divisor = integerMax(spec.precision) || 1;
     const rgb = [0,0,0], readColor = color && convertColor(spec,'srgb-linear');
-    const accumulate = color ? (i,out,weight) => {
+    const accumulate = color ? (i,out,weight,raw=false) => {
       const at = i / channels * stride;
       if (!alphaAt(data,at,spec)) return;
       const weightedAlpha = I.mul(readColor(data,at,rgb),weight);
-      for (let c = 0; c < 3; c++) out[c]=I.accumulate(out[c],weightedAlpha,rgb[c],1);
-      out[3] += weightedAlpha;
+      for (let c = 0; c < 3; c++) out[c]=I.accumulate(out[c],raw===true?1:weightedAlpha,rgb[c],1);
+      out[3]=I.accumulate(out[3],1,weightedAlpha,1);
     } : (i,out,weight)=>{ out[0]=I.accumulate(out[0],weight,I.decode(data[i],divisor),1); };
-    const level = mipChain({width,height,accumulate},channels,bytes=>{
+    const level = mipChain({width,height,accumulate,straight:color},channels,bytes=>{
       if (cache.bytes + bytes > maxBytes) throw new RangeError('Function texture mips exceed the working memory budget');
       cache.bytes += bytes;
     });
@@ -250,8 +254,8 @@ export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,desc
     const { u, v } = borders(border, { ...spec.tiling, ...(angularU && { u: 'wrap' }) });
     const ax = axis(u), ay = axis(v);
     const lodAt = auto && maxLevel ? maps.map(map => footprint(map, grid, { width, height }, angularU)) : null;
-    const { read, write } = workingSamples(spec, original, channels);
-    const level = mipChain({width:grid.width,height:grid.height,accumulate:read},channels);
+    const { read, write, straight } = workingSamples(spec, original, channels);
+    const level = mipChain({width:grid.width,height:grid.height,accumulate:read,straight},channels);
     const readers = [];
     function sampleLevel(index, uv, gain, out) {
       readers[index] ??= sampler(level(index), channels, filter, ax, ay);
@@ -284,8 +288,11 @@ export function makeSpatial({I,requireImage,valid:validImage,grayDescriptor,desc
     const multi = maps.length > 1, combined = new Float64Array(channels);
     const mode=combine==='min'?1:combine==='max'?2:0;
     const initial = combine === 'min' ? Infinity : combine === 'max' ? -Infinity : 0;
-    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += channels) {
-      const s = I.center(x,width), t = I.center(y,height);
+    const xs=I.centers(width),ys=I.centers(height);
+    let offset=0;
+    for(const t of ys)for(const s of xs){
+      const i=offset;
+      offset+=channels;
       if (!multi) sample(s, t, 0, i);
       else {
         combined.fill(initial);

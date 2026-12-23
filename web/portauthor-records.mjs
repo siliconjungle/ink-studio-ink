@@ -98,13 +98,17 @@ export function recordServices(I){
     return doc;
   }
   function schema(raw={}){
-    if(!record(raw)||Object.keys(raw).length>256)throw new TypeError('Expected a map of up to 256 property definitions');
+    if(!record(raw)||!I.schemaSize(Object.keys(raw).length))throw new TypeError('Expected a map of up to 256 property definitions');
     for(const [key,row] of Object.entries(raw)){
       const kind=text(row?.type),choices=kind==='enum'&&Array.isArray(row.choices)?Array.from(row.choices):[];
-      const fields=['type',...(kind==='enum'?['choices']:kind==='number'?['min','max']:[])];
+      const slots=new Map();
+      const ids=choices.map(choice=>{
+        if(!slots.has(choice))slots.set(choice,slots.size);
+        return slots.get(choice);
+      });
       const bound=(value,otherwise)=>value===undefined?otherwise:Number.isFinite(value)?value:NaN;
-      const issue=I.definition(key,kind,record(row)&&Object.keys(row).every(k=>fields.includes(k)),
-        choices.length,new Set(choices).size,choices.every(c=>typeof c==='string'&&c.length>0),
+      const issue=I.definition(key,kind,record(row)&&I.propertyFields(kind,Object.keys(row)),
+        choices.length,slots.size,I.definitionChoices(ids,choices.map(c=>typeof c==='string'&&c.length>0)),
         bound(row?.min,-Infinity),bound(row?.max,Infinity));
       if(issue)throw new TypeError(['','Invalid definition for custom property '+key,
         'Enum property '+key+' needs distinct string choices','Invalid number bounds for custom property '+key][issue]);
@@ -124,10 +128,11 @@ export function recordServices(I){
   }
   function project(scene,env={}){
     const source=scene?.customProperties;
-    if(typeof source==='string'&&(!source.trim()||env.customProperties===undefined))
-      throw new TypeError('Load the named customProperties file before building');
-    const raw=typeof source==='string'?env.customProperties:source;
-    if(raw===undefined)return {definitions:{},values:{}};
+    const namedFile=typeof source==='string',usable=namedFile&&!!source.trim();
+    const action=I.projectSource(namedFile,usable,usable&&env.customProperties!==undefined,source===undefined);
+    if(action===3)throw new TypeError('Load the named customProperties file before building');
+    if(action===0)return {definitions:{},values:{}};
+    const raw=action===2?env.customProperties:source;
     if(!record(raw)||!Object.keys(raw).every(k=>['version','definitions','values'].includes(k))||
        raw.version!==undefined&&raw.version!==1)throw new TypeError('Expected a version 1 customProperties document');
     const definitions=schema(raw.definitions);
@@ -166,6 +171,6 @@ export function recordServices(I){
     });
     return {values:Object.fromEntries(values),differences};
   }
-  return {data:{clone,merge,hash,derivedId,validate},
+  return {schema,data:{clone,merge,hash,derivedId,validate},
     customProperties:{project,validate:validateProperties,resolve,patchMap,stored,combine},world:{id,record,equal,own}};
 }

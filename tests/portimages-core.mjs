@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portimages/core.mjs';
+import {functions as P} from '../build/portimages/patterns.mjs';
 import {install} from '../web/portimages.mjs';
 
 import {functions as colorInk} from '../build/portcolor/core.mjs';
@@ -17,6 +18,12 @@ for(const key of ['span','fraction','scale','linear','encoded','mix','sat','lumi
   numeric[key]=(...args)=>numberValue(colorInk[key](...args));
 const space=colorSpace(numeric),curveServices=curves(numeric,space);
 const services=new Map();
+for(const [group,names] of Object.entries({V:['norm','cross','add','len'],M:['mul','rot','app','tr']}))
+  for(const name of names)services.set('KIT.'+group+'.'+name,original.KIT[group][name]);
+for(const name of ['sampling.grid','sceneGraph.sdfExtent','sceneGraph.sdfTags','sceneGraph.sdfTagCatalog','sceneGraph.sdfSampler','data.freeze','data.clone','namedNoise.create','shapeLibrary.compile']){
+  const [group,fn]=name.split('.');
+  services.set('KIT.procedural.'+name,original.KIT.procedural[group][fn]);
+}
 for(const [name,group] of [['ColorSpace',space],['ColorCurves',curveServices]])
   for(const [key,fn] of Object.entries(group))services.set(name+'.'+key,fn);
 const {report,near,random}=suite('portimages');
@@ -28,7 +35,7 @@ const ref=original.KIT.procedural.graphImages;
 const prefix='KIT.procedural.graphImages.';
 const paths=new Map(),seen=new Set(),partialPaths=new Set();
 const get=(root,name)=>name.split('.').reduce((target,key)=>target[key.replaceAll('%2E','.')],root);
-install({ink:key=>{assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
+install({ink:key=>{if(key==='portimages_patterns')return P;assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
   provide(path,fn,{partial=false}={}){
     if(partial)partialPaths.add(path.slice(prefix.length));
     assert.ok(path.startsWith(prefix));
@@ -457,7 +464,7 @@ for(const border of ['transparent','wrap','clamp','mirror']){
   check('morphology.outline',larger,{...options,inner:2,feather:1.5});
   check('advancedTexture.scanCleanup',larger,{border,radius:3,amount:.5,threshold:.05,support:.51});
 }
-assert.equal(partialPaths.size,55);
+assert.equal(partialPaths.size,80);
 for(const key of paths.keys()){
   if(!key.startsWith('operations.'))continue;
   const name=key.split('%2E')[1].split('.')[0];
@@ -467,6 +474,143 @@ for(const key of paths.keys()){
 for(const key of ['filters.gaussianBlur','morphology.distance','normals.normalCombine','blend',
   'transfers.gradientMap','advancedTexture.scanCleanup','advancedHeight.heightShadow'])
   assert.ok(!partialPaths.has(key),key);
+const islands=ref.declare({width:5,height:3,data:Uint8Array.from([255,0,0,0,255,0,255,0,0,0,0,0,0,255,255])},gray);
+for(const source of [mask,islands,rgba,larger,ref.declare({width:1,height:1,data:new Uint8Array([255])},gray)]){
+  for(const options of [{},{border:'wrap',connectivity:8},{border:'transparent',minArea:2},{invert:true,threshold:.1}]){
+    const field=check('regions.floodRegions',source,options,-37);
+    assert.equal(check('regions.valid',field),true);
+    for(const kind of ['id','area','orientation','center','bounds','position','localUV','gradient','randomValue','randomColor'])
+      for(const settings of [{},{units:'normalized',angle:37,align:'orientation',seed:42,palette:['#123456','#fafafa33']}] )
+        check('regions.regionMap',field,kind,settings);
+  }
+}
+const islandField=op('floodRegions',{source:islands},{seed:23}).value;
+op('regionMap',{source:islandField,kind:'gradient',options:{angle:90}});
+for(const coordinates of ['localUV','center','seed','position','invalid']){
+  check('regions.regionLookup',islandField,rgba,{coordinates});
+  op('regionLookup',{regions:islandField,source:mask,options:{coordinates,filter:'nearest'}});
+}
+check('regions.valid',{...islandField,regions:[]});
+check('regions.regionMap',islandField,'randomColor',{palette:['red']});
+check('regions.floodRegions',islands,{connectivity:6});
+check('regions.regionLookup',null,islands);
+for(const source of [{type:'disc'},{type:'spot',falloff:'linear'},{type:'rectangle',size:[1,1]}]){
+  for(const samples of [1,2,4]){
+    const options={bounds:[-.2,.1,1,1.3],samples,precision:'float64'};
+    const bake=check('shape',source,7,3,options);
+    assert.ok(bake);
+    if(source.type==='disc')assert.equal(bake.value,bake.mask);
+    op('shape',{source,width:3,height:2,options});
+  }
+}
+check('shape',{},2,2,{samples:3});
+for(const family of ['perlin','simplex','blue','fractal','white','voronoi','ridged','gaussian','directional']){
+  const options={scale:1.2,tileOffset:[-.4,1.2],nonSquareExpansion:true,tiling:{u:'wrap',v:'mirror'}};
+  check('noise',family,5,4,options,97,.3);
+  assert.ok(op('noise',{family,width:6,height:5,options:{precision:'float64'},time:.1},{seed:3}));
+}
+check('noise','perlin',4,4,{dimension:3,offset:[.1,.2,.3],slicePeriods:[7],precision:'unorm8'});
+check('noise','blue',4,4,{rankSize:[-1,3]});
+check('noise','white',4,4,{extent:1e6,scale:64});
+const stampPlane=(values,layout='r')=>ref.declare({...grid,data:Float32Array.from(values)},
+  {...gray,sampling:'nearest',layout,units:layout==='rg'?'uv':'unitless'});
+const stamps={
+  instanceId:stampPlane([0,2,7,2,31,4096]),shapeId:stampPlane([0,3,1,3,1,2]),
+  uv:stampPlane([0,0,.9,.3,.1,.4,.2,.8,1,1,.5,.5],'rg'),
+  coverage:mask,height,normal,layout:{placements:[{id:7,shapeId:1},{id:2,shapeId:3},{id:31,shapeId:1},{id:4096,shapeId:2},{id:8,shapeId:3}]}
+};
+const scatter=(key,...args)=>check('scatterMappers.'+key,...args);
+const surface=scatter('surface',stamps);
+assert.ok(surface);
+op('scatterSurface',stamps);
+scatter('surface',{...stamps,layout:{placements:[]}});
+scatter('surface',{...stamps,coverage:rgba});
+scatter('surface',{...stamps,shapeId:stampPlane([0,3,1,7,1,2])});
+scatter('surface',{...stamps,instanceId:stampPlane([0,2,7,2,31,4097])});
+scatter('surface',{...stamps,instanceId:stampPlane([0,2,7,2,31,4.5])});
+scatter('valid',surface);
+scatter('valid',{...surface,layout:null});
+scatter('valid',null);
+const subset=op('scatterMask',{source:surface,options:{fraction:.5}},{seed:-71}).selection;
+for(const options of [subset,{}, {fraction:.45,seed:17},{instanceIds:[2,7],shapeRange:[1,2],invert:true},
+  {shapeIds:[1],instanceRange:[2,90]},{instanceIds:[1,1]}])scatter('mask',surface,options,321);
+for(const options of [{pixel:[0,0]},{pixel:[1,0]},{instanceId:31},{instanceId:2},{instanceId:8},{instanceId:9},{pixel:[3,4]}]){
+  scatter('inspect',surface,options);
+  op('scatterInspect',{source:surface,options});
+}
+for(const options of [{},{action:'replace',shapeId:3},{action:'replace',shapeId:0}]){
+  scatter('edit',subset,options);
+  op('scatterEdit',{selection:subset,options});
+}
+for(const [kind,base,textures] of [['color',ref.declare(premul.raster,{...premul.descriptor,pixelPitchMm:[1,2]}),[rgba,premul,rgb]],['grayscale',mask,[mask,data]]]){
+  const alias=kind==='color'?'scatterColor':'scatterGrayscale';
+  for(const textureBy of ['shape','instance','random']){
+    const options={textureBy,uvAngle:-14.2,uvOffset:[.2,-.4],opacity:.8,filter:'linear',value:kind==='color'?'#811acd':.6};
+    assert.ok(scatter(kind,surface,base,textures,{},options,42));
+    scatter(kind,surface,base,textures,subset,{...options,mode:'tint'},-83);
+    scatter(kind,surface,null,[],{},{});
+    op(alias,{source:surface,base,textures,selection:{},options},{seed:19});
+  }
+  scatter(kind,surface,null,[],{},{mode:'tint'});
+}
+const tileStamps=[{type:'disc'},{type:'spot',falloff:'linear'}];
+assert.ok(check('tileGenerator',5,4));
+assert.ok(check('tileSampler',5,4));
+for(const pattern of ['grid','brick','column-stagger','checker']){
+  const options={pattern,samples:2,rotation:35,size:[1.6,1.2],palette:['#124597',[.85,.1,.3,.75]],
+    jitter:{size:[.3,.2],position:[.7,.2],rotation:28,color:.7},precision:'float64',crop:[-.2,-.3,1.1,1.2]};
+  const controls={density:.86,rotationAmount:36,seeds:{color:92,density:2}};
+  const maps={selection:mask,density:data,priority:mask,rotation:data,color:rgba,scale:data,visibility:mask};
+  const inputs={width:7,height:5,columns:4,rows:2,options};
+  assert.ok(check('tileGenerator',7,5,4,2,tileStamps[0],options,-12));
+  assert.ok(check('tileSampler',7,5,4,2,tileStamps,maps,options,controls,7));
+  op('tileSampler',{...inputs,...maps,stamps:tileStamps,controls},{seed:-93});
+  op('tileGenerator',{...inputs,stamp:tileStamps[1]},{seed:19});
+}
+check('tileGenerator',4,5,3,4,undefined,{pattern:'checker'});
+check('tileSampler',4,5,3,4,tileStamps,{density:rgba});
+check('tileGenerator',5,3,1,1,tileStamps[1],{samples:4,size:[3,3],background:[.3,.6,.2,.5]});
+assert.ok(check('shapeSplatter',6,5,2,2));
+for(const mode of ['planar','spherical','cylindrical']){
+  const options={scale:.48,samples:2,rotation:[20,4,10],uv:{mode,angle:17,address:'wrap'},orientation:'directx'};
+  const edits={hide:[1],replace:[{id:2,shapeId:1}]};
+  const result=check('shapeSplatter',9,7,2,2,tileStamps,[],{},options,7,.25,edits);
+  assert.ok(result.coverage.raster.data.some(x=>x>0));
+  assert.ok(op('shapeSplatter',{width:6,height:5,columns:3,rows:2,shapes:tileStamps,options,background:height,
+    clip:mask,edits,density:data,time:.3},{seed:17}));
+}
+check('shapeSplatter',2,3,2,2,[],[],{},{samples:3});
+check('shapeSplatter',2,3,2,2,[],[],{},{} ,1,0,{hide:[0]});
+// Non-power-of-two mips span several batches. The low-alpha samples
+// exercise the order of area weighting and linear-light association.
+const odd=ref.declare({width:129,height:131,data:Uint8Array.from({length:129*131*4},(_,i)=>(i*17+(i>>5))&255)},color);
+for(const source of [odd,ref.convert(odd,{intent:'color',alpha:'premultiplied'}),
+    ref.convert(odd,{intent:'color',colorSpace:'srgb-linear',precision:'float64'})]){
+  assert.ok(check('spatial.transform',source,{width:3,height:2,rotation:18,mip:3.5}));
+  check('textureSampling.sampleColor',source,[.6,.9],{mip:4.2});
+}
+const streamed=ref.declare({width:129,height:131,data:Float64Array.from({length:129*131},(_,i)=>(i%557)/257-.2)},gray);
+assert.ok(check('corrections.histogram',streamed,{bins:128,range:[.1,.8]}));
+assert.ok(check('corrections.autoLevels',streamed,{percentiles:[0,1]}));
+assert.ok(check('corrections.histogramAdjust',streamed,{bins:512,range:[.05,.95]}));
+for(const image of [ref.uniform(.3,3,2,gray),ref.uniform(2,3,2,{...gray,precision:'float64'})])
+  check('corrections.histogramAdjust',image,{bins:2});
+const sceneFields=original.KIT.procedural.sceneGraph;
+const orb=sceneFields.tagSDF(sceneFields.shape('sphere',{radius:.5}),{objectId:'orb',materialId:'mica',color:'#204060'});
+const bakedOrb=check('shapeSplatter',9,8,2,2,[],[orb],{},{scale:.6,rotation:[25,13,7],samples:4,
+  wrap:[false,true],uv:{mode:'spherical',address:'clamp'}},41);
+assert.ok(bakedOrb.pigment.raster.data.some(x=>x>0));
+scatter('inspect',bakedOrb.surface,{instanceId:1});
+for(let k=0;k<12;k++){
+  const randomGrid=ref.declare({width:11,height:7,data:Uint8Array.from({length:77},()=>random()<.45?255:0)},gray);
+  const field=check('regions.floodRegions',randomGrid,{border:{u:'wrap',v:k%3?'wrap':'transparent'},connectivity:k%2?4:8,minArea:1+k%4});
+  check('regions.regionMap',field,'gradient',{align:'orientation',angle:-30});
+}
+for(const key of ['regions.valid','regions.floodRegions','regions.regionMap','operations.image%2EfloodRegions.run','operations.image%2EregionMap.run'])
+  assert.ok(!partialPaths.has(key),key);
+for(const key of ['shape','noise','regions.regionLookup','tileGenerator','tileSampler','shapeSplatter','scatterMappers.valid',
+  'scatterMappers.surface','scatterMappers.color','operations.image%2EscatterMask.run'])
+  assert.ok(partialPaths.has(key),key);
 assert.deepEqual([...paths.keys()].filter(p=>!seen.has(p)),[]);
-assert.equal(paths.size,161);
+assert.equal(paths.size,191);
 report();
