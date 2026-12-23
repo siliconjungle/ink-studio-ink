@@ -5440,6 +5440,134 @@
     {
       "path": "web/portmesh-transform.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_bake.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_composite.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_effectmath.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_effects.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_fieldsolve.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_gait.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_graph.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_inspect.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portlens_performance.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_composer.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_criticism.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_moves.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_phrases.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_production.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portlens-effects.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portlens-fieldsolve.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portlens-gait.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portlens-graph.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portlens-inspect.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-composer.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-criticism.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-moves.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-production.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portlens-effects.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portlens-fieldsolve.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portlens-gait.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portlens-graph.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portlens-inspect.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-composer.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-criticism.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-moves.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-production.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

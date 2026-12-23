@@ -65,7 +65,7 @@ export function scan(I,T){
       depthThreshold: number(pass.depthThreshold ?? 0.25, 0, 1e9, 'depthThreshold'),
       protectObjects: flag(pass.protectObjects ?? defaults.protect, 'protectObjects')
     };
-    if (!['source', 'output', 'both'].includes(out.maskMode)) throw new TypeError('Invalid effect maskMode');
+    if (typeof out.maskMode!=='string'||!I.validMode(out.maskMode)) throw new TypeError('Invalid effect maskMode');
     if (glow)
       Object.assign(out, {
         radius: number(pass.radius ?? defaults.radius, 0.1, 512, 'radius'),
@@ -76,7 +76,7 @@ export function scan(I,T){
       });
     if (shape) {
       const side = pass.side ?? 'inner';
-      if (!['inner', 'outer', 'both'].includes(side)) throw new TypeError('Invalid outline side');
+      if (typeof side!=='string'||!I.validSide(side)) throw new TypeError('Invalid outline side');
       Object.assign(out, {
         width: number(pass.width ?? 1, 0.1, 32, 'outline width'),
         color: rgb(pass.color ?? [18, 28, 39]),
@@ -84,13 +84,13 @@ export function scan(I,T){
         relativeDepth: number(pass.relativeDepth ?? 0.01, 0, 1, 'relativeDepth')
       });
     }
-    if (type === 'chromatic')
+    if (defaults.chromatic)
       Object.assign(out, {
         offset: pair(pass.offset ?? [0.7, 0], -8, 8, 'chromatic offset'),
         radial: number(pass.radial ?? 0, -8, 8, 'radial separation'),
         center: pair(pass.center ?? [0.5, 0.5], 0, 1, 'center')
       });
-    if (type === 'blocks') {
+    if (defaults.blocks) {
       const seed = number(pass.seed ?? 1, 0, 4294967295, 'block seed');
       if (!Number.isInteger(seed)) throw new RangeError('Block seed must be an unsigned integer');
       const blockSize = pair(pass.blockSize ?? [48, 16], 1, 4096, 'blockSize');
@@ -102,11 +102,11 @@ export function scan(I,T){
         seed
       });
     }
-    if (type === 'pixelSort') {
+    if (defaults.sort) {
       const span = number(pass.span ?? 12, 2, 32, 'sort span'),
         axis = pass.axis ?? 'x',
         threshold = pair(pass.threshold ?? [0.15, 1], 0, 1, 'sort threshold');
-      if (!Number.isInteger(span) || !['x', 'y'].includes(axis) || threshold[0] > threshold[1])
+      if (typeof axis!=='string'||!I.validSort(span,axis,threshold[0],threshold[1]))
         throw new TypeError('Invalid pixel sorting run');
       Object.assign(out, { span, axis, threshold, descending: flag(pass.descending ?? false, 'descending') });
     }
@@ -145,26 +145,16 @@ export function scan(I,T){
       if (!['repeat', 'skip', 'blank'].includes(mode) || !coordinate(start) ||
           !coordinate(count) || count === 0 || source !== undefined && (mode !== 'repeat' || !coordinate(source)))
         throw new RangeError('Scanline edit needs a valid mode, start, count and optional repeat source');
-      return {mode, start, count, source: mode === 'repeat' ? source ?? Math.max(0, start - 1) : undefined};
+      return {mode, start, count, source: mode === 'repeat' ? source ?? I.repeatSource(start) : undefined};
     });
-  }
-
-  function scanlineMap(edits, height) {
-    const skipped = new Uint8Array(height), addresses = new Int32Array(height).fill(-1);
-    for (const {mode, start, count} of edits) {
-      if (mode === 'skip') skipped.fill(1, start, start + count);
-    }
-    addresses.set(I.compact(Array.from(skipped)));
-    for (const {mode, start, count, source} of edits) {
-      if (mode !== 'skip') addresses.fill(I.source(mode==='repeat',+source,height), start, start + count);
-    }
-    return addresses;
   }
 
   function rowTable(rows, width, height, time, rowEdits) {
     const edits = typeof rowEdits === 'function' ? prepareRowEdits(rowEdits({width, height, time})) : rowEdits;
     if (!rows && !edits?.length) return;
-    const addresses=edits?.length?scanlineMap(edits,height):Array.from({length:height},(_,i)=>i);
+    const addresses=I.scanlines(Array.from(edits??[],({mode,start,count,source})=>({
+      mode,start:+start,count:+count,source:+source
+    })),height);
     if(typeof rows!=='function'){
       const keys=rows||[{at:0,values:identityRow}];
       const values=keys.flatMap(({values})=>Array.from({length:7},(_,i)=>+values[i]));

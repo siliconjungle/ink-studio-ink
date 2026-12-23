@@ -1,3 +1,7 @@
+import {installComposer} from './portmusic-composer.mjs';
+import {installCriticism} from './portmusic-criticism.mjs';
+import {installMoves} from './portmusic-moves.mjs';
+import {installProduction} from './portmusic-production.mjs';
 import {installPolyphony} from './portmusic-polyphony.mjs';
 import {installInstruments} from './portmusic-instruments.mjs';
 import {installSubtractive} from './portmusic-subtractive.mjs';
@@ -173,6 +177,10 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  const composer=installComposer(ink('portmusic_composer'),provide,load);
+  installCriticism(ink('portmusic_criticism'),provide,load,composer);
+  installMoves(ink('portmusic_moves'),provide,load);
+  installProduction(ink('portmusic_production'),provide,load);
   installPolyphony(ink('portmusic_polyphony'),provide);
   installInstruments(ink('portmusic_instruments'),provide,load);
   installSubtractive(ink('portmusic_subtractive'),provide,load);

@@ -71,4 +71,25 @@ export function workloads(add){
       return out[0]+out[1]+out[2]+out[3];
     };
   },{minSamples:128});
+  add('Lighting / angular field with a moving source',({KIT})=>{
+    const n=16,mask=new Int8Array(n*n),work=new Map();
+    for(let i=0;i<n-2;i++)mask[i*n+7]=-1;
+    return i=>{
+      mask.fill(0,0,6);
+      mask[i%6]=1;
+      const light=KIT.rendering.lightField.solve(mask,n,work);
+      return light[52]+light[191]+light[248];
+    };
+  },{minSamples:8});
+  add('Inspection / plan occlusion probes and magnifier',({KIT})=>{
+    const api=KIT.inspection;
+    const settings=api.prepare({targets:[{id:'key',at:[0,0,0],magnify:true},{id:'fill',at:[1,.3,0]}]});
+    const camera={view:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,-4,1],eye:[0,0,4],aspect:1.5,tangent:.6,depthRange:[.1,12]};
+    return i=>{
+      camera.view[12]=Math.sin(i*.03)*.5;
+      const plan=api.plan(settings,{width:480,height:320,time:i/60,camera});
+      const [key,fill]=plan.targets;
+      return key.lens.crop[0]+fill.rect[2]+api.visibility(key,(x,y)=>x*y);
+    };
+  },{minSamples:32});
 }

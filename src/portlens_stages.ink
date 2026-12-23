@@ -132,3 +132,18 @@ pub fn rows(height:f64,px:f64)->f64 {return ceil(height/px);}
 pub fn active(density:f64)->Bool {return density>0f64;}
 pub fn analytic(name:String)->Bool {return name=="fog" || name=="box" || name=="sphere" || name=="shaft";}
 pub fn overLimit(count:f64)->Bool {return count>16f64;}
+
+record Operation {amount:f64,applied:Bool,palette:Bool,dither:Bool,interpolate:Bool,}
+pub fn operation(weight:f64,strength:f64,mask:f64,palette:Bool,pixel:Bool,name:String)->Operation {
+    let value=amount(weight,strength,mask);
+    let active=applyRule(value,palette);
+    return Operation{amount:value,applied:active,palette:active && palette,dither:pixel && post(name),
+        interpolate:active && !palette && value!=1f64};
+}
+pub fn mix(input:List<f64>,target:List<f64>,weight:f64)->List<f64> {
+    return target.map_indexed(fn(i)=>fn(value)=>interpolate(input.at_or(i,f64_from_bits(9221120237041090560)),value,weight));
+}
+pub fn materialSlot(i:f64,material:Bool,lit:Bool)->f64 {
+    return if material || lit {i*16f64+7f64} else {-1f64};
+}
+pub fn reference(color:f64)->f64 {return color-1f64;}

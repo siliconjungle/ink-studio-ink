@@ -18,13 +18,18 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,152);
+assert.equal(registered.size,186);
 const expectedPartial=new Set();
-for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])expectedPartial.add(name+'.makePhrase');
+for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])
+  for(const key of ['makePhrase','compose','reference','revise','locks','audition','analyze','suggest'])
+    expectedPartial.add(name+'.'+key);
+for(const move of ['bass-move','contrary','drum-answer','empty-beat','handoff','note-gesture','pedal','suspension'])
+  expectedPartial.add('KIT.procedural.musicCompositionMoves.moves.'+move);
 for(const name of ['KIT.music.composer.motif','KIT.procedural.musicComposer.motif','KIT.procedural.musicMotif'])
   for(const fn of ['motif','inspect','vary','generate'])expectedPartial.add(name+'.'+fn);
 for(const name of ['KIT.music.production','KIT.procedural.musicProduction'])
-  for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay'])
+  for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay',
+    'scoreStrip','renderCompiled','render','renderSessionSource','mapGroove'])
     expectedPartial.add(name+'.'+fn);
 for(const key of ['CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
   'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',

@@ -1,3 +1,8 @@
+import {graphUtilities} from './portlens-graph.mjs';
+import {effects} from './portlens-effects.mjs';
+import {lightFields} from './portlens-fieldsolve.mjs';
+import {inspection} from './portlens-inspect.mjs';
+import {gait} from './portlens-gait.mjs';
 import {scan} from './portlens-scan.mjs';
 import {stages,contract} from './portlens-stages.mjs';
 import {rig,graph,outputs,controller} from './portlens-frames.mjs';
@@ -126,20 +131,45 @@ export function installFrames({ink,original,provide}){
   for(const [key,fn] of Object.entries(outputs(I,original('KIT.renderOutputs.is'))))
     provide('KIT.renderOutputs.'+key,fn,{partial:true});
 }
-export function installStages({ink,original,provide}){
-  const I=ink('portlens_stages'),api=stages(I,original);
+export function installStages({ink,original,provide,load=original}){
+  const I=ink('portlens_stages'),api=stages(I,load);
   const core=ink('portlens_core'),scalar=ink('portlens_scalar'),lens=camera(core,scalar);
   const stage=staging(core,scalar,lens,ink('portlens_targets'));
   for(const [key,fn] of Object.entries(api))
-    provide('RenderStages.'+key,fn,{partial:!['stage','blend','describe','repaint'].includes(key)});
-  for(const [key,fn] of Object.entries(contract(I,original,api,lens,stage)))
-    provide('KIT.renderContract.'+key,fn,{partial:!['options','compatibility','requirePortable','hasStages'].includes(key)});
+    provide('RenderStages.'+key,fn,{partial:['prepare','plan','optics','finish'].includes(key)});
+  for(const [key,fn] of Object.entries(contract(I,load,api,lens,stage)))
+    provide('KIT.renderContract.'+key,fn,{partial:!['options','clock','compatibility','requirePortable','hasStages','materialData'].includes(key)});
 }
 export function installScan({ink,provide}){
   for(const [key,fn] of Object.entries(scan(ink('portlens_scan'),ink('portlens_targets'))))
-    provide('KIT.renderGraph.'+key,fn,{partial:['selection','rowTable','effects.settings'].includes(key)});
+    provide('KIT.renderGraph.'+key,fn,{partial:key==='selection'});
+}
+export function installGait({ink,provide}){
+  const api=gait(ink('portlens_gait'),ink('portlens_performance'));
+  for(const [key,fn] of Object.entries(api))provide('KIT.performanceMotion.'+key,fn);
+}
+export function installInspection({ink,provide,load}){
+  const api=inspection(ink('portlens_inspect'),ink('portlens_composite'),ink('portlens_targets'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.inspection.'+key,fn,{partial:['plan','anchor','compose'].includes(key)});
+}
+export function installLightFields({ink,provide}){
+  const api=lightFields(ink('portlens_fieldsolve'),ink('portlens_bake'));
+  for(const [key,fn] of Object.entries(api))provide('KIT.rendering.lightField.'+key,fn);
+}
+export function installEffects({ink,load,provide}){
+  provide('KIT.renderGraph.effects.render',effects(ink('portlens_effects'),ink('portlens_effectmath'),load),{partial:true});
+}
+export function installGraphUtilities({ink,load,provide}){
+  for(const [key,fn] of Object.entries(graphUtilities(ink('portlens_graph'),load)))
+    provide('KIT.renderGraph.'+key,fn);
 }
 export function install(studio){
+  installGraphUtilities(studio);
+  installEffects(studio);
+  installLightFields(studio);
+  installInspection(studio);
+  installGait(studio);
   installScan(studio);
   installStages(studio);
   installFrames(studio);

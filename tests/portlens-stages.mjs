@@ -7,7 +7,8 @@ import {functions as targets} from '../build/portlens/targets.mjs';
 import {installStages} from '../web/portlens.mjs';
 const {near,report}=suite('Render stages and cross-backend frame contract');
 const api={},lookup=p=>p.split('.').reduce((v,k)=>v[k],original),pending=new Set();
-installStages({ink:key=>({stages,core,scalar,targets})[key.slice(9)],original:lookup,provide(path,fn){
+const loaded=new Set();
+installStages({load:path=>{loaded.add(path);return lookup(path);},ink:key=>({stages,core,scalar,targets})[key.slice(9)],original:lookup,provide(path,fn){
   assert.equal(typeof lookup(path),'function');assert(!pending.has(path));pending.add(path);api[path]=fn;
 }});
 assert.equal(pending.size,23);
@@ -27,12 +28,18 @@ for(const name of ['frame','lit','material','palette'])call(S+'stage',name);
 bad(S+'stage','raw');bad(S+'stage',42);
 call(S+'blend');call(S+'blend',{weight:.25,order:-3});bad(S+'blend',{weight:Infinity});
 for(const value of [[.4,.5,1],0,'#0012FF'])call(S+'albedo',value,[0x123456]);
-bad(S+'albedo',[1,2,3]);
+bad(S+'albedo',[1,2,3]);call(S+'albedo','warm.highlight',[0xff0000,0xffddcc],{warm:[0,1]});
 const color=[.2,.9,.23],paint=[.5,.7,.3];
 const stack={name:'lit',stack:{name:'test',sample:([a,b,c])=>[c,a,b]},mask:s=>s.amount,weight:.85,stackAmount:.75};
 const policy={name:'palette',weight:1,stackAmount:.5,palette:{packed:[0,0xffffff],swatches:[[0,0,0],[1,1,1]],
   index:([a],x,y,dither)=>Number(dither?x>y:a>.5)}};
 const sample={amount:.8};
+for(const dither of ['object','world','screen','view']){
+  const rule={...policy,palette:{...policy.palette,anchor:{dither,origin:[0,0,0],spacing:.2}}};
+  const s={position:[1,.4,0],worldPosition:[.3,.2,.4],ditherView:(x,y,z)=>[z,x+y]};
+  call(S+'quantize',[rule],color,1,2,s);call(S+'trace',[rule],color,s);
+}
+call(S+'apply',[{...stack,stack:{sample:()=>new Float32Array([.4,.2,.3])}}],color,sample);
 for(const rules of [[],[stack],[policy],[stack,policy],[{...policy,weight:.99}]]){
   for(const s of [null,sample]){
     call(S+'describe',stack,s);
@@ -96,4 +103,5 @@ for(const rules of [{},{material:[policy]},{lit:[{...stack,mask:null}]}])check(C
   const out=fn({at:()=>rules},{count:2,materialAlbedo:[0x112234,0]},src);
   return {out,src,same:src===out};
 });
+for(const service of ['PixelLook','ColorStack','ArtStability','ArtDirection'])assert(loaded.has(service));
 assert.equal(pending.size,0);report();

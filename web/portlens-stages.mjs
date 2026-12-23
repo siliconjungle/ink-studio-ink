@@ -4,9 +4,7 @@ import {numberValue as num} from './numeric-values.mjs';
 const rgb=p=>xyz(p).map(num);
 const nameOf=v=>typeof v==='string'?v:'';
 const paintedSurface=(I,settings)=>I.hasPaint(Object.values(settings.layers??{}).map(layer=>nameOf(layer?.stage)));
-export function stages(I,original){
-  const stability=original('ArtStability'),stacks=original('ColorStack'),pixels=original('PixelLook'),
-    targets=original('TargetSelectors'),effects=original('SplatEffects'),inputs=original('LookInputs');
+export function stages(I,load){
   const unpack=n=>rgb(I.unpack(+n)),pack=row=>num(I.pack(point(row))),byte=n=>num(I.byte(n));
   function stage(value) {
     if (!I.stage(nameOf(value))) throw new RangeError('Render stage must be material, lit, frame or palette');
@@ -25,7 +23,7 @@ export function stages(I,original){
       return pack(value);
     if (Number.isSafeInteger(value) && value >= 0 && Number.isSafeInteger(palette?.[value])) return palette[value];
     if (typeof value === 'string' && value && !value.startsWith('#') && palette)
-      return pixels.roleColor(value, palette, roles);
+      return load('PixelLook').roleColor(value, palette, roles);
     throw new TypeError('Material albedo must be a palette role, palette index, #rrggbb or normalized RGB triple');
   }
 
@@ -37,7 +35,7 @@ export function stages(I,original){
           Object.keys(entry).some(key => !['stage', 'stack', 'palette', 'select', 'mask', 'assetId', 'order', 'weight', 'driver'].includes(key)))
         throw new TypeError('Invalid render stage rule at index ' + i);
       const name = stage(entry.stage), usePalette = entry.palette !== undefined;
-      const sampled = entry.driver && !options.validateOnly && inputs.resolve(entry.driver, options.lookInputs);
+      const sampled = entry.driver && !options.validateOnly && load('LookInputs').resolve(entry.driver, options.lookInputs);
       const { order, weight } = blend(entry);
       const strengthWeight = usePalette && entry.driver?.inputs?.strength !== undefined ? sampled?.strength ?? entry.driver.strength : 1;
       if (sampled) entry = { ...entry, ...(usePalette ? { palette: sampled.palette } : { stack: sampled.stack }), mask: sampled.mask };
@@ -54,17 +52,17 @@ export function stages(I,original){
       const { amount: stackAmount = 1 } = entry.stack ?? {};
       if (!Number.isFinite(stackAmount) || !I.normalized(stackAmount))
         throw new RangeError('Color stack amount must be in [0, 1]');
-      const mask = effects.prepareMask(entry.mask, options.context, { validateOnly: options.validateOnly || options.skipMasks });
+      const mask = load('SplatEffects').prepareMask(entry.mask, options.context, { validateOnly: options.validateOnly || options.skipMasks });
       return {
         name, order, weight: num(I.amount(weight,+strengthWeight,1)), stackAmount,
         ...(sampled && { inputValues: { strength: sampled.strength, params: sampled.params } }), mask, disabled: Boolean(options.skipMasks && mask),
-        select: entry.select === undefined ? null : targets.prepare(entry.select),
+        select: entry.select === undefined ? null : load('TargetSelectors').prepare(entry.select),
         ...(options.surface && { scope: 'surface' }),
         assetId: entry.assetId,
-        stack: usePalette ? null : stacks.prepare({ ...entry.stack, amount: 1 }, {
+        stack: usePalette ? null : load('ColorStack').prepare({ ...entry.stack, amount: 1 }, {
           resolveColor: value => unpack(albedo(value, options.palette, options.roles))
         }),
-        palette: usePalette ? pixels.preparePalette(entry.palette, options) : null
+        palette: usePalette ? load('PixelLook').preparePalette(entry.palette, options) : null
       };
     });
   }
@@ -80,10 +78,10 @@ export function stages(I,original){
       return [...(stack ? [{ ...scope, stage: 'lit', stack }] : []),
         ...(palette ? [{ ...scope, stage: 'palette', palette: Array.isArray(palette) ? { palette } : palette }] : [])];
     });
-    const lookInputs = options.lookInputs ?? (options.time === undefined ? undefined : inputs.session(options.time, options.query));
+    const lookInputs = options.lookInputs ?? (options.time === undefined ? undefined : load('LookInputs').session(options.time, options.query));
     const rules = prepare(definitions, { ...options, lookInputs, optical: true }).sort((a, b) => a.order - b.order);
     function matching(target) {
-      return rules.filter(rule => targets.matches(rule.select, target));
+      return rules.filter(rule => load('TargetSelectors').matches(rule.select, target));
     }
     const palettes = [...new Set(rules.flatMap(rule => rule.palette?.packed ?? []))];
     return Object.freeze({ matching, palettes, transform(target) {
@@ -101,17 +99,17 @@ export function stages(I,original){
     const context = { palette: world.pal, roles: world.paletteRoles, context: world.surfaceEffects, ...options };
     const scene = prepare(entries, context);
     const surfaces = world.surfaces?.map(({ settings }) => settings.renderStages === undefined || settings.renderStages === false
-      ? [] : prepare(settings.renderStages, { ...context, roles: pixels.bindRoles(context.palette, context.roles, settings.paletteRoles),
+      ? [] : prepare(settings.renderStages, { ...context, roles: load('PixelLook').bindRoles(context.palette, context.roles, settings.paletteRoles),
         surface: true })) ?? [];
     const rules = [...scene, ...surfaces.flat()];
     if (!rules.length && !paint) return null;
     const all = rules.filter(rule => !rule.disabled);
-    const lookup = all.some(rule => rule.select) ? targets.index(world) : null;
+    const lookup = all.some(rule => rule.select) ? load('TargetSelectors').index(world) : null;
     const cache = new Map();
     const group = (rules, target) => {
       const slots = {};
       for (const rule of rules) {
-        if (rule.disabled || rule.select && (!target || !targets.matches(rule.select, target))) continue;
+        if (rule.disabled || rule.select && (!target || !load('TargetSelectors').matches(rule.select, target))) continue;
         (slots[rule.name] ??= []).push(rule);
       }
       for (const list of Object.values(slots)) list.sort((a, b) => a.order - b.order);
@@ -163,15 +161,13 @@ export function stages(I,original){
     for (const rule of rules) {
       if (skipPalettes && rule.palette) continue;
       const maskWeight = coverage(rule, sample);
-      const amount = num(I.amount(+rule.weight,+rule.stackAmount,+(maskWeight ?? 0)));
-      const input = result;
-      const applied = I.applyRule(amount,!!rule.palette);
+      const action=I.operation(+rule.weight,+rule.stackAmount,+(maskWeight??0),!!rule.palette,x!==undefined,nameOf(rule.name));
+      const amount=num(action.amount),input=result,{applied,dither}=action;
       let transformed;
-      if (applied && rule.palette) {
-        const dither = x !== undefined && I.post(nameOf(rule.name));
+      if (action.palette) {
         const anchor = dither && rule.palette.anchor;
         const [dx, dy] = anchor ? anchorAt ? anchorAt(anchor) :
-          stability.sampleCoordinates(anchor, sample, x, y) : [x, y];
+          load('ArtStability').sampleCoordinates(anchor, sample, x, y) : [x, y];
         const site = rule.palette.tuning && (placement?.() ?? { pixel: [x, y], sample });
         const trace = inspect && {};
         const index = rule.palette.index(input, dx, dy, dither, site, trace);
@@ -179,7 +175,10 @@ export function stages(I,original){
         inspect?.(rule,input,index,trace,amount);
       } else if (applied) {
         transformed = rule.stack.sample(input);
-        result = amount === 1 ? transformed : transformed.map((n, i) => num(I.interpolate(+input[i],+n,amount)));
+        if(action.interpolate){
+          const mixed=I.mix(Array.from(input,Number),Array.from(transformed,Number),amount);
+          result=transformed.map((_,i)=>num(mixed[i]));
+        }else result=transformed;
       }
       if (contributions) contributions.push({
         ...describe(rule, sample, maskWeight), applied, input, ...(transformed && { transformed }), output: result
@@ -241,8 +240,8 @@ export function stages(I,original){
       const x = p % w, y = Math.floor(p / w);
       const palette = rules.palette || rules.frame?.some(rule => rule.palette);
       const [dx,dy] = palette && ditherAt ? ditherAt(x,y) : [x,y];
-      const anchorAt = plan.anchorSpaces?.size ? anchor => stability.ditherCoordinates(null, passes, p, x, y, anchor) : undefined;
-      const placement = () => stability.placement(stable, passes, p, x, y, time);
+      const anchorAt = plan.anchorSpaces?.size ? anchor => load('ArtStability').ditherCoordinates(null, passes, p, x, y, anchor) : undefined;
+      const placement = () => load('ArtStability').placement(stable, passes, p, x, y, time);
       const record = inspect?.pixel === p ? inspect.stage : undefined;
       const graded = evaluate(rules.frame, original, sample, dx, dy, undefined, visit, anchorAt, placement, false, record);
       if (frameGrade) for (let k=0;k<3;k++) frameGrade[offset+k]=byte(graded[k]);
@@ -267,9 +266,7 @@ export function stages(I,original){
   return {stage,blend,albedo,prepare,optics,plan,describe,trace,apply,material,repaint,quantize,finish};
 }
 
-export function contract(I,original,stages,lenses,staging){
-  const art=original('ArtDirection'),inputs=original('LookInputs'),pixels=original('PixelLook'),
-    impulses=original('CameraImpulses'),grids=original('RenderGrid'),footprints=original('SplatFootprints');
+export function contract(I,load,stages,lenses,staging){
   const scenePaletteLimit = 64, analyticFogLimit = 16;
   const stageDifferences = {
     'deep-compositing': ['Headless can capture deep fragments.', 'WebGL does not emit deep fragments.', 'Deliver the deep pass headlessly.'],
@@ -302,7 +299,7 @@ export function contract(I,original,stages,lenses,staging){
   function clock(world, frame) {
     const look = world.look ?? {};
     const time = frame.time ?? frame.t ?? world.lookSnapshot?.time ?? 0, skyTime = frame.skyTime ?? time;
-    const direction = art.prepare(look.artDirection, frame.artDirection);
+    const direction = load('ArtDirection').prepare(look.artDirection, frame.artDirection);
     const c=direction?.cadence??{};
     const times=I.clocks(+time,+skyTime,frame.stepAnimation===true,!!look.pixel,!!direction?.sceneCadence,{
       scene:c.scene??-1,environment:c.environment??-1,foliage:c.foliage??-1,cloth:c.cloth??-1,
@@ -315,7 +312,7 @@ export function contract(I,original,stages,lenses,staging){
     const look = world.look ?? {};
     const toneDefinition = tone ? frame.tone ?? look.tone : null;
     const animationGrade = frame.ignoreLookGrade ? undefined : world.anim?.grade;
-    const colors = I.enabled(!grading,!!toneDefinition) ? pixels.colorGrade(world.pal, world.paletteRoles, animationGrade,
+    const colors = I.enabled(!grading,!!toneDefinition) ? load('PixelLook').colorGrade(world.pal, world.paletteRoles, animationGrade,
       frame.paletteRemap ?? look.paletteRemap, frame.colorCurves ?? look.colorCurves,
       frame.colorLut ?? look.colorLut, frame.colorStack ?? look.colorStack, onClip) : null;
     return { toneDefinition, colorGrade: colors, grade: colors || animationGrade };
@@ -324,7 +321,7 @@ export function contract(I,original,stages,lenses,staging){
   function stagePlan(world, frame, time, { query, lookInputs, ...settings } = {}) {
     if (!I.enabled(!!frame.raw,frame.renderStages===false)) return null;
     return stages.plan(world, { ...settings, sceneRules: frame.renderStages,
-      lookInputs: frame.lookInputSession ?? lookInputs ?? inputs.session(time, () =>
+      lookInputs: frame.lookInputSession ?? lookInputs ?? load('LookInputs').session(time, () =>
         world.lookSnapshot?.query ?? world.surfaceEffects?.query ?? query?.()) });
   }
 
@@ -392,11 +389,11 @@ export function contract(I,original,stages,lenses,staging){
     const fronts = frame.weatherBinding !== false && frame.weatherFronts !== false &&
       (frame.weatherBinding?.fronts ?? world.weatherBinding?.fronts)?.length;
     if (I.overLimit(analytic.length) || analytic.length && fronts) {
-      const environment=original('EnvironmentFrame');
-      const tracks=world.weatherTracks && original('KIT.weather.tracks');
+      const environment=load('EnvironmentFrame');
+      const tracks=world.weatherTracks && load('KIT.weather.tracks');
       const sky = environment.timeline(world, frame, sample.time, sample.direction, tracks);
       if (I.overLimit(analytic.length)) {
-        const optics=original('SceneOptics');
+        const optics=load('SceneOptics');
         const uniform = environment.opticalWeather(world, frame, sky);
         const count = optics.prepareVolumes(analytic, world.pal, undefined, uniform?.fogGain, sky.skyTime).length;
         if (I.overLimit(count)) add('analytic-fog-limit', 'limit', 'Renders the authored analytic volumes.',
@@ -412,8 +409,8 @@ export function contract(I,original,stages,lenses,staging){
     }
 
     if ((active.length || depthBands?.length) && resolved(world.volumeCutouts, frame.volumeCutouts)) {
-      const cutouts=original('KIT.atmosphere.cutouts')(resolved(world.volumeCutouts,frame.volumeCutouts));
-      if (cutouts.frame(art.time(sample.direction,sample.time)).fog)
+      const cutouts=load('KIT.atmosphere.cutouts')(resolved(world.volumeCutouts,frame.volumeCutouts));
+      if (cutouts.frame(load('ArtDirection').time(sample.direction,sample.time)).fog)
         add('volume-cutouts', 'omitted', 'Applies authored volume cutouts to fog.',
           'The analytic fog pass omits authored volume cutouts.', 'Review cutout openings in the headless export.');
     }
@@ -449,11 +446,12 @@ export function contract(I,original,stages,lenses,staging){
     let data;
     for (let i = 0; i < world.count; i++) {
       const { material, lit } = plan.at(i);
-      if (!material && !lit) continue;
-      const q=i*16+7,color=+source[q];
+      const q=I.materialSlot(i,!!material,!!lit);
+      if(q<0)continue;
+      const color=+source[q];
       const baked=rgb(I.baked(color));
       const reference = world.materialAlbedo?.[i];
-      const painted = material ? stages.material(material, baked, reference ? reference - 1 : undefined) : baked;
+      const painted = material ? stages.material(material, baked, reference ? I.reference(+reference) : undefined) : baked;
       const shaded = lit ? stages.apply(lit, painted) : painted;
       const packed=num(I.changed(point(shaded),color));
       if(packed===-1)continue;
@@ -469,7 +467,7 @@ export function contract(I,original,stages,lenses,staging){
     const { direction, ...clocks } = sample;
     const width = frame.width ?? frame.w ?? 900, height = frame.height ?? frame.h ?? 620;
     const camera = lenses.frame(world, frame, width, height,
-      { orbit: staging.prepare(frame.cameraStaging ?? world.look?.cameraStaging)?.orbit, impulse: impulses.frame });
+      { orbit: staging.prepare(frame.cameraStaging ?? world.look?.cameraStaging)?.orbit, impulse: load('CameraImpulses').frame });
     const { time, ortho, tangent, clipNear, clipFar, setback } = camera;
     const view = lenses.artView(camera, num(I.rows(+height,+(frame.px??1))), world.look?.stable, frame.stable);
     const pose = view === camera.view ? camera.pose : lenses.fromView(view);
@@ -477,13 +475,13 @@ export function contract(I,original,stages,lenses,staging){
     const stageNames = new Set(stageRules(world, frame).map(rule => rule.stage));
     if (hasSurfacePaint(world, frame)) stageNames.add('material');
     const paletteMode = I.mode(!!frame.raw,!!stageNames.size,!!toneDefinition);
-    const markPlan=(frame.splatFootprints??world.look?.splatFootprints)!==false&&footprints.plan(world);
-    const grid = grids.prepare(frame.renderGrid ?? world.look?.renderGrid);
+    const markPlan=(frame.splatFootprints??world.look?.splatFootprints)!==false&&load('SplatFootprints').plan(world);
+    const grid = load('RenderGrid').prepare(frame.renderGrid ?? world.look?.renderGrid);
     return { version: 1, width, height, clocks,
       ...(markPlan&&{footprints:{styles:markPlan.styles.map(p=>p.shape),atlas:[markPlan.width,markPlan.height],atlasBytes:markPlan.atlas.byteLength,rowBytes:markPlan.indices.byteLength,textureReadsPerShapedFragment:4}}),
       ...(grid && { representation: { type: 'grid', mode: grid.mode, size: grid.size, angle: grid.angle,
-        origin: grid.origin, aspect: grid.aspect, gap: grid.gap, resources: grids.dimensions(grid, width, height) } }), camera: { pose, time, ortho, tangent, clipNear, clipFar, setback },
-      paletteMode, palette: !frame.raw && grade ? pixels.gradePalette(grade) : world.pal?.slice(),
+        origin: grid.origin, aspect: grid.aspect, gap: grid.gap, resources: load('RenderGrid').dimensions(grid, width, height) } }), camera: { pose, time, ortho, tangent, clipNear, clipFar, setback },
+      paletteMode, palette: !frame.raw && grade ? load('PixelLook').gradePalette(grade) : world.pal?.slice(),
       stages: [...stageNames], issues: compatibility(world, frame), compatibility: review(world, frame, sample) };
   }
   return {options,clock,palette,stagePlan,compatibility,review,requirePortable,materialData,describe,hasStages};

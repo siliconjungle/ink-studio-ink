@@ -129,3 +129,40 @@ kernel('surface',['number','number','number','number','number','number','number'
     .replace("projection==='perspective'",'perspective').replace('center[0]','cx').replace('center[1]','cy')
     .replace('scale[0]','sx').replace('scale[1]','sy')+'return {across,vertical};}');
 writeFileSync(new URL('src/portlens_motion.ink',root),headers.join('\n')+'\n');
+
+headers.splice(5);
+headers[1]='module StudioLensPerformance;';
+const motionFile='kit/k2-performance';
+const motionExpr=name=>declaration(motionFile,name).body.getText();
+const motionConst=initializers(motionFile);
+kernel('clamp',Array(3).fill('number'),motionConst('clamp').replace('a=0,b=1','a,b'));
+kernel('smooth',['number'],'x=>'+motionConst('smooth').split(',')[1].slice(0,-1));
+kernel('wrap',['number'],motionConst('wrap'));
+kernel('accent',Array(3).fill('number'),'(t,amount,keys)=>'+motionExpr('accent')
+  .replace('clamp(amount,-.92,.92)','Math.max(-.92,Math.min(.92,amount))'));
+kernel('drop',['number[3]','number[3]','number','number'],'(hip,ankle,span,maxDrop)=>'+motionExpr('drop')
+  .replace('clamp(','Math.max(0,Math.min(').replace(',0,maxDrop);',',maxDrop));'));
+const swing=motionExpr('stride');
+kernel('swing',Array(6).fill('number'),'(u,length,duty,lift,curl,weight)=>{const c=Math.max(0,Math.min(1,u));const arch='+
+  swing.split('arch=')[1].split(';')[0]+';'+swing.slice(swing.indexOf('return {z:length*(smooth'))
+  .replace('smooth(u)','(c*c*(3-2*c))').replace('pulse(u,0,.3,.71)','weight'));
+// Style values are opaque handles, including any user-owned limit object.
+const style=declaration(motionFile,'style');
+kernel('style',style.parameters.map(()=>'number'),
+  '('+style.parameters.map(p=>p.name.getText()).join(',')+')=>'+style.body.getText());
+writeFileSync(new URL('src/portlens_performance.ink',root),headers.join('\n')+'\n');
+
+headers.splice(5);
+headers[1]='module StudioLensEffectMath;';
+const fxInit=initializers('render-effects');
+for(const name of ['linear','display'])kernel(name,['number'],fxInit(name));
+kernel('luminance',['number[4]'],fxInit('luminance'));
+const effect=declaration('render-effects','render').body.getText();
+kernel('glowSample',Array(6).fill('number').concat('boolean'),'(x,y,k,samples,radius,inner,halation)=>{'+
+  effect.slice(effect.indexOf('const t = (k + 0.5)'),effect.indexOf('if (!same(x, y, sx, sy, true)'))
+  .replaceAll("node.type === 'halation'",'halation').replaceAll('node.radius','radius').replaceAll('node.inner','inner')+
+  'return {sx,sy,t};}');
+kernel('outlineSample',Array(5).fill('number'),'(x,y,k,samples,width)=>{'+
+  effect.slice(effect.indexOf('const a = (k * Math.PI'),effect.indexOf('if (!inside(sx, sy)) continue;'))
+  .replaceAll('node.width','width')+'return {sx,sy};}');
+writeFileSync(new URL('src/portlens_effectmath.ink',root),headers.join('\n')+'\n');
