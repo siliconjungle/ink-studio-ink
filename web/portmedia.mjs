@@ -1,3 +1,7 @@
+import {installLive} from './portmedia-live.mjs';
+import {installMonitor} from './portmedia-monitor.mjs';
+import {installMusic} from './portmedia-music.mjs';
+import {mediaTimecode} from './portmedia-time.mjs';
 import {installStems} from './portmedia-stems.mjs';
 import {operations} from './portmedia-operations.mjs';
 import {eventAPI} from './portmedia-events.mjs';
@@ -15,11 +19,13 @@ function mediaTime(time,take,options){
 }
 
 export function install({ink,provide,original}){
-  const I=ink('portmedia_core'),T=original('KIT.procedural.takeTime');
-  const types=original('KIT.procedural.graphTypes');
-  const valid=types.validator('audio'),plain=types.validator('record');
-  const register=(name,fn,partial=true)=>provide(base+name,fn,{partial});
-  const op=(name,fn)=>register('operations.'+name.replaceAll('.','%2E')+'.run',fn);
+  const I=ink('portmedia_core'),T=mediaTimecode(I,original);
+  const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
+  // Frame identity and timeline immutability are observable outside mediaGraph.
+  const partial=new Set(['clock','audioWindow','analyze','fft','series','inputReplay','stemControls','editMusicalEvents',
+    'operations.audio%2EstemControls.instantiate','operations.input%2Ereplay.instantiate']);
+  const register=(name,fn,dependent=partial.has(name))=>provide(base+name,fn,{partial:dependent});
+  const op=(name,fn,target)=>register('operations.'+name.replaceAll('.','%2E')+'.run',fn,partial.has(target));
 
   function clock(time,{fps=24,origin=0,frame,take}={}){
     if(take!==undefined){
@@ -27,17 +33,28 @@ export function install({ink,provide,original}){
       return {frame:take.frame,fps:take.fps,start:take.start,end:take.end};
     }
     const rational=typeof fps!=='number',p=rational?fps?.numerator:fps,q=rational?fps?.denominator:1;
-    if(!range(time,-1e9,1e9)||!range(origin,-1e9,1e9)||!range(p,.001,1e9)||!int(q,1,1e9)||
-        rational&&!int(p,1,1e9)||!range(p/q,.001,1000))fail('Invalid media frame rate or clock');
+    if(![time,origin,p,q].every(Number.isFinite)||!I.valid_clock(time,origin,p,q,rational))fail('Invalid media frame rate or clock');
     if(frame!=null&&!int(frame,-1e9,1e9))fail('Invalid media frame index');
     const result=I.clock(time,origin,p,q,frame??0,frame==null);
     if(!int(result.frame,-1e9,1e9))fail('Invalid media frame index');
     return result;
   }
   function audio(source){
-    if(!valid(source)||!I.valid_audio(source.sampleRate,source.channels,source.samples.length))
-      fail('Expected bounded interleaved normalized audio');
-    return {sampleRate:source.sampleRate,channels:source.channels,samples:source.samples};
+    const {sampleRate,channels,samples}=source??{};
+    const message='Expected bounded interleaved normalized audio';
+    if(!Number.isSafeInteger(sampleRate)||!Number.isSafeInteger(channels)||
+        !(Array.isArray(samples)||ArrayBuffer.isView(samples)&&typeof samples.length==='number')||
+        !I.valid_audio(sampleRate,channels,samples.length)||samples.length%channels)fail(message);
+    for(let start=0;start<samples.length;start+=65536){
+      const end=Math.min(samples.length,start+65536),block=new Array(end-start);
+      for(let i=start;i<end;i++){
+        const x=samples[i];
+        if(typeof x!=='number')fail(message);
+        block[i-start]=x;
+      }
+      if(!I.normalized(block))fail(message);
+    }
+    return {sampleRate,channels,samples};
   }
   function layout({channels},selection){
     if(selection==='all')return Array.from({length:channels},(_,i)=>i);
@@ -238,6 +255,9 @@ export function install({ink,provide,original}){
   register('pcmReader',pcmReader,false);
   register('yinPitchLag',yinPitchLag,false);
   operations(op,api,mediaTime);
+  installLive({I,T,events,register,plain,id,range,int,fail});
+  installMonitor({I,register,op,audio,plain,range,int,fail});
+  installMusic(op,()=>ink('portmedia_music'));
   installStems({I,T,register,mediaTime,plain,range,int,fail,audio,layout,setup,windowData,events});
   op('input.editRecording',({source,edits})=>{
     const value=events.editRecording(source,edits);

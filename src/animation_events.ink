@@ -10,6 +10,12 @@ record Emission {index:u32,time:f64,cycle:f64,}
 record Window {cycles:Bool,overflow:Bool,events:List<Emission>,}
 
 pub fn budget()->u32 {return 10000;}
+pub fn valid_name(count:u32,visible:Bool,reserved:Bool)->Bool {return count<=128&&visible&&!reserved;}
+pub fn response_size(count:u32)->Bool {return count>0&&count<=32;}
+pub fn gain(value:f64)->Bool {return is_finite(value)&&value>=0f64;}
+pub fn channel(value:f64)->Bool {return gain(value)&&value<=255f64;}
+pub fn accepts_effect(name:String)->Bool {return name!="sound"&&name!="freeze"&&name!="slow";}
+pub fn active(start:f64,duration:f64,end:f64)->Bool {return start+duration>end;}
 pub fn legal(time:f64,duration:f64)->Bool {
     return is_finite(time)&&time>=0f64&&time<=duration;
 }
@@ -20,6 +26,10 @@ fn close(a:f64,b:f64)->Bool {
     return math.abs(a-b)<=1.7763568394002505e-15f64*scale;
 }
 pub fn due(time:f64,now:f64)->Bool {return time<=now||close(time,now);}
+record Cursor {valid:Bool,dt:f64,next:f64,}
+pub fn cursor(previous:f64,time:f64)->Cursor {
+    return Cursor{valid:due(previous,time),dt:math.max(0f64,time-previous),next:math.max(previous,time)};
+}
 fn empty()->Entry {return Entry{index:0,at:0f64};}
 fn smaller(x:u32,y:u32)->u32 {return if x<y {x} else {y};}
 

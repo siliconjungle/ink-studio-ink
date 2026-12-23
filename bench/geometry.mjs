@@ -184,4 +184,16 @@ export function workloads(add){
       return bin.amplitude+bin.phase;
     };
   },{minSamples:16});
+  add('fields/Fourier gradient across 12 modes',({KIT:{procedural:{fields:{spectral}}}})=>{
+    const terms=sequence(12,i=>({cycles:[1+i/3,-i/4],frequency:.3*i,kind:i%2?'standing':'traveling'}));
+    const frame=spectral.fourier({terms}).frame(.43);
+    return i=>frame.gradient('energy',(i&255)/256,((i*17)&255)/256)[0];
+  },{minSamples:32});
+  add('fields/disk membrane pressure and slope',({KIT:{procedural:{fields:{spectral}}}})=>{
+    const frame=spectral.membrane({shape:'disk',modes:[{m:0,n:1},{m:1,n:2,angle:1.1}]}).frame(.57);
+    return i=>{
+      const x=(i&255)/256-.5,y=((i*33)&255)/256-.5;
+      return frame.sample('signed',x,y)+frame.gradient('signed',x,y)[1];
+    };
+  },{minSamples:32});
 }

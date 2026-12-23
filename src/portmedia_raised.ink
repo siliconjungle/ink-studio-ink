@@ -9,3 +9,45 @@ return choose((numeric.abs(number.subtract(web_local_1,web_local_0))<=number.mul
 pub fn sinc(web_local_0:f64)->f64 {
 return choose((numeric.abs(web_local_0)<f64_from_bits(4457293557087583675)),f64_from_bits(4607182418800017408),number.divide(numeric.sin(number.multiply(f64_from_bits(4614256656552045848),web_local_0)),number.multiply(f64_from_bits(4614256656552045848),web_local_0)));
 }
+record Shape_bounds_0 {frame:f64,fps:f64,start:f64,end:f64,}
+pub fn bounds(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->Shape_bounds_0 {
+return Shape_bounds_0{frame:web_local_0,fps:number.divide(web_local_1,web_local_2),start:number.add(web_local_3,number.divide(number.multiply(web_local_0,web_local_2),web_local_1)),end:number.add(web_local_3,number.divide(number.multiply(number.add(web_local_0,f64_from_bits(4607182418800017408)),web_local_2),web_local_1))};
+}
+record Shape_level_0 {deadZone:f64,scale:f64,}
+pub fn level(web_local_0:f64,web_local_1:Shape_level_0)->f64 {
+let web_local_2:f64=numeric.abs(web_local_0);
+return choose((web_local_2<=(web_local_1).deadZone),f64_from_bits(0),number.multiply(number.divide(number.multiply(numeric.sign(web_local_0),number.subtract(web_local_2,(web_local_1).deadZone)),number.subtract(f64_from_bits(4607182418800017408),(web_local_1).deadZone)),(web_local_1).scale));
+}
+record Shape_candidate_0 {n:f64,difference:f64,magnitude:f64,}
+pub fn candidate(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Shape_candidate_0 {
+let web_local_3:f64=numeric.max(web_local_1,numeric.min(web_local_2,number.round(number.multiply(web_local_0,web_local_1))));
+let web_local_4:f64=number.multiply(f64_from_bits(4652992471259676672),numeric.log2(number.divide(web_local_0,number.divide(web_local_3,web_local_1))));
+return Shape_candidate_0{n:web_local_3,difference:web_local_4,magnitude:numeric.abs(web_local_4)};
+}
+record Shape_pair_0 {weight:f64,weighted:f64,}
+pub fn pair(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->Shape_pair_0 {
+let web_local_5:f64=number.divide(number.multiply(f64_from_bits(4597814931575086776),numeric.abs(number.subtract(web_local_0,web_local_2))),number.add(number.multiply(f64_from_bits(4581623590194764369),numeric.min(web_local_0,web_local_2)),f64_from_bits(4626029983240562934)));
+let web_local_6:f64=number.multiply(web_local_1,web_local_3);
+return Shape_pair_0{weight:web_local_6,weighted:number.divide(number.multiply(web_local_6,number.subtract(numeric.exp(number.multiply(number.negate(f64_from_bits(4615063718147915776)),web_local_5)),numeric.exp(number.multiply(number.negate(f64_from_bits(4618159942891732992)),web_local_5)))),web_local_4)};
+}
+pub fn peak()->f64 {
+let web_local_0:f64=number.divide(numeric.log(number.divide(f64_from_bits(4618159942891732992),f64_from_bits(4615063718147915776))),number.subtract(f64_from_bits(4618159942891732992),f64_from_bits(4615063718147915776)));
+return number.subtract(numeric.exp(number.multiply(number.negate(f64_from_bits(4615063718147915776)),web_local_0)),numeric.exp(number.multiply(number.negate(f64_from_bits(4618159942891732992)),web_local_0)));
+}
+pub fn kfilters(web_local_0:f64)->List<List<f64>> {
+let web_local_1:f64=f64_from_bits(4604544887812552556);
+let web_local_2:f64=numeric.tan(number.divide(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4655112217312142920)),web_local_0));
+let web_local_3:f64=numeric.pow(f64_from_bits(4621819117588971520),number.divide(f64_from_bits(4616189266445164675),f64_from_bits(4626322717216342016)));
+let web_local_4:f64=numeric.pow(web_local_3,f64_from_bits(4602672816309473165));
+let web_local_5:f64=number.add(number.add(f64_from_bits(4607182418800017408),number.divide(web_local_2,web_local_1)),number.multiply(web_local_2,web_local_2));
+let web_local_6:List<f64>=[number.divide(number.add(number.add(web_local_3,number.divide(number.multiply(web_local_4,web_local_2),web_local_1)),number.multiply(web_local_2,web_local_2)),web_local_5),number.divide(number.multiply(f64_from_bits(4611686018427387904),number.subtract(number.multiply(web_local_2,web_local_2),web_local_3)),web_local_5),number.divide(number.add(number.subtract(web_local_3,number.divide(number.multiply(web_local_4,web_local_2),web_local_1)),number.multiply(web_local_2,web_local_2)),web_local_5),number.divide(number.multiply(f64_from_bits(4611686018427387904),number.subtract(number.multiply(web_local_2,web_local_2),f64_from_bits(4607182418800017408))),web_local_5),number.divide(number.add(number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_2,web_local_1)),number.multiply(web_local_2,web_local_2)),web_local_5)];
+let web_local_7:f64=numeric.tan(number.divide(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4630563907697838832)),web_local_0));
+let web_local_8:f64=f64_from_bits(4602681764862986812);
+let web_local_9:f64=number.add(number.add(f64_from_bits(4607182418800017408),number.divide(web_local_7,web_local_8)),number.multiply(web_local_7,web_local_7));
+return [web_local_6,[f64_from_bits(4607182418800017408),number.negate(f64_from_bits(4611686018427387904)),f64_from_bits(4607182418800017408),number.divide(number.multiply(f64_from_bits(4611686018427387904),number.subtract(number.multiply(web_local_7,web_local_7),f64_from_bits(4607182418800017408))),web_local_9),number.divide(number.add(number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_7,web_local_8)),number.multiply(web_local_7,web_local_7)),web_local_9)]];
+}
+pub fn tap(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=number.subtract(number.subtract(number.add(number.divide(number.add(web_local_0,f64_from_bits(4607182418800017408)),f64_from_bits(4620693217682128896)),f64_from_bits(4625196817309499392)),f64_from_bits(4607182418800017408)),web_local_1);
+let web_local_3:f64=number.divide(number.multiply(f64_from_bits(4614256656552045848),web_local_2),f64_from_bits(4625196817309499392));
+return number.multiply(number.divide(numeric.sin(number.multiply(f64_from_bits(4614256656552045848),web_local_2)),number.multiply(f64_from_bits(4614256656552045848),web_local_2)),number.add(number.add(f64_from_bits(4601237667291888353),number.multiply(f64_from_bits(4602678819172646912),numeric.cos(web_local_3))),number.multiply(f64_from_bits(4590429028186199163),numeric.cos(number.multiply(f64_from_bits(4611686018427387904),web_local_3)))));
+}

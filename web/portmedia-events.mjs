@@ -110,14 +110,30 @@ export function eventAPI({I,T,clock,plain,id,fail,original}){
     return freeze({source,sample});
   }
   function actions(state,contexts,context){
-    const bindings=original('KIT.procedural.inputActions').compile(contexts);
-    const entries=Object.entries(state).filter(([,v])=>Number.isFinite(v)||typeof v==='boolean');
-    bindings.bindings(context,''); // Validate the selected context after reading the state.
-    const controls=new Map(),values=new Map();
-    for(const [action,list] of Object.entries(bindings.profile[context])){
-      values.set(action,0);
-      for(const row of list)if(!row.modifiers)controls.set(row.input,{action,...row});
+    const rows=Object.entries(contexts||{}),controls=new Map(),values=new Map();
+    const name=k=>typeof k==='string'&&/^[a-z][a-z0-9_-]{0,47}$/i.test(k);
+    if(!rows.length||rows.length>16)throw Error('Input needs 1..16 contexts');
+    for(const [key,bindings] of rows){
+      const list=Object.entries(bindings||{}),seen=new Set();
+      if(!name(key)||!list.length||list.length>128)throw Error('Invalid input context');
+      for(const [action,inputs] of list){
+        if(!name(action)||!Array.isArray(inputs)||inputs.length>16)throw Error('Invalid input action');
+        if(key===context)values.set(action,0);
+        for(const row of inputs){
+          const {input,deadZone=0,scale=1,modifiers=[]}=typeof row==='string'?{input:row}:row||{};
+          if(typeof input!=='string'||!/^[a-z][a-z0-9_-]{0,47}:[a-z0-9][a-z0-9_-]{0,47}$/i.test(input)||
+              !Number.isFinite(deadZone)||!Number.isFinite(scale)||!I.binding(deadZone,scale))throw Error('Invalid action binding');
+          if(!Array.isArray(modifiers)||modifiers.length>8||!Array.from(modifiers).every(name)||
+              new Set(modifiers).size!==modifiers.length)throw Error('Invalid input modifiers');
+          const chord=modifiers.slice().sort().join('+'),code=input+(chord?' + '+chord:'');
+          if(seen.has(code))throw Error('A control already has an action in '+key+': '+code);
+          seen.add(code);
+          if(key===context&&!chord)controls.set(input,{action,deadZone,scale});
+        }
+      }
     }
+    const entries=Object.entries(state).filter(([,v])=>Number.isFinite(v)||typeof v==='boolean');
+    if(!values.size)throw Error('Unknown input context: '+context);
     for(const [input,raw] of entries){
       const match=controls.get(input);
       if(!match)continue;
@@ -177,7 +193,7 @@ export function eventAPI({I,T,clock,plain,id,fail,original}){
     const value=edits.length?makeMusicalEvents([...rows.values()]):baseline,{events}=value;
     const payload=({id,name,detected})=>({id,name,...(detected&&{detected})});
     const when=e=>exact?e.timecode??e.time:e.time;
-    const timeline=original('KIT.procedural.data').freeze({
+    const timeline=original('KIT.procedural.data.freeze')({
       markers:events.map(e=>({id:e.id,time:when(e),label:e.name})),
       events:events.map(e=>({id:e.id,time:when(e),kind:'music-cue',detail:payload(e)}))
     });
@@ -193,7 +209,7 @@ export function eventAPI({I,T,clock,plain,id,fail,original}){
       const events=[];
       for(const name of Object.keys(tracks).sort()){
         const track=tracks[name];
-        if(!original('KIT.world.data').id(name)||!only(track,['source','channels','offset']))invalid('Invalid timeline cue track '+name);
+        if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}$/.test(name)||['__proto__','prototype','constructor'].includes(name)||!only(track,['source','channels','offset']))invalid('Invalid timeline cue track '+name);
         const {source,channels,offset=0}=track,shift=T.read(offset),musical=source?.format===musicFormat;
         if(!bounded(T.seconds(shift))||!plain(source)||source.version!==1||!Array.isArray(source.events)||
             !musical&&source.format!==inputFormat)

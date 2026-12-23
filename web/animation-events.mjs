@@ -1,11 +1,13 @@
 import {numberValue} from './numeric-values.mjs';
 
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-const name=x=>typeof x==='string'&&x.length<=128&&!!x.trim()&&!(x in Object.prototype);
 const validFields=new Set(['id','name','time','data']);
 const positive=x=>Number.isFinite(x)&&x>0;
+const allowed=(value,keys)=>Object.keys(value).every(key=>keys.includes(key));
+const settingFields=['duration','amount','color','frequency','rotation','damping','x','y','easing','seed'];
 
 export function animationEvents(I,load){
+  const name=x=>typeof x==='string'&&I.valid_name(x.length,!!x.trim(),x in Object.prototype);
   const due=(time,now)=>I.due(time,now);
   const prepare=(input,duration)=>{
     if(!Array.isArray(input)||input.length>I.budget()||!positive(duration))
@@ -66,5 +68,65 @@ export function animationEvents(I,load){
       return {...row,time:numberValue(time),sourceTime:row.time,cycle};
     });
   }
-  return {due,prepare,track,between};
+  function responses(value={}){
+    if(!record(value))throw TypeError('Animation event bindings must be a record of named response lists');
+    const contacts=new Set(),data=load('KIT.procedural.data');
+    const routes=new Map(Object.entries(value).map(([event,items])=>{
+      if(!name(event)||!Array.isArray(items)||!I.response_size(items.length))
+        throw TypeError('Invalid animation event binding: '+event);
+      const invalid=()=>{throw TypeError('Invalid animation event response: '+event);};
+      const list=data.clone(items).map(item=>{
+        if(!record(item))return invalid();
+        const {type,cue,gain=1,contact,action,effect,settings={}}=item;
+        if(type==='sound'&&name(cue)&&typeof gain==='number'&&I.gain(gain)&&
+           allowed(item,['type','cue','gain','contact'])&&(contact===undefined||name(contact))){
+          if(contact!==undefined)contacts.add(contact);
+          return {type,cue,gain,...(contact!==undefined&&{contact})};
+        }
+        if(type==='contact'&&name(contact)&&['plant','release'].includes(action)&&allowed(item,['type','contact','action'])){
+          contacts.add(contact);
+          return {type,contact,action};
+        }
+        if(type==='effect'&&Object.hasOwn(load('KIT.anim.CUES'),effect)&&I.accepts_effect(effect)&&
+           record(settings)&&allowed(item,['type','effect','settings'])&&allowed(settings,settingFields)&&
+           (settings.duration===undefined||positive(settings.duration))&&
+           Object.entries(settings).every(([key,v])=>key==='color'?
+             Array.isArray(v)&&v.length===3&&v.every(x=>typeof x==='number'&&I.channel(x)):
+             key==='easing'?name(v):Number.isFinite(v)))return {type,effect,settings};
+        return invalid();
+      });
+      return [event,data.freeze(list)];
+    }));
+    return {routes,contacts};
+  }
+  function bind(machine,required,{world,puppet,contacts={},sockets,onEvent,onSound,presentation}={}){
+    if(!world?.anim||puppet?.anim!==world.anim||typeof puppet?.setPoseSampler!=='function'||!record(contacts)||
+       [onEvent,onSound].some(callback=>callback!==undefined&&typeof callback!=='function'))
+      throw TypeError('Bind the animation machine with its world and puppet');
+    for(const id of required)if(!Object.hasOwn(contacts,id))throw Error('Missing animation event contact: '+id);
+    const holds=load('KIT.anim.contacts.create')({puppet,sample:()=>({}),duration:1,sockets,
+      contacts:Object.entries(contacts).map(([id,row])=>({...row,id,start:0,end:1,fadeIn:0,fadeOut:0}))});
+    let cursor=0,current;
+    world.anim.stateful=true;
+    puppet.setPoseSampler((time,dt,actor)=>{
+      const step=I.cursor(cursor,time);
+      if(!step.valid)throw RangeError('Reset the animation machine before playing backward');
+      const frame=machine.advance(numberValue(step.dt));
+      cursor=numberValue(step.next);
+      machine.pose(actor.pose);
+      const constraints=holds.apply(0,{active:new Set(frame.contacts)});
+      load('KIT.anim.show')(world.anim,frame.presentation,world.pal,presentation);
+      current={...frame,constraints:constraints.contacts};
+      for(const event of frame.events){
+        onEvent?.(event);
+        if(event.type==='sound')onSound?.(event);
+      }
+    });
+    return Object.freeze({frame:()=>current,reset(){
+      cursor=0;
+      current=undefined;
+      return machine.reset();
+    }});
+  }
+  return {due,prepare,track,between,nameOK:name,responses,bind};
 }

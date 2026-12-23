@@ -6,13 +6,26 @@ import {install} from '../web/portmedia.mjs';
 const {near,report,vec}=suite('mediaGraph');
 const lookup=path=>path.split('.').reduce((obj,key)=>obj[key.replaceAll('%2E','.')],original);
 const base='KIT.procedural.mediaGraph.',ports=new Map(),tested=new Set();
-install({ink:name=>{assert.equal(name,'portmedia_core');return I;},original:lookup,provide(path,fn,flags){
+const partial=new Set(['clock','audioWindow','analyze','fft','series','inputReplay','stemControls','editMusicalEvents',
+  'operations.audio%2EstemControls.instantiate','operations.input%2Ereplay.instantiate',
+  ...['window','analyze','fft','series','editEvents'].map(key=>'operations.audio%2E'+key+'.run')]);
+const services=new Set();
+let active='';
+function guarded(path){
+  assert.ok(partial.has(active),'unexpected Studio dependency '+active+' -> '+path);
+  assert.equal(path,active.includes('editEvents')||active==='editMusicalEvents'?
+    'KIT.procedural.data.freeze':'KIT.procedural.takeTime.requireFrame');
+  services.add(path);
+  return lookup(path);
+}
+install({ink:name=>{assert.equal(name,'portmedia_core');return I;},original:guarded,provide(path,fn,flags){
   assert.ok(path.startsWith(base)&&!ports.has(path));
   assert.equal(typeof lookup(path),'function');
-  assert.equal(flags.partial,![base+'pcmReader',base+'yinPitchLag'].includes(path));
-  ports.set(path,fn);
+  assert.equal(flags.partial,partial.has(path.slice(base.length)),path);
+  if(!path.startsWith(base+'operations.music%2E'))ports.set(path,fn);
 }});
 function compare(name,args,invoke=fn=>fn(...args)){
+  active=name;
   const path=base+name;
   tested.add(path);
   let expected;
@@ -42,6 +55,13 @@ for(const input of [mono,{},null,{...mono,samples:[2]}, {...mono,sampleRate:9000
   op('audio.buffer',input);
 }
 op('audio.buffer',source);
+for(const samples of [[],[NaN],[Infinity],[-1.00001],['0'],new Array(1),new DataView(new ArrayBuffer(2)),
+    new BigInt64Array(1),new Int16Array([-1,0,1]),new Float32Array([1,-1])]){
+  const input={...mono,samples};
+  compare('audio',[input]);
+  op('audio.buffer',input);
+}
+compare('audio',[{...mono,channels:2}]);
 for(const options of [undefined,{fps,frame:-1},{offset:.015,channel:'mix'},{channel:1,padding:'trim',frame:3},
     {take,offset:{numerator:1,denominator:77}},{origin:.1,time:.012},{channel:'bad'},{offset:NaN},
     {fps:{numerator:1000000000,denominator:100000000},frame:-999999999},{fps:1000,frame:1}]){
@@ -108,6 +128,13 @@ const timecode={numerator:1,denominator:30};
 const pulse={time:.05,channel:'tap',kind:'pulse'};
 const tape={initial:{x:0},events:[pulse,{time:.03,channel:'x',value:1},
   {time:.03,channel:'x',value:2},{time:1/30,timecode,channel:'tap',kind:'pulse',value:{y:[1,null]}}]};
+const fractional=n=>({numerator:n,denominator:'100000000000000000000'});
+const exactRows=['100000000000000000001','100000000000000000000'].map((n,i)=>({
+  time:1,timecode:fractional(n),channel:'button',value:i}));
+assert.equal(compare('recording',[{events:exactRows}]).events[0].value,1);
+for(const point of [{numerator:0,denominator:0},{numerator:'03',denominator:'4'},Number.MIN_VALUE,1e-8]){
+  compare('makeMusicalEvents',[[{id:'cue',name:'Exact',...(typeof point==='number'?{time:point}:{timecode:point})}]]);
+}
 const recorded=compare('recording',[tape]);
 assert.ok(Object.isFrozen(recorded.events[0])&&Object.isFrozen(recorded.initial));
 for(const input of [tape,{events:[{...pulse,channel:'constructor'}]},{events:[{...pulse,kind:'set'}]},{}]){
@@ -144,6 +171,13 @@ for(const state of [{'pad:x':.55,'pad:y':.4,'key:a':true},{'pad:x':2},{'key:a':'
   compare('actions',[state,contexts,'game']);
   op('input.actions',{state,contexts,context:'game'});
 }
+for(const input of [{}, {game:{move:['bad']}}, {game:{move:['key:a','key:a']}},
+    {game:{move:[{input:'pad:x',deadZone:1}]}},{game:{move:[{input:'pad:x',modifiers:['ctrl','ctrl']}]}},
+    {game:{move:[{input:'pad:x',modifiers:['x','y']},{input:'pad:x',modifiers:['y','x']}]}},
+    {other:{move:[]}}]){
+  compare('actions',[{},input,'game']);
+  op('input.actions',{state:{},contexts:input,context:'game'});
+}
 const cue={id:'hit',name:'Kick',timecode},beat={id:'hat',time:0,name:'Hat'};
 const track=compare('makeMusicalEvents',[[cue,beat]]);
 assert.ok(Object.isFrozen(track.events));
@@ -154,7 +188,10 @@ const changes=[{op:'rename',id:'hit',name:'Snare'},{op:'delete',id:'hat'},
   {op:'move',id:'hit',time:.3},{op:'add',id:'rim',timecode,name:'Rim'}];
 for(const batch of [changes,[],[{op:'rename',id:'none'}]]){
   const result=compare('editMusicalEvents',[track,batch,{exact:true}]);
-  if(batch===changes)assert.equal(result.events,result.value.events);
+  if(batch===changes){
+    assert.equal(result.events,result.value.events);
+    assert.ok(original.KIT.procedural.data.isImmutable(result.timeline));
+  }
   op('audio.editEvents',{source:track,edits:batch,options:{}});
 }
 const stems={bass:source,drum:strikes};
@@ -189,6 +226,110 @@ const cues=compare('cueTrackCompiler',[],fn=>{
 assert.equal(cues.length,3);
 compare('cueTrackCompiler',[],fn=>fn(10)({notes:{source:track,channels:['tap']}}));
 compare('cueTrackCompiler',[],fn=>fn()({audio:{source:recorded}}));
-assert.equal(ports.size,31);
+assert.deepEqual(services,new Set(['KIT.procedural.takeTime.requireFrame','KIT.procedural.data.freeze']));
+const mix={sampleRate:8000,channels:2,samples:Float32Array.from(vec(180))};
+const solo={sampleRate:8000,channels:1,samples:vec(90)};
+const silence={...solo,samples:new Float64Array(8)};
+const opposite={...mix,samples:[.9,-.9,-1,1,1,-1,-1,1]};
+const print=value=>({value});
+for(const input of [mix,solo,silence,opposite,{...mix,samples:[]},mono]){
+  compare('mixerMonitor.peaks',[input]);
+  compare('mixerMonitor.meter',[input]);
+  op('audio.meterMix',{source:input,options:{firstSample:1,endSample:3}});
+  for(const mode of ['mono','stereo','small-speaker'])compare('mixerMonitor.preview',[input,{mode}]);
+}
+for(const samples of [[1.1,-1.2,2,1],[NaN],[Infinity],[-4e38],[null],['1'],new Int16Array([3,10,-20])]){
+  compare('mixerMonitor.peaks',[{...solo,samples}]);
+}
+assert.ok(compare('mixerMonitor.peaks',[{...solo,channels:3,samples:vec(48,2)}]));
+for(const options of [{mode:'small-speaker',lowHz:150,highHz:2200},{mode:'mono'},{mode:'stereo'}, {mode:'bad'}, {lowHz:300}]){
+  compare('mixerMonitor.preview',[mix,options,solo]);
+  op('audio.monitorMix',{source:mix,options,references:{focus:solo}});
+}
+op('audio.monitorMix',{source:mix,references:{bad:true}});
+compare('mixerMonitor.preview',[mix,{},silence]);
+for(const settings of [{firstSample:2,endSample:5},{firstSample:-1},{endSample:91},{other:1}]){
+  compare('mixerMonitor.meter',[mix,settings]);
+}
+const quiet={...solo,samples:[.000001,.000002,-.000003]};
+for(const pair of [[print(solo),print(silence)],[print(mix),{value:opposite,report:{headroom:.7}}],
+    [print(quiet),print(quiet)],[print(silence),print(silence)],[print(mix),print(solo)]]){
+  compare('mixerMonitor.match',[pair]);
+  compare('mixerMonitor.compare',pair);
+}
+compare('mixerMonitor.match',[[]]);
+compare('mixerMonitor.match',[[print(mix)],{targetLufs:2}]);
+const gated={...solo,samples:Float64Array.from({length:4217},(_,i)=>i<950?0:Math.sin(i*.11)*.3)};
+assert.ok(compare('mixerMonitor.meter',[gated]));
+const boundary={...solo,samples:new Float32Array(16420)};
+boundary.samples.set([1,-1,-1,1,1,-1],16381);
+assert.ok(compare('mixerMonitor.meter',[boundary]));
+assert.ok(compare('mixerMonitor.peaks',[boundary]));
+compare('mixerMonitor.match',[[{value:solo,report:{headroom:0}}]]);
+const capture=compare('modulationCapture',[],fn=>{
+  const live=fn({origin:1,now:()=>2,initial:{gain:.1}});
+  const writes=[live.write([{channel:'level',value:.3}],{numerator:4,denominator:3})];
+  for(const bytes of [[144,60,90],[144,60,0],[131,63,99],[161,31,1],[177,4,127],[193],[210,23],
+      [239,0,0],[224,127,127],[224,0,64],[255]])writes.push(live.midi(Uint8Array.from(bytes),{at:1.1}));
+  for(const phase of ['start','move','end','cancel'])writes.push(live.gesture({phase,x:1,y:-2,pressure:.8}));
+  const analyser={context:{sampleRate:8000},fftSize:32,frequencyBinCount:16,
+    getFloatTimeDomainData(b){b.fill(.25);b[0]=-.5;},
+    getFloatFrequencyData(b){b.fill(-Infinity);b[2]=-12;b[7]=-42;}};
+  const sample=live.microphone(analyser,{bands:{low:[24,800],middle:[1000,2000],empty:[3000,5000]}});
+  writes.push(sample(1.5));
+  analyser.fftSize=64;
+  analyser.frequencyBinCount=32;
+  writes.push(sample(1.75));
+  const handlers=new Map(),captured=new Set();
+  const element={
+    addEventListener(name,cb){handlers.set(name,cb);},
+    removeEventListener(name,cb){assert.equal(handlers.get(name),cb);handlers.delete(name);},
+    getBoundingClientRect:()=>({left:5,top:10,width:20,height:10}),
+    setPointerCapture:k=>captured.add(k),hasPointerCapture:k=>captured.has(k),releasePointerCapture:k=>captured.delete(k)
+  };
+  const disconnect=live.attachMIDI(element);
+  handlers.get('midimessage')({data:[144,64,12],timeStamp:1570});
+  disconnect();
+  const detach=live.attachPointer(element);
+  const down={pointerId:1,button:0,clientX:15,clientY:5,timeStamp:1500};
+  handlers.get('pointerdown')(down);
+  handlers.get('pointermove')({...down,pointerId:2});
+  handlers.get('pointermove')({...down,clientX:60,clientY:17,timeStamp:1510});
+  handlers.get('lostpointercapture')(down);
+  handlers.get('pointerdown')(down);
+  detach();
+  assert.equal(handlers.size+captured.size,0);
+  return {writes,recording:live.snapshot(),frozen:Object.isFrozen(live)};
+});
+assert.ok(capture.recording.events.length>20);
+for(const invoke of [f=>f({now:1}),f=>f({origin:1}).write([],0),f=>f({origin:0}).midi([144,12]),
+    f=>f({origin:0}).midi([2]),f=>f({origin:0}).write([{bad:true}]),f=>f({origin:0}).gesture({phase:'bad'}),
+    f=>f({origin:0}).microphone(null),f=>f({origin:0}).attachPointer({}),f=>f({origin:0}).attachMIDI(null)]){
+  compare('modulationCapture',[],invoke);
+}
+// Time-based methods only consult the private frame registry when a take
+// is actually supplied. Exercise every ordinary overload with lookup blocked.
+const isolated=new Map();
+install({ink:()=>I,original(path){assert.fail('Unexpected service '+path);},
+  provide(path,fn){isolated.set(path.slice(base.length),fn);}});
+assert.equal(isolated.size,46);
+const offline=(name,...args)=>isolated.get(name)(...args);
+for(const name of ['audioWindow','analyze','fft','series']){
+  const options={fps,channel:'mix',offset:.001};
+  assert.deepEqual(offline(name,source,options),lookup(base+name)(source,options));
+  const key='operations.audio%2E'+(name==='audioWindow'?'window':name)+'.run';
+  const args=[{source,options},{time:.04}];
+  assert.deepEqual(offline(key,...args),lookup(base+key)(...args));
+}
+assert.deepEqual(offline('clock',.1,{fps}),lookup(base+'clock')(.1,{fps}));
+assert.deepEqual(offline('inputReplay',recorded).sample({time:.05}),lookup(base+'inputReplay')(recorded).sample({time:.05}));
+for(const [key,input] of [['input%2Ereplay',{source:recorded,options:{}}],
+    ['audio%2EstemControls',{stems,settings,options:{rate:30}}]]){
+  const name='operations.'+key+'.instantiate';
+  assert.deepEqual(offline(name)(input,{time:.03}),lookup(base+name)()(input,{time:.03}));
+}
+assert.deepEqual(offline('stemControls',stems,settings).sample({time:.1}),
+  lookup(base+'stemControls')(stems,settings).sample({time:.1}));
+assert.equal(ports.size,39);
 assert.deepEqual(tested,new Set(ports.keys()));
 report();

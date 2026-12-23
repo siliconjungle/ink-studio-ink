@@ -54,4 +54,42 @@ for(const [start,end,config] of [[2,1],[0,Infinity],[0,5e5],[0,1000],[0,1001],[0
   else assert.deepEqual(B.between(cycle,start,end,config),expected);
 }
 assert.throws(()=>B.track(cycle).time(0,.5),RangeError);
+for(const label of ['','\n','step','🔥'.repeat(64),'🔥'.repeat(65),'constructor','toString','__proto__',null,4])
+  near(A.nameOK(label),B.nameOK(label),'event name');
+const bindings={step:[{type:'sound',cue:'step'},{type:'contact',contact:'toe',action:'plant'},
+  {type:'effect',effect:'shake',settings:{duration:.35,color:[255,44,0],easing:'linear'}}],
+  lift:[{type:'sound',cue:'tap',gain:.3,contact:'ankle'},{type:'contact',contact:'toe',action:'release'}]};
+const plan=A.responses(bindings),copy=B.responses(bindings);
+near([...plan.contacts],[...copy.contacts],'contacts');
+near([...plan.routes],[...copy.routes],'response routes');
+assert.ok(Object.isFrozen(copy.routes.get('step')[2].settings.color));
+assert.notEqual(copy.routes.get('step')[2].settings,bindings.step[2].settings);
+for(const value of [null,[],{tap:[]},{a:Array(33).fill({type:'sound',cue:'ok'})},{bad:[null]},
+  {step:[{type:'effect',effect:'freeze'}]},{step:[{type:'effect',effect:'shake',settings:{color:[0,-1,2]}}]},
+  {step:[{type:'sound',cue:'step',gain:-.2}]},{step:[{type:'contact',contact:'toe',action:'stop'}]}]){
+  let failure;
+  try{A.responses(value);}catch(e){failure=e;}
+  assert.ok(failure);
+  assert.throws(()=>B.responses(value),{name:failure.name,message:failure.message});
+}
+function binding(api){
+  const world={anim:{}},events=[],calls=[],pose={};
+  const puppet={anim:world.anim,parts:{},pose,solve(){},point(){},setPoseSampler(fn){this.sample=fn;}};
+  const machine={
+    advance(dt){calls.push(dt);return {contacts:[],presentation:{x:2,y:1,scale:1,overlays:[]},
+      events:[{type:'animation',name:'step'},{type:'sound',cue:'step'}]};},
+    pose(out){out.body={pos:[1,2,3]};},reset(){calls.push('reset');return 1;}
+  };
+  const options={world,puppet,onEvent:e=>events.push(e.type),onSound:e=>events.push(e.cue)};
+  assert.throws(()=>api.bind(machine,new Set(['toe']),options),/Missing/);
+  const player=api.bind(machine,new Set(),options);
+  assert.ok(Object.isFrozen(player));
+  for(const time of [0,.1,.1,.1-Number.EPSILON,.3])puppet.sample(time,.1,puppet);
+  const frame=player.frame();
+  assert.throws(()=>puppet.sample(.05,.1,puppet),RangeError);
+  assert.equal(player.reset(),1);
+  assert.equal(player.frame(),undefined);
+  return {world,events,calls,pose,frame};
+}
+near(binding(A),binding(B),'sampler bridge',0);
 report();

@@ -36,8 +36,9 @@ export function install({ink,provide,load}){
     character(ink('animation_character')));
   anim.clip=clips(P,T,anim,load);
   const E=ink('animation_events');
-  for(const [name,fn] of Object.entries(animationEvents(E,load)))
-    provide('KIT.anim.animationEvents.'+name,fn);
+  const events=animationEvents(E,load);
+  for(const [name,fn] of Object.entries(events))
+    provide('KIT.anim.animationEvents.'+name,fn,{partial:name==='bind'});
   const overrides=motionLayers(ink('animation_layers'),E,anim,load);
   provide('KIT.anim.motionLayers.mix',overrides.mix);
   provide('KIT.anim.motionLayers.create',overrides.create,{partial:true});

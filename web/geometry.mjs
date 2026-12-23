@@ -13,6 +13,7 @@ import {dualSurfaces} from './geometry-dual.mjs';
 import {octree} from './geometry-octree.mjs';
 import {transitions} from './geometry-transitions.mjs';
 import {analysis} from './geometry-spectral.mjs';
+import {waves} from './geometry-waves.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -183,6 +184,9 @@ export function install({ink,compiledModule,provide:register,original,load}){
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
   const spectral=ink('geometry_spectral');
   provide('KIT.procedural.fields.spectral.analyze',analysis(spectral));
+  // Spectral source() and outputs() use the shared field adapters.
+  for(const [key,fn] of Object.entries(waves(compiledModule('geometry_waves'),spectral,data,load)))
+    provide('KIT.procedural.fields.spectral.'+key,fn,{partial:true});
   for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
     provide('KIT.procedural.contacts.'+key,fn);
   for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))
