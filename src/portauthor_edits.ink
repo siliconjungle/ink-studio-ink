@@ -3,6 +3,7 @@ module StudioAuthorEdits;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portauthor_records.ink" as records;
 pub fn validWrap(web_local_0:List<f64>,web_local_1:List<f64>)->Bool {
 return ((((((vectors.atNumber(web_local_0,0)>f64_from_bits(0))&&(vectors.atNumber(web_local_0,0)<=f64_from_bits(4661225614328463360)))&&(vectors.atNumber(web_local_0,1)>f64_from_bits(0)))&&(vectors.atNumber(web_local_0,1)<=f64_from_bits(4661225614328463360)))&&(numeric.abs(vectors.atNumber(web_local_1,0))<=f64_from_bits(4661225614328463360)))&&(numeric.abs(vectors.atNumber(web_local_1,1))<=f64_from_bits(4661225614328463360)));
 }
@@ -101,18 +102,11 @@ return [number.add(vectors.atNumber(web_local_0,0),number.multiply(vectors.atNum
 pub fn conflictReason(web_local_0:String,web_local_1:Bool)->String {
 return choose(web_local_1,string_concat(web_local_0,"-id-in-use"),"");
 }
-record Shape_layerState_0 {visible:Bool,effectiveVisible:Bool,}
-pub fn layerState(web_local_0:Bool,web_local_1:Bool)->Shape_layerState_0 {
-return Shape_layerState_0{visible:web_local_0,effectiveVisible:(web_local_0&&web_local_1)};
-}
 pub fn layerLimit(web_local_0:f64)->Bool {
 return (web_local_0<=f64_from_bits(4643211215818981376));
 }
 pub fn labelSize(web_local_0:f64)->Bool {
 return (web_local_0<=f64_from_bits(4639833516098453504));
-}
-pub fn inBranch(web_local_0:Bool,web_local_1:Bool,web_local_2:Bool,web_local_3:Bool,web_local_4:Bool)->Bool {
-return ((web_local_0||web_local_1)&&choose(web_local_2,web_local_3,web_local_4));
 }
 pub fn scope(web_local_0:Bool,web_local_1:String)->Bool {
 return (web_local_0&&(((web_local_1=="inspect")||(web_local_1=="center"))||(web_local_1=="set-origins")));
@@ -162,6 +156,59 @@ pub fn moved(web_local_0:f64)->Bool {
 return (web_local_0>f64_from_bits(4457293557087583675));
 }
 
+record Branch {path:List<u32>,effective:Bool,}
+record Layout {branches:List<Branch>,order:List<u32>,cycle:List<u32>,}
+pub fn layerTree(parents:List<List<u32>>,visible:List<Bool>)->Layout {
+    let walk=records.dependencies(parents);
+    let root=Branch{path:[],effective:true};
+    var branches:Buffer<Branch>=buffer_fill(length(parents),root);
+    for i in walk.order {
+        let parent=parents.at_or(i,[]).at_or(0,length(parents));
+        let before=branches.at_or(parent,root);
+        branches=branches.set(i,Branch{path:before.path.concat([i]),effective:before.effective && visible.at_or(i,false)});
+    }
+    return Layout{branches:branches.freeze(),order:walk.order,cycle:walk.cycle};
+}
+record Member {parent:u32,direct:Bool,layer:u32,}
+pub fn inherit(rows:List<Member>,missing:u32)->List<u32> {
+    var result:Buffer<u32>=Buffer.empty();
+    for row in rows {
+        let layer=if row.direct {row.layer} else {result.at_or(row.parent,missing)};
+        result=result.push(layer);
+    }
+    return result.freeze();
+}
+record Query {visible:Bool,unassigned:Bool,path:List<u32>,}
+pub fn layerQuery(rows:List<Query>,layer:u32,root:Bool,hidden:Bool)->List<u32> {
+    var picked:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        var present:Bool=false;
+        for ancestor in row.path {present=present || layer==ancestor;}
+        if (hidden || row.visible) && (if root {row.unassigned} else {present}) {picked=picked.push(i);}
+        i=i+1;
+    }
+    return picked.freeze();
+}
+record Membership {before:Bool,after:Bool,assigned:Bool,same:Bool,}
+record Revision {writes:List<u32>,changed:Bool,}
+pub fn reconcile(rows:List<Membership>,inserting:Bool)->Revision {
+    var writes:Buffer<u32>=Buffer.empty();
+    var changed:Bool=false;
+    for row in rows {
+        let assign=row.after && !row.before && inserting;
+        let keep=row.after && row.assigned;
+        writes=writes.push(if assign {2} else {if keep {1} else {0}});
+        changed=changed || (row.assigned && !row.after) || (assign && (!row.assigned || !row.same));
+    }
+    return Revision{writes:writes.freeze(),changed:changed};
+}
+pub fn hiddenRows(visible:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for shown in visible {if !shown {indices=indices.push(i);} i=i+1;}
+    return indices.freeze();
+}
 pub fn compareKeys(a:List<f64>,b:List<f64>)->f64 {
     var order:f64=0f64;
     var i:u32=0;

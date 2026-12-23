@@ -1,0 +1,153 @@
+module StudioAuthorRecords;
+import "js_math.ink" as math;
+import "js_number.ink" as number;
+
+// Each reference is an index into Object.keys order. A missing edge is
+// represented by the node count. Each edge and each node exit costs one
+// step, plus one scan per root. No recursion or graph-size cap.
+record Walk {order:List<u32>,cycle:List<u32>,}
+record Traversal {
+    marks:Buffer<u32>,stack:Buffer<u32>,cursor:Buffer<u32>,sorted:Buffer<u32>,
+    root:u32,depth:u32,cycle:Bool,
+}
+fn enter(t:Traversal,node:u32)->Traversal {
+    let mark=t.marks.at_or(node,2);
+    if mark==2 {return t;}
+    return Traversal{marks:t.marks.set(node,1),stack:t.stack.set(t.depth,node),
+        cursor:t.cursor,sorted:t.sorted,root:t.root,depth:t.depth+1,cycle:mark==1};
+}
+fn advance(edges:List<List<u32>>,t:Traversal)->Traversal {
+    if t.depth==0 {
+        let root=t.root;
+        return enter(Traversal{marks:t.marks,stack:t.stack,cursor:t.cursor,sorted:t.sorted,
+            root:root+1,depth:0,cycle:false},root);
+    }
+    let node=t.stack.at_or(t.depth-1,0);
+    let at=t.cursor.at_or(node,0);
+    let row=edges.at_or(node,[]);
+    if at<length(row) {
+        return enter(Traversal{marks:t.marks,stack:t.stack,cursor:t.cursor.set(node,at+1),sorted:t.sorted,
+            root:t.root,depth:t.depth,cycle:false},row.at_or(at,length(edges)));
+    }
+    return Traversal{marks:t.marks.set(node,2),stack:t.stack,cursor:t.cursor,sorted:t.sorted.push(node),
+        root:t.root,depth:t.depth-1,cycle:false};
+}
+pub fn dependencies(edges:List<List<u32>>)->Walk {
+    let count=length(edges);
+    var budget:u32=count+count;
+    for row in edges {budget=budget+length(row);}
+    let start=Traversal{marks:buffer_fill(count,0),stack:buffer_fill(count+1,0),cursor:buffer_fill(count,0),
+        sorted:Buffer.empty(),root:0,depth:0,cycle:false};
+    let end=repeat_until(budget,start,fn(t)=>t.cycle,fn(step)=>fn(t)=>advance(edges,t));
+    var path:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for item in end.stack.freeze() {
+        if end.cycle && i<end.depth {path=path.push(item);}
+        i=i+1;
+    }
+    return Walk{order:end.sorted.freeze(),cycle:path.freeze()};
+}
+
+pub fn safe(key:String)->Bool {
+    return key!="__proto__" && key!="prototype" && key!="constructor";
+}
+pub fn named(key:String)->Bool {return key!="" && safe(key);}
+pub fn worldName(key:String)->Bool {
+    let count=string_byte_len(key);
+    if count==0 || count>96 || !safe(key) {return false;}
+    var valid:Bool=true;
+    for i in 0..96 { if i<count {
+        let c=string_byte_at(key,i).fold(fn(x)=>x,fn(unit)=>0);
+        valid=valid && ((c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==95 ||
+            (i>0 && (c==46 || c==45)));
+        }
+    }
+    return valid;
+}
+pub fn hash(units:List<f64>,seed:f64)->f64 {
+    var h:f64=number.unsigned_right(seed,0f64);
+    for c in units {h=math.imul(number.bit_xor(h,c),16777619f64);}
+    return number.unsigned_right(h,0f64);
+}
+pub fn derived(owner:String,rule:String,key:String)->String {
+    return string_concat("@/",string_concat(owner,string_concat("/",string_concat(rule,string_concat("/",key)))));
+}
+
+// Merge plans refer to the host's own entries. The same slots are used
+// for JSON overlays, null-removing property patches and scope resolution.
+record Slot {prior:Bool,incoming:Bool,erase:Bool,nested:Bool,}
+record Write {index:u32,action:u32,}
+pub fn overlay(slots:List<Slot>)->List<Write> {
+    var out:Buffer<Write>=Buffer.empty();
+    var i:u32=0;
+    for slot in slots {
+        if !slot.erase {
+            let action:u32=if !slot.incoming {0} else {if slot.prior && slot.nested {2} else {1}};
+            out=out.push(Write{index:i,action:action});
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Layer {project:Bool,prefab:Bool,instance:Bool,}
+record Choice {index:u32,scope:u32,}
+pub fn resolve(rows:List<Layer>)->List<Choice> {
+    var out:Buffer<Choice>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if row.project || row.prefab || row.instance {
+            out=out.push(Choice{index:i,scope:if row.instance {2} else {if row.prefab {1} else {0}}});
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Value {same:Bool,scope:String,}
+pub fn combine(columns:List<List<Value>>)->List<u32> {
+    var choices:Buffer<u32>=Buffer.empty();
+    for column in columns {
+        var conflict:Bool=false;
+        var local:Bool=false;
+        for row in column {
+            conflict=conflict || !row.same;
+            local=local || row.scope=="prefab" || row.scope=="instance";
+        }
+        choices=choices.push(if conflict {2} else {if local {1} else {0}});
+    }
+    return choices.freeze();
+}
+pub fn stored(keys:List<String>,count:u32)->List<String> {
+    var out:Buffer<String>=Buffer.empty();
+    for key in keys {if key!="properties" {out=out.push(key);}}
+    if count>0 {out=out.push("properties");}
+    return out.freeze();
+}
+pub fn definition(key:String,kind:String,validFields:Bool,count:u32,distinct:u32,strings:Bool,lo:f64,hi:f64)->u32 {
+    if !worldName(key) || !validFields || !(kind=="boolean" || kind=="string" || kind=="number" || kind=="enum") {return 1;}
+    if kind=="enum" && (!strings || count==0 || count>128 || count!=distinct) {return 2;}
+    if kind=="number" && !(lo<=hi) {return 3;}
+    return 0;
+}
+pub fn accepts(kind:String,actual:String,value:f64,lo:f64,hi:f64,member:Bool)->Bool {
+    if kind=="enum" {return member;}
+    if kind=="number" {return actual=="number" && is_finite(value) && value>=lo && value<=hi;}
+    return actual==kind;
+}
+pub fn identity(id:String,seed:f64,next:f64)->Bool {
+    return named(id) && is_finite(seed) && floor(seed)==seed && next>=1f64 && next<=9007199254740991f64 && floor(next)==next;
+}
+record Entity {
+    key:String, same:Bool,kind:String,seed:f64,maps:Bool,
+    parent:Bool,style:Bool,host:Bool,surface:Bool,uv:Bool,owner:Bool,stable:Bool,
+}
+pub fn entity(e:Entity)->u32 {
+    if !named(e.key) || !e.same || !named(e.kind) || !is_finite(e.seed) || floor(e.seed)!=e.seed {return 1;}
+    if !e.maps {return 2;}
+    if !e.parent {return 3;}
+    if !e.style {return 4;}
+    if !e.host {return 5;}
+    if !e.surface {return 6;}
+    if !e.uv {return 7;}
+    if !e.owner {return 8;}
+    return if e.stable {0} else {9};
+}

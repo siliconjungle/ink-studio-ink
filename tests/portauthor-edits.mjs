@@ -8,7 +8,7 @@ const K=original.KIT, A=K.authoring, api={}, successful=new Set();
 installEdits(I,K,(path,fn,{partial})=>{
   const [,,part,name]=path.split('.'), ref=A[part][name];
   assert.equal(ref.length,fn.length,path);
-  assert.equal(partial,name==='planWrap'||(!['tilesetFaces','tilesetEyedrop','tilesetPrimitiveGeometry'].includes(part)&&name!=='visibleBreakables'));
+  assert.equal(partial,name==='planWrap'||name==='plan'||part==='sceneLayerFrames'||part==='tilesetComponentSelection');
   (api[part]??={})[name]=(...args)=>{
     let expected;
     try{expected=ref(...args)}
@@ -94,6 +94,17 @@ for(const instance of ['north','door','west','unknown']){
   assert.equal(pair[0].layerOf(instance),pair[1].layerOf(instance));
 }
 layers.prepare({});
+const mixedLayers={...scene,sceneLayers:{layers:{inner:{parent:'outer'},outer:{visible:false}},
+  members:{north:'inner',door:null}}};
+const inherited=layers.prepare(mixedLayers);
+assert.deepEqual([...inherited[1].branches.keys()],['outer','inner']);
+assert.deepEqual(inherited[1].branch(null),['door','west']);
+assert.deepEqual(inherited[1].branch('outer',{includeHidden:false}),[]);
+layers.reconcile(mixedLayers,{north:{},door:{},east:{}},'door');
+layers.reconcile(mixedLayers,{north:{},door:{},east:{}},'north');
+layers.reconcile(mixedLayers,mixedLayers.instances);
+layers.reconcile(mixedLayers,{});
+layers.prepare({sceneLayers:{layers:{a:{parent:'b'},b:{parent:'c'},c:{parent:'b'}}}});
 layers.prepare({sceneLayers:{layers:{a:{parent:'a'}}}});
 layers.prepare({sceneLayers:{layers:{wrong:{label:'x'.repeat(161)}}}});
 layers.reconcile(scene,{north:scene.instances.north,newHouse:{}});

@@ -1,3 +1,5 @@
+import {prefabServices} from './portauthor-prefabs.mjs';
+import {recordServices} from './portauthor-records.mjs';
 import {numericKernels} from './portauthor-values.mjs';
 import {constructionPlane,objectPoints} from './portauthor-adapters.mjs';
 
@@ -7,10 +9,39 @@ import {geometry,wrapEdits} from './portauthor-geometry.mjs';
 import {installTiles} from './portauthor-tiles.mjs';
 
 export function install({ink,provide,original}){
+  const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
+  const services={};
+  const prefabs=installPrefabs(ink('portauthor_prefabs'),K,provide,services,records);
+  services.sceneInstances=prefabs.sceneInstances;
+  services.scenePrefabs={...K.authoring.scenePrefabs,...prefabs.scenePrefabs};
   const base=installTiles(ink('portauthor_tiles'),provide);
   const sheets=installSheets(ink('portauthor_sheets'),original('KIT.procedural.data.freeze'),base,provide);
-  const core=installCore({ink,provide,original},sheets);
-  installEdits(ink('portauthor_edits'),original('KIT'),provide,{...core,tilesets:sheets});
+  const localKit={authoring:K.authoring,procedural:K.procedural,meshTopology:K.meshTopology,sceneGraph:K.sceneGraph,
+    world:{data:records.world},diorama:{solidBounds:K.diorama.solidBounds,solidFrames:{inverse:prefabs.inverse}}};
+  Object.assign(services,installCore({ink,provide,original},sheets,prefabs,localKit),{tilesets:sheets});
+  services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provide,services);
+}
+
+export function installPrefabs(I,K,provide,services=K.authoring,records={world:K.world.data,data:K.procedural.data}){
+  const api=prefabServices(I,K,services,records);
+  // Requirements still order and intern sheet names in JS. Scene review,
+  // import resolution, and edit reports also use the host's model services.
+  const full=new Set(['origin','placements','checkProvenance','read','orient','assetSocket']);
+  for(const domain of ['scenePrefabs','prefabBillboards','sceneInstances'])
+    for(const [key,fn] of Object.entries(api[domain]))
+      provide('KIT.authoring.'+domain+'.'+key,fn,{partial:!full.has(key)});
+  return api;
+}
+
+export function installRecords(I,provide){
+  const services=recordServices(I);
+  for(const domain of ['data','customProperties']){
+    for(const [key,fn] of Object.entries(services[domain])){
+      const partial=domain==='data'?['clone','merge','validate'].includes(key):['project','combine'].includes(key);
+      provide('KIT.authoring.'+domain+'.'+key,fn,{partial});
+    }
+  }
+  return services;
 }
 
 export function installEdits(functions,K,provide,core={}){
@@ -25,10 +56,11 @@ export function installEdits(functions,K,provide,core={}){
     tilesetComponentSelection:componentSelection(I,K,services,freeze,faces.tilesetFaces.isSourceBinding)};
   for(const [domain,methods] of Object.entries(parts))
     for(const [key,fn] of Object.entries(methods)){
-      const partial=key==='planWrap'||(domain==='sceneLayers'&&key!=='visibleBreakables')||
+      const partial=key==='planWrap'||(domain==='sceneLayers'&&key==='plan')||
         domain==='sceneLayerFrames'||domain==='tilesetComponentSelection';
       provide('KIT.authoring.'+domain+'.'+key,fn,{partial});
     }
+  return parts.sceneLayers;
 }
 
 export function installSheets(I,freeze,base,provide){
@@ -40,14 +72,14 @@ export function installSheets(I,freeze,base,provide){
   return {...base,...tilesets};
 }
 
-export function installCore({ink,provide,original},sheets){
-  const I=numericKernels(ink('portauthor_core')), kit=original('KIT'), selectors=original('TargetSelectors');
+export function installCore({ink,provide,original},sheets,prefabs,kit=original('KIT')){
+  const I=numericKernels(ink('portauthor_core')),selectors=original('TargetSelectors');
   const points=objectPoints(I,kit,selectors);
   const {sceneInstances,tilesets}=kit.authoring;
   const plane=constructionPlane(I,{
     procedural:kit.procedural,meshTopology:kit.meshTopology,
-    authoring:{objectPoints:points,sceneInstances,tilesets:sheets??tilesets}
-  },selectors,original('CameraLens'));
+    authoring:{objectPoints:points,sceneInstances:prefabs?.sceneInstances??sceneInstances,tilesets:sheets??tilesets}
+  },selectors,prefabs??original('CameraLens'));
   // Frozen reports must remain visible in Studio's private immutable-node registry.
   for(const [domain,api,full] of [
     ['constructionPlane',plane,['point','project','quantize']],

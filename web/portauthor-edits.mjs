@@ -238,44 +238,46 @@ export function sceneLayers(I,K,A,freeze){
     for (const [instance,layer] of Object.entries(members))
       if (!own(instances,instance) || layer !== null && !known(layer))
         throw new RangeError('Invalid layer membership for prefab instance '+instance);
-    const branches = new Map(), visiting = new Set();
-    function visit(key) {
-      if (branches.has(key)) return branches.get(key);
-      if (visiting.has(key)) throw new RangeError('Scene layer parent cycle at '+key);
-      visiting.add(key);
-      const row = layers[key], parent = row.parent === undefined ? null : visit(row.parent);
-      const branch = {id:key,label:row.label ?? key,parent:row.parent ?? null,...I.layerState(row.visible!==false,parent?.effectiveVisible??true),path:[...(parent?.path ?? []),key]};
-      branches.set(key,branch);
-      visiting.delete(key);
-      return branch;
+    const keys=Object.keys(layers),indices=new Map(keys.map((key,i)=>[key,i]));
+    const tree=I.layerTree(keys.map(k=>layers[k].parent===undefined?[]:[indices.get(layers[k].parent)]),
+      keys.map(k=>layers[k].visible!==false));
+    if(tree.cycle.length)throw new RangeError('Scene layer parent cycle at '+keys[tree.cycle.at(-1)]);
+    const branches=new Map(tree.order.map(i=>{
+      const key=keys[i],row=layers[key],branch=tree.branches[i];
+      return [key,{id:key,label:row.label??key,parent:row.parent??null,visible:row.visible!==false,
+        effectiveVisible:branch.effective,path:branch.path.map(j=>keys[j])}];
+    }));
+    const names=Object.keys(members).length?[...A.scenePrefabs.placements(instances).keys()]:[];
+    const lookup=new Map(names.map((key,i)=>[key,i]));
+    const placements=I.inherit(names.map(key=>({
+      parent:lookup.get(instances[key].parent??instances[key].mirror?.source)??names.length,
+      direct:own(members,key),layer:indices.get(members[key])??keys.length
+    })),keys.length);
+    const layerOf=instance=>keys[placements[lookup.get(instance)]]??null;
+    const isVisible=instance=>branches.get(layerOf(instance))?.effectiveVisible??true;
+    function branch(layer,{includeHidden=true}={}){
+      if(layer!==null&&!known(layer))throw new RangeError('Unknown scene layer '+layer);
+      const population=Object.keys(instances).sort();
+      const rows=population.map(key=>{
+        const assigned=layerOf(key);
+        return {visible:isVisible(key),unassigned:assigned===null,path:(branches.get(assigned)?.path??[]).map(k=>indices.get(k)??keys.length)};
+      });
+      return I.layerQuery(rows,indices.get(layer)??keys.length,layer===null,!!includeHidden).map(i=>population[i]);
     }
-    for (const key of Object.keys(layers)) visit(key);
-    const placementLayers = new Map();
-    if (Object.keys(members).length) for (const key of A.scenePrefabs.placements(instances).keys()) {
-      const instance = instances[key], carrier = instance.parent ?? instance.mirror?.source;
-      placementLayers.set(key,own(members,key) ? members[key] : placementLayers.get(carrier) ?? null);
-    }
-    const layerOf = instance => placementLayers.get(instance) ?? null;
-    const isVisible = instance => branches.get(layerOf(instance))?.effectiveVisible ?? true;
-    const branch = (layer,{includeHidden=true}={}) => {
-      if (layer !== null && !known(layer)) throw new RangeError('Unknown scene layer '+layer);
-      return Object.keys(instances).filter(key=> {
-        const assigned = layerOf(key);
-        return I.inBranch(!!includeHidden,isVisible(key),layer===null,assigned===null,!!branches.get(assigned)?.path.includes(layer));
-      }).sort();
-    };
     return {branches,layerOf,isVisible,branch,insertion};
   }
 
-  function reconcile(scene, instances, source) {
-    const state = scene.sceneLayers;
-    if (state === undefined) return {};
-    const {own,equal} = K.world.data, members = Object.fromEntries(
-      Object.entries(state.members ?? {}).filter(([id])=>own(instances,id)));
-    const layer = state.insertion ?? (source === undefined ? undefined : prepare(scene).layerOf(source));
-    if (layer !== undefined) for (const id of Object.keys(instances))
-      if (!own(scene.instances,id)) members[id] = layer;
-    return equal(members,state.members ?? {}) ? {} : {sceneLayers:{...state,members}};
+  function reconcile(scene,instances,source){
+    const state=scene.sceneLayers;
+    if(state===undefined)return {};
+    const {own}=K.world.data,prior=state.members??{};
+    const layer=state.insertion??(source===undefined?undefined:prepare(scene).layerOf(source));
+    const keys=[...new Set([...Object.keys(prior),...Object.keys(instances)])];
+    const revision=I.reconcile(keys.map(key=>({before:own(scene.instances,key),after:own(instances,key),
+      assigned:own(prior,key),same:prior[key]===layer})),layer!==undefined);
+    if(!revision.changed)return {};
+    const members=Object.fromEntries(revision.writes.flatMap((action,i)=>action?[[keys[i],action===2?layer:prior[keys[i]]]]:[]));
+    return {sceneLayers:{...state,members}};
   }
 
   function plan(scene, env, request = {}) {
@@ -353,7 +355,9 @@ export function sceneLayers(I,K,A,freeze){
   function visibility(source, links) {
     if (source?.sceneLayers === undefined) return;
     const layers = prepare(source), solids=new Set(), meshes=new Set(), effects=new Set(), instances=new Set();
-    for (const [id,link] of links) if (!layers.isVisible(id)) {
+    const rows=[...links];
+    for(const i of I.hiddenRows(rows.map(([id])=>layers.isVisible(id)))) {
+      const [id,link]=rows[i];
       instances.add(id);
       for (const key of link.solids) solids.add(key);
       for (const {object} of link.meshes.values()) meshes.add(object);

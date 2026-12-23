@@ -161,8 +161,8 @@ writeFileSync('web/portauthor-adapters.mjs',banner+planes+points);
 
 // Each catalog entry pairs a Studio function with a fixed record or scalar
 // signature. Keep object access, optional fields, callbacks and identity in JS.
-function catalog(module,entries,extra=''){
-  const lines=['module StudioAuthor'+module+';',...output.slice(1,4)];
+function catalog(module,entries,extra='',imports=[]){
+  const lines=['module StudioAuthor'+module+';',...output.slice(1,4),...imports];
   for(const [name,expression,types] of entries){
     const tree=parse('const kernel='+expression);
     const fn=tree.statements[0].declarationList.declarations[0].initializer;
@@ -368,10 +368,8 @@ const rules=[
   ['pickSource','(preferred,count)=>preferred>=0?preferred:count===1?0:-1',[n,n]],
   ['stampPoint','(p,a,s)=>[p[0]+a[0]*s,p[1]+a[1]*s,p[2]+a[2]*s]',[v,v,n]],
   ['conflictReason',"(kind,taken)=>taken?kind+'-id-in-use':''",[s,b]],
-  ['layerState','(visible,parent)=>({visible,effectiveVisible:visible && parent})',[b,b]],
   ['layerLimit','size=>size<=256',[n]],
   ['labelSize','size=>size<=160',[n]],
-  ['inBranch','(hidden,visible,root,empty,member)=>(hidden || visible) && (root?empty:member)',[b,b,b,b,b]],
   ['scope',"(given,action)=>given && (action==='inspect'||action==='center'||action==='set-origins')",[b,s]],
   ['canEdit','(set,scoped,valid,root)=>!(set||scoped) || valid || root',[b,b,b,b]],
   ['move','(same,explicit)=>!same||!explicit',[b,b]],
@@ -392,6 +390,59 @@ const rules=[
   ['moved','distance=>distance>1e-10',[n]]
 ];
 catalog('Edits',rules,`
+record Branch {path:List<u32>,effective:Bool,}
+record Layout {branches:List<Branch>,order:List<u32>,cycle:List<u32>,}
+pub fn layerTree(parents:List<List<u32>>,visible:List<Bool>)->Layout {
+    let walk=records.dependencies(parents);
+    let root=Branch{path:[],effective:true};
+    var branches:Buffer<Branch>=buffer_fill(length(parents),root);
+    for i in walk.order {
+        let parent=parents.at_or(i,[]).at_or(0,length(parents));
+        let before=branches.at_or(parent,root);
+        branches=branches.set(i,Branch{path:before.path.concat([i]),effective:before.effective && visible.at_or(i,false)});
+    }
+    return Layout{branches:branches.freeze(),order:walk.order,cycle:walk.cycle};
+}
+record Member {parent:u32,direct:Bool,layer:u32,}
+pub fn inherit(rows:List<Member>,missing:u32)->List<u32> {
+    var result:Buffer<u32>=Buffer.empty();
+    for row in rows {
+        let layer=if row.direct {row.layer} else {result.at_or(row.parent,missing)};
+        result=result.push(layer);
+    }
+    return result.freeze();
+}
+record Query {visible:Bool,unassigned:Bool,path:List<u32>,}
+pub fn layerQuery(rows:List<Query>,layer:u32,root:Bool,hidden:Bool)->List<u32> {
+    var picked:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        var present:Bool=false;
+        for ancestor in row.path {present=present || layer==ancestor;}
+        if (hidden || row.visible) && (if root {row.unassigned} else {present}) {picked=picked.push(i);}
+        i=i+1;
+    }
+    return picked.freeze();
+}
+record Membership {before:Bool,after:Bool,assigned:Bool,same:Bool,}
+record Revision {writes:List<u32>,changed:Bool,}
+pub fn reconcile(rows:List<Membership>,inserting:Bool)->Revision {
+    var writes:Buffer<u32>=Buffer.empty();
+    var changed:Bool=false;
+    for row in rows {
+        let assign=row.after && !row.before && inserting;
+        let keep=row.after && row.assigned;
+        writes=writes.push(if assign {2} else {if keep {1} else {0}});
+        changed=changed || (row.assigned && !row.after) || (assign && (!row.assigned || !row.same));
+    }
+    return Revision{writes:writes.freeze(),changed:changed};
+}
+pub fn hiddenRows(visible:List<Bool>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for shown in visible {if !shown {indices=indices.push(i);} i=i+1;}
+    return indices.freeze();
+}
 pub fn compareKeys(a:List<f64>,b:List<f64>)->f64 {
     var order:f64=0f64;
     var i:u32=0;
@@ -416,7 +467,7 @@ pub fn fraction(index:f64,count:f64)->List<f64> {
     }
     return [index/a,count/a];
 }
-`);
+`,['import "portauthor_records.ink" as records;']);
 const faceFile='p23-tileset-faces',layerFile='p23-scene-layers',frameFile='p23-scene-layer-frames';
 const faces=rewrite(portion(faceFile,'  function sourceBindings(','  function splitSources(')+
   portion(faceFile,'  function extrusionUpdates(','  function prepare(')+
@@ -449,10 +500,51 @@ const faces=rewrite(portion(faceFile,'  function sourceBindings(','  function sp
 const layers=rewrite(portion(layerFile,'  const fields','  A.sceneLayers ='),[
   ['Object.keys(layers).length>256','!I.layerLimit(Object.keys(layers).length)'],
   ['row.label.length>160','!I.labelSize(row.label.length)'],
-  ['visible:row.visible !== false,\n        effectiveVisible:row.visible !== false && (parent?.effectiveVisible ?? true)',
-   '...I.layerState(row.visible!==false,parent?.effectiveVisible??true)'],
-  ['(includeHidden || isVisible(key)) &&\n          (layer === null ? assigned === null : branches.get(assigned)?.path.includes(layer))',
-   'I.inBranch(!!includeHidden,isVisible(key),layer===null,assigned===null,!!branches.get(assigned)?.path.includes(layer))'],
+  [portion(layerFile,'    const branches = new Map()','  function plan('),`    const keys=Object.keys(layers),indices=new Map(keys.map((key,i)=>[key,i]));
+    const tree=I.layerTree(keys.map(k=>layers[k].parent===undefined?[]:[indices.get(layers[k].parent)]),
+      keys.map(k=>layers[k].visible!==false));
+    if(tree.cycle.length)throw new RangeError('Scene layer parent cycle at '+keys[tree.cycle.at(-1)]);
+    const branches=new Map(tree.order.map(i=>{
+      const key=keys[i],row=layers[key],branch=tree.branches[i];
+      return [key,{id:key,label:row.label??key,parent:row.parent??null,visible:row.visible!==false,
+        effectiveVisible:branch.effective,path:branch.path.map(j=>keys[j])}];
+    }));
+    const names=Object.keys(members).length?[...A.scenePrefabs.placements(instances).keys()]:[];
+    const lookup=new Map(names.map((key,i)=>[key,i]));
+    const placements=I.inherit(names.map(key=>({
+      parent:lookup.get(instances[key].parent??instances[key].mirror?.source)??names.length,
+      direct:own(members,key),layer:indices.get(members[key])??keys.length
+    })),keys.length);
+    const layerOf=instance=>keys[placements[lookup.get(instance)]]??null;
+    const isVisible=instance=>branches.get(layerOf(instance))?.effectiveVisible??true;
+    function branch(layer,{includeHidden=true}={}){
+      if(layer!==null&&!known(layer))throw new RangeError('Unknown scene layer '+layer);
+      const population=Object.keys(instances).sort();
+      const rows=population.map(key=>{
+        const assigned=layerOf(key);
+        return {visible:isVisible(key),unassigned:assigned===null,path:(branches.get(assigned)?.path??[]).map(k=>indices.get(k)??keys.length)};
+      });
+      return I.layerQuery(rows,indices.get(layer)??keys.length,layer===null,!!includeHidden).map(i=>population[i]);
+    }
+    return {branches,layerOf,isVisible,branch,insertion};
+  }
+
+  function reconcile(scene,instances,source){
+    const state=scene.sceneLayers;
+    if(state===undefined)return {};
+    const {own}=K.world.data,prior=state.members??{};
+    const layer=state.insertion??(source===undefined?undefined:prepare(scene).layerOf(source));
+    const keys=[...new Set([...Object.keys(prior),...Object.keys(instances)])];
+    const revision=I.reconcile(keys.map(key=>({before:own(scene.instances,key),after:own(instances,key),
+      assigned:own(prior,key),same:prior[key]===layer})),layer!==undefined);
+    if(!revision.changed)return {};
+    const members=Object.fromEntries(revision.writes.flatMap((action,i)=>action?[[keys[i],action===2?layer:prior[keys[i]]]]:[]));
+    return {sceneLayers:{...state,members}};
+  }
+
+`],
+  ['for (const [id,link] of links) if (!layers.isVisible(id)) {',
+   'const rows=[...links];\n    for(const i of I.hiddenRows(rows.map(([id])=>layers.isVisible(id)))) {\n      const [id,link]=rows[i];'],
   ["layer !== undefined && ['inspect','center','set-origins'].includes(action)","I.scope(layer!==undefined,text(action))"],
   ["((action !== 'inspect' || scoped) && !(id(layer) || layer === null && action !== 'set'))",
    "!I.canEdit(action!=='inspect',scoped,id(layer),layer===null && action!=='set')"],
@@ -552,5 +644,51 @@ export function wrapEdits(I,topology,freeze,tilesets,isSourceBinding){
     I.sameAtlas({width,height},{width:size[0],height:size[1]});
 `+wraps+`
   return {activeWraps,planWrap,sameMaterial};
+}
+`);
+
+// Lower both V.mul and M.mul without conflating the two conventions.
+// Matrix and vector helpers retain k0-math's arithmetic order.
+const spaceStart=output.length;
+namespace('V',{add:[v,v],sub:[v,v],dot:[v,v],cross:[v,v],mad:[v,v,n],len:[v],dist:[v,v]});
+namespace('M',{id:[],rot:[v,n],mul:[m,m],app:[m,v],det:[m],tr:[m]});
+formula('scale','(a,s)=>[a[0]*s,a[1]*s,a[2]*s]',[v,n]);
+formula('normalize','(v,l)=>[v[0]/l,v[1]/l,v[2]/l]',[v,n]);
+formula('stretch','(a,s)=>['+Array.from({length:9},(_,i)=>'a['+i+']*s').join(',')+']',[m,n]);
+formula('reflect','v=>['+Array.from({length:9},(_,i)=>(i%4===0?'1':'0')+'-2*v['+Math.floor(i/3)+']*v['+(i%3)+']').join(',')+']',[v]);
+formula('snap','(angle,limit,step)=>{const radians=Math.PI/180;const steps=Math.floor(limit/step),index=Math.round(angle/radians/step);return Math.max(-steps,Math.min(steps,index))*step*radians}',[n,n,n]);
+formula('angles','basis=>{const level=Math.hypot(basis[2],basis[8]);const pitch=Math.atan2(-basis[5],level);const yaw=level>1e-8?Math.atan2(basis[2],basis[8]):Math.atan2(-basis[6],basis[0]);const roll=level>1e-8?Math.atan2(basis[3],basis[4]):0;return [yaw,pitch,roll]}',[m]);
+formula('close','(a,b)=>Math.abs(a-b)<=1e-8*Math.max(1,Math.abs(a),Math.abs(b))',[n,n]);
+writeFileSync('src/portauthor_space.ink',banner+['module StudioAuthorSpace;',...output.slice(1,4),
+  ...output.slice(spaceStart)].join('\n')+'\n');
+
+// Keep callback invocation, engine-side expansion and report freezing on
+// the JS side. Dependency traversal and frame operations are shared by both
+// edit planners and the runtime placement adapter.
+const prefabFile='p23-scene-prefabs';
+const plans=rewrite(portion(prefabFile,'  function savedPlacement(','  function placedOrigin(')+
+  portion(prefabFile,'  function planReparent(','  function expand(')+
+  portion(prefabFile,'  function planMirror(','  function review('),[
+  ['V.sub(proper.point(pivot),pivot)','I.shift(proper.point(pivot),pivot)'],
+  ['const {id,own,record} = K.world.data, {clone,freeze} = K.procedural.data;', ''],
+  ['const {id,own,record,equal} = K.world.data, {clone,freeze} = K.procedural.data;', ''],
+  [portion(prefabFile,'    const children = new Map();','    for (const id of subtree)'),
+    '    const subtree=descendants(scene.instances,instance);\n'],
+  ['A.constructionPlane.forScene(scene)','services.constructionPlane.forScene(scene)']
+]);
+const boardPlan=rewrite(portion('p23-prefab-billboards','  function plan(','  const presentation'),[
+  ['    const { equal, record } = K.world.data;',''],
+  ['A.sceneInstances.prefabSelection','services.sceneInstances.prefabSelection'],
+  ['A.scenePrefabs.expand','expand'],
+  ['K.procedural.data.freeze','freeze'],
+  ['    for (const [id, link] of links) {','    const inherited=sources(instances,targets);\n    for (const [id, link] of links) {'],
+  [portion('p23-prefab-billboards','        let ancestor =','        if (ancestor !== undefined)'),
+    '        const ancestor=inherited.get(id);\n']
+]);
+writeFileSync('web/portauthor-plans.mjs',banner+`
+export function planners(I,services,{id,own,record,equal,clone,freeze,expand,objects,descendants,sources,
+  reflected,compose,flipX,transform,authored,placements,inverse,sameFrame,mirrorPlane,read}){
+`+(plans+boardPlan).replace(/[ \t]+$/gm,'')+`
+  return {planReparent,planMirror,plan};
 }
 `);
