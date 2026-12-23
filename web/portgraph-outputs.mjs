@@ -3,15 +3,15 @@ import {geometryOutputs} from './portgraph-geometry.mjs';
 import {clockOutputs} from './portgraph-clock.mjs';
 import {sessionNodes} from './portgraph-sessions.mjs';
 
-export function installOutputs({ink,provide,original},literal){
+export function installOutputs({ink,provide,original,load=original},literal){
   const K=Object.fromEntries(Object.entries(ink('portgraph_outputs')).filter(([k])=>k.startsWith('graph_'))
     .map(([k,v])=>[k.slice(6),v]));
   const bind=(name,fn,partial=false,branch='graph',method='run')=>
     provide('KIT.procedural.'+branch+'.operations.'+name.replace('.','%2E')+'.'+method,fn,{partial});
   const geometry=geometryOutputs(K),timing=timingOutputs(K);
   for(const [key,fn] of Object.entries({...geometry,...timing}))bind(key,fn);
-  for(const [key,fn] of Object.entries(clockOutputs(K,original)))bind(key,fn,true);
-  const sessions=sessionNodes(K,original,geometry);
+  for(const [key,fn] of Object.entries(clockOutputs(K,original,load)))bind(key,fn,true);
+  const sessions=sessionNodes(K,original,geometry,load);
   bind('sim.define',sessions.define,true);
   for(const kind of ['run','mpm'])bind('sim.'+kind,sessions[kind],true,'graph','instantiate');
   // Intern property keys as handles. Ink can then plan dynamic schemas and

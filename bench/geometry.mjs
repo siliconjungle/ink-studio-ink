@@ -279,4 +279,15 @@ export function workloads(add){
       return field.distance[k]+field.nearest[k];
     };
   },{minSamples:4});
+  add('geometry/clip convex shell and order caps',({KIT:{procedural:{geometry}}})=>{
+    const points=sequence(8,i=>[i&1?1:-1,i&2?1:-1,i&4?1:-1]);
+    const faces=[[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]]
+      .map(row=>({points:row.map(id=>points[id])}));
+    const planes=[{normal:[1,.5,0],offset:.2},{normal:[-.5,1,.5],offset:.6}];
+    return i=>{
+      planes[0].offset=.2+(i&15)/32;
+      const shell=geometry.clipConvexFaces(faces,planes);
+      return shell.length+shell.at(-1).points[0][0];
+    };
+  },{minSamples:8});
 }

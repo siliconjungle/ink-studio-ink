@@ -415,3 +415,57 @@ pub fn graph_resample(path:Path,samples:u32,closed:Bool)->List<r.Point> {
     }
     return out.freeze();
 }
+pub fn graph_noiseBlend(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.round(number.add(web_local_0,number.multiply(number.subtract(web_local_1,web_local_0),number.divide(web_local_2,f64_from_bits(4643176031446892544)))));
+}
+pub fn graph_trackingReset(web_local_0:Bool,web_local_1:f64,web_local_2:f64)->Bool {
+return (web_local_0||(web_local_1<web_local_2));
+}
+
+pub fn graph_overlay(data:List<f64>,grain:List<f64>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for value in data {
+        let lane=rem_or(i,4,0);
+        let alpha=i+3-lane;
+        let weight=grain.at_or(alpha,0f64);
+        out=out.push(if lane==3||data.at_or(alpha,0f64)==0f64||weight==0f64 {value} else {
+            graph_noiseBlend(value,grain.at_or(i,0f64),weight)
+        });
+        i=i+1;
+    }
+    return out.freeze();
+}
+record RowEdit {mode:String,start:u32,count:u32,source:f64,}
+fn spanRows(edit:RowEdit,height:u32)->List<u32> {
+    let end=if edit.start+edit.count<height {edit.start+edit.count} else {height};
+    return if edit.start>=end {[]} else {ids(end-edit.start)};
+}
+pub fn graph_scanlines(edits:List<RowEdit>,height:u32)->List<f64> {
+    var skip:Buffer<Bool>=buffer_fill(height,false);
+    for edit in edits {
+        if edit.mode=="skip" {
+            for i in spanRows(edit,height) {skip=skip.set(edit.start+i,true);}
+        }
+    }
+    var next:u32=0;
+    var rows:Buffer<f64>=buffer_fill(height,-1f64);
+    for row in ids(height) {
+        if !skip.at_or(row,false) {
+            rows=rows.set(next,f64_from_u32(row));
+            next=next+1;
+        }
+    }
+    for edit in edits {
+        if edit.mode!="skip" {
+            let from=if edit.source<0f64 {numeric.max(0f64,f64_from_u32(edit.start)-1f64)} else {edit.source};
+            let value=if edit.mode=="repeat"&&from<f64_from_u32(height) {from} else {-1f64};
+            for i in spanRows(edit,height) {rows=rows.set(edit.start+i,value);}
+        }
+    }
+    return rows.freeze();
+}
+record Observation {frame:u32,time:f64,}
+pub fn graph_observations(first:u32,end:u32,fps:f64)->List<Observation> {
+    return ids(end-first).map(fn(i)=>Observation{frame:first+i,time:number.divide(f64_from_u32(first+i),fps)});
+}

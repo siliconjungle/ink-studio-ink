@@ -1,7 +1,7 @@
 import {list,record} from './portgraph-abi.mjs';
 
 const plain=v=>record(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
-export function sessionNodes(K,original,geometry){
+export function sessionNodes(K,original,geometry,load){
   function portable(value){
     if(value===null||typeof value==='string'||typeof value==='boolean')return value;
     if(Number.isFinite(value))return K.portableNumber(value);
@@ -23,7 +23,7 @@ export function sessionNodes(K,original,geometry){
       if(!Number.isFinite(time)||time<0)throw new RangeError('Raster simulation time is outside its fixed-tick range');
       return K.sampleTick(time,dt);
     }
-    const timing=original('KIT.procedural.takeTime'),frame=timing.requireFrame(take);
+    const timing=load('KIT.procedural.takeTime'),frame=load('KIT.procedural.takeTime.requireFrame')(take);
     const domain=K.clockDomain(dt,frame.dt,frame.frameDt);
     if(domain===1)return take.tick;
     if(domain===2)return take.frame;

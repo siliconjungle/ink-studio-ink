@@ -1,3 +1,4 @@
+import {installTimeline} from './portgraph-timeline.mjs';
 import {installAssets} from './portgraph-assets.mjs';
 import {vectors} from './portgraph-vectors.mjs';
 import {installGroups} from './portgraph-groups.mjs';
@@ -206,6 +207,7 @@ export function installCore({ink,provide}){
   provide(prefix+'arrays.broadcast',(arrays,{mode,limit}={})=>broadcast(K,{arrays,mode,limit}).value);
 }
 export function install(bridge){
+  installTimeline(bridge);
   installAssets(bridge);
   installCore(bridge);
   installGroups(bridge,{literal,valid});

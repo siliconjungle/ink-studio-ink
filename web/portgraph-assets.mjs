@@ -194,7 +194,7 @@ function broadcast(K){
   }
   return {smpteColorBars,tvStatic};
 }
-export function installAssets({ink,provide,original}){
+export function installAssets({ink,provide,original,load=original}){
   const K=Object.fromEntries(Object.entries(ink('portgraph_assets')).filter(([name])=>name.startsWith('graph_'))
     .map(([name,fn])=>[name.slice(6),fn]));
   const bind=(name,fn,partial=false)=>provide('KIT.procedural.graph.'+name,fn,{partial});
@@ -211,5 +211,5 @@ export function installAssets({ink,provide,original}){
   proc('path',({points,options})=>G.path(points,options));
   proc('smpteColorBars',({options})=>({value:G.smpteColorBars(options)}));
   proc('tvStatic',({options},{time,seed})=>({value:G.tvStatic({time,seed,...options})}));
-  layeredAssets(K,bind,original,validRaster);
+  layeredAssets(K,bind,load,validRaster,G.tvStatic);
 }

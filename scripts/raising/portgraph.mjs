@@ -827,4 +827,256 @@ pub fn graph_resample(path:Path,samples:u32,closed:Bool)->List<r.Point> {
     }
     return out.freeze();
 }`);
+raise('noiseBlend','(a,b,w)=>Math.round(a+(b-a)*(w/255))');
+raise('trackingReset','(changed,index,last)=>changed||index<last',['boolean','number','number']);
+output.push(`
+pub fn graph_overlay(data:List<f64>,grain:List<f64>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for value in data {
+        let lane=rem_or(i,4,0);
+        let alpha=i+3-lane;
+        let weight=grain.at_or(alpha,0f64);
+        out=out.push(if lane==3||data.at_or(alpha,0f64)==0f64||weight==0f64 {value} else {
+            graph_noiseBlend(value,grain.at_or(i,0f64),weight)
+        });
+        i=i+1;
+    }
+    return out.freeze();
+}
+record RowEdit {mode:String,start:u32,count:u32,source:f64,}
+fn spanRows(edit:RowEdit,height:u32)->List<u32> {
+    let end=if edit.start+edit.count<height {edit.start+edit.count} else {height};
+    return if edit.start>=end {[]} else {ids(end-edit.start)};
+}
+pub fn graph_scanlines(edits:List<RowEdit>,height:u32)->List<f64> {
+    var skip:Buffer<Bool>=buffer_fill(height,false);
+    for edit in edits {
+        if edit.mode=="skip" {
+            for i in spanRows(edit,height) {skip=skip.set(edit.start+i,true);}
+        }
+    }
+    var next:u32=0;
+    var rows:Buffer<f64>=buffer_fill(height,-1f64);
+    for row in ids(height) {
+        if !skip.at_or(row,false) {
+            rows=rows.set(next,f64_from_u32(row));
+            next=next+1;
+        }
+    }
+    for edit in edits {
+        if edit.mode!="skip" {
+            let from=if edit.source<0f64 {numeric.max(0f64,f64_from_u32(edit.start)-1f64)} else {edit.source};
+            let value=if edit.mode=="repeat"&&from<f64_from_u32(height) {from} else {-1f64};
+            for i in spanRows(edit,height) {rows=rows.set(edit.start+i,value);}
+        }
+    }
+    return rows.freeze();
+}
+record Observation {frame:u32,time:f64,}
+pub fn graph_observations(first:u32,end:u32,fps:f64)->List<Observation> {
+    return ids(end-first).map(fn(i)=>Observation{frame:first+i,time:number.divide(f64_from_u32(first+i),fps)});
+}
+`);
 writeFileSync(new URL('src/portgraph_assets.ink',root),output.join('\n').trimEnd()+'\n');
+
+{
+output.splice(0,output.length,output[0],'module StudioGraphTimeline;',...output.slice(2,5),
+  'import "rig.ink" as r;', 'import "geometry_math.ink" as m;');
+const key=declarations('kit/p87-keyframe-track.js'),sim=declarations('kit/par-animate-base.js');
+const matrices=declarations('kit/k0-math.js')('M').expression.right.properties;
+const matrixMethod=name=>matrices.find(p=>p.name.text===name).initializer.getText();
+raise('rotation',matrixMethod('rot'),['number[3]','number']);
+raise('det',matrixMethod('det'),['number[9]']);
+raise('blend',key('blend').getText());
+raise('angle',key('angle').getText());
+raise('bezier',key('curve').getText());
+raise('wrapTime',sim('wrap').getText());
+raise('valid_ratio','(n,d)=>Number.isSafeInteger(n)&&Number.isSafeInteger(d)&&d>=1');
+raise('elapsed','(time,delay,rate)=>Math.max(0,time-delay)*rate');
+raise('duration','(start,end)=>end-start');
+raise('delayed','(i,count,offset,delay,interval,reverse)=>offset+delay+(reverse?count-i-1:i)*interval',
+  ['number','number','number','number','number','boolean']);
+raise('frameEnd','(first,end,fps)=>(end-first)/fps');
+raise('frameAt',`(value,direction,rate,first,end)=>{
+  const frame=direction<0?Math.ceil(value*rate-1e-8)-1:Math.floor(value*rate+1e-8);
+  return Math.max(first,Math.min(end-1,first+frame));
+}`);
+raise('status',`(mode,reverse,bounced,started,within)=>({
+  direction:reverse===bounced?1:-1,active:started&&(mode!=='hold'||within)
+})`,['string','boolean','boolean','boolean','boolean']);
+raise('cue','(base,offset,duration)=>({time:Math.min(duration,Math.max(0,base+offset)),valid:base+offset>=-1e-9&&base+offset<=duration+1e-9})');
+raise('ordered','(a,b)=>b-a>1e-9');
+raise('slope','(x1,x2,t)=>{const s=1-t;return 3*(s*s*x1+2*s*t*(x2-x1)+t*t*(1-x2));}');
+raise('scalarValue',`(a,b,u,positive)=>u===0?a:u===1?b:positive?
+ Math.exp((1-u)*Math.log(a)+u*Math.log(b)):(1-u)*a+u*b`,['number','number','number','boolean']);
+raise('ease',`(t,name)=>name==='step'?0:name==='step-start'?1:name==='smooth'?t*t*(3-2*t):
+ name==='in-sine'?1-Math.cos(t*Math.PI/2):name==='out-sine'?Math.sin(t*Math.PI/2):
+ name==='in-out-sine'?(1-Math.cos(t*Math.PI))/2:t`,['number','string']);
+allows('mode',strings(key('modes')));
+allows('easeName',strings(key('eases').arguments[0]));
+output.push(`
+record Tick {value:f64,progress:f64,direction:f64,active:Bool,}
+pub fn graph_tick(start:f64,duration:f64,elapsed:f64,mode:String,reverse:Bool,started:Bool)->Tick {
+    let looped=if mode=="pingpong" {graph_wrapTime(elapsed,duration*2f64)} else {
+        if mode=="loop" {graph_wrapTime(elapsed,duration)} else {numeric.min(elapsed,duration)}};
+    let bounce=mode=="pingpong"&&looped>=duration;
+    let amount=if bounce {duration*2f64-looped} else {looped};
+    let value=if reverse {duration-amount} else {amount};
+    let status=graph_status(mode,reverse,bounce,started,elapsed<=duration);
+    return Tick{value:start+value,progress:value/duration,direction:status.direction,active:status.active};
+}
+fn at(v:List<f64>,i:u32)->f64 {return v.at_or(i,0f64);}
+pub fn graph_cubic(v:List<f64>,progress:f64)->f64 {
+    let x1=at(v,0);
+    let y1=at(v,1);
+    let x2=at(v,2);
+    let y2=at(v,3);
+    var t:f64=progress;
+    var done:Bool=false;
+    var solved:Bool=false;
+    for i in 0..8 {
+        if !done {
+            let error=graph_bezier(x1,x2,t)-progress;
+            if numeric.abs(error)<0.0001f64 {solved=true;done=true;} else {
+                t=number.subtract(t,number.divide(error,graph_slope(x1,x2,t)));
+                done=!(t>0f64&&t<1f64);
+            }
+        }
+    }
+    if !solved {
+        var lo:f64=0f64;
+        var hi:f64=1f64;
+        for i in 0..24 {
+            t=(lo+hi)*0.5f64;
+            if graph_bezier(x1,x2,t)<progress {lo=t;} else {hi=t;}
+        }
+    }
+    return graph_bezier(y1,y2,t);
+}
+record Interval {a:u32,b:u32,progress:f64,}
+pub fn graph_interval(times:List<f64>,time:f64)->Interval {
+    var a:u32=0;
+    var b:u32=length(times)-1;
+    let t=numeric.max(at(times,0),numeric.min(at(times,b),time));
+    for pass in 0..14 {
+        if b-a>1 {
+            let mid=number.uint32(floor(f64_from_u32(a+b)*0.5f64));
+            if at(times,mid)<=t {a=mid;} else {b=mid;}
+        }
+    }
+    let u=if t==at(times,a) {0f64} else {if t==at(times,b) {1f64} else {(t-at(times,a))/(at(times,b)-at(times,a))}};
+    return Interval{a:a,b:b,progress:u};
+}
+pub fn graph_unwrap(values:List<f64>)->List<f64> {
+    var angle:f64=0f64;
+    var out:Buffer<f64>=Buffer.empty();
+    for value in values {
+        angle=angle+graph_angle(graph_angle(value)-number.remainder(angle,6.283185307179586f64));
+        out=out.push(angle);
+    }
+    return out.freeze();
+}
+pub fn graph_mix(a:List<f64>,b:List<f64>,u:f64)->List<f64> {
+    return a.map_indexed(fn(i)=>fn(x)=>graph_blend(x,at(b,i),u));
+}
+pub fn graph_magnitude(q:List<f64>)->f64 {return numeric.hypot_all(q);}
+pub fn graph_unit(q:List<f64>)->List<f64> {
+    let n=graph_magnitude(q);
+    return q.map(fn(x)=>x/n);
+}
+fn dot(a:List<f64>,b:List<f64>)->f64 {
+    var sum:f64=0f64;
+    for i in 0..4 {sum=sum+at(a,i)*at(b,i);}
+    return sum;
+}
+fn align(a:List<f64>,b:List<f64>)->List<f64> {return if dot(a,b)<0f64 {b.map(fn(v)=>number.subtract(-0f64,v))} else {b};}
+pub fn graph_slerp(p:List<f64>,q:List<f64>,u:f64)->List<f64> {
+    let a=graph_unit(p);
+    let b=align(a,graph_unit(q));
+    let t=numeric.max(0f64,numeric.min(1f64,u));
+    let d=numeric.max(-1f64,numeric.min(1f64,dot(a,b)));
+    if d>0.9995f64 {
+        let x=graph_unit(a);
+        return graph_unit(graph_mix(x,align(x,graph_unit(b)),t));
+    }
+    let theta=numeric.acos(d);
+    let s=numeric.sin(theta);
+    let l=numeric.sin((1f64-t)*theta);
+    let h=numeric.sin(t*theta);
+    return graph_unit(a.map_indexed(fn(i)=>fn(v)=>(v*l+at(b,i)*h)/s));
+}
+fn matrix(v:List<f64>)->r.Matrix {
+    return r.axes(r.point(at(v,0),at(v,1),at(v,2)),r.point(at(v,3),at(v,4),at(v,5)),r.point(at(v,6),at(v,7),at(v,8)));
+}
+fn flatMatrix(v:r.Matrix)->List<f64> {return [v.x.x,v.x.y,v.x.z,v.y.x,v.y.y,v.y.z,v.z.x,v.z.y,v.z.z];}
+pub fn graph_orientation(v:List<f64>)->Bool {
+    let a=matrix(v);
+    let rows=flatMatrix(m.multiply(m.tr(a),a));
+    var ok:Bool=numeric.abs(graph_det(v)-1f64)<0.0001f64;
+    for i in 0..9 {
+        let target=if rem_or(i,4,0)==0 {1f64} else {0f64};
+        ok=ok&&numeric.abs(at(rows,i)-target)<0.0001f64;
+    }
+    return ok;
+}
+fn unitAxis(v:List<f64>)->List<f64> {
+    let norm=numeric.hypot_all(v);
+    return if norm>1e-9f64 {v.map(fn(x)=>x/norm)} else {[0f64,1f64,0f64]};
+}
+fn poseAxis(d:List<f64>,cosine:f64)->List<f64> {
+    let skew=[at(d,7)-at(d,5),at(d,2)-at(d,6),at(d,3)-at(d,1)];
+    if cosine> -0.9999f64 {return unitAxis(skew);}
+    let largest=numeric.max(at(d,0),numeric.max(at(d,4),at(d,8)));
+    let i:u32=if largest==at(d,0) {0} else {if largest==at(d,4) {1} else {2}};
+    let s=sqrt((largest-cosine)/(1f64-cosine));
+    let divisor=2f64*(1f64-cosine)*s;
+    let axes:List<u32>=[0,1,2];
+    let axis=axes.map(fn(j)=>if i==j {s} else {(at(d,i*3+j)+at(d,j*3+i))/divisor});
+    let sign=at(axis,0)*at(skew,0)+at(axis,1)*at(skew,1)+at(axis,2)*at(skew,2);
+    return unitAxis(if sign<0f64 {axis.map(fn(x)=>number.multiply(x,-1f64))} else {axis});
+}
+pub fn graph_pose(a:List<f64>,b:List<f64>,u:f64)->List<f64> {
+    if u==0f64 {return a;}
+    if u==1f64 {return b;}
+    let start=matrix(a);
+    let delta=m.multiply(matrix(b),m.tr(start));
+    let cosine=numeric.max(-1f64,numeric.min(1f64,(delta.x.x+delta.y.y+delta.z.z-1f64)/2f64));
+    let angle=numeric.acos(cosine);
+    let axis=if angle<1e-7f64 {[1f64,0f64,0f64]} else {poseAxis(flatMatrix(delta),cosine)};
+    let rotation=graph_rotation(axis,if angle<1e-7f64 {0f64} else {angle*u});
+    return flatMatrix(m.multiply(matrix(rotation),start));
+}
+pub fn graph_scale(a:List<f64>,scale:List<f64>)->List<f64> {
+    return a.map_indexed(fn(i)=>fn(x)=>x*at(scale,rem_or(i,length(scale),0)));
+}
+record Pose {position:List<f64>,rotation:List<f64>,scale:List<f64>,}
+pub fn graph_capture(position:List<f64>,rotation:List<f64>,scale:List<f64>)->Pose {
+    return Pose{position:if length(position)==0 {[0f64,0f64,0f64]} else {position},
+        rotation:if length(rotation)==0 {flatMatrix(m.id())} else {rotation},
+        scale:if length(scale)==0 {[1f64]} else {scale}};
+}
+pub fn graph_channel(v:List<f64>,scale:Bool)->Bool {
+    var ok:Bool=true;
+    for x in v {ok=ok&&is_finite(x)&&numeric.abs(x)<=1000000f64&&(!scale||x>0f64);}
+    return ok;
+}
+record Patch {target:u32,donor:u32,keys:List<String>,pose:Pose,}
+record Assignment {target:u32,key:String,values:List<f64>,}
+record Changes {writes:List<Assignment>,applied:u32,skipped:u32,}
+pub fn graph_changes(edits:List<Patch>)->Changes {
+    var out:Buffer<Assignment>=Buffer.empty();
+    var skipped:u32=0;
+    for edit in edits {
+        if edit.target==0||edit.donor==0 {skipped=skipped+1;} else {
+            for key in edit.keys {
+                let values=if key=="position" {edit.pose.position} else {if key=="rotation" {edit.pose.rotation} else {edit.pose.scale}};
+                out=out.push(Assignment{target:edit.target-1,key:key,values:values});
+            }
+        }
+    }
+    return Changes{writes:out.freeze(),applied:length(edits)-skipped,skipped:skipped};
+}
+`);
+writeFileSync(new URL('src/portgraph_timeline.ink',root),output.join('\n').trimEnd()+'\n');
+}

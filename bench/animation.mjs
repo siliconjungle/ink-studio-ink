@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / fractional frame and sample clock',K=>{
+    const take=K.timeDomains.take({fps:{numerator:30000,denominator:1001},simulationRate:60,sampleRate:48000});
+    return i=>{
+      const frame=take.at(i%1000000);
+      return frame.tick+frame.endSample-frame.firstSample;
+    };
+  },128));
   add(...setup('Animation / two-bone IK',K=>i=>{
     const {mid,tip}=K.ik2(zeros,track(i),.58,.52,axis);
     return mid[1]+tip[0];

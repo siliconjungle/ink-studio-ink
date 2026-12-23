@@ -14,8 +14,8 @@ function rate(T,fps){
   return T.read(fps);
 }
 function seconds(T,frame,fps){return T.seconds(T.div([frame,1n],fps));}
-export function clockOutputs(K,original){
-  const timing=()=>original('KIT.procedural.takeTime');
+export function clockOutputs(K,original,load){
+  const timing=()=>load('KIT.procedural.takeTime');
   function toSeconds({frame,fps}){
     if(!Number.isSafeInteger(frame))throw new TypeError('Expected integer frame index');
     const T=timing(),value=seconds(T,BigInt(frame),rate(T,fps));
@@ -84,7 +84,7 @@ export function clockOutputs(K,original){
   function eventWindow({source,options},{take}){
     check(fields(options,['from','to'])&&(!Object.keys(options).length||options.from!==undefined&&options.to!==undefined),
       'Supply both event window endpoints');
-    const T=timing(),frame=take&&T.requireFrame(take);
+    const T=timing(),frame=take&&load('KIT.procedural.takeTime.requireFrame')(take);
     check(frame||options.from!==undefined,'Event window needs a take frame or explicit endpoints');
     const pack=original('KIT.world.soundMeasurements.pack');
     const from=options.from??pack(frame.start),to=options.to??pack(frame.end);

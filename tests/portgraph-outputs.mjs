@@ -5,8 +5,18 @@ import {installOutputs} from '../web/portgraph-outputs.mjs';
 import {literal} from '../web/portgraph.mjs';
 const {near,report}=suite('portgraph-outputs');
 const get=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
+// A second registry issues structurally identical frames with distinct identities.
+// Only the linked requireFrame can recognize these, as with Ink-created takes.
+const issued=new WeakMap();
+function linkedFrame(frame){
+  const copy=Object.freeze({...frame});
+  issued.set(copy,frame);
+  return copy;
+}
+const load=path=>path==='KIT.procedural.takeTime.requireFrame'?
+  frame=>get(path)(issued.get(frame)??frame):get(path);
 const paths=new Map(),used=new Set();
-installOutputs({ink:name=>{assert.equal(name,'portgraph_outputs');return I;},original:get,
+installOutputs({ink:name=>{assert.equal(name,'portgraph_outputs');return I;},original:get,load,
   provide(path,fn,{partial}){
     assert.equal(partial,/valueProcessor|time%2E|sim%2E(outputEvents|eventWindow|define|run|mpm)/.test(path));
     assert.equal(typeof get(path),'function',path);
@@ -147,6 +157,9 @@ for(const take of [undefined,clock.at(0),{}])for(const options of [{},{from:0,to
   const result=compare(operation('sim.eventWindow'),fn=>fn({source:log,options},{take}));
   if(result?.events.length)assert.equal(result.events[0],result.value.entries[0].event);
 }
+const [jsWindow,inkWindow]=paths.get(operation('sim.eventWindow')),firstTake=clock.at(0);
+assert.deepEqual(inkWindow({source:log,options:{}},{take:linkedFrame(firstTake)}),
+  jsWindow({source:log,options:{}},{take:firstTake}));
 const blockPcm={sampleRate:44100,channels:3,samples:new Float32Array(65538)};
 blockPcm.samples.set([.1,-.5,1,.5,0,-1],blockPcm.samples.length-6);
 // Inspect the transfer boundary without recursively comparing large arrays.
@@ -172,6 +185,8 @@ for(const kind of ['particles','mpm']){
   assert.equal(result.second.report.tick,1);
   assert.equal(result.rewind.report.tick,0);
   assert.equal(result.taken.report.tick,2);
+  const sample=paths.get(path)[1]();
+  assert.equal(sample({recipe,checkpoint:{},options:{}},{time:0,take:linkedFrame(clock.at(1))}).report.tick,2);
   assert.equal(result.resumed.report.tick,1);
   for(const time of [-1,100])compare(path,fn=>fn()({recipe,checkpoint:{},options:{}},{time}));
   compare(path,fn=>fn()({recipe:{},checkpoint:{},options:{}},{time:0}));

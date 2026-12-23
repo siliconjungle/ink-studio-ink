@@ -5,7 +5,7 @@ const byte=v=>v instanceof Uint8Array||v instanceof Uint8ClampedArray;
 const coordinate=v=>integer(v,-2147483648,2147483647);
 // Retain the pinned asset ABI, including snapshot isolation and symbol identity.
 // Exact take times and optional fragment clocks still use animation services.
-export function layeredAssets(K, bind, original, validRaster) {
+export function layeredAssets(K, bind, load, validRaster, tvStatic) {
   function view(source){
     if(!validRaster(source)||source.width>8192||source.height>8192||source.width*source.height>4e6)
       throw new RangeError('Pixel effects need a bounded raster of at most four million pixels');
@@ -66,6 +66,89 @@ export function layeredAssets(K, bind, original, validRaster) {
       mask:{width,height,channels:1,data:replaced}};
   }
   bind('operations.fx%2EblockSubstitute.run',({source,banks,options})=>substitute({source,banks,options:{...options}}));
+  function scanlines(source,{edits=[]}={}){
+    const {width,height,data,channels}=view(source);
+    checkPivot(source);
+    if(!Array.isArray(edits)||edits.length>4096)throw new TypeError('Scanline edits need an array of up to 4096 ranges');
+    const ranges=Array.from(edits,edit=>{
+      if(!edit||Object.getPrototypeOf(edit)!==Object.prototype||
+        Object.keys(edit).some(k=>!['mode','start','count','source'].includes(k)))throw new TypeError('Invalid scanline edit');
+      const {mode,start,count=1,source}=edit;
+      if(!['repeat','skip','blank'].includes(mode)||!integer(start,0,65536)||!integer(count,1,65536)||
+        source!==undefined&&(mode!=='repeat'||!integer(source,0,65536)))
+        throw new RangeError('Scanline edit needs a valid mode, start, count and optional repeat source');
+      return {mode,start,count,source:source??-1};
+    });
+    const addresses=Int32Array.from(K.scanlines(ranges,height)),stride=width*channels;
+    const result=byte(data)?new Uint8Array(data.length):new Float64Array(data.length);
+    for(const [row,from] of addresses.entries())if(from>=0)
+      result.set(data.subarray(from*stride,(from+1)*stride),row*stride);
+    return {value:{width,height,channels,data:result,...(source.pivot!==undefined&&{pivot:[...source.pivot]})},
+      addresses:{width:1,height,channels:1,data:addresses}};
+  }
+  bind('operations.fx%2EscanlineRemap.run',({source,options})=>scanlines(source,options));
+  bind('operations.fx%2EtvStatic.run',({source,options},{seed,time})=>{
+    const {width,height,data,channels}=view(source);
+    checkPivot(source);
+    const noise=tvStatic({seed,time,...options,width,height}).data;
+    const result=new Uint8Array(noise.length),stride=width*channels;
+    for(let y=0;y<height;y++){
+      const offset=y*width*4;
+      const row=K.tileRow(data.subarray(y*stride,(y+1)*stride),channels);
+      result.set(K.overlay(row,noise.subarray(offset,offset+row.length)),offset);
+    }
+    return {value:{width,height,channels:4,data:result,...(source.pivot&&{pivot:source.pivot.slice()})}};
+  });
+  function trackSequence(frames){
+    if(!Array.isArray(frames)||!integer(frames.length,1,8192))throw new RangeError('Region tracking needs 1 to 8192 frames');
+    const {width,height}=frames[0]??{};
+    if(width*height*frames.length>64e6||!all(frames,f=>f&&f.width===width&&f.height===height))
+      throw new RangeError('Region tracking needs same-size frames within its sequence pixel budget');
+  }
+  const frameIndex=(...args)=>load('KIT.procedural.animationGraph.frameIndex')(...args);
+  const makeTracker=settings=>load('KIT.procedural.pixelEffects.createRegionTracker')(settings);
+  function observations(frames,{fps=12,contours=false,...settings}={}){
+    if(typeof contours!=='boolean')throw new TypeError('Region observation contours must be a boolean');
+    trackSequence(frames);
+    frameIndex(frames.length,0,{fps});
+    const tracker=makeTracker(settings);
+    let count=0,vertices=0;
+    const rows=K.observations(0,frames.length,Number(fps)).map(({frame,time})=>{
+      const {value}=tracker.update(frames[frame],time);
+      count+=value.length;
+      if(count>262144)throw new RangeError('Region observations exceed the tracking record budget');
+      return {time,regions:value.map(({id,center,bounds,confidence,contours:outline})=>{
+        if(contours){
+          for(const ring of outline)vertices+=ring.points.length;
+          if(vertices>262144)throw new RangeError('Region observations exceed the contour vertex budget');
+        }
+        return {id,center,bounds,confidence,...(contours&&{contours:outline})};
+      })};
+    });
+    return load('KIT.procedural.data.freeze')(rows);
+  }
+  bind('operations.fx%2EregionObservations.run',({frames,options})=>({value:observations(frames,options)}),true);
+  bind('operations.fx%2EtrackRegions.instantiate',()=>{
+    let tracker,priorFrames,priorOptions,last=-1,result;
+    const run=({frames,options},{time})=>{
+      const {fps=12,time:localTime=time,mode,...settings}=options;
+      const {index}=frameIndex(frames.length,localTime,{fps,mode});
+      if(K.trackingReset(frames!==priorFrames||options!==priorOptions,index,last)){
+        trackSequence(frames);
+        tracker=makeTracker(settings);
+        priorFrames=frames;
+        priorOptions=options;
+        last=-1;
+      }
+      for(const {frame,time} of K.observations(last+1,index+1,Number(fps))){
+        result={...tracker.update(frames[frame],time),frame};
+        last=frame;
+      }
+      return result;
+    };
+    run.clear=()=>{tracker=priorFrames=priorOptions=result=undefined;last=-1;};
+    return run;
+  },true);
   const rasterBrand = Symbol.for('ink-studio.layered-raster');
   const axis = (value, length) => Array.isArray(value) && value.length === length && value.every(Number.isFinite);
   function raster(source = {}) {
@@ -183,7 +266,7 @@ export function layeredAssets(K, bind, original, validRaster) {
           cueCount += Array.isArray(clock.cues) ? clock.cues.length : 0;
           if (cueCount > 32768) throw new RangeError('Sprite desync exceeds its layer clock cue budget');
           const { phase = 0, mode = clip.loop ? 'loop' : 'hold', ...settings } = clock;
-          return K.add(clip.start, original('KIT.procedural.animationGraph.frameIndex')(
+          return K.add(clip.start, load('KIT.procedural.animationGraph.frameIndex')(
             length, time, { ...settings, phase, mode, fps: clip.fps }, exact).index);
         }
         if ((offset !== undefined && (!Number.isSafeInteger(offset) || Math.abs(offset) > 2147483647)) ||
@@ -248,7 +331,7 @@ export function layeredAssets(K, bind, original, validRaster) {
       }
       const settings = {...options, time: options.time ?? time};
       const exact = take !== undefined && options.time == null
-        ? original('KIT.procedural.takeTime.requireFrame')(take).start : undefined;
+        ? load('KIT.procedural.takeTime.requireFrame')(take).start : undefined;
       return asset.spriteDesync(settings, exact);
     };
   }, true);

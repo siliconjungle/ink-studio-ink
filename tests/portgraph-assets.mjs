@@ -4,10 +4,20 @@ import {functions as I} from '../build/portgraph/assets.mjs';
 import {installAssets} from '../web/portgraph-assets.mjs';
 const {near,report}=suite('portgraph-assets');
 const get=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
+// A second registry issues structurally identical frames with distinct identities.
+// Only the linked requireFrame can recognize these, as with Ink-created takes.
+const issued=new WeakMap();
+function linkedFrame(frame){
+  const copy=Object.freeze({...frame});
+  issued.set(copy,frame);
+  return copy;
+}
+const load=path=>path==='KIT.procedural.takeTime.requireFrame'?
+  frame=>get(path)(issued.get(frame)??frame):get(path);
 const paths=new Map(),used=new Set();
-installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return I;},original:get,
+installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return I;},original:get,load,
   provide(path,fn,{partial}){
-    assert.equal(partial,/\.raster$|spriteDesync/.test(path));
+    assert.equal(partial,/\.raster$|spriteDesync|regionObservations|trackRegions/.test(path));
     assert.equal(typeof get(path),'function',path);
     const id=path.slice('KIT.procedural.graph.'.length);
     const owner={proc:'generator',anim:'animationGraph',fx:'pixelEffects'}[id.split('.')[1]?.split('%2E')[0]];
@@ -132,6 +142,33 @@ for(const channels of [1,2,3,4]){
 for(const options of [undefined,{blocks},{blocks:[blocks[1]]},{blocks:[{rect:[90,0,5,5],bank:'a'}]},
   {blocks:[{rect:[0,0,0,1]}]},{blocks:[null]},{blocks,mask:{}},{blocks,maskThreshold:Infinity}])patch(options);
 for(const donors of [null,{},images,{a:images.n3}])patch({blocks},donors);
-assert.equal(paths.size,13);
+const issuedTake=original.KIT.procedural.takeTime.create({fps:24}).at(2);
+const [jsSprite,inkSprite]=paths.get('operations.anim%2EspriteDesync.instantiate');
+assert.deepEqual(inkSprite()({source,options:settings[2]},{time:.25,take:linkedFrame(issuedTake)}),
+  jsSprite()({source,options:settings[2]},{time:.25,take:issuedTake}));
+const fx=(name,source,options)=>compare('operations.fx%2E'+name+'.run',fn=>fn({source,options},ctx));
+for(const input of [patchSource,...Object.values(images)]){
+  for(const options of [{},{preset:'tracking',density:.8,opacity:.35},{preset:'chroma',seed:4},{preset:'bad'}])
+    fx('tvStatic',input,options);
+  for(const edits of [undefined,[],[{mode:'skip',start:0},{mode:'repeat',start:2}],
+    [{mode:'blank',start:1,count:3},{mode:'repeat',source:0,start:2}],
+    [{mode:'repeat',start:0,source:5}],[{mode:'skip',start:90}],[null],[{mode:'bad',start:0}]])
+    fx('scanlineRemap',input,{edits});
+}
+const frames=Array.from({length:4},(_,i)=>({width:7,height:4,channels:1,
+  data:Uint8Array.from({length:28},(_,j)=>j===9+i||j===16+i?255:0)}));
+for(const options of [{},{fps:10,channel:0,contours:true},{fps:-1},{contours:1}]){
+  compare('operations.fx%2EregionObservations.run',fn=>fn({frames,options}));
+}
+const tracking=compare('operations.fx%2EtrackRegions.instantiate',fn=>{
+  const run=fn(),options={fps:10,channel:0};
+  const samples=[0,.1,.3,.3,.1].map(time=>run({frames,options},{time}));
+  assert.equal(samples[2],samples[3]);
+  run.clear();
+  return [...samples,run({frames,options},{time:.2})];
+});
+assert.equal(tracking[2].frame,3);
+compare('operations.fx%2EtrackRegions.instantiate',fn=>fn()({frames:[frames[0],images.n1],options:{}},{time:0}));
+assert.equal(paths.size,17);
 assert.deepEqual(used,new Set(paths.keys()));
 report();
