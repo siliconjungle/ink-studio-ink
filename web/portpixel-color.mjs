@@ -1,3 +1,4 @@
+import {validRaster as valid,validPalette,record,swatch} from './portpixel-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 import {point} from './geometry-values.mjs';
 
@@ -14,13 +15,17 @@ export function installColor({ink,load,provide}){
   const nearest=service('PixelLook.nearest');
   const R={rgba:service('KIT.procedural.raster.rgba'),channel:service('KIT.procedural.raster.channel')};
   const C={parse:service('KIT.procedural.materials.perceptual.parse'),toHex:service('KIT.procedural.materials.perceptual.toHex')};
-  const validator=service('KIT.procedural.graphTypes.validator');
+  const batch=ink('portpixel_batch');
+  function chunks(data,apply){
+    for(let i=0;i<data.length;i+=4096){
+      const bytes=Array.from(data.subarray(i,i+4096));
+      data.set(apply(bytes),i);
+    }
+  }
   const finite=Number.isFinite;
   const byte=n=>numberValue(I.byte(+n));
   const unit = n => finite(n) && n >= 0 && n <= 1;
 
-  const valid = validator('raster');
-  const record = validator('record');
   const tuple = (value,n,test=finite) => Array.isArray(value) && value.length===n && Array.from(value).every(test);
   const scalar = (width,height,data) => ({width,height,channels:1,data});
   const read = (data,i,out) => {
@@ -31,7 +36,7 @@ export function installColor({ink,load,provide}){
 
   function context({palette,roles=palette?.roles ?? {}} = {}) {
     const values = palette?.palette ?? palette;
-    if ((values !== undefined && !validator('palette')(palette)) || !record(roles))
+    if ((values !== undefined && !validPalette(palette)) || !record(roles))
       throw new TypeError('Expected an Ink palette and named roles');
     const packed = values === undefined ? [] : Array.from(values,value=>C.toHex(C.parse(value)));
     return {palette:packed,roles};
@@ -145,18 +150,14 @@ export function installColor({ink,load,provide}){
     if (!Array.isArray(order) || ![3,4].includes(order.length)) throw new TypeError('Provide three or four output channel selectors');
     const names=['r','g','b','alpha','luma'];
     const list=Array.from(order, selector=>{
-      if (finite(selector) && selector>=0 && selector<=255) return ()=>I.channel(0,0,0,0,-1,0,selector);
+      if (finite(selector) && selector>=0 && selector<=255) return {channel:-1,gain:0,bias:selector};
       const opts=typeof selector==='string' ? {channel:selector} : selector;
       const {channel,gain=1,bias=0}=opts ?? {}, from=names.indexOf(channel);
       if (from<0 || !finite(gain) || !finite(bias))
         throw new TypeError('A channel selector needs a named input and finite gain or bias');
-      return i=>I.channel(data[i],data[i+1],data[i+2],data[i+3],from,gain,bias);
+      return {channel:from,gain,bias};
     });
-    const pixel=[0,0,0,0];
-    for (let i=0; i<data.length; i+=4) {
-      for (let c=0; c<4; c++) pixel[c]=c<list.length ? list[c](i) : data[i+c];
-      data.set(pixel,i);
-    }
+    chunks(data,bytes=>batch.channels(bytes,list));
     return value;
   }
 
@@ -280,21 +281,11 @@ export function installColor({ink,load,provide}){
 
   function posterize(source,palette,{alpha=false}={}) {
     const value=rgba(source), {width,height,data}=value;
-    const swatch=validator('rgb8');
     if (!Array.isArray(palette) || palette.length<1 || palette.length>256 || !Array.from(palette).every(swatch) ||
         typeof alpha!=='boolean' || width*height*palette.length>64e6)
       throw new RangeError('Posterize needs a bounded RGB(A) palette and a boolean alpha policy');
-    for (let i=0;i<data.length;i+=4) {
-      const pixel={x:data[i],y:data[i+1],z:data[i+2]};
-      let closest=palette[0],min=Infinity;
-      for (const color of palette) {
-        const error=I.error(pixel,alpha?data[i+3]:255,point(color));
-        if (error<min) {min=error;closest=color;}
-        if (!min) break;
-      }
-      for (let c=0;c<3;c++) data[i+c]=I.channel(0,0,0,0,-1,0,closest[c]);
-      if (alpha) data[i+3]=I.channel(0,0,0,0,-1,0,closest[3]??255);
-    }
+    const colors=palette.map(color=>({rgb:point(color),a:color[3]??255}));
+    chunks(data,bytes=>batch.posterize(bytes,colors,alpha));
     return value;
   }
 
@@ -340,7 +331,8 @@ export function installColor({ink,load,provide}){
     replace:({source,rules,options})=>({value:replace(source,rules,options)})
   };
   for(const [name,fn] of Object.entries({resolve,posterize,look,gradient,stack,channels,key,replace})){
-    provide(prefix+name,fn,{partial:true});
-    provide(prefix+'operations.'+(name==='resolve'?'palette':'color')+'%2E'+name+'.run',runs[name],{partial:true});
+    const partial=['resolve','gradient','look'].includes(name);
+    provide(prefix+name,fn,{partial});
+    provide(prefix+'operations.'+(name==='resolve'?'palette':'color')+'%2E'+name+'.run',runs[name],{partial});
   }
 }

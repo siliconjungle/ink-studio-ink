@@ -1,8 +1,7 @@
+import {validRaster as valid,validPalette,record} from './portpixel-values.mjs';
 // Studio graph schemas, validation and typed storage stay at the host boundary.
-export function installIndexed({ink,load,original,provide}) {
+export function installIndexed({ink,load,provide}) {
   const I=ink('portpixel_indexed');
-  const validator=original('KIT.procedural.graphTypes.validator');
-  const valid=validator('raster'),validPalette=validator('palette');
   const finite=Number.isFinite;
   const int = (n,min,max) => Number.isSafeInteger(n) && n>=min && n<=max;
   const tuple = (value,n,check=finite) => Array.isArray(value) && value.length===n && Array.from(value).every(check);
@@ -126,7 +125,7 @@ export function installIndexed({ink,load,original,provide}) {
       assign(b, a);
     }
     if (stuck !== undefined) {
-      if (!validator('record')(stuck) || !validSlot(stuck.to) ||
+      if (!record(stuck) || !validSlot(stuck.to) ||
           (stuck.from !== undefined && (!Array.isArray(stuck.from) || stuck.from.length > swatches.length ||
             !Array.from(stuck.from).every(validSlot))))
         throw new RangeError('Palette fault stuck rule needs valid from and to slots');
@@ -161,7 +160,8 @@ export function installIndexed({ink,load,original,provide}) {
       paletteCycle(source,palette,{time,...options,cycles,alpha:alpha??options.alpha})
   };
   for(const [name,fn] of Object.entries({bitplane,paletteFault,paletteCycle})){
-    provide(prefix+name,fn,{partial:true});
-    provide(prefix+'operations.fx%2E'+name+'.run',runs[name],{partial:true});
+    provide(prefix+name,fn);
+    provide(prefix+'operations.fx%2E'+name+'.run',runs[name]);
   }
+  return {view,channel,int,tuple,plane};
 }

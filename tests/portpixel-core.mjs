@@ -4,9 +4,14 @@ import {functions as M} from '../build/portpixel/mesh.mjs';
 import {functions as I} from '../build/portpixel/core.mjs';
 import {installWarp as install} from '../web/portpixel.mjs';
 const {near,report,random}=suite('pixel warp');
+import {functions as RI} from '../build/portfield/raster.mjs';
+import {functions as RO} from '../build/portfield/ops.mjs';
+import {raster as rasterApi} from '../web/portfield-raster.mjs';
+const R=rasterApi(RI,RO);
+const load=path=>path.startsWith('KIT.procedural.raster.')?R[path.split('.').at(-1)]:lookup(path);
 const lookup=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
 const functions=new Map();
-install({ink:name=>({portpixel_core:I,portpixel_mesh:M})[name],original:lookup,load:lookup,
+install({ink:name=>({portpixel_core:I,portpixel_mesh:M})[name],original:lookup,load,
   provide(path,fn,options){
     assert.equal(typeof lookup(path),'function');
     assert.ok(!functions.has(path));

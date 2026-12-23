@@ -119,4 +119,5 @@ export function installLook({ink,provide,original}){
   };
   for(const [prefix,api] of [['KIT.pixel.',pixel],['KIT.pixel.nest.',nest],['PixelLook.',look]])
     for(const [key,fn] of Object.entries(api))provide(prefix+key,fn);
+  return look;
 }

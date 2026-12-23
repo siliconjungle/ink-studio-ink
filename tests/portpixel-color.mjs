@@ -1,3 +1,4 @@
+import {functions as B} from '../build/portpixel/batch.mjs';
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as C} from '../build/portpixel/color.mjs';
@@ -6,10 +7,15 @@ import {installColor} from '../web/portpixel-color.mjs';
 import {installIndexed} from '../web/portpixel-indexed.mjs';
 
 const {near,report}=suite('raster color and indexed effects');
+import {functions as RI} from '../build/portfield/raster.mjs';
+import {functions as RO} from '../build/portfield/ops.mjs';
+import {raster} from '../web/portfield-raster.mjs';
+const R=raster(RI,RO);
+const load=path=>path.startsWith('KIT.procedural.raster.')?R[path.split('.').at(-1)]:lookup(path);
 const lookup=path=>path.split('.').reduce((a,b)=>a[b.replaceAll('%2E','.')],original);
 const api=new Map(),seen=new Set();
-const studio={ink:name=>({portpixel_color:C,portpixel_indexed:E})[name],load:lookup,original:lookup,
-  provide(path,fn,{partial}){assert.equal(typeof lookup(path),'function');assert.ok(!api.has(path)&&partial);api.set(path,fn);}};
+const studio={ink:name=>({portpixel_batch:B,portpixel_color:C,portpixel_indexed:E})[name],load,original:lookup,
+  provide(path,fn,{partial=false}={}){assert.equal(typeof lookup(path),'function');assert.ok(!api.has(path));assert.equal(partial,/([.]|%2E)(resolve|gradient|look)([.]run)?$/.test(path));api.set(path,fn);}};
 installColor(studio);installIndexed(studio);
 const width=3,height=2;
 const plane=data=>({width,height,data:Int16Array.from(data),channels:1});
@@ -37,6 +43,12 @@ function check(name,args,graph,invalid=false){
   }
 }
 const bad=(name,...args)=>check(name,args,null,true);
+const large={width:1031,height:1,data:Uint8Array.from({length:4124},(_,i)=>i*37)};
+check('channels',[large,{order:['b','r','luma']}]);
+check('posterize',[large,[...swatches,[23.5,127.5,123,50]],{alpha:true}]);
+bad('posterize',source,[[NaN,0,0]]);
+bad('bitplane',indexed,{palette:[]});
+bad('key',{width:1,height:1,data:[Infinity]});
 const rules=[{from:'#ff0000',to:'#112233'},{from:'#004455',to:'#bbee55',tolerance:.1,softness:.8,preserveLightness:true}];
 for(const metric of ['rgb','chroma','perceptual']){
   const options={metric,mask,strength:.9,color:'#ff0000',softness:.4};

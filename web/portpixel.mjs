@@ -1,7 +1,14 @@
 import {numberValue as num} from './numeric-values.mjs';
+import {validRaster as valid} from './portpixel-values.mjs';
 import {meshes} from './portpixel-mesh.mjs';
+import {installFilters} from './portpixel-filter.mjs';
+import {installTime} from './portpixel-time.mjs';
+import {installTiles} from './portpixel-tiles.mjs';
 import {installIndexed} from './portpixel-indexed.mjs';
 import {installColor} from './portpixel-color.mjs';
+import {installLookup} from './portpixel-lookup.mjs';
+import {installMaterials} from './portpixel-material.mjs';
+import {installPalette} from './portpixel-palette.mjs';
 import {installLook} from './portpixel-look.mjs';
 import {point} from './geometry-values.mjs';
 
@@ -19,15 +26,17 @@ function size(width,height){
 function output(source,{width=source.width,height=source.height}={}){return size(width,height);}
 
 export function install(studio){
-  installLook(studio);
+  installLookup(studio);
+  installMaterials(studio);
+  installPalette(studio,installLook(studio));
   installColor(studio);
-  installIndexed(studio);
-  installWarp(studio);
+  installFilters(studio);
+  installTiles(studio,installIndexed(studio));
+  installTime(studio,installWarp(studio));
 }
 
-export function installWarp({ink,provide,original,load}){
+export function installWarp({ink,provide,load}){
   const I=ink('portpixel_core');
-  const valid=original('KIT.procedural.graphTypes.validator')('raster');
   const rgba=source=>load('KIT.procedural.raster.rgba')(source);
   function view(source){
     if(!valid(source))throw new TypeError('Warp needs a typed raster');
@@ -207,9 +216,9 @@ export function installWarp({ink,provide,original,load}){
   }
   const {mesh,grid,morph}=meshes({ink,load},{view,output,tuple,bounded,raster,rgba,field,sample,createSampler,paint});
   const prefix='KIT.procedural.rasterWarp.';
-  const register=(name,fn,partial=true)=>provide(prefix+name,fn,{partial});
+  const register=(name,fn)=>provide(prefix+name,fn);
   for(const [name,fn] of Object.entries({field,sample,createSampler,composeFields,polar,displace,refract,flowSampler,flow,flowPoints,mesh,grid,morph}))
-    register(name,fn,name!=='field');
+    register(name,fn);
   const runs={
     mesh:({source,control,options})=>mesh(source,control,options),
     grid:({source,control,options})=>grid(source,control,options),
@@ -223,5 +232,6 @@ export function installWarp({ink,provide,original,load}){
     flow:({source,motion,confidence,options})=>flow(source,motion,{...options,confidence:confidence??options.confidence}),
     flowPoints:({points,motion,confidence,options})=>({value:flowPoints(points,motion,{...options,confidence:confidence??options.confidence})})
   };
-  for(const [name,fn] of Object.entries(runs))register('operations.warp%2E'+name+'.run',fn,name!=='field');
+  for(const [name,fn] of Object.entries(runs))register('operations.warp%2E'+name+'.run',fn);
+  return {view,size,center:I.center,raster,sampler:createSampler,paint};
 }
