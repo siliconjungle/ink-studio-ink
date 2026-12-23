@@ -2,7 +2,10 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,readFileSync,readdirSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
-const parts=['geometry','physics','animation','splats','lighting','studio'];
+// Separate optional installers let independent ports participate in both
+// target builds. A helper (with a hyphen) is loaded only by its installer.
+const ports=readdirSync('web').filter(name=>/^port[a-z0-9]+[.]mjs$/.test(name)).sort().map(name=>name.slice(0,-4));
+const parts=['geometry','physics','animation','splats','lighting','studio',...ports];
 const sources=readdirSync('src').sort();
 const files=[],modules=[],installers=[],browser=[];
 files.push("import {createRequire} from 'node:module';",

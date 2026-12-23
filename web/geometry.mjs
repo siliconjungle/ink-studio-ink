@@ -8,6 +8,7 @@ import {routes} from './geometry-routes.mjs';
 import {contours} from './geometry-contours.mjs';
 import {contacts} from './geometry-contacts.mjs';
 import {linkGeometry} from './geometry-recipes.mjs';
+import {hermite} from './geometry-hermite.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -181,6 +182,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   // coordinate chart dependencies are installed.
   provide('KIT.procedural.fields.compile',fields(compiledModule('geometry_fields'),load).compile,{partial:true});
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
+  const samples=hermite(ink('geometry_hermite'),procedures.builder);
+  for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const texture=texturedSurface(ink('geometry_grid'),kit.V);
   const carriers=surfaces(ink('geometry_surface'),kit,placement,data,texture.grid);
   const transport=ink('geometry_motion');

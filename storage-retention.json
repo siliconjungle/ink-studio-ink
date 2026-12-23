@@ -1420,6 +1420,98 @@
     {
       "path": "web/geometry-recipes.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_hermite.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/lighting_materials.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/lighting_schedule.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_codec.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_fields.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_footprints.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_frames.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-hermite.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/lighting-materials.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/lighting-schedule.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-codec.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-fields.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-footprints.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-frames.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-hermite.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/lighting-materials.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/lighting-schedule.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/lighting.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-codec.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-fields.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-footprints.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-frames.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

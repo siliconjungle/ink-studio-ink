@@ -142,4 +142,12 @@ export function workloads(add){
       return pieces.length+pieces[broken.segment].at(-1)[1];
     };
   },{minSamples:16});
+  add('geometry/constrained Hermite fit',({KIT:{procedural:{geometry:{hermite}}}})=>{
+    const points=inputs(),cell=bounds([0,0,0],1);
+    const hits=sequence(256,i=>sequence(8,j=>({p:points[(i+j)&255],n:points[(i+31*j)&255]})));
+    return i=>{
+      const hit=hermite.fit(hits[i&255],cell,'dualContour');
+      return hit.error+hit.point[0]+hit.normal[2];
+    };
+  },{minSamples:32});
 }
