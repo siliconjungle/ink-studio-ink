@@ -42,3 +42,8 @@ return [vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,2),number.n
 pub fn sliceZ(web_local_0:List<f64>)->List<f64> {
 return [vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_0,2)];
 }
+
+// p42-spectral-fields.js timePhase
+pub fn timePhase(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.add(number.multiply(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904)),number.remainder(number.multiply(web_local_0,web_local_1),f64_from_bits(4607182418800017408))),number.remainder(web_local_2,number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904))));
+}

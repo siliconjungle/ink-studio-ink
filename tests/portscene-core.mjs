@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import {original,suite} from './geometry-reference.mjs';
+import {functions as I} from '../build/portscene/core.mjs';
+import {install} from '../web/portscene.mjs';
+import {pathFields} from '../web/bridge.mjs';
+
+const {near,report,vec}=suite('scene graph');
+const lookup=path=>pathFields(path).reduce((a,k)=>a[k],original);
+const prefix='KIT.procedural.sceneGraph.';
+const entries=new Map(),tested=new Set();
+install({original:lookup,ink(name){assert.equal(name,'portscene_core');return I;},
+  provide(path,fn,opts){
+    assert.ok(path.startsWith(prefix));
+    const name=path.slice(prefix.length);
+    assert.ok(!entries.has(name));
+    assert.equal(typeof lookup(path),'function');
+    assert.equal(!!opts?.partial,!(['sdfExtent','camera','operations.scene%2Ecamera.run'].includes(name)||name.endsWith('sdf%2Ebounds.run')));
+    entries.set(name,fn);
+  }});
+const op=(key,method='run')=>'operations.'+key.replace('.','%2E')+'.'+method;
+function pair(name){
+  assert.ok(entries.has(name),name);
+  return [lookup(prefix+name),entries.get(name)];
+}
+function check(name,...args){
+  const [ref,fn]=pair(name);
+  const expected=ref(...args),actual=fn(...args);
+  assert.deepStrictEqual(actual,expected,name);
+  near(expected,actual,name,0);
+  tested.add(name);
+  return actual;
+}
+function invalid(name,...args){
+  const [ref,fn]=pair(name);
+  let error;
+  try {ref(...args);} catch(e){error=e;}
+  assert.ok(error,'expected rejection '+name);
+  assert.throws(()=>fn(...args),{name:error.name,message:error.message},name);
+}
+function both(name,args,input,ctx,group='geo'){
+  const result=check(name,...args);
+  check(op(group+'.'+name),input,ctx);
+  return result;
+}
+const box=both('box',[],{options:{}});
+const tube=both('tube',[[1,0,0],[0,2,3],{radius:.1,sides:7}],{start:[1,0,0],end:[0,2,3],options:{radius:1},radius:.1,sides:7});
+const rings=[[[0,0],[1,0],[1,1],[0,1]]];
+const flat=both('triangulate',[rings,{z:-2}],{rings,options:{color:[.1,.2,.7]}});
+const source={...flat,uvs:new Float32Array(8),normals:Float32Array.from([0,1,0,1,0,0,0,0,0,1,-1,.2])};
+both('mesh',[source],{source});
+both('measure',[source],{source});
+both('merge',[[box,flat,source]],{sources:[tube,box]});
+const options={position:[2,3,4],rotation:[.2,.7,-.1],scale:[-2,.3,1]};
+both('transform',[source,options],{source,options,rotation:.2});
+for(let i=0;i<12;i++){
+  const rotation=vec(3,Math.PI),scale=vec(3,2);
+  check('transform',source,{position:vec(3,10),rotation,scale});
+  check('tube',vec(),vec(),{radius:.1,sides:3+i});
+}
+check('measure',{points:[[-0,-2,3],[0,0,1],[0,1,2]],faces:[[0,1,2]],materials:['a',{id:'b'}]});
+check('mesh',{...source,vcol:new Float32Array(12)});
+invalid('merge',[source,{...source,vcol:new Float32Array(12)}]);
+const planes=[{normal:[1,0,0],offset:0}];
+both('clip',[box,planes],{source:box,planes,options:{cap:true}});
+for(const [name,input] of [
+  ['box',{options:{half:[1,2,3]},half:[3,4,5],center:[1,0,2]}],
+  ['tube',{start:[0,0,0],end:[1,0,0],options:{radius:.4},radius:.12,sides:5}],
+  ['transform',{source,options,position:[1,0,0],scale:2}]
+]){
+  const key=op('geo.'+name,'specialize');
+  for(const spec of [undefined,{}, {inputs:{half:0,radius:0,position:0},params:{scale:null,sides:null}}]){
+    const [a,b]=pair(key).map(fn=>fn(spec));
+    const {run,...meta}=a,{run:other,...actual}=b;
+    assert.deepStrictEqual(actual,meta);
+    assert.deepStrictEqual(other(input,{}),run(input,{}));
+    const malformed={...input,options:{half:[-1,0,0],radius:0,scale:0}};
+    if(spec && !spec.inputs){
+      assert.throws(()=>run(malformed,{}));
+      assert.throws(()=>other(malformed,{}));
+    }
+    tested.add(key);
+  }
+}
+for(const seed of [0,1,85,-7]){
+  const opts={seed,amount:.65,maxDisplacement:2};
+  const {changes}=both('scrambleIndices',[box,opts],{source:box,options:{...opts,seed:9}},{seed});
+  assert.ok(changes.length);
+  check('scrambleIndices',box,{...opts,edits:changes.map(({face,corner,to})=>({face,corner,vertex:to}))});
+}
+check('scrambleIndices',box,{maxDisplacement:.1,faces:new Uint32Array([1,0]),donors:[1],bounds:{min:[0,0,0],max:[2,2,2]}});
+invalid('scrambleIndices',box,{maxDisplacement:1,faces:[0,0]});
+invalid('box',{half:[1,0,1]});
+invalid('tube',[0,0,0],[0,0,0]);
+invalid('triangulate',rings,{z:Infinity});
+invalid('mesh',{...source,uvs:[0]});
+invalid('measure',null);
+invalid('transform',box,{scale:0});
+invalid('merge',[]);
+invalid('clip',box,[]);
+for(const [name,input] of Object.entries({box:{half:[1,-1,1]},tube:{},triangulate:{rings,options:{z:NaN}},
+  mesh:{},measure:{},transform:{source,options:{scale:0}},merge:{sources:[]},clip:{source,planes:[]},scrambleIndices:{source,options:{}}}))
+  invalid(op('geo.'+name),input,{seed:2});
+
+const sun=both('light',['sun'],{kind:'sun',options:{direction:[1,2,3]}},{node:'key'},'scene');
+const point=check('light','point',{id:'fill'});
+const disk=check('light','disk',{id:'soft',twoSided:true});
+check('lightOptions',[sun,point]);
+check('lightOptions',[]);
+invalid('lightOptions',[sun,sun]);
+invalid('light','sun',{direction:[0,0,0]});
+invalid(op('scene.light'),{kind:'bad'},{node:'x'});
+both('object',[box,{facets:true,color:'#9988aa'}],{source:box,options:{thickness:0,id:'override'}},{node:'cube'},'scene');
+invalid('object',box,{cells:7});
+invalid(op('scene.object'),{source,options:{facets:1}},{node:'x'});
+const bounds={min:[-1,-2,3],max:[1,5,6]};
+for(const field of [{bounds},{lo:bounds.min,hi:bounds.max}]){
+  const copy=check('sdfExtent',field);
+  assert.notEqual(copy.min,bounds.min);
+  for(const group of ['operations','sdfOperations']){
+    const key=group+'.sdf%2Ebounds.run';
+    check(key,{source:field});
+    invalid(key,{source:{}});
+  }
+}
+check('sdfExtent',null,bounds);
+invalid('sdfExtent',{bounds:{min:[0,0,0],max:[1,1,0]}});
+
+const image={width:2,height:2,channels:4,data:new Uint8ClampedArray([255,0,0,255,0,255,0,0,0,0,255,12,0,0,0,128])};
+both('extrudeImage',[image,{depth:.4,edgeColor:'#123456'}],{source:image,options:{}});
+for(const axis of ['x','y','z']){
+  const slices=[image,image],settings={axis,pixelSize:[.2,.3],center:[2,1,-3]};
+  both('sliceStack',[slices,settings],{slices,options:settings});
+}
+invalid('sliceStack',[]);
+invalid('extrudeImage',image,{depth:0});
+invalid(op('geo.sliceStack'),{slices:[]});
+invalid(op('geo.extrudeImage'),{source:image,options:{alphaThreshold:256}});
+const bones=[{id:'child',parent:'root',pivot:[1,1]},{id:'root',pivot:[0,0],tip:[1,1]}];
+const settings={segments:[2,2],smoothness:.7};
+const bind=both('bindSprite',[image,bones,settings],{source:image,bones,options:settings},{},'rig');
+check('bindSprite',image,bones,{mesh:{points:bind.points,triangles:bind.triangles},weights:bind.weights});
+const tracks={root:[{time:0},{time:1,translate:[.1,.2],angle:.2,scale:1.1}]};
+const [before,after]=pair('compileSpritePose').map(fn=>fn(tracks));
+for(const t of [undefined,-1,0,.4,1,2])assert.deepStrictEqual(after(t),before(t));
+tested.add('compileSpritePose');
+const pose=check('spritePose',tracks,.3);
+check(op('rig.pose'),{tracks,options:{time:0}},{time:.4});
+both('skinSprite',[image,bind,pose],{source:image,bind,pose,motion:{},options:{}},{},'rig');
+check('skinSprite',image,bind,{child:{angle:-.7,scale:.9},root:{angle:.4,translate:[.1,-.2]}},{width:3,height:4});
+invalid('bindSprite',image,[]);
+invalid('skinSprite',image,bind,{unknown:{}});
+invalid('compileSpritePose',{root:[{time:0,scale:0}]});
+invalid('spritePose',tracks,Infinity);
+invalid(op('rig.pose'),{tracks,options:{}},{time:NaN});
+invalid(op('rig.bindSprite'),{source:image,bones:[]});
+invalid(op('rig.skinSprite'),{source:image,bind,pose:{unknown:{}},motion:{}});
+for(const options of [undefined,{projection:'orthographic',composition:[.2,.7],target:[3,1,4]},
+  {fov:1.3,focusDistance:.5},{sensorHeight:36},{focalLength:35,sensorHeight:14}]){
+  both('camera',[options],{options},{},'scene');
+}
+for(const options of [{projection:'bad'},{dist:0},{composition:[2,0]},{fov:4},{sensorHeight:0},{fov:1,focalLength:2}]){
+  invalid('camera',options);
+  invalid(op('scene.camera'),{options});
+}
+const definition={shots:{main:{dist:4,yaw:.8}}};
+const cameraSettings={shot:'main',base:{focalLength:42},time:.3};
+both('cameraTrack',[definition,cameraSettings],{definition,options:cameraSettings},{time:.5},'scene');
+invalid('cameraTrack',{});
+invalid(op('scene.cameraTrack'),{definition:{}},{time:1});
+const graph=original.KIT.procedural.sceneGraph;
+const field=graph.tagSDF(graph.shape('sphere',{center:[.2,0,-.1]}),{objectId:'orb',materialId:'red',color:'#ef4680'});
+function compareField(name,options,operation=false){
+  const [left,right]=pair(name).map(fn=>operation?fn({source:field,...options},{}).value:fn(field,options));
+  assert.deepEqual(right.bounds,left.bounds);
+  assert.deepEqual(graph.sdfTagCatalog([right]),graph.sdfTagCatalog([left]));
+  const describe=f=>[graph.sdfSampler(f,.5),graph.sdfTags(f,.5)];
+  const [a,b]=[left,right].map(describe);
+  for(const p of [[0,0,0],[.25,-.5,1],[-1,1,0],[3,-2,-1]]){
+    for(const i of [0,1])assert.deepStrictEqual(b[i](...p),a[i](...p));
+  }
+  tested.add(name);
+}
+for(const [direct,key,opts,bad] of [
+  ['repeatSDF','repeat',{count:[2,2,2],idPrefix:'copy',spacing:[1,2,3]},{count:[0,1,1]}],
+  ['symmetrySDF','symmetry',{axis:'z',plane:.75},{axis:'w'}]
+]){
+  compareField(direct,opts);
+  compareField(direct,{});
+  invalid(direct,field,bad);
+  for(const group of ['operations','sdfOperations']){
+    const path=group+'.sdf%2E'+key+'.run';
+    compareField(path,opts,true);
+    invalid(path,{source:field,...bad});
+  }
+}
+compareField('repeatSDF',{count:[6,6,1],idPrefix:'wide'});
+for(const axis of ['x','y','z']){
+  const options={width:7,height:5,count:4,axis,level:.05};
+  check('sdfSlices',field,options);
+  check(op('sdf.slices'),{source:field,options},{time:.2});
+}
+const meshSettings={resolution:.35,color:'#456abc'};
+check('sdfMesh',field,meshSettings);
+const timed={bounds, sample(x,y,z,time){return x+y+z-time;}};
+check('sdfSlices',timed,{count:2,width:3,height:2,time:5});
+check(op('sdf.mesh'),{source:field,options:meshSettings},{time:.5});
+for(const settings of [
+  {transparent:true,shades:0},
+  {shades:3,lights:[disk],shadows:true},
+  {raySolver:'intervals',camera:{ortho:true},shades:2,lights:[point]},
+  {shades:7,lights:[sun,point],shadows:false}
+]){
+  const options={width:12,height:10,...settings};
+  const result=check('renderSDF',field,options);
+  assert.ok(result.report.hits>0);
+  check(op('sdf.render'),{source:field,camera:options.camera,lights:options.lights,options},{time:.1});
+}
+for(const [name,key,options] of [['sdfSlices','slices',{count:0}],['renderSDF','render',{steps:0}],['sdfMesh','mesh',{color:'bad'}]]){
+  invalid(name,field,options);
+  invalid(op('sdf.'+key),{source:field,options},{time:0});
+}
+assert.deepEqual([...entries.keys()].filter(k=>!tested.has(k)),[]);
+near(entries.size,tested.size,'paths');
+console.log('Strict parity across',tested.size,'scene graph paths');
+report();

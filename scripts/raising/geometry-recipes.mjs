@@ -1,4 +1,4 @@
-// Raise reviewed constant tables and slice transforms in the original module
+// Raise reviewed tables and scalar transforms in the original module
 // scope. Copying just a nested arrow would lose its captured helpers.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -64,6 +64,11 @@ export function generateRecipes(){
     assert.ok(ts.isArrowFunction(fn));
     emit(fn,file,'orient.'+axis,'slice'+axis.toUpperCase(),['number[3]'],'number[3]');
   }
+  const spectral='p42-spectral-fields.js';
+  const scope=parse(spectral,readFileSync(join(kit,spectral),'utf8'));
+  const phase=initializer(spectral,scope,'timePhase');
+  assert.ok(ts.isArrowFunction(phase));
+  emit(phase,spectral,'timePhase','timePhase',['number','number','number'],'number');
   return out.join('\n');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

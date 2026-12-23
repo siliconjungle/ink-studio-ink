@@ -1,0 +1,166 @@
+// Retained row ownership, scene records and spatial Map follow Studio paint-corrections.js.
+export function paint(I,colors) {
+  const linear = colors.prepare('srgb', 'srgb-linear'), display = colors.prepare('srgb-linear', 'srgb');
+  const marker = -1618033; // Reserved range slot on stationary correction splats.
+  const idOK=id=>typeof id==='string'&&id.length<=64&&I.identifier(Array.from(id,c=>c.charCodeAt(0)));
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const vec = value => Array.isArray(value) && value.length === 3 && Array.from(value).every(Number.isFinite);
+  const dot=(a,b)=>I.dot(+a[0],+a[1],+a[2],+b[0],+b[1],+b[2]);
+  const sub=(a,b)=>I.difference(+a[0],+a[1],+a[2],+b[0],+b[1],+b[2]);
+  function normal(value){
+    const n=I.normal(...value);
+    return n.length?n:null;
+  }
+  const ray = (view, at) => (view.eye && normal(sub(view.eye, at))) || view.direction;
+
+  function view(raw) {
+    if (!record(raw) || !vec(raw.direction) || (raw.eye !== undefined && !vec(raw.eye)))
+      throw new TypeError('A paint capture needs a direction toward the camera and an optional perspective eye');
+    const direction = normal(raw.direction);
+    if (!direction) throw new RangeError('A paint capture needs a nonzero direction');
+    return { direction, ...(raw.eye && { eye: raw.eye.slice() }) };
+  }
+  function sameView(a, b) {
+    const close = (left, right) => left && right ?
+      I.magnitude(...sub(left, right)) < 1e-8 : left === right;
+    return close(a.direction, b.direction) && close(a.eye, b.eye);
+  }
+
+  function region(raw) {
+    if (raw == null) return undefined;
+    if (!record(raw) || !vec(raw.min) || !vec(raw.max) || raw.min.some((x, i) => x > raw.max[i]))
+      throw new TypeError('A paint region needs ordered world-space min and max coordinates');
+    const { feather = 0 } = raw;
+    if (!Number.isFinite(feather) || feather < 0) throw new RangeError('Paint region feather must be nonnegative');
+    return { min: raw.min.slice(), max: raw.max.slice(), feather };
+  }
+
+  function eventSource(raw) {
+    if (raw === undefined) return undefined;
+    if (!record(raw) || !idOK(raw.run) || !idOK(raw.rule) || !Number.isSafeInteger(raw.tick) || raw.tick < 0 ||
+      typeof raw.id !== 'string' || !/^\d+\.\d+$/.test(raw.id) || !raw.id.startsWith(raw.tick + '.') ||
+      !['system', 'kind'].every(key => typeof raw[key] === 'string' && raw[key].length > 0 && raw[key].length <= 128))
+      throw new TypeError('Paint event source needs a run, rule, committed event ID, tick, system and kind');
+    const { run, rule, id, tick, system, kind } = raw;
+    return { run, rule, id, tick, system, kind };
+  }
+
+  function layer(raw) {
+    if (!record(raw) || !idOK(raw.id)) throw new TypeError('A paint layer needs a lowercase ID');
+    const { id, type, time, angle = 65, feather = I.feather(+angle), opacity = 1, decals = [] } = raw;
+    if (type !== undefined && type !== 'surface') throw new TypeError('Unknown paint layer type');
+    const surface = type === 'surface';
+    if (surface && ['view','time','angle','feather'].some(key=>raw[key] !== undefined))
+      throw new TypeError('Surface paint uses opacity and region without a camera capture');
+    if (time !== undefined && !Number.isFinite(time)) throw new RangeError('Paint capture time must be finite');
+    if (!Number.isFinite(angle) || angle <= 0 || angle > 180 ||
+        !Number.isFinite(feather) || feather < 0 || feather > angle)
+      throw new RangeError('Paint angle must be in (0, 180] and feather between zero and the angle');
+    if (!Number.isFinite(opacity) || !I.unit(opacity))
+      throw new RangeError('Paint opacity must be between zero and one');
+    if (!Array.isArray(decals) || !Array.from(decals).every(row =>
+      Array.isArray(row) && (row.length === 7 || row.length === 8) && Array.from(row).every(Number.isFinite) &&
+      I.magnitude(row[3], row[4], row[5]) > 0 && Number.isSafeInteger(row[6]) && row[6] >= 0 &&
+      (row.length === 7 || I.unit(row[7]))))
+      throw new TypeError('A correction sample needs XYZ, a nonzero normal, a palette index and optional opacity');
+    const box = region(raw.region), sourceEvent = eventSource(raw.sourceEvent);
+    const capture = surface ? {type} : {view:view(raw.view), ...(time !== undefined && {time}),angle,feather};
+    return { id, ...capture, opacity,
+      ...(box && { region: box }), ...(sourceEvent && { sourceEvent }), decals };
+  }
+
+  function layers(raw) {
+    const list = raw?.layers ?? [];
+    if (!Array.isArray(list)) throw new TypeError('Paint layers must be an array');
+    const names = new Set();
+    return Array.from(list, entry => {
+      const result = layer(entry);
+      if (names.has(result.id)) throw new Error('Duplicate paint layer ' + result.id);
+      names.add(result.id);
+      return result;
+    });
+  }
+
+  function regionWeight(box, p) {
+    if (!box) return 1;
+    return I.region(...p,...box.min,...box.max,box.feather);
+  }
+
+  function groups(raw, spacing) {
+    if (!Number.isFinite(spacing) || spacing <= 0) throw new RangeError('Paint needs positive surface spacing');
+    const descriptions = layers(raw), reach = I.premul(spacing,.65);
+    const cells = new Map(), result = [];
+    for (const entry of descriptions) {
+      const surface = entry.type === 'surface';
+      const inner = surface ? -1 : I.cone(entry.angle,entry.feather);
+      const outer = surface ? -1 : I.cone(entry.angle,0);
+      for (const [x, y, z, nx, ny, nz, color, mask = 1] of entry.decals) {
+        const at = [x, y, z], n = normal([nx, ny, nz]);
+        const opacity = I.premul(I.premul(mask,entry.opacity),regionWeight(entry.region,at));
+        if (!opacity || !n) continue;
+        const [a, b, c] = at.map(v => I.bucket(v,reach));
+        let best, near = I.premul(reach,reach);
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+          const cell = cells.get([a + i, b + j, c + k].join('/'));
+          if (!cell) continue;
+          for (const g of cell) {
+            const delta = sub(at, g.at), d = dot(delta, delta);
+            if (!I.aligned(d,near,dot(n,g.n),dot(delta,g.n),spacing) ||
+                g.samples.some(sample => sample.layer === entry.id)) continue;
+            near = d;
+            best = g;
+          }
+        }
+        if (!best) {
+          best = { at, n, samples: [] };
+          const key = [a, b, c].join('/');
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(best);
+          result.push(best);
+        }
+        best.samples.push({ layer: entry.id, toward: surface ? n : ray(entry.view, at), opacity, inner, outer, color });
+      }
+    }
+    return result;
+  }
+
+  function bind(rows) {
+    if (!rows.length) return undefined;
+    return {
+      marker, rows,
+      dirtyRows: [...new Set(rows.map(row => I.bucket(+row.index,512)))],
+      paint(data, palette, camera) {
+        if (!camera) return false;
+        const paletteRGB = Array.from(palette, hex =>
+          linear(I.unpack(hex&0xffffff)));
+        const rgb = [0, 0, 0], mixed = [0, 0, 0];
+        let visible = false;
+        for (const { at, n, samples, index } of rows) {
+          const offset = index * 16;
+          if (data[offset + 14] !== marker) continue;
+          data[offset + 3] = 0;
+          const direction = ray(camera, at), facing = dot(direction, n);
+          if (facing <= 0) continue;
+          let total = 0;
+          rgb.fill(0);
+          for (const sample of samples) {
+            const shade = paletteRGB[sample.color], d = dot(direction, sample.toward);
+            if (!shade || d < sample.outer) continue;
+            const weight = I.paint_weight(d,sample.inner,sample.outer,sample.opacity);
+            total = I.scale(weight,total,1);
+            for (let i = 0; i < 3; i++) rgb[i] = I.scale(weight,rgb[i],shade[i]);
+          }
+          if (!total) continue;
+          const coverage = I.coverage(total,facing);
+          for (let i = 0; i < 3; i++) rgb[i] = I.fraction(rgb[i],0,total);
+          display(rgb, mixed);
+          data[offset + 3] = coverage;
+          data[offset + 7] = I.pack(mixed[2],mixed[1],mixed[0]);
+          visible = true;
+        }
+        return visible;
+      }
+    };
+  }
+  return Object.freeze({ idOK, view, sameView, eventSource, layer, layers, groups, bind, marker });
+}

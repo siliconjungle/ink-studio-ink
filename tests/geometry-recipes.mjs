@@ -15,6 +15,11 @@ near(P.geometry.hermite.corners,decodeVector(R.rasterOctants()),'incident cells'
 near(Array.from({length:9},(_,i)=>i/8),decodeVector(R.spanFractions()),'fractions',0);
 near(Array.from({length:128},(_,i)=>[2*Math.PI*i/128,Math.sin(2*Math.PI*i/128)]),
   decodeVector(R.quadrature()),'spectral nodes');
+const tau=2*Math.PI;
+for(const time of [0,-0,-1.5,1.137,-1e6,1e6])for(const hz of [0,-.75,14.5,1e6]){
+  const phase=vec()[0]*1e6;
+  near(tau*((time*hz)%1)+phase%tau,decodeVector(R.timePhase(time,hz,phase)),'phase reduction',0);
+}
 // The installer removes sceneGraphSupport after capturing these transforms.
 const expectedAxes={x:([x,y,z])=>[z,y,-x],y:([x,y,z])=>[x,z,-y],z:p=>[...p]};
 for(const [axis,orient] of Object.entries(sliceAxes(R))){
