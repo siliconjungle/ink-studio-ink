@@ -1845,6 +1845,20 @@ raise('dispatch',`s=>s.asyncRun===true?2:s.nested===true&&s.workers===true?1:0`,
   '{asyncRun:boolean,nested:boolean,workers:boolean}');
 raise('acceptGraph','(time,seed)=>Number.isFinite(time)&&Number.isSafeInteger(seed)');
 output.push(`
+// An explicit DFS cursor suspends the parent at an unresolved socket.
+// Opening and closing frames invoke user factories, so their order is observable.
+record Walk {action:String,root:u32,slot:u32,}
+pub fn graph_walk(root:u32,count:u32,nested:Bool,slot:u32,size:u32,dependency:Bool,ready:Bool,active:Bool)->Walk {
+    if !nested {
+        if root==count {return Walk{action:"done",root:root,slot:0};}
+        return Walk{action:if ready {"skip"} else {"open"},root:root+1,slot:0};
+    }
+    if slot==size {return Walk{action:"close",root:root,slot:slot};}
+    if dependency&&!ready {
+        return Walk{action:if active {"cycle"} else {"open"},root:root,slot:slot};
+    }
+    return Walk{action:"bind",root:root,slot:slot+1};
+}
 record Node {allowed:Bool,deps:List<u32>,}
 record Placement {local:Bool,start:Bool,level:u32,}
 pub fn graph_layout(nodes:List<Node>)->List<Placement> {
@@ -1925,6 +1939,38 @@ replace('fn.operations[spec.op] === template','sameOperation(K,original,spec.op,
 replace("template === P.graph.arrays.operations['data.typed']","sameOperation(K,original,spec.op,template,'arrays')");
 replace('P.sceneGraph.sdfOperations[spec.op] === template','sameOperation(K,original,spec.op,template,"sdf")');
 replace('!fnOp && !typedValue && !fnCall && !sdfOp','!I.pure({builtin:fnOp,typed:typedValue,call:fnCall,sdf:sdfOp})');
+replace('        visit(value.node);',`        if (!configs.has(value.node)) throw new RangeError('Unknown graph node ' + value.node);`);
+span('    function visit(name) {','      if (!id(name)',`    function open(name) {
+`);
+replace('      const bindings = Object.entries(sockets).map(([key, socket]) => {',`      const bindings=[];
+      function bind([key,socket]) {`);
+replace(`        return [key, socket, link, valid];
+      });
+      stack.delete(name);`,`        bindings.push([key,socket,link,valid]);
+      }
+      return {name,spec,operation,template,outputs,bindings,bind,given,sockets:Object.entries(sockets),slot:0};
+    }
+    function close({name,spec,operation,template,outputs,bindings}) {
+      stack.delete(name);`);
+replace('    for (const name of Object.keys(specs)) visit(name);',`    const roots=Object.keys(specs),frames=[];
+    let root=0;
+    for(;;){
+      const frame=frames.at(-1),socket=frame?.sockets[frame.slot];
+      const raw=socket&&Object.hasOwn(frame.given,socket[0])?frame.given[socket[0]]:undefined;
+      const dependency=!!record(raw)&&!Object.hasOwn(raw,'value')&&!Object.hasOwn(raw,'input')&&Object.hasOwn(raw,'node');
+      const name=dependency?raw.node:roots[root];
+      const step=I.walk(root,roots.length,!!frame,frame?.slot??0,frame?.sockets.length??0,
+        dependency,configs.has(name),stack.has(name));
+      root=step.root;
+      if(step.action==='done')break;
+      if(step.action==='cycle')throw new Error('Graph dependency cycle at '+name);
+      if(step.action==='open')frames.push(open(name));
+      if(step.action==='close')close(frames.pop());
+      if(step.action==='bind'){
+        frame.bind(socket);
+        frame.slot=step.slot;
+      }
+    }`);
 replace("if (declared && link.kind === 'track')",`const rule=I.link(link.kind,declared,!!planOnly);
         if (rule.forbidden)`);
 replace("link.kind !== 'value' && (link.kind !== 'track' || planOnly) && !linkTypes", "rule.check && !linkTypes");
@@ -1960,4 +2006,240 @@ export function installRuntime({ink,provide,load,original}){
 }
 `;
 writeFileSync(new URL('web/portgraph-runtime.mjs',root),adapter);
+}
+
+// Lower graph host calls to ordered programs over opaque handles. Keep
+// destructuring separate from call order and preserve nested projections.
+{
+output.splice(0,output.length,output[0],'module StudioGraphDispatch;',...output.slice(2,5));
+output.push(`
+record Instruction {op:String,key:String,args:List<u32>,fields:List<String>,}
+record Program {inputs:List<String>,body:List<Instruction>,result:u32,}
+`);
+const files=new Map();
+function method(file,name){
+  if(!files.has(file)){
+    const text=readFileSync(new URL('node_modules/ink-studio/src/kit/'+file+'.js',root),'utf8');
+    const tree=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+    const table=new Map();
+    function walk(n){
+      if((ts.isPropertyAssignment(n)||ts.isVariableDeclaration(n))&&ts.isObjectLiteralExpression(n.initializer??{})){
+        const run=n.initializer.properties.find(p=>p.name?.text==='run');
+        if(run)table.set(n.name.text,run);
+      }
+      ts.forEachChild(n,walk);
+    }
+    walk(tree);
+    files.set(file,table);
+  }
+  const run=files.get(file).get(name);
+  if(!run)throw Error('Missing graph dispatch '+file+' '+name);
+  return run;
+}
+function dispatch(file,name,services={},key=name){
+  const run=method(file,key),inputs=[],slots=new Map(),body=[],q=JSON.stringify;
+  for(const param of run.parameters){
+    for(const entry of param.name.elements){
+      const field=entry.name.text;
+      slots.set(field,inputs.length);
+      inputs.push(field);
+    }
+  }
+  function emit(op,key='',args=[],fields=[]){
+    const index=inputs.length+body.length;
+    if(args.some(n=>!Number.isInteger(n)||n<0||n>=index))throw Error('Invalid slot '+name);
+    body.push('Instruction{op:'+q(op)+',key:'+q(key)+',args:'+q(args)+',fields:'+q(fields)+'}');
+    return index;
+  }
+  const qualify=key=>services[key]??(key.startsWith('A.')?'KIT.procedural.mediaGraph.'+key.slice(2):
+    key.startsWith('P.')?'KIT.procedural.'+key.slice(2):key.startsWith('K.')?'KIT.'+key.slice(2):undefined);
+  function lower(e){
+    const text=e.getText();
+    if(slots.has(text))return slots.get(text);
+    if(ts.isCallExpression(e)){
+      const target=e.expression,callee=target.getText();
+      const path=/^[\w.]+$/.test(callee)&&qualify(callee);
+      if(path)return emit('call',path,e.arguments.map(lower));
+    }
+    if(ts.isObjectLiteralExpression(e)){
+      const fields=e.properties.map(p=>ts.isSpreadAssignment(p)?'':p.name.text);
+      return emit('pack','',e.properties.map(p=>lower(p.expression??p.initializer??p.name)),fields);
+    }
+    if(ts.isPropertyAccessExpression(e)){
+      if(qualify(text))return emit('constant',qualify(text));
+      return emit('field',e.name.text,[lower(e.expression)]);
+    }
+    throw Error('Unsupported dispatch expression '+text);
+  }
+  let result;
+  for(const stmt of run.body.statements){
+    if(ts.isVariableStatement(stmt))for(const d of stmt.declarationList.declarations){
+      const value=lower(d.initializer);
+      if(ts.isIdentifier(d.name))slots.set(d.name.text,value);
+      else {
+        for(const item of d.name.elements){
+          const field=item.propertyName?.text??item.name.text;
+          if(item.dotDotDotToken)throw Error('Unsupported dispatch rest '+name);
+          slots.set(item.name.text,emit('field',field,[value]));
+        }
+      }
+    }
+    else if(ts.isReturnStatement(stmt))result=lower(stmt.expression);
+    else throw Error('Unsupported graph dispatch '+stmt.getText());
+  }
+  if(result===undefined)throw Error('Missing graph return '+name);
+  output.push('pub fn graph_program__'+name.replaceAll('.','__')+'()->Program {',
+    '    return Program{inputs:'+q(inputs)+',body:[\n        '+body.join(',\n        ')+'\n    ],result:'+result+'};','}');
+}
+// Other audio, music and world nodes share registered mediaGraph and
+// world.graphPorts objects. The Studio linker propagates those identities.
+for(const name of ['buildInstrumentSession','fitInstrument','renderMixer','repairDialogue'])
+  dispatch('par-audio','audio.'+name);
+for(const name of ['auditionPlayableSound','instrumentLibrary','instrumentPresets','keepDiscoveredSound',
+  'planTimbreEvolution','renderLockedArrangement','renderProduction','renderSampleKit'])
+  dispatch('par-audio','music.'+name);
+dispatch('par-color-raster-stock','palette.recipe');
+dispatch('paq-font-resources','draw.fontText',{render:'KIT.procedural.fontResources.render'});
+dispatch('paq-measured-materials','material.measure',{recover:'KIT.procedural.measuredMaterials.recover'});
+dispatch('paq-openpbr','material.openPbr',{define:'KIT.procedural.openPbr.define',describe:'KIT.procedural.openPbr.describe'});
+dispatch('paq-material-validation','material.validate',{inspect:'KIT.procedural.materialValidation.inspect'},'operation');
+dispatch('paq-scan-processing','material.scanProcess',{process:'KIT.procedural.scanProcessing.process'},'node');
+dispatch('paq-smart-masks','material.smartMask',{evaluate:'KIT.procedural.smartMasks.evaluate'},'operation');
+dispatch('paq-material-paint','material.paint',{apply:'KIT.procedural.materialPaint.apply'},'operation');
+raise('recovery','(cold,changed,sequence,reset,cut)=>({create:cold||changed||sequence,cut:reset||cut})',Array(5).fill('boolean'));
+raise('signalHistory','(reset,back,changed,same)=>reset||back||changed?0:same?2:1',Array(4).fill('boolean'));
+raise('fadeChannel','(x,y,a,b)=>Math.round((x*a+y*b)/(a+b))');
+raise('stack','(count,distinct)=>count>0&&count<=32&&count===distinct');
+raise('font','(present,valid)=>present&&valid',['boolean','boolean']);
+raise('imageKind',"(type)=>type==='colorImage'||type==='grayImage'",['string']);
+output.push(`
+record Signal {from:String,source:Bool,available:Bool,tracked:Bool,good:Bool,fallback:Bool,grid:Bool,
+    quality:f64,track:f64,lose:f64,lock:f64,loss:f64,stable:f64,
+    misses:f64,confirmations:f64,duration:f64,time:f64,start:f64,since:f64,}
+record Lock {stage:String,mix:f64,misses:f64,confirmations:f64,blending:Bool,quality:f64,changed:Bool,since:f64,
+    hasSignal:Bool,surface:String,fade:Bool,}
+pub fn graph_signal(s:Signal)->Lock {
+    let present=s.source&&s.available&&s.tracked;
+    let q=if present {numeric.min(s.quality,s.track)} else {0f64};
+    var stage:String="holding";
+    var mix:f64=0f64;
+    var misses:f64=0f64;
+    var confirmations:f64=0f64;
+    var blending:Bool=false;
+    if s.from=="locked"||s.from=="losing" {
+        if present&&q>=s.lose {stage="locked";}
+        else {
+            misses=numeric.min(s.loss,s.misses+1f64);
+            if misses<s.loss {stage="losing";}
+        }
+    } else {
+        if present&&q>=s.lock {
+            if s.from=="" {stage="locked";}
+            else {
+                stage="relocking";
+                confirmations=numeric.min(s.stable,s.confirmations+1f64);
+                if confirmations==s.stable {
+                    blending=true;
+                    mix=if s.duration==0f64 {1f64} else {numeric.min(1f64,(s.time-s.start)/s.duration)};
+                    if mix>=1f64-0.000000001f64 {stage="locked";}
+                }
+            }
+        } else {misses=numeric.min(s.loss,s.misses+1f64);}
+    }
+    let live=stage=="locked";
+    if live {mix=1f64;}
+    let surface=if live {"live"} else {if s.good {"held"} else {
+        if s.fallback {"fallback"} else {if s.grid {"canvas"} else {"none"}}
+    }};
+    let changed=s.from!=stage;
+    return Lock{stage:stage,mix:mix,misses:misses,confirmations:confirmations,blending:blending,
+        quality:q,changed:changed,since:if changed {s.time} else {s.since},
+        hasSignal:present,surface:surface,fade:!live&&mix>0f64};
+}
+pub fn graph_fade(held:List<f64>,live:List<f64>,mix:f64)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    var next:u32=0;
+    for x in live {
+        if i==next {
+            next=next+4;
+            let a=held.at_or(i+3,0f64)*(1f64-mix);
+            let b=live.at_or(i+3,0f64)*mix;
+            let alpha=number.round(a+b);
+            if alpha==0f64 {out=out.push(0f64).push(0f64).push(0f64);}
+            else {
+                out=out.push(graph_fadeChannel(held.at_or(i,0f64),x,a,b));
+                out=out.push(graph_fadeChannel(held.at_or(i+1,0f64),live.at_or(i+1,0f64),a,b));
+                out=out.push(graph_fadeChannel(held.at_or(i+2,0f64),live.at_or(i+2,0f64),a,b));
+            }
+            out=out.push(alpha);
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn graph_imagePartition(keys:List<String>,images:List<String>)->List<Bool> {
+    var out:Buffer<Bool>=Buffer.empty();
+    for key in keys {
+        var resource:Bool=false;
+        for name in images {
+            if name==key {resource=true;}
+        }
+        out=out.push(resource);
+    }
+    return out.freeze();
+}
+`);
+writeFileSync(new URL('src/portgraph_dispatch.ink',root),output.join('\n').trimEnd()+'\n');
+}
+
+// Lift the lock state machine and crossfade while retaining the native
+// validation, immutable event snapshots and typed array ABI.
+{
+const source=readFileSync(new URL('node_modules/ink-studio/src/kit/par-animate-signal-loss.js',root),'utf8');
+let host=source.slice(source.indexOf('  const display'),source.indexOf('  const optional'));
+function replaceSpan(a,b,code){
+  const i=host.indexOf(a),j=host.indexOf(b,i);
+  if(i<0||j<0)throw Error('Unknown signal recovery span '+a);
+  host=host.slice(0,i)+code+host.slice(j);
+}
+replaceSpan('    for (let i = 0;', '    return { ...live, data };',`    // Keep ABI buffers bounded even on a full-size signal.
+    for(let i=0;i<data.length;i+=16384){
+      const chunk=image=>Array.from(image.data.subarray(i,i+16384));
+      data.set(K.fade(chunk(held),chunk(live),mix),i);
+    }
+`);
+replaceSpan('      const stream =','      const width =',`      const grid=source??fallback;
+      const changedGrid=!!(grid&&prior?.width&&(grid.width!==prior.width||grid.height!==prior.height));
+      const mode=K.signalHistory(reset,time<prior?.time,changedGrid,time===prior?.time);
+      if(mode===2)return snapshot(prior);
+      const previous=mode===1?prior:undefined,stream=previous;
+`);
+replaceSpan('      const from =','      const status =',`      const start=previous?.blendAt??time,from=previous?.status.stage;
+      const state=K.signal({from:from??'',source:source!=null,available,tracked:trackId===undefined||track!==undefined,
+        good:previous?.good!=null,fallback:fallback!=null,grid:!!width,quality,track:track?.confidence??1,
+        lose:loseBelow,lock:lockAbove,loss:lossFrames,stable:lockFrames,misses:previous?.status.misses??0,
+        confirmations:previous?.status.confirmations??0,duration:blendSeconds,time,start,since:previous?.status.since??time});
+      const {stage,misses,confirmations,changed,hasSignal}=state,blendAt=state.blending?start:undefined;
+      const mix=numberValue(state.mix),confidence=numberValue(state.quality),since=numberValue(state.since);
+      let good=previous?.good??null,lastUsableTime=previous?.status.lastUsableTime??null,image=null;
+      const rgba=img=>load('KIT.procedural.raster.rgba')(img);
+      switch(state.surface){
+        case 'live':image=good=rgba(source);lastUsableTime=time;break;
+        case 'held':image=good;break;
+        case 'fallback':image=rgba(fallback);break;
+        case 'canvas':image=load('KIT.procedural.raster.canvas')({width,height});break;
+      }
+      if(state.fade)image=crossfade(image,rgba(source),mix);
+
+`);
+writeFileSync(new URL('web/portgraph-signal.mjs',root),`// Generated from kit/par-animate-signal-loss.js by scripts/raising/portgraph.mjs.
+import {numberValue} from './numeric-values.mjs';
+
+export function signalSession(K,load,settings){
+  const P=load('KIT.procedural');
+${host.trimEnd()}
+  return create(settings);
+}
+`);
 }

@@ -24,6 +24,20 @@ pub fn graph_acceptGraph(web_local_0:f64,web_local_1:f64)->Bool {
 return ((is_finite(web_local_0))&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64));
 }
 
+// An explicit DFS cursor suspends the parent at an unresolved socket.
+// Opening and closing frames invoke user factories, so their order is observable.
+record Walk {action:String,root:u32,slot:u32,}
+pub fn graph_walk(root:u32,count:u32,nested:Bool,slot:u32,size:u32,dependency:Bool,ready:Bool,active:Bool)->Walk {
+    if !nested {
+        if root==count {return Walk{action:"done",root:root,slot:0};}
+        return Walk{action:if ready {"skip"} else {"open"},root:root+1,slot:0};
+    }
+    if slot==size {return Walk{action:"close",root:root,slot:slot};}
+    if dependency&&!ready {
+        return Walk{action:if active {"cycle"} else {"open"},root:root,slot:slot};
+    }
+    return Walk{action:"bind",root:root,slot:slot+1};
+}
 record Node {allowed:Bool,deps:List<u32>,}
 record Placement {local:Bool,start:Bool,level:u32,}
 pub fn graph_layout(nodes:List<Node>)->List<Placement> {

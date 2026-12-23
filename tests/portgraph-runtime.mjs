@@ -194,6 +194,44 @@ for(const make of [reference,create]){
   asyncResults.push([result.outputs,describe(result,'work'),cached.status]);
 }
 assert.deepEqual(...asyncResults);
-for(const name of ['graph_link','graph_pure','graph_configuration','graph_dispatch','graph_invalidate','graph_layout','graph_hash'])
+// A parent must specialize before its first child and instantiate only once
+// all dependencies are ready. Socket order can differ from declaration order.
+const dag={nodes:{
+  root:{op:'join',tag:'root',inputs:{b:{node:'right'},a:{node:'left'}}},
+  right:{op:'join',tag:'right',inputs:{a:{node:'shared'},b:3}},
+  left:{op:'join',tag:'left',inputs:{a:{node:'shared'},b:2}},
+  shared:{op:'join',tag:'shared',inputs:{a:{value:4,node:'root'},b:1}},
+  unused:{op:'join',tag:'unused',inputs:{a:1,b:2}}
+},outputs:{value:{node:'root'}}};
+function trace(make,doc){
+  const events=[];
+  const join={specialize({tag}){
+    events.push('open '+tag);
+    return {inputs:{a:'number',b:'number'},outputs:{value:'number'},instantiate(){
+      events.push('close '+tag);
+      return ({a,b})=>({value:a+b});
+    }};
+  }};
+  try{
+    const runtime=make(doc,{operations:{join}});
+    return [events,runtime.evaluate().outputs];
+  }catch(e){return [events,e.name,e.message];}
+}
+assert.deepEqual(compare(make=>trace(make,dag))[1],{value:15});
+for(const ref of [{node:'root'},{node:'left'},{node:'missing'},{node:undefined},{input:'bad',node:'root'}]){
+  const bad={...dag,nodes:{...dag.nodes,shared:{...dag.nodes.shared,inputs:{a:ref,b:1}}}};
+  compare(make=>trace(make,bad));
+}
+fails(make=>make({...dag,nodes:{},outputs:{v:{node:'missing'}}}));
+function chain(count){
+  return {nodes:Object.fromEntries(Array.from({length:count},(_,i)=>['v'+i,
+    {op:'step',inputs:{a:i+1<count?{node:'v'+(i+1)}:0}}])),outputs:{total:{node:'v0'}}};
+}
+const steps={operations:{step:{inputs:{a:'number'},outputs:{value:'number'},run:({a})=>({value:a+1})}}};
+compare(make=>make(chain(80),steps).evaluate().outputs);
+// Regression for deep graphs at the public node limit. The reference may
+// exhaust the JS stack here, so check the exact result independently.
+assert.equal(create(chain(2000),steps).evaluate().outputs.total,2000);
+for(const name of ['graph_walk','graph_link','graph_pure','graph_configuration','graph_dispatch','graph_invalidate','graph_layout','graph_hash'])
   assert(calls.get(name)>0,name);
 report();

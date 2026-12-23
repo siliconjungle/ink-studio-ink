@@ -43,7 +43,7 @@ export function installRuntime({ink,provide,load,original}){
         return { kind: 'input', id: value.input, type, quantity };
       }
       if (Object.hasOwn(value, 'node')) {
-        visit(value.node);
+        if (!configs.has(value.node)) throw new RangeError('Unknown graph node ' + value.node);
         const config = configs.get(value.node), port = value.port || 'value';
         if (!Object.hasOwn(config.outputs, port)) throw new RangeError('Unknown graph output ' + value.node + '.' + port);
         const {type, quantity} = config.outputs[port];
@@ -60,9 +60,7 @@ export function installRuntime({ink,provide,load,original}){
       return literal(value);
     }
 
-    function visit(name) {
-      if (configs.has(name)) return;
-      if (stack.has(name)) throw new Error('Graph dependency cycle at ' + name);
+    function open(name) {
       if (!id(name) || !Object.hasOwn(specs, name)) throw new RangeError('Unknown graph node ' + name);
       const spec = specs[name];
       if (!record(spec) || !id(spec.op)) throw new TypeError('Invalid graph node ' + name);
@@ -82,7 +80,8 @@ export function installRuntime({ink,provide,load,original}){
       const { inputs: sockets, outputs } = operationSchema(operation);
       const given = { ...spec.params, ...spec.inputs };
       for (const key of Object.keys(given)) if (!Object.hasOwn(sockets, key)) throw new RangeError('Unknown socket ' + name + '.' + key);
-      const bindings = Object.entries(sockets).map(([key, socket]) => {
+      const bindings=[];
+      function bind([key,socket]) {
         if (!Object.hasOwn(given, key) && !Object.hasOwn(socket, 'default'))
           throw new RangeError('Missing graph socket ' + name + '.' + key);
         const link = binding(Object.hasOwn(given, key) ? given[key] : { value: socket.default });
@@ -100,8 +99,11 @@ export function installRuntime({ink,provide,load,original}){
         const valid=validator(socket.type);
         if (rule.literal && !valid(link.value))
           throw new TypeError('Wrong value for graph socket ' + name + '.' + key + ': expected ' + description(socket.type));
-        return [key, socket, link, valid];
-      });
+        bindings.push([key,socket,link,valid]);
+      }
+      return {name,spec,operation,template,outputs,bindings,bind,given,sockets:Object.entries(sockets),slot:0};
+    }
+    function close({name,spec,operation,template,outputs,bindings}) {
       stack.delete(name);
       for (const [port, socket] of Object.entries(outputs)) {
         if (socket.typeFrom === undefined) continue;
@@ -118,7 +120,25 @@ export function installRuntime({ink,provide,load,original}){
           worker:operation.workerGroup===true}) });
       order.push(name);
     }
-    for (const name of Object.keys(specs)) visit(name);
+    const roots=Object.keys(specs),frames=[];
+    let root=0;
+    for(;;){
+      const frame=frames.at(-1),socket=frame?.sockets[frame.slot];
+      const raw=socket&&Object.hasOwn(frame.given,socket[0])?frame.given[socket[0]]:undefined;
+      const dependency=!!record(raw)&&!Object.hasOwn(raw,'value')&&!Object.hasOwn(raw,'input')&&Object.hasOwn(raw,'node');
+      const name=dependency?raw.node:roots[root];
+      const step=I.walk(root,roots.length,!!frame,frame?.slot??0,frame?.sockets.length??0,
+        dependency,configs.has(name),stack.has(name));
+      root=step.root;
+      if(step.action==='done')break;
+      if(step.action==='cycle')throw new Error('Graph dependency cycle at '+name);
+      if(step.action==='open')frames.push(open(name));
+      if(step.action==='close')close(frames.pop());
+      if(step.action==='bind'){
+        frame.bind(socket);
+        frame.slot=step.slot;
+      }
+    }
     const readsSystem = [...configs.values()].some(node=>node.system);
     const results = Object.entries(stored.outputs).map(([name, link]) => {
       if (!id(name)) throw new RangeError('Invalid graph output name ' + name);
