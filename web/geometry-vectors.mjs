@@ -4,6 +4,7 @@ import {numberValue} from './numeric-values.mjs';
 // inherited elements and ambiguous shapes before entering a fixed kernel.
 const predicates=new Map([
   ['number',value=>typeof value==='number'],
+  ['string',value=>typeof value==='string'&&!/[\ud800-\udfff]/u.test(value)],
   ['boolean',value=>typeof value==='boolean']
 ]);
 const invalid=()=>false;

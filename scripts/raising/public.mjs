@@ -1,3 +1,4 @@
+import {inferStringTypes} from './strings.mjs';
 import ts from 'typescript';
 import {createRequire} from 'node:module';
 import {join,dirname} from 'node:path';
@@ -45,7 +46,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   for(const [path,nodes] of index){
     for(const node of nodes){
       try{
-        const types=inferVectorTypes(node);
+        const types=inferStringTypes(node,inferVectorTypes(node));
         const program=emitScalarInk(node,'candidate',{types,link:true});
         candidates.push({path,types,result:program.result,source:node.getText(),file:node.getSourceFile().fileName,ambiguous:nodes.length>1});
       }catch(error){if(!(error instanceof SyntaxError))throw error;}

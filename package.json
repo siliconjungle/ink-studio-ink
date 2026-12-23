@@ -15,7 +15,8 @@
     "compare:linked": "node scripts/raising/compare.mjs --linked && node scripts/raising/compare.mjs --vectors --linked",
     "audit:priorities": "node scripts/raising/priorities.mjs",
     "compare:scalars": "node scripts/raising/compare.mjs",
-    "compare:vectors": "node scripts/raising/compare.mjs --vectors"
+    "compare:vectors": "node scripts/raising/compare.mjs --vectors",
+    "compare:strings": "node scripts/raising/compare.mjs --linked --strings && node scripts/raising/compare.mjs --linked --strings --vectors"
   },
   "dependencies": {
     "ink-studio": "github:siliconjungle/shapeshift-labs-ink-studio#ee23e527e767bd90a47edc8a817c6774dbfd7a83"

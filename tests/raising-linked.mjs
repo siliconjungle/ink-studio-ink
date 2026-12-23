@@ -15,7 +15,18 @@ test('lexical resolution rejects mutable, shadowed, ambiguous and recursive depe
   const valid=convert('const {floor:down}=Math; const bits=4; const trim=x=>down(x) & bits; function f(x){return trim(x);}');
   assert.match(valid.source,/number\.bit_and/);
   assert.match(valid.captures,/Math\.floor/);
+  const locals=convert('function f(x){const s=Math.sin,{cos:c}=Math; x=s(x);let y=c(x); y*=x; return y;}');
+  assert.match(locals.source,/numeric\.sin/);
+  assert.match(locals.source,/numeric\.cos/);
+  assert.match(locals.source,/number\.multiply/);
+  assert.equal(locals.captures,'');
   for(const code of [
+    'function f(x){const s=Math.sin;return s;}',
+    'function f(x){const s=Math.sin;s=x;return s(x);}',
+    'function f(x){const y=x;y*=3;return y;}',
+    'function f(x){x=true;return x;}',
+    'function f(x){x.y=2;return x;}',
+    'function f(x){y=x;let y=2;return y;}',
     'let k=2; function f(x){return k+x;}',
     'const k=x=>m(x); const m=y=>k(y); function f(x){return k(x);}',
     'function f(Math){return Math.sin(0);}',

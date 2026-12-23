@@ -1,4 +1,7 @@
 import {vectorBindings} from './geometry-vectors.mjs';
+import {periodicCoordinates,surfaceMotion} from './geometry-motion.mjs';
+import {surfaces,topologyBridge} from './geometry-surface.mjs';
+import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
 import {profiles,shapeExtensions} from './geometry-profile.mjs';
@@ -158,10 +161,16 @@ export function install({ink,provide:register,original,load}){
   const mesh=ink('geometry_mesh'),surface=kitMesh(mesh,ink('geometry_field'),ink('geometry_look'));
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
-  const procedures=proceduralMesh(mesh,surface,placement.local,{
-    clone:value=>load('KIT.procedural.data.clone')(value),freeze:value=>load('KIT.procedural.data.freeze')(value)
-  });
-  for(const [path,set] of [['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
+  const data={clone:value=>load('KIT.procedural.data.clone')(value),freeze:value=>load('KIT.procedural.data.freeze')(value)};
+  const procedures=proceduralMesh(mesh,surface,placement.local,data);
+  const texture=texturedSurface(ink('geometry_grid'),kit.V);
+  const carriers=surfaces(ink('geometry_surface'),kit,placement,data,texture.grid);
+  const transport=ink('geometry_motion');
+  const coordinates=periodicCoordinates(transport),motion=surfaceMotion(transport,kit.V,data,carriers.joinData);
+  for(const [path,fn] of Object.entries(topologyBridge(carriers.joinData,original)))provide(path,fn,{partial:true});
+  for(const [path,set] of [['TexturedSurface',texture],['KIT.procedural.surface',carriers.api],
+    ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',motion],
+    ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
     ['KIT.procedural.geometry',{...geometry,...procedures}],['KIT.sdf.JOIN',JOIN],
     ['KIT.procedural.spatial',spatial(index)],
     ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])

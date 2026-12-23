@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Ink contributors. See LICENSE. Only reviewed kernels
 // with explicit argument domains are exposed through the Studio bridge.
 import ts from 'typescript';
+import {stringExpression,stringBinary,emitSwitch,stringTruth} from './strings.mjs';
 import {bindingAt,intrinsic,resolvedFunction} from './bindings.mjs';
 import {vectorInkType,vectorExpression,vectorShape,bindPattern,bindingNames} from './vectors.mjs';
-const inkType = type => type==='number'?'f64':type==='boolean'?'Bool':vectorInkType(type,inkType);
+const inkType = type => type==='number'?'f64':type==='boolean'?'Bool':type==='string'?'String':vectorInkType(type,inkType);
 const bits = value => {
   const storage = new ArrayBuffer(8), view = new DataView(storage);
   view.setFloat64(0, value, true);
@@ -39,7 +40,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     const params = fn.parameters.map((parameter, i) => {
       if(parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
       for(const n of bindingNames(parameter.name,fail))if(local.has(n))fail(parameter,'Duplicate parameter '+n);
-      const value={type:types[i],code:binding()};
+      const value={type:types[i],code:binding(),parameter:ts.isIdentifier(parameter.name)};
       bindPattern(parameter.name,value,local,fail);
       return `${value.code}:${inkType(value.type)}`;
     });
@@ -56,11 +57,14 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     return pending;
   }
   function truth(value) {
+    if(value.type==='string')return stringTruth(value);
     if(vectorShape(value.type))return 'true';
     return value.type === 'boolean' ? value.code : `number.truthy(${value.code})`;
   }
   function returned(value){return {type:value.type,code:'return '+value.code+';'};}
   function expression(node, env) {
+    const text=stringExpression(node,env,{expression,fail,inkType,binding});
+    if(text)return text;
     const array=vectorExpression(node,env,{expression,fail,inkType,truth,binding});
     if(array)return array;
     if(math&&!env.has('Math')){
@@ -69,10 +73,11 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
         return {type:'number',code:'f64_from_bits('+bits(Math[node.name.text])+')'};
       const target=ts.isCallExpression(node)&&!node.questionDotToken?node.expression:undefined;
       const method=target&&ts.isPropertyAccessExpression(target)&&!target.questionDotToken&&global(target.expression,'Math');
-      const alias=link&&target&&ts.isIdentifier(target)&&!env.has(target.text)?intrinsic(target):undefined;
+      const localAlias=target&&ts.isIdentifier(target)&&env.get(target.text)?.math;
+      const alias=localAlias||(link&&target&&ts.isIdentifier(target)&&!env.has(target.text)?intrinsic(target):undefined);
       if(method||alias){
         const op=method?target.name.text:alias;
-        if(alias)depend(target,'Math.'+alias);
+        if(alias&&!localAlias)depend(target,'Math.'+alias);
         const args=node.arguments.map(x=>expression(x,env));
         if(args.some(x=>x.type!=='number'))fail(node,'Math requires scalar numbers');
         const values=args.map(x=>x.code);
@@ -109,6 +114,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     if (ts.isIdentifier(node)) {
       if (env.has(node.text)) {
         const value = env.get(node.text);
+        if(value.math)fail(node,'Only direct calls to a Math alias are supported');
         if (value.tdz) fail(node, 'Temporal dead-zone access requires general environment semantics');
         return value;
       }
@@ -159,6 +165,8 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     }
     if (ts.isBinaryExpression(node)) {
       const a = expression(node.left, env), b = expression(node.right, env), op = node.operatorToken.kind;
+      const text=stringBinary(node,a,b,op,{fail,truth});
+      if(text)return text;
       if(a.type==='number'&&b.type==='number'){
         const ops={AmpersandToken:'bit_and',BarToken:'bit_or',CaretToken:'bit_xor',LessThanLessThanToken:'left',
           GreaterThanGreaterThanToken:'right',GreaterThanGreaterThanGreaterThanToken:'unsigned_right'};
@@ -180,6 +188,21 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     }
     fail(node, 'JavaScript syntax has no executable Ink translation yet: ' + ts.SyntaxKind[node.kind]);
   }
+  // Math function values are compiler bindings only, never reified as Ink data.
+  function mathAliases(d){
+    if(!link||!math||!(d.parent.flags&ts.NodeFlags.Const)||!d.initializer)return;
+    const init=d.initializer,valid=key=>Object.hasOwn(Math,key)&&typeof Math[key]==='function';
+    if(ts.isIdentifier(d.name)&&ts.isPropertyAccessExpression(init)&&!init.questionDotToken&&
+        global(init.expression,'Math')&&valid(init.name.text))return [[d.name.text,init.name.text]];
+    if(ts.isObjectBindingPattern(d.name)&&global(init,'Math')){
+      return d.name.elements.map(item=>{
+        const key=item.propertyName??item.name;
+        if(item.initializer||item.dotDotDotToken||!ts.isIdentifier(item.name)||!ts.isIdentifier(key)||!valid(key.text))
+          fail(item,'Unsupported Math binding');
+        return [item.name.text,key.text];
+      });
+    }
+  }
   function block(statements, incoming) {
     const env = new Map(incoming), lines = [];
     function incomingAfter(index){
@@ -191,7 +214,8 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
     const lexical = new Set();
     for (const statement of statements) if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
-        for(const n of bindingNames(declaration.name,fail)){
+        const aliasList=mathAliases(declaration);
+        for(const n of aliasList?aliasList.map(([key])=>key):bindingNames(declaration.name,fail)){
           if(lexical.has(n)||env.has(n))fail(declaration,'Duplicate or shadowed binding '+n);
           lexical.add(n);
           env.set(n,{tdz:true});
@@ -204,11 +228,38 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
         if (!(statement.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) fail(statement, 'var hoisting needs general environment semantics');
         for (const declaration of statement.declarationList.declarations) {
           if (!declaration.initializer) fail(declaration, 'This declaration requires general binding/TDZ/shadowing semantics');
+          const aliases=mathAliases(declaration);
+          if(aliases){
+            for(const [key,math] of aliases)env.set(key,{math});
+            continue;
+          }
           // Keep the original spelling unavailable during its initializer.
           const value = expression(declaration.initializer, env), name = binding();
           bindPattern(declaration.name,{type:value.type,code:name},env,fail);
+          if((statement.declarationList.flags&ts.NodeFlags.Let)&&ts.isIdentifier(declaration.name))env.get(declaration.name.text).mutable=true;
           lines.push(`let ${name}:${inkType(value.type)}=${value.code};`);
         }
+      } else if(ts.isExpressionStatement(statement)&&ts.isBinaryExpression(statement.expression)){
+        const e=statement.expression;
+        if(!ts.isIdentifier(e.left))fail(e,'Expected simple local assignment');
+        const target=e.left.text,previous=env.get(target);
+        if(!previous?.parameter&&!previous?.mutable)fail(e,'Only initialized locals and parameters can be assigned');
+        const next=expression(e.right,env),op=e.operatorToken.kind;
+        if(previous.type!==next.type)fail(e,'Assignment changes type');
+        const update=new Map([[ts.SyntaxKind.PlusEqualsToken,'add'],[ts.SyntaxKind.MinusEqualsToken,'subtract'],
+          [ts.SyntaxKind.AsteriskEqualsToken,'multiply'],[ts.SyntaxKind.SlashEqualsToken,'divide'],
+          [ts.SyntaxKind.PercentEqualsToken,'remainder']]);
+        let rhs=next.code;
+        if(op!==ts.SyntaxKind.EqualsToken){
+          if(next.type!=='number'||!update.has(op))fail(e,'Unsupported local update');
+          rhs='number.'+update.get(op)+'('+previous.code+','+next.code+')';
+        }
+        const code=binding();
+        lines.push('let '+code+':'+inkType(next.type)+'='+rhs+';');
+        env.set(target,{...previous,code});
+      } else if(ts.isSwitchStatement(statement)){
+        const result=emitSwitch(statement,env,statements.slice(i+1),incomingAfter(i),{expression,block,fail,binding,inkType,truth});
+        return {type:result.type,code:[...lines,result.code].join('\n')};
       } else if(ts.isIfStatement(statement)){
         const condition=expression(statement.expression,env);
         const branch=stmt=>ts.isBlock(stmt)?stmt.statements:[stmt];

@@ -1,4 +1,5 @@
 import {decodeVector,matchesShape} from '../../web/geometry-vectors.mjs';
+import {inferStringTypes,stringSamples} from './strings.mjs';
 import {inferVectorTypes,vectorShape} from './vectors.mjs';
 // Discover single-function candidates. The numeric domain is provisional for
 // this experiment. Only opt-in signatures in kernels.mjs may enter the API.
@@ -10,6 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {emitScalarInk} from './scalar.mjs';
 const require=createRequire(import.meta.url);
+const strings=process.argv.includes('--strings');
 const vectors=process.argv.includes('--vectors'),link=process.argv.includes('--linked');
 const parent=vectors?'build/geometry':'build/raising';
 mkdirSync(parent,{recursive:true});
@@ -20,15 +22,17 @@ const seen=new Map(),candidates=[];
 function visit(node){
   if((ts.isFunctionDeclaration(node)||ts.isFunctionExpression(node)||ts.isMethodDeclaration(node)||ts.isArrowFunction(node))&&node.body&&(vectors||node.parameters.length)){
     all++;
-    if(node.end-node.pos<1800){
+    if(node.end-node.pos<(strings?5000:1800)){
       const params=node.parameters.map(v=>v.getText());
       const body=ts.isBlock(node.body)?node.body.getText():'{return ('+node.body.getText()+');}';
       const key='('+params.join(',')+')=>'+body;
       if(link||!seen.has('\n'+key)){
         const id='candidate_'+candidates.length;
         try{
-          const types=vectors?inferVectorTypes(node):undefined;
+          let types=vectors?inferVectorTypes(node):undefined;
+          if(strings)types=inferStringTypes(node,types);
           const program=emitScalarInk(node,id,{types,link});
+          if(strings!==Boolean(program.types.some(t=>t.startsWith('string'))||program.result.startsWith('string')))return ts.forEachChild(node,visit);
           const fingerprint=program.captures+'\n'+key;
           if(seen.has(fingerprint))return ts.forEachChild(node,visit);
           seen.set(fingerprint,true);
@@ -38,7 +42,7 @@ function visit(node){
           try{emitScalarInk(node,id,{types,link,math:false});}catch{math=true;}
           const file=node.getSourceFile();
           const line=file.getLineAndCharacterOfPosition(node.getStart()).line+1;
-          candidates.push({id,key,captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
+          candidates.push({id,key,samples:strings?stringSamples(node):[],captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
         }catch(error){if(!(error instanceof SyntaxError))throw error;}
       }
     }
@@ -70,7 +74,7 @@ for(let i=0;i<candidates.length;i+=140){
   writeFileSync(file+'.ink','module ScalarReplay;\nimport "' + root + '/js_number.ink" as number;\nimport "' + root + '/js_math.ink" as numeric;\nimport "' + root + '/js_vectors.ink" as vectors;\n'+rows.map(row=>row.source).join('\n')+'\n');
   execFileSync(process.env.INK||'ink',['build',file+'.ink','--target','javascript','-o',file+'.mjs'],{stdio:['ignore','ignore','inherit']});
   const {functions}=await import(pathToFileURL(resolve(file+'.mjs')));
-  for(const {id,key,captures,location,math,types,result} of rows){
+  for(const {id,key,captures,location,math,types,result,samples} of rows){
     // Only execute the pinned reference expression after the closed, pure
     // AST checker accepted it. The game player never evaluates source.
     const fn=Function('"use strict";\n'+captures+'\nreturn ('+key+')')();
@@ -80,6 +84,7 @@ for(let i=0;i<candidates.length;i+=140){
       const sample=(type,k)=>{
         const shape=vectorShape(type);
         if(shape)return Array.from({length:shape.length},(_,i)=>sample(shape.element,i+k));
+        if(type==='string')return samples[(j+k*7)%samples.length];
         if(type==='boolean')return !!((j+k)%2);
         if(vectors&&j<edge.length)return edge[(j+k)%edge.length];
         return j<6?[0,-0,-1,1,.5,2][(j+k)%6]:rng();
