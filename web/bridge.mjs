@@ -53,20 +53,51 @@ export function connect(studio,modules,installers,compiled={}) {
     if(Object.hasOwn(compiled,name))return compiled[name];
     return {functions:ink(name)};
   }
-  function register(path,fn,partial,part) {
+  const owners=new WeakMap();
+  function register(path,fn,partial,part,aliasOf) {
     if (typeof fn!=='function'||typeof original(path)!=='function') throw TypeError('Expected Studio function '+path);
     if(entries.has(path))throw Error('Duplicate Studio implementation '+path);
-    let branch=root;
-    for(const name of pathFields(path)) {
+    let branch=root,parent=source;
+    const fields=pathFields(path);
+    for(const [i,name] of fields.entries()) {
       if(!branch.children.has(name))branch.children.set(name,{children:new Map()});
       branch=branch.children.get(name);
+      if(i+1<fields.length)parent=parent[name];
     }
     branch.fn=fn;
-    entries.set(path,{fn,partial,part});
+    const entry={path,fn,partial,part,aliasOf};
+    entries.set(path,entry);
+    // Only the same property of the same data object is an alias. Two
+    // distinct factories may share a function but have different receivers.
+    if(!aliasOf&&typeof parent==='object'){
+      if(!owners.has(parent))owners.set(parent,new Map());
+      const slots=owners.get(parent),name=fields.at(-1);
+      if(!slots.has(name))slots.set(name,entry);
+      else if(slots.get(name)?.fn!==fn||slots.get(name)?.partial!==partial)slots.set(name,null);
+    }
   }
   for(const [part,install] of Object.entries(installers)) {
     install({ink,compiledModule,load,original,provide:(path,fn,{partial=false}={})=>register(path,fn,partial,part)});
   }
+  // Graph nodes are also exposed under their individual tool modules.
+  // Follow shared namespaces without calling accessors or changing unrelated
+  // function properties. Explicit installers always own their own paths.
+  function aliases(value,path,ancestors){
+    if(!value||typeof value!=='object'||ArrayBuffer.isView(value)||ancestors.has(value))return;
+    ancestors.add(value);
+    const slots=owners.get(value);
+    for(const name of Object.keys(value)){
+      const desc=Object.getOwnPropertyDescriptor(value,name);
+      if(!Object.hasOwn(desc,'value'))continue;
+      const key=path?path+'.'+escapeField(name):escapeField(name);
+      const item=slots?.get(name);
+      if(item&&!entries.has(key))register(key,item.fn,item.partial,item.part,item.path);
+      else aliases(desc.value,key,ancestors);
+    }
+    ancestors.delete(value);
+  }
+  aliases(reference,'',new Set());
+  aliases(studio,'studio',new Set());
   let kit;
   register('studio.load',()=>kit,true,'bridge');
   bound=copyBranch(source,root.children);
@@ -74,8 +105,8 @@ export function connect(studio,modules,installers,compiled={}) {
   delete descriptors.studio;
   kit=Object.create(Object.getPrototypeOf(reference),descriptors);
   if(!Object.isExtensible(reference))Object.preventExtensions(kit);
-  const coverage=Object.freeze(Object.fromEntries([...entries].map(([path,{part,partial}])=>
-    [path,Object.freeze({part,partial})])));
+  const coverage=Object.freeze(Object.fromEntries([...entries].map(([path,{part,partial,aliasOf}])=>
+    [path,Object.freeze(aliasOf?{part,partial,aliasOf}:{part,partial})])));
   return Object.freeze({studio:bound.studio,load,original,coverage});
 }
 

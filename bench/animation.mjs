@@ -128,4 +128,27 @@ export function workloads(add){
       return clock.phase()+clock.hold+events.length;
     };
   },256));
+  add(...setup('Animation / state transitions and blended pose',K=>{
+    const actor=K.anim.animationGraph.create({
+      clips:{
+        idle:{dur:.5,loop:true,events:[{time:.4,name:'go'}],tracks:{'head.rot':[[0,[179,0,0]]]}},
+        stride:{dur:.5,events:[{time:.1,name:'foot'}],tracks:{'head.rot':[[0,[-179,0,0]]]}}
+      },
+      layers:[{id:'body',entry:'still',states:[{id:'still',clip:'idle'},{id:'walk',clip:'stride'}],
+        transitions:[{from:'still',to:'walk',on:'go'},{from:'walk',to:'still',exitTime:.9}]}],
+      eventBindings:{foot:[{type:'sound',cue:'step'}]}
+    });
+    return ()=>{
+      const frame=actor.advance(dt);
+      return actor.pose().head.rot[0]+frame.events.length+frame.layers[0].elapsed;
+    };
+  },64));
+  add(...setup('Animation / landmark positions and Jacobians',K=>{
+    const control={from:[[0,0],[1,0],[1,1],[0,1]],to:[[-.1,0],[1,.3],[1.2,.9],[-.2,1.1]]};
+    const map=K.procedural.motionDeformation.map3D(control,{chart:{u:[.7,0,.1],v:[.3,1,.25]}});
+    return i=>{
+      const p=track(i),m=map.jacobian(p);
+      return map(p)[0]+m[0]+m[4]+m[8];
+    };
+  }));
 }

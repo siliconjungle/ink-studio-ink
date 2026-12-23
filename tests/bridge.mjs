@@ -65,3 +65,38 @@ test('a synchronous Studio import delays compiled support until first use',async
   assert.equal(opened,1);
   assert.equal(module.functions.missing,undefined);
 });
+
+test('graph aliases share a method only on the same receiver and property',()=>{
+  let touched=false;
+  const original=()=>0;
+  const shared={run:original,other:original,get lazy(){touched=true;return 4;}};
+  shared.loop=shared;
+  Object.freeze(shared);
+  const operation=Object.freeze({'color.blend':shared});
+  const base=Object.freeze({load:()=>({graph:operation,image:operation,copy:{run:original}})});
+  const result=connect(base,{},{
+    images({provide}){provide('image.color%2Eblend.run',()=>11,{partial:true});}
+  });
+  const {graph,image,copy}=result.studio.load();
+  assert.equal(graph['color.blend'].run,image['color.blend'].run);
+  assert.equal(graph['color.blend'].run(),11);
+  assert.equal(image['color.blend'].other,original);
+  assert.equal(copy.run,original);
+  assert.deepEqual(result.coverage['graph.color%2Eblend.run'],
+    {part:'images',partial:true,aliasOf:'image.color%2Eblend.run'});
+  assert.equal(touched,false);
+});
+
+test('the linked Studio shares the exact registered method across discovered aliases',()=>{
+  const runtime=createStudio(original);
+  let count=0;
+  for(const [path,entry] of Object.entries(runtime.coverage)){
+    const target=entry.aliasOf;
+    if(!target)continue;
+    assert.equal(runtime.original(path),runtime.original(target),path);
+    assert.equal(runtime.load(path),runtime.load(target),path);
+    assert.equal(runtime.coverage[target].partial,entry.partial,path);
+    count++;
+  }
+  assert.ok(count>0);
+});

@@ -4,6 +4,7 @@ import {motionMatching} from './animation-matching.mjs';
 import {motion} from './animation-motion.mjs';
 import {character} from './animation-character.mjs';
 import {animationEvents} from './animation-events.mjs';
+import {animationMachine} from './animation-machine.mjs';
 import {motionLayers} from './animation-layers.mjs';
 import {cameraImpulses} from './animation-camera.mjs';
 import {actions} from './animation-acts.mjs';
@@ -39,6 +40,9 @@ export function install({ink,provide,load}){
   const events=animationEvents(E,load);
   for(const [name,fn] of Object.entries(events))
     provide('KIT.anim.animationEvents.'+name,fn,{partial:name==='bind'});
+  const graph=animationMachine(ink('animation_machine'),E,anim,events,load);
+  provide('KIT.anim.machine',graph.machine,{partial:true});
+  provide('KIT.anim.animationGraph.create',graph.create,{partial:true});
   const overrides=motionLayers(ink('animation_layers'),E,anim,load);
   provide('KIT.anim.motionLayers.mix',overrides.mix);
   provide('KIT.anim.motionLayers.create',overrides.create,{partial:true});
