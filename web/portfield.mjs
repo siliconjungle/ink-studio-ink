@@ -1,3 +1,9 @@
+import {installChunks} from './portfield-chunks.mjs';
+import {installTerrain} from './portfield-terrain.mjs';
+import {installHydro} from './portfield-hydro.mjs';
+import {installGrammar} from './portfield-grammar.mjs';
+import {installWater} from './portfield-water.mjs';
+import {installMaps} from './portfield-maps.mjs';
 import {installNoise} from './portfield-noise.mjs';
 import {installMosaic} from './portfield-mosaic.mjs';
 import {installTiles} from './portfield-tiles.mjs';
@@ -19,6 +25,12 @@ export function install(studio){
   installConversions(studio);
   installGenerator(studio);
   installNoise(studio);
+  installMaps(studio);
+  installWater(studio);
+  installGrammar(studio);
+  installHydro(studio);
+  installTerrain(studio);
+  installChunks(studio);
   installSurface(studio);
   installVector(studio);
   installAttributes(studio);

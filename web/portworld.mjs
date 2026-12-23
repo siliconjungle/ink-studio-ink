@@ -13,6 +13,8 @@ import {installState} from './portworld-state.mjs';
 import {installDynamics} from './portworld-dynamics.mjs';
 import {installReview} from './portworld-review.mjs';
 import {installScene} from './portworld-scene.mjs';
+import {installAgents} from './portworld-agents.mjs';
+import {installMaterial} from './portworld-material.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -26,6 +28,8 @@ export function install(studio){
   installDynamics(studio);
   installReview(studio);
   installScene(studio);
+  installAgents(studio);
+  installMaterial(studio);
 }
 
 export function installCore({ink,provide,original}){

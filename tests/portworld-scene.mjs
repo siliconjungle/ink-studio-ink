@@ -204,6 +204,17 @@ const obstacle={id:'wall',position:[.5,1,0],half:[.3,.3,.3]};
     assert(Object.isFrozen(compiled.directions[0].left));
     assert.notEqual(compiled.directions[0].left,side.left);
     assert.equal(pair(compile)[1](compiled),compiled);
+    const other=new Map();
+    installScene({ink:()=>I,load:lookup,provide:(key,fn)=>other.set(key,fn)});
+    const recompile=other.get('KIT.world.'+compile);
+    assert.equal(recompile(compiled),compiled);
+    const native=lookup('KIT.world.'+compile)(profile);
+    const imported=recompile(native);
+    near(native,imported,'imported profile');
+    assert.equal(pair(compile)[1](imported),imported);
+    const fresh=recompile(Object.freeze({...compiled}));
+    assert.notEqual(fresh,compiled);
+    assert.notEqual(fresh.directions,compiled.directions);
     test(describe,compiled);
   }
   for(const directions of [[],[side,side],[{...side,left:[0,0,0]}],[{...side,left:[Infinity,0,1]}],
