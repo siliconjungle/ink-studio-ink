@@ -9,45 +9,72 @@ import "js_vectors.ink" as vectors;
 pub fn vectorAdd(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
 return [number.add(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.add(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1)),number.add(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))];
 }
+pub fn vectorAddComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->List<f64> {
+return [number.add(web_local_1,web_local_5),number.add(web_local_2,web_local_6),number.add(web_local_3,web_local_7)];
+}
 
 // KIT.V.cross
 pub fn vectorCross(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
 return [number.subtract(number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,2)),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,1))),number.subtract(number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,2))),number.subtract(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,1)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,0)))];
+}
+pub fn vectorCrossComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->List<f64> {
+return [number.subtract(number.multiply(web_local_2,web_local_7),number.multiply(web_local_3,web_local_6)),number.subtract(number.multiply(web_local_3,web_local_5),number.multiply(web_local_1,web_local_7)),number.subtract(number.multiply(web_local_1,web_local_6),number.multiply(web_local_2,web_local_5))];
 }
 
 // KIT.V.dist
 pub fn vectorDistance(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
 return numeric.hypot_all([number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))]);
 }
+pub fn vectorDistanceComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->f64 {
+return numeric.hypot_all([number.subtract(web_local_1,web_local_5),number.subtract(web_local_2,web_local_6),number.subtract(web_local_3,web_local_7)]);
+}
 
 // KIT.V.dot
 pub fn vectorDot(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
 return number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2)));
+}
+pub fn vectorDotComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->f64 {
+return number.add(number.add(number.multiply(web_local_1,web_local_5),number.multiply(web_local_2,web_local_6)),number.multiply(web_local_3,web_local_7));
 }
 
 // KIT.V.len
 pub fn vectorLength(web_local_0:List<f64>)->f64 {
 return numeric.hypot_all([vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_0,2)]);
 }
+pub fn vectorLengthComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+return numeric.hypot_all([web_local_1,web_local_2,web_local_3]);
+}
 
 // KIT.V.lerp
 pub fn vectorLerp(web_local_0:List<f64>,web_local_1:List<f64>,web_local_2:f64)->List<f64> {
 return [number.add(vectors.atNumber(web_local_0,0),number.multiply(number.subtract(vectors.atNumber(web_local_1,0),vectors.atNumber(web_local_0,0)),web_local_2)),number.add(vectors.atNumber(web_local_0,1),number.multiply(number.subtract(vectors.atNumber(web_local_1,1),vectors.atNumber(web_local_0,1)),web_local_2)),number.add(vectors.atNumber(web_local_0,2),number.multiply(number.subtract(vectors.atNumber(web_local_1,2),vectors.atNumber(web_local_0,2)),web_local_2))];
+}
+pub fn vectorLerpComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64)->List<f64> {
+return [number.add(web_local_1,number.multiply(number.subtract(web_local_5,web_local_1),web_local_8)),number.add(web_local_2,number.multiply(number.subtract(web_local_6,web_local_2),web_local_8)),number.add(web_local_3,number.multiply(number.subtract(web_local_7,web_local_3),web_local_8))];
 }
 
 // KIT.V.mad
 pub fn vectorMad(web_local_0:List<f64>,web_local_1:List<f64>,web_local_2:f64)->List<f64> {
 return [number.add(vectors.atNumber(web_local_0,0),number.multiply(vectors.atNumber(web_local_1,0),web_local_2)),number.add(vectors.atNumber(web_local_0,1),number.multiply(vectors.atNumber(web_local_1,1),web_local_2)),number.add(vectors.atNumber(web_local_0,2),number.multiply(vectors.atNumber(web_local_1,2),web_local_2))];
 }
+pub fn vectorMadComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64)->List<f64> {
+return [number.add(web_local_1,number.multiply(web_local_5,web_local_8)),number.add(web_local_2,number.multiply(web_local_6,web_local_8)),number.add(web_local_3,number.multiply(web_local_7,web_local_8))];
+}
 
 // KIT.V.mul
 pub fn vectorScale(web_local_0:List<f64>,web_local_1:f64)->List<f64> {
 return [number.multiply(vectors.atNumber(web_local_0,0),web_local_1),number.multiply(vectors.atNumber(web_local_0,1),web_local_1),number.multiply(vectors.atNumber(web_local_0,2),web_local_1)];
 }
+pub fn vectorScaleComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->List<f64> {
+return [number.multiply(web_local_1,web_local_4),number.multiply(web_local_2,web_local_4),number.multiply(web_local_3,web_local_4)];
+}
 
 // KIT.V.sub
 pub fn vectorSub(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
 return [number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))];
+}
+pub fn vectorSubComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->List<f64> {
+return [number.subtract(web_local_1,web_local_5),number.subtract(web_local_2,web_local_6),number.subtract(web_local_3,web_local_7)];
 }
 
 // KIT.M.cols
@@ -99,6 +126,9 @@ return ((numeric.abs(number.subtract(vectors.atNumber(web_local_0,0),vectors.atN
 pub fn agentSameVector(web_local_0:List<f64>,web_local_1:List<f64>)->Bool {
 return (((vectors.atNumber(web_local_0,0)==vectors.atNumber(web_local_1,0))&&(vectors.atNumber(web_local_0,1)==vectors.atNumber(web_local_1,1)))&&(vectors.atNumber(web_local_0,2)==vectors.atNumber(web_local_1,2)));
 }
+pub fn agentSameVectorComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->Bool {
+return (((web_local_1==web_local_5)&&(web_local_2==web_local_6))&&(web_local_3==web_local_7));
+}
 
 // KIT.curveSplats.renderKernel.overlapsDepth
 pub fn overlapsDepth(web_local_0:List<f64>,web_local_1:List<f64>)->Bool {
@@ -108,4 +138,7 @@ return ((vectors.atNumber(web_local_0,0)<=number.add(vectors.atNumber(web_local_
 // ColorCurves.luminance, KIT.procedural.materials.colorCurves.luminance
 pub fn luminance(web_local_0:List<f64>)->f64 {
 return number.add(number.add(number.multiply(f64_from_bits(4599075939470750515),vectors.atNumber(web_local_0,0)),number.multiply(f64_from_bits(4603129179135383962),vectors.atNumber(web_local_0,1))),number.multiply(f64_from_bits(4594572339843380019),vectors.atNumber(web_local_0,2)));
+}
+pub fn luminanceComponents(web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+return number.add(number.add(number.multiply(f64_from_bits(4599075939470750515),web_local_1),number.multiply(f64_from_bits(4603129179135383962),web_local_2)),number.multiply(f64_from_bits(4594572339843380019),web_local_3));
 }

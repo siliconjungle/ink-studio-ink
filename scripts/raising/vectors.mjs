@@ -27,6 +27,7 @@ function get(source,key,at,fail,inkType){
   if(!shape)fail(at,'Expected a fixed-shape array for indexing');
   if((key.limit===null||shape.length===null)?key.owner!==source.code:key.limit>shape.length)fail(at,'Array index is outside the reviewed shape');
   const {element:type}=shape;
+  if(source.slots&&key.index!==undefined)return {type,code:source.slots[key.index]};
   if(type==='number'||type==='boolean'){
     const read=type==='number'?'atNumber':'atBoolean';
     return {type,code:'vectors.'+read+'('+source.code+','+key.code+')'};
@@ -36,7 +37,7 @@ function get(source,key,at,fail,inkType){
   if(!fallback)fail(at,'Expected a fixed-shape primitive, record or nested array');
   return {type,code:'('+source.code+').at_or('+key.code+','+fallback+')'};
 }
-function constant(i){return {code:String(i),limit:i+1};}
+function constant(i){return {code:String(i),limit:i+1,index:i};}
 
 export function bindingNames(pattern,fail){
   if(ts.isIdentifier(pattern))return [pattern.text];

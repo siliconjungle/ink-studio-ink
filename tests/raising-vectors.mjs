@@ -106,6 +106,7 @@ test('compiled literals, destructuring and callback indices preserve nested shap
 test('reviewed public vector signatures reproduce the pinned reference and generated source',t=>{
   assert.equal(generateGeometry(reference),readFileSync(new URL('../src/geometry_vectors.ink',import.meta.url),'utf8'));
   const bound=vectorBindings(functions);
+  const lists=vectorBindings(Object.fromEntries(Object.entries(functions).filter(([k])=>!k.endsWith('Components'))));
   let comparisons=0;
   const specials=[0,-0,1,-1,1e-300,-1e-200,1e12,Infinity,-Infinity,NaN];
   for(const [path,id,types] of vectorKernels){
@@ -120,11 +121,21 @@ test('reviewed public vector signatures reproduce the pinned reference and gener
         const out=Array.from({length:shape.length},next);
         return i%2?Float64Array.from(out):out;
       });
-      same(fn(...args),original(...args),path+' #'+i);comparisons++;
+      const result=fn(...args);
+      same(result,original(...args),path+' #'+i);
+      same(result,lists.get(path)(...args),path+' list ABI #'+i);
+      comparisons++;
     }
   }
   assert.strictEqual(bound.get('ColorCurves.luminance'),bound.get('KIT.procedural.materials.colorCurves.luminance'));
   assert.deepEqual(bound.get('KIT.V.mul')([1,2,3,4],2),[2,4,6]);
   assert.throws(()=>bound.get('KIT.V.len')([0,1]),TypeError);
+  assert.throws(()=>bound.get('KIT.V.add')([1,'2',3],[4,5,6]),TypeError);
+  assert.throws(()=>bound.get('KIT.V.mul')([1,2,3],'2'),TypeError);
+  assert.ok(!convertComponents('vectorCross').includes('atNumber'));
+  function convertComponents(name){
+    const source=generateGeometry(reference);
+    return source.split('pub fn '+name+'Components(')[1].split('}')[0];
+  }
   t.diagnostic(comparisons+' generated kernel comparisons');
 });

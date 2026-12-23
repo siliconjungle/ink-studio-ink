@@ -13,7 +13,7 @@ const bits = value => {
   return view.getBigUint64(0, true).toString();
 };
 
-export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
+export function emitScalarInk(fn, name, {types,math=true,link=false,components=false}={}) {
   if(!/^[A-Za-z][a-zA-Z0-9_]*$/.test(name))throw Error('Invalid Ink name');
   const file=fn.getSourceFile();
   const fail=(node,message)=>{throw new SyntaxError(message+' in '+file.fileName+' at '+(node?.getStart(file)??0));};
@@ -45,6 +45,16 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
       if(parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
       for(const n of bindingNames(parameter.name,fail))if(local.has(n))fail(parameter,'Duplicate parameter '+n);
       const value={type:types[i],code:binding(),parameter:ts.isIdentifier(parameter.name)};
+      // At an explicitly selected entry, pass small fixed vectors as
+      // scalars. Literal projections can read the corresponding parameter
+      // directly. Other operations still see the same complete list.
+      const shape=components&&active.size===0&&vectorShape(value.type);
+      if(shape?.element==='number'&&shape.length>0&&shape.length<=4){
+        value.slots=Array.from({length:shape.length},binding);
+        value.code='['+value.slots.join(',')+']';
+        bindPattern(parameter.name,value,local,fail,inkType);
+        return value.slots.map(s=>s+':f64').join(',');
+      }
       bindPattern(parameter.name,value,local,fail,inkType);
       return `${value.code}:${inkType(value.type)}`;
     });
@@ -262,7 +272,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
         }
         const code=binding();
         lines.push('let '+code+':'+inkType(next.type)+'='+rhs+';');
-        env.set(target,{...previous,code});
+        env.set(target,{...previous,code,slots:undefined});
       } else if(ts.isSwitchStatement(statement)){
         const result=emitSwitch(statement,env,statements.slice(i+1),incomingAfter(i),{expression,block,fail,binding,inkType,truth});
         return {type:result.type,code:[...lines,result.code].join('\n')};

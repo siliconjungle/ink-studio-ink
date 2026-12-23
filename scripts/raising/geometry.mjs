@@ -5,13 +5,19 @@ import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {emitScalarInk} from './scalar.mjs';
 import {extractFunction} from './vectors.mjs';
-import {vectorKernels} from '../../web/geometry-vectors.mjs';
+import {vectorKernels,componentSignature} from '../../web/geometry-vectors.mjs';
 
 export function generateGeometry(api){
   const declarations=new Map();
   for(const [path,name,types] of vectorKernels){
     const method=path.split('.').reduce((v,k)=>v[k],api);
-    const {source,result}=emitScalarInk(extractFunction(method,path),name,{types});
+    const fn=extractFunction(method,path);
+    let {source,result}=emitScalarInk(fn,name,{types});
+    if(componentSignature(types)){
+      const fast=emitScalarInk(fn,name+'Components',{types,components:true});
+      assert.equal(fast.result,result);
+      source+='\n'+fast.source;
+    }
     const alias=declarations.get(name);
     if(alias){
       assert.equal(alias.source,source,'Divergent geometry alias '+path);

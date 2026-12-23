@@ -103,6 +103,47 @@ function input(type,path){
   };
 }
 
+// Keep the list entries available to other generated Ink users. The JS
+// signatures below can skip building a temporary list per vector.
+export function componentSignature(types){
+  return types[0]===V&&[V,V+','+V,V+','+N,V+','+V+','+N].includes(types.join(','));
+}
+function componentCall(fn,types,path){
+  function check(v){
+    if(!(Array.isArray(v)||ArrayBuffer.isView(v))||!(v.length>=3))
+      throw TypeError(path+' needs 3 numeric components');
+  }
+  function scalar(v){
+    if(typeof v!=='number')throw TypeError(path+' expects numeric coordinates');
+    return v;
+  }
+  function result(v){
+    if(typeof v==='number')return v;
+    if(Array.isArray(v)&&v.length===3&&typeof v[0]==='number'&&typeof v[1]==='number'&&typeof v[2]==='number')return v;
+    return decodeVector(v);
+  }
+  if(types.length===1)return a=>{
+    check(a);
+    return result(fn(scalar(a[0]),scalar(a[1]),scalar(a[2])));
+  };
+  if(types[1]===N)return (a,n)=>{
+    check(a);
+    return result(fn(scalar(a[0]),scalar(a[1]),scalar(a[2]),scalar(n)));
+  };
+  if(types.length===2)return (a,b)=>{
+    check(a);
+    const x=scalar(a[0]),y=scalar(a[1]),z=scalar(a[2]);
+    check(b);
+    return result(fn(x,y,z,scalar(b[0]),scalar(b[1]),scalar(b[2])));
+  };
+  return (a,b,n)=>{
+    check(a);
+    const x=scalar(a[0]),y=scalar(a[1]),z=scalar(a[2]);
+    check(b);
+    return result(fn(x,y,z,scalar(b[0]),scalar(b[1]),scalar(b[2]),scalar(n)));
+  };
+}
+
 export function vectorBindings(module){
   const bindings=new Map(),shared=new Map();
   for(const [path,name,types] of vectorKernels){
@@ -110,7 +151,9 @@ export function vectorBindings(module){
       const fn=module[name];
       if(typeof fn!=='function')throw Error('Missing raised geometry kernel '+name);
       const args=types.map(type=>input(type,path));
-      const invoke=(...values)=>decodeVector(fn(...args.map((convert,i)=>convert(values[i]))));
+      const flat=componentSignature(types)&&module[name+'Components'];
+      const invoke=flat?componentCall(flat,types,path):
+        (...values)=>decodeVector(fn(...args.map((convert,i)=>convert(values[i]))));
       Object.defineProperty(invoke,'length',{value:args.length});
       shared.set(name,invoke);
     }
