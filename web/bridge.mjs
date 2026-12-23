@@ -30,7 +30,7 @@ function copyBranch(base,children,implementation=base) {
   return result;
 }
 
-export function connect(studio,modules,installers) {
+export function connect(studio,modules,installers,compiled={}) {
   const reference=studio.load(),entries=new Map(),root={children:new Map()};
   const base={...Object.getOwnPropertyDescriptors(reference)};
   if (base.studio) throw Error('Reserved Studio namespace');
@@ -49,6 +49,10 @@ export function connect(studio,modules,installers) {
     if (!Object.hasOwn(modules,name)) throw Error('Missing Ink build for '+name);
     return modules[name];
   }
+  function compiledModule(name){
+    if(Object.hasOwn(compiled,name))return compiled[name];
+    return {functions:ink(name)};
+  }
   function register(path,fn,partial,part) {
     if (typeof fn!=='function'||typeof original(path)!=='function') throw TypeError('Expected Studio function '+path);
     if(entries.has(path))throw Error('Duplicate Studio implementation '+path);
@@ -61,7 +65,7 @@ export function connect(studio,modules,installers) {
     entries.set(path,{fn,partial,part});
   }
   for(const [part,install] of Object.entries(installers)) {
-    install({ink,load,original,provide:(path,fn,{partial=false}={})=>register(path,fn,partial,part)});
+    install({ink,compiledModule,load,original,provide:(path,fn,{partial=false}={})=>register(path,fn,partial,part)});
   }
   let kit;
   register('studio.load',()=>kit,true,'bridge');

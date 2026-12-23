@@ -1,6 +1,8 @@
 import {vectorBindings} from './geometry-vectors.mjs';
 import {periodicCoordinates,surfaceMotion} from './geometry-motion.mjs';
-import {surfaces,topologyBridge} from './geometry-surface.mjs';
+import {surfaces} from './geometry-surface.mjs';
+import {masks} from './geometry-masks.mjs';
+import {surfaceMasks} from './geometry-paint.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -143,7 +145,8 @@ export function quaternion(I,V){
   });
 }
 
-export function install({ink,provide:register,original,load}){
+export function install({ink,compiledModule,provide:register,original,load}){
+  const inkMasks=compiledModule('geometry_masks'),inkPaint=compiledModule('geometry_paint');
   const compiled=vectorBindings(ink('geometry_vectors'));
   function provide(path,fn,options){
     if(!compiled.has(path))register(path,fn,options);
@@ -161,14 +164,15 @@ export function install({ink,provide:register,original,load}){
   const mesh=ink('geometry_mesh'),surface=kitMesh(mesh,ink('geometry_field'),ink('geometry_look'));
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
-  const data={clone:value=>load('KIT.procedural.data.clone')(value),freeze:value=>load('KIT.procedural.data.freeze')(value)};
+  const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
   const texture=texturedSurface(ink('geometry_grid'),kit.V);
   const carriers=surfaces(ink('geometry_surface'),kit,placement,data,texture.grid);
   const transport=ink('geometry_motion');
   const coordinates=periodicCoordinates(transport),motion=surfaceMotion(transport,kit.V,data,carriers.joinData);
-  for(const [path,fn] of Object.entries(topologyBridge(carriers.joinData,original)))provide(path,fn,{partial:true});
+  const paint=surfaceMasks(inkPaint,carriers.joinData,coordinates,data);
   for(const [path,set] of [['TexturedSurface',texture],['KIT.procedural.surface',carriers.api],
+    ['KIT.procedural.masks',masks(inkMasks,data)],['KIT.procedural.surfaceMasks',paint],
     ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',motion],
     ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
     ['KIT.procedural.geometry',{...geometry,...procedures}],['KIT.sdf.JOIN',JOIN],

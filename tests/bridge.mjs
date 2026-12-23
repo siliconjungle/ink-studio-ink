@@ -48,3 +48,20 @@ test('frozen branches, aliases, getter laziness and factory properties',()=>{
   assert.throws(()=>connect(base,{},[({provide})=>provide('KIT.typo',()=>0)]),/Unknown Studio path/);
   assert.throws(()=>connect(base,{},[({provide})=>{provide('KIT.create',fn);provide('KIT.create',fn);}]),/Duplicate/);
 });
+
+test('a synchronous Studio import delays compiled support until first use',async()=>{
+  const {lazyModule}=await import('../web/lazy.mjs');
+  let opened=0;
+  const data={functions:{step:x=>x+1},compiledValues:{step:1},
+    prepareCompiled:(...args)=>args,callPreparedCompiled:(key,args)=>[key,...args]};
+  const module=lazyModule(()=>{opened++;return data;},['step']);
+  const step=module.functions.step;
+  assert.equal(opened,0);
+  assert.equal(step(42),43);
+  assert.equal(module.compiledValues.step,1);
+  assert.deepEqual(module.prepareCompiled('step',[]),['step',[]]);
+  assert.deepEqual(module.callPreparedCompiled('step',[34]),['step',34]);
+  assert.equal(step(10),11);
+  assert.equal(opened,1);
+  assert.equal(module.functions.missing,undefined);
+});

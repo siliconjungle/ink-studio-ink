@@ -1,15 +1,19 @@
 import {execFileSync} from 'node:child_process';
-import {mkdirSync,readdirSync,writeFileSync,renameSync,existsSync} from 'node:fs';
+import {mkdirSync,readFileSync,readdirSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const parts=['geometry','physics','animation','splats','lighting','studio'];
 const sources=readdirSync('src').sort();
-const files=[],modules=[],installers=[];
+const files=[],modules=[],installers=[],browser=[];
+files.push("import {createRequire} from 'node:module';",
+  "import {lazyModule} from '../web/lazy.mjs';",
+  "const require=createRequire(import.meta.url);");
 mkdirSync('build',{recursive:true});
 for(const part of parts){
   if(!existsSync('web/'+part+'.mjs'))continue;
   installers.push(part);
   files.push("import {install as "+part+"} from '../web/"+part+".mjs';");
+  browser.push(files.at(-1));
   for(const file of sources.filter(name=>name.startsWith(part+'_')&&name.endsWith('.ink'))){
     const id=file.slice(0,-4);
     if(!/^[a-z][a-z_0-9]*$/.test(id))throw Error('Unexpected kernel name '+id);
@@ -20,11 +24,18 @@ for(const part of parts){
     }
     if(!existsSync('build/'+dest))throw Error('Missing build/'+dest);
     modules.push(id);
-    files.push("import {functions as "+id+"} from './"+dest+"';");
+    const plan=JSON.parse(readFileSync('build/'+dest+'.plan.json','utf8'));
+    const exported=Object.keys(plan.backend.wire.functions).filter(k=>!k.startsWith('ink_m'));
+    files.push("const "+id+"=lazyModule(()=>require('./"+dest+"'),"+JSON.stringify(exported)+");");
+    browser.push("import * as "+id+" from './"+dest+"';");
   }
 }
-files.push("import {connect} from '../web/bridge.mjs';",
-  'export function createStudio(reference){return connect(reference,{'+modules.join(',')+'},{'+installers.join(',')+'});}');
-writeFileSync('build/studio.tmp',files.join('\n')+'\n');
-renameSync('build/studio.tmp','build/studio.mjs');
+for(const [name,lines] of [['studio',files],['studio-web',browser]]){
+  lines.push("import {connect} from '../web/bridge.mjs';",
+    'const compiled={'+modules.join(',')+'};',
+    'const kernels=Object.fromEntries(Object.entries(compiled).map(([k,v])=>[k,v.functions]));',
+    'export function createStudio(reference){return connect(reference,kernels,{'+installers.join(',')+'},compiled);}');
+  writeFileSync('build/'+name+'.tmp',lines.join('\n')+'\n');
+  renameSync('build/'+name+'.tmp','build/'+name+'.mjs');
+}
 console.log('Linked',modules.length,'Ink modules for',installers.join(', '));

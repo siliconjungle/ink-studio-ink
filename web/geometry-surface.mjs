@@ -188,19 +188,3 @@ export function surfaces(I,{V,M,TAU},T,data,grid){
   }
   return {api:{plane,cylinder,topology,mobius,kleinBottle,helicoid,catenoid,transform},joinData};
 }
-
-// Studio's unported mask readers still identify topology objects
-// through a private WeakSet. Supply a branded descriptor only to those readers.
-export function topologyBridge(joins,original){
-  const refs=new WeakMap();
-  function topology(value){
-    if(!joins.has(value))return value;
-    if(!refs.has(value))refs.set(value,original('KIT.procedural.surface.topology')({u:value.u,v:value.v}));
-    return refs.get(value);
-  }
-  const options=o=>o&&joins.has(o.topology)?{...o,topology:topology(o.topology)}:o;
-  return {
-    'KIT.procedural.surfaceMasks.compile':(strokes,o)=>original('KIT.procedural.surfaceMasks.compile')(strokes,options(o)),
-    'KIT.procedural.surfaceMasks.dirtyBounds':(a,b,o)=>original('KIT.procedural.surfaceMasks.dirtyBounds')(a,b,options(o))
-  };
-}
