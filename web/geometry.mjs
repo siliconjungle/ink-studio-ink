@@ -14,6 +14,8 @@ import {octree} from './geometry-octree.mjs';
 import {transitions} from './geometry-transitions.mjs';
 import {analysis} from './geometry-spectral.mjs';
 import {waves} from './geometry-waves.mjs';
+import {fieldViews} from './geometry-views.mjs';
+import {convolution} from './geometry-lic.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -179,6 +181,10 @@ export function install({ink,compiledModule,provide:register,original,load}){
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
   const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
+  const viewMath=ink('geometry_views');
+  const views=fieldViews(viewMath,data,load,original('KIT.fieldViews'),convolution(compiledModule('geometry_lic')));
+  for(const [name,fn] of Object.entries(views))
+    provide('KIT.fieldViews.'+name,fn,{partial:!['source','fromQuery'].includes(name)});
   for(const [key,fn] of Object.entries(linkGeometry(ink('geometry_links'))))
     provide('KIT.world.linkGeometry.'+key,fn);
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);

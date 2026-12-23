@@ -196,4 +196,25 @@ export function workloads(add){
       return frame.sample('signed',x,y)+frame.gradient('signed',x,y)[1];
     };
   },{minSamples:32});
+  add('fields/sample a 32 by 24 plane',({KIT:{fieldViews}})=>{
+    const field=fieldViews.source({type:'number',bounds:bounds([0,0,0],1),sample:(x,y,z)=>x*z+y});
+    return i=>{
+      const view=fieldViews.slice(field,{counts:[32,24],plane:{axis:'y',at:(i&127)/128}});
+      return view.range[1]+view.values[i&127];
+    };
+  },{minSamples:8});
+  add('fields/vector glyphs on 128 sites',({KIT:{fieldViews}})=>{
+    const field=fieldViews.source({type:'vec3',bounds:bounds([0,0,0],1),sample:(x,y,z)=>[-z,y,x]});
+    return i=>{
+      const view=fieldViews.glyphs(field,{counts:[8,2,8],scale:.3+(i&31)/64});
+      return view.range[1]+view.arrows[i&127].to[0];
+    };
+  },{minSamples:8});
+  add('fields/seeded line integral convolution',({KIT:{fieldViews}})=>{
+    const field=fieldViews.source({type:'vec3',bounds:bounds([0,0,0],1),sample:(x,y,z)=>[-z,y,x]});
+    return i=>{
+      const view=fieldViews.lic(field,{counts:[12,12],seed:i,length:.32});
+      return view.range[1]+view.values[i&127];
+    };
+  },{minSamples:4});
 }
