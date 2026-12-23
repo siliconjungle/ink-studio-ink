@@ -11,9 +11,11 @@ test('the Ink package preserves the pinned Studio callable surface',()=>{
   const math=require.resolve('../build/geometry/math.mjs');
   assert.equal(require.cache[math],undefined);
   const runtime=createStudio(original),studio=runtime.studio;
-  assert.equal(require.cache[math],undefined,'defer math initialization until the first call');
   assert.equal(original.load().KIT.V.dot,dot);
   assert.notEqual(studio.load().KIT.V.dot,dot);
+  // Include kernels resolved through symlinks in isolated link checks.
+  const opened=Object.keys(require.cache).filter(path=>/[/\\]build[/\\][^/\\]+[/\\][^/\\]+\.mjs$/.test(path));
+  assert.deepEqual(opened,[],'all linked kernels must wait for their first call');
   assert.equal(studio.load().KIT.V.dot([2,4,6],[3,5,7]),68);
   assert.equal(studio.load().KIT.clamp(1,0,2),1);
   assert.ok(require.cache[math]);

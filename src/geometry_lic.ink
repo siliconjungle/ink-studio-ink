@@ -13,10 +13,11 @@ record Grid {
     frame:views.Frame,cols:u32,rows:u32,skew:f64,metric:f64,crossScale:f64,dx:f64,dy:f64,pixel:f64,distance:f64,step:f64,
 }
 record Plan {steps:u32,ds:f64,sx:f64,sy:f64,minSpeed:f64,weights:List<f64>,}
-record Site {u:f64,v:f64,point:r.Point,ink:f64,}
+record Site {u:f64,v:f64,point:r.Point,hit:views.Hit,ink:f64,}
+record Input {v:r.Point,ink:f64,}
 record Projection {velocity:r.Point,speed:f64,}
 record Cell {alive:Bool,v:r.Point,}
-record Raster {grid:Grid,cells:List<Cell>,}
+record Raster {grid:Grid,cells:List<Cell>,dense:Bool,}
 record Hit {valid:Bool,value:f64,}
 pub fn grid(frame:views.Frame,cols:u32,rows:u32)->Grid {
     let skew=r.dot(frame.u,frame.v);
@@ -53,6 +54,8 @@ pub fn plan(g:Grid,distance:f64,step:f64,kernel:String,motion:Bool,wavelength:f6
 // allocating a string per texel. The accepted grain size bounds each axis.
 fn hash(h:u32,code:u32)->u32 {return (h^code)*16777619;}
 fn decimal(h:u32,n:u32)->u32 {
+    if n<10 {return hash(h,48+n);}
+    if n<100 {return hash(hash(h,48+quot_or(n,10,0)),48+rem_or(n,10,0));}
     let places:List<u32>=[1000000000,100000000,10000000,1000000,100000,10000,1000,100,10,1];
     var state:u32=h;
     for place in places {
@@ -66,21 +69,33 @@ fn grainAt(seed:u32,u:f64,v:f64,grain:f64)->f64 {
     let h=decimal(hash(decimal(seed,x),44),y);
     return noise.fraction(noise.random_word(if h==0 {1} else {h},0));
 }
-fn site(g:Grid,i:u32,seed:u32,grain:f64,texture:Bool)->Site {
+fn site(g:Grid,domain:views.Domain,i:u32,seed:u32,grain:f64,texture:Bool)->Site {
     let u=(f64_from_u32(rem_or(i,g.cols,0))+0.5f64)*g.dx;
     let v=(f64_from_u32(quot_or(i,g.cols,0))+0.5f64)*g.dy;
     let ink=if texture {0f64} else {grainAt(seed,u,v,grain)};
-    return Site{u:u,v:v,point:views.onPlane(g.frame,u,v),ink:ink};
+    let q=views.onPlane(g.frame,u,v);
+    return Site{u:u,v:v,point:q,hit:views.clip(domain,q),ink:ink};
 }
-pub fn sites(g:Grid,first:u32,size:u32,seed:u32,grain:f64,texture:Bool)->List<Site> {
-    return poly.indices(size).map(fn(i)=>site(g,first+i,seed,grain,texture));
+pub fn sites(g:Grid,domain:views.Domain,first:u32,size:u32,seed:u32,grain:f64,texture:Bool)->List<Site> {
+    return poly.indices(size).map(fn(i)=>site(g,domain,first+i,seed,grain,texture));
+}
+// Preserve the scaled binary64 norm while avoiding sign-bit conversions in
+// the two evaluations per integration step. Invalid values need JS semantics.
+fn norm2(x:f64,y:f64)->f64 {
+    if !is_finite(x)||!is_finite(y) {return math.hypot(x,y);}
+    let a=if x<0f64 {-x} else {x};
+    let b=if y<0f64 {-y} else {y};
+    let largest=if a>b {a} else {b};
+    if largest==0f64 {return 0f64;}
+    let ratio=(if a>b {b} else {a})/largest;
+    return largest*sqrt(1f64+ratio*ratio);
 }
 pub fn project(g:Grid,v:r.Point,ink:f64)->Projection {
     let a=r.dot(v,g.frame.u);
     let b=r.dot(v,g.frame.v);
     let x=(a-g.skew*b)/g.metric;
     let y=(b-g.skew*a)/g.metric;
-    return Projection{velocity:r.point(x,y,ink),speed:math.hypot(a,y*g.crossScale)};
+    return Projection{velocity:r.point(x,y,ink),speed:norm2(a,y*g.crossScale)};
 }
 
 record Location {x:u32,y:u32,}
@@ -88,12 +103,12 @@ record Pair {lo:u32,hi:u32,f:f64,}
 record Sum {p:r.Point,w:f64,}
 fn empty()->Cell {return Cell{alive:false,v:r.zero()};}
 fn get(d:Raster,x:u32,y:u32)->Cell {return d.cells.at_or(y*d.grid.cols+x,empty());}
-fn coordinate(v:f64,n:u32)->u32 {return m.unsigned(math.min(f64_from_u32(n-1),floor(v)));}
+fn coordinate(v:f64,n:u32)->u32 {return if v>=f64_from_u32(n) {n-1} else {m.unsigned(floor(v))};}
 fn locate(g:Grid,x:f64,y:f64)->Location {return Location{x:coordinate(x,g.cols),y:coordinate(y,g.rows)};}
 fn pair(v:f64,n:u32)->Pair {
     let k=floor(v-0.5f64);
-    let a=m.unsigned(math.max(0f64,k));
-    let b=m.unsigned(math.min(f64_from_u32(n-1),k+1f64));
+    let a=if k<0f64 {0} else {m.unsigned(k)};
+    let b=if k+1f64>=f64_from_u32(n) {n-1} else {m.unsigned(k+1f64)};
     return Pair{lo:a,hi:b,f:v-0.5f64-k};
 }
 // A diagonal may cross a corner only if the intervening side is open.
@@ -121,16 +136,30 @@ fn interpolate(d:Raster,p:Location,x:Pair,y:Pair)->Cell {
     let e=blend(d,p,c,x.hi,y.hi,x.f*y.f);
     return Cell{alive:true,v:m.divide(e.p,e.w)};
 }
+// A completely occupied chart has no mask boundaries or sealed corners.
+// The accumulate order and division by the computed weight stay identical.
+fn unmasked(d:Raster,x:Pair,y:Pair)->Cell {
+    let a=(1f64-x.f)*(1f64-y.f);
+    let b=x.f*(1f64-y.f);
+    let c=(1f64-x.f)*y.f;
+    let e=x.f*y.f;
+    let u=r.scale(get(d,x.lo,y.lo).v,a);
+    let v=m.mad(u,get(d,x.hi,y.lo).v,b);
+    let w=m.mad(v,get(d,x.lo,y.hi).v,c);
+    let q=m.mad(w,get(d,x.hi,y.hi).v,e);
+    return Cell{alive:true,v:m.divide(q,a+b+c+e)};
+}
 fn sample(d:Raster,x:f64,y:f64,trace:Bool,u:f64,v:f64)->Cell {
     let g=d.grid;
     if !(x>=0f64&&y>=0f64&&x<=f64_from_u32(g.cols)&&y<=f64_from_u32(g.rows)) {return empty();}
+    if d.dense {return unmasked(d,pair(x,g.cols),pair(y,g.rows));}
     let p=locate(g,x,y);
     if !get(d,p.x,p.y).alive||(trace&&blocked(d,p,x,y,u,v)) {return empty();}
     return interpolate(d,p,pair(x,g.cols),pair(y,g.rows));
 }
 
 record Cursor {x:f64,y:f64,velocity:r.Point,speed:f64,mass:f64,total:f64,}
-fn speed(g:Grid,v:r.Point)->f64 {return math.hypot(v.x+g.skew*v.y,v.y*g.crossScale);}
+fn speed(g:Grid,v:r.Point)->f64 {return norm2(v.x+g.skew*v.y,v.y*g.crossScale);}
 fn advance(d:Raster,p:Plan,c:Cursor,sign:f64,weight:f64)->Cursor {
     let mx=c.x+sign*0.5f64*p.sx*(c.velocity.x/c.speed);
     let my=c.y+sign*0.5f64*p.sy*(c.velocity.y/c.speed);
@@ -165,10 +194,26 @@ fn integrate(d:Raster,p:Plan,indices:List<u32>,cell:Cell,size:f64,i:u32)->Cell {
     let value=if next.mass==0f64 {cell.v.z} else {views.clamp(next.total/next.mass,0f64,1f64)};
     return Cell{alive:true,v:r.point(value,size,0f64)};
 }
-pub fn convolve(d:Raster,p:Plan,speeds:List<f64>)->Raster {
+pub fn convolve(g:Grid,p:Plan,inputs:List<Input>)->Raster {
+    var dense:Bool=true;
+    var cells:Buffer<Cell>=Buffer.empty();
+    var magnitudes:Buffer<f64>=Buffer.empty();
+    for input in inputs {
+        if input.ink<0f64 {
+            dense=false;
+            cells=cells.push(empty());
+            magnitudes=magnitudes.push(0f64);
+        } else {
+            let row=project(g,input.v,input.ink);
+            cells=cells.push(Cell{alive:true,v:row.velocity});
+            magnitudes=magnitudes.push(row.speed);
+        }
+    }
+    let d=Raster{grid:g,cells:cells.freeze(),dense:dense};
+    let speeds=magnitudes.freeze();
     let indices=poly.indices(p.steps);
     let output=d.cells.map_indexed(fn(i)=>fn(cell)=>integrate(d,p,indices,cell,speeds.at_or(i,0f64),i));
-    return Raster{grid:d.grid,cells:output};
+    return Raster{grid:d.grid,cells:output,dense:dense};
 }
 pub fn read(d:Raster,u:f64,v:f64,grain:Bool)->Hit {
     let cell=sample(d,u/d.grid.dx,v/d.grid.dy,false,0f64,0f64);

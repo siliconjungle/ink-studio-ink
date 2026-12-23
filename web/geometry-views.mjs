@@ -31,7 +31,7 @@ function points(I,bounds,frame,counts){
 }
 
 export function fieldViews(I,data,load,legacy,createLIC){
-  const sources=new WeakSet();
+  const sources=new WeakMap();
   function source({type,sample,bounds,units=null,components='xz'}={}){
     const scalar=type==='number';
     check(['number','vec2','vec3'].includes(type)&&(type!=='vec2'||['xy','xz','yz'].includes(components))&&
@@ -39,17 +39,21 @@ export function fieldViews(I,data,load,legacy,createLIC){
       'expected a scalar or vector sampler, units and a finite XYZ box');
     const extent=data.freeze({min:bounds.min.slice(),max:bounds.max.slice()});
     const domain=I.domain(box(extent));
-    const field=Object.freeze({type:scalar?type:'vec3',units,bounds:extent,sample(x,y,z){
-      check(finite(x)&&finite(y)&&finite(z),'sample coordinates must be finite');
-      const hit=I.clip(domain,{x,y,z});
+    // Dense views clip a page of sites in Ink before dispatching callbacks.
+    // Both entry points share ordering, return validation and vector lifting.
+    function read(hit){
       if(!hit.valid)return null;
       const value=sample(...coords(hit.point));
       if(value==null)return null;
       check(scalar?finite(value):vector(value,type==='vec2'?2:3),'invalid field sample');
       if(type==='vec2')return coords(I.promote(value[0],value[1],components));
       return scalar?value:value.slice();
+    }
+    const field=Object.freeze({type:scalar?type:'vec3',units,bounds:extent,sample(x,y,z){
+      check(finite(x)&&finite(y)&&finite(z),'sample coordinates must be finite');
+      return read(I.clip(domain,{x,y,z}));
     }});
-    sources.add(field);
+    sources.set(field,{domain,read});
     return field;
   }
   function fromQuery(query,name,{bounds,fallbackBounds,args}={}){
@@ -166,7 +170,7 @@ export function fieldViews(I,data,load,legacy,createLIC){
   }
 
   const views={magnitude,slice,contours,isosurface,streamlines,glyphs};
-  if(createLIC)views.lic=createLIC({data,check,bounded,vector,frameFor,gridSize,rangeOf,source});
+  if(createLIC)views.lic=createLIC({data,check,bounded,vector,frameFor,gridSize,rangeOf,source,sources});
   const api={source,fromQuery};
   for(const [name,view] of Object.entries(views)){
     const type=['slice','contours','isosurface'].includes(name)?'number':'vec3';

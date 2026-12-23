@@ -49,6 +49,26 @@ replay({counts:[8,11],plane:{origin:[-.8,0,-.8],u:[1,0,0],v:[1e-7,0,1],size:[1.5
   motion:{wavelength:.7,phase:2.53},grain:1e-6});
 replay({counts:[1,1],step:2},()=>[0,0,0],create({functions:L.functions}));
 replay({counts:[4,2],mask:()=>false});
+replay({counts:[12,12],seed:18,length:.32},(x,y,z)=>[-z,y,x]);
+replay({counts:[31,19],seed:-4,length:.21,texture:(u,v)=>u*v/4},()=>[-.12,0,.32]);
+replay({counts:[5,7],plane:{origin:[-2,0,-2],u:[1,0,0],v:[0,0,1],size:[4,4]},mask:()=>true});
+// Guard the boundary cost on the dense path. Constructing a raster must
+// neither bind a lookup nor dispatch an Ink function for each input pixel.
+{
+  const calls={};
+  const tracked=functions=>new Proxy({}, {get(_,name){
+    return (...args)=>{calls[name]=(calls[name]??0)+1;return functions[name](...args);};
+  }});
+  const measured=fieldViews(tracked(V),P.data,null,A,convolution({functions:tracked(L.functions),
+    get compiledValues(){assert.fail('unexpected eager LIC lookup');}}));
+  const field=measured.source({bounds,type:'vec3',sample:(x,y,z)=>[-z,y,x]});
+  const view=measured.lic(field,{counts:[33,19],length:.3});
+  assert.equal(view.values.length,627);
+  assert.equal(calls.sites,2);
+  assert.equal(calls.convolve,1);
+  assert.equal(calls.clip,undefined);
+  assert.equal(calls.project,undefined);
+}
 function reject(fn){
   let error;
   try{fn(A);}catch(e){error=e;}
@@ -64,4 +84,14 @@ for(const options of [{grain:0},{seed:2**32},{kernel:'other'},{texture:()=>NaN},
   reject(api=>test(api,options));
 reject(api=>test(api).sample(0,0,'other'));
 reject(api=>test(api).source('speed',{project:()=>[0,0]}));
+for(const api of [A,B]){
+  let velocity=0,texture=0;
+  const field=api.source({type:'vec3',bounds,sample(){
+    velocity++;
+    return [Number.MAX_VALUE,0,Number.MAX_VALUE];
+  }});
+  assert.throws(()=>api.lic(field,{counts:[8,8],texture(){texture++;return .5;}}),/finite projected velocity/);
+  assert.equal(velocity,1);
+  assert.equal(texture,1);
+}
 report();
