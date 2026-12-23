@@ -5,7 +5,8 @@ import ts from 'typescript';
 import {stringExpression,stringBinary,emitSwitch,stringTruth} from './strings.mjs';
 import {bindingAt,intrinsic,resolvedFunction} from './bindings.mjs';
 import {vectorInkType,vectorExpression,vectorShape,bindPattern,bindingNames} from './vectors.mjs';
-const inkType = type => type==='number'?'f64':type==='boolean'?'Bool':type==='string'?'String':vectorInkType(type,inkType);
+import {recordTypes,recordExpression} from './records.mjs';
+import {recordShape} from '../../web/record-shapes.mjs';
 const bits = value => {
   const storage = new ArrayBuffer(8), view = new DataView(storage);
   view.setFloat64(0, value, true);
@@ -17,6 +18,9 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
   const file=fn.getSourceFile();
   const fail=(node,message)=>{throw new SyntaxError(message+' in '+file.fileName+' at '+(node?.getStart(file)??0));};
   if(!fn.body||fn.asteriskToken||fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword))fail(fn,'Expected synchronous function');
+  const records=recordTypes(name);
+  const inkType=type=>type==='number'?'f64':type==='boolean'?'Bool':type==='string'?'String':
+    vectorInkType(type,inkType)??records.declare(type,inkType);
   types??=fn.parameters.map(()=>'number');
   if(types.some(t=>!inkType(t)))fail(fn,'Expected explicit number or boolean type');
   const functions=new Map([[name,fn]]),dependencyText=new Map(),constants=new Set();
@@ -41,7 +45,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
       if(parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
       for(const n of bindingNames(parameter.name,fail))if(local.has(n))fail(parameter,'Duplicate parameter '+n);
       const value={type:types[i],code:binding(),parameter:ts.isIdentifier(parameter.name)};
-      bindPattern(parameter.name,value,local,fail);
+      bindPattern(parameter.name,value,local,fail,inkType);
       return `${value.code}:${inkType(value.type)}`;
     });
     const id = name;
@@ -58,7 +62,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
   }
   function truth(value) {
     if(value.type==='string')return stringTruth(value);
-    if(vectorShape(value.type))return 'true';
+    if(vectorShape(value.type)||recordShape(value.type))return 'true';
     return value.type === 'boolean' ? value.code : `number.truthy(${value.code})`;
   }
   function returned(value){return {type:value.type,code:'return '+value.code+';'};}
@@ -108,6 +112,8 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
         return {type:'boolean',code:'('+checks.join('&&')+')'};
       }
     }
+    const record=recordExpression(node,env,{expression,fail,inkType});
+    if(record)return record;
     if (ts.isParenthesizedExpression(node)) return expression(node.expression, env);
     if (ts.isNumericLiteral(node)) return {type: 'number', code: `f64_from_bits(${bits(Number(node.text))})`};
     if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return {type: 'boolean', code: node.kind === ts.SyntaxKind.TrueKeyword ? 'true' : 'false'};
@@ -203,7 +209,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
       });
     }
   }
-  function block(statements, incoming) {
+  function block(statements, incoming, nested=false) {
     const env = new Map(incoming), lines = [];
     function incomingAfter(index){
       const next=new Map(env);
@@ -216,7 +222,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
       for (const declaration of statement.declarationList.declarations) {
         const aliasList=mathAliases(declaration);
         for(const n of aliasList?aliasList.map(([key])=>key):bindingNames(declaration.name,fail)){
-          if(lexical.has(n)||env.has(n))fail(declaration,'Duplicate or shadowed binding '+n);
+          if(lexical.has(n)||!nested&&env.has(n))fail(declaration,'Duplicate or shadowed binding '+n);
           lexical.add(n);
           env.set(n,{tdz:true});
         }
@@ -235,7 +241,7 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
           }
           // Keep the original spelling unavailable during its initializer.
           const value = expression(declaration.initializer, env), name = binding();
-          bindPattern(declaration.name,{type:value.type,code:name},env,fail);
+          bindPattern(declaration.name,{type:value.type,code:name},env,fail,inkType);
           if((statement.declarationList.flags&ts.NodeFlags.Let)&&ts.isIdentifier(declaration.name))env.get(declaration.name.text).mutable=true;
           lines.push(`let ${name}:${inkType(value.type)}=${value.code};`);
         }
@@ -263,9 +269,10 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
       } else if(ts.isIfStatement(statement)){
         const condition=expression(statement.expression,env);
         const branch=stmt=>ts.isBlock(stmt)?stmt.statements:[stmt];
-        const yes=block(branch(statement.thenStatement),env);
+        const yes=block(branch(statement.thenStatement),env,ts.isBlock(statement.thenStatement));
         if(statement.elseStatement&&i+1!==statements.length)fail(statement,'Control flow follows two returns');
-        const no=block(statement.elseStatement?branch(statement.elseStatement):statements.slice(i+1),incomingAfter(i));
+        const no=statement.elseStatement?block(branch(statement.elseStatement),env,ts.isBlock(statement.elseStatement)):
+          block(statements.slice(i+1),incomingAfter(i));
         if(yes.type!==no.type)fail(statement,'Branches return different types');
         return {type:yes.type,code:[...lines,'if '+truth(condition)+' {',yes.code,'}',no.code].join('\n')};
       } else if (ts.isReturnStatement(statement) && statement.expression) {
@@ -278,5 +285,5 @@ export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
   }
   const root=specialize(name,types);
   const captures=[...dependencyText].map(([id,body])=>'const '+id+'=('+body+');').join('\n');
-  return {source:generated.join('\n'),result:root.type,types,captures};
+  return {source:[...records.declarations,...generated].join('\n'),result:root.type,types,captures};
 }

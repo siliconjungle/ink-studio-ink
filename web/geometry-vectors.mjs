@@ -1,3 +1,4 @@
+import {recordShape} from './record-shapes.mjs';
 import {numberValue} from './numeric-values.mjs';
 
 // A numeric input can legitimately be non-finite. Exclude holes, accessors,
@@ -12,6 +13,23 @@ function predicate(type){
   const cached=predicates.get(type);
   if(cached)return cached;
   if(typeof type!=='string')return invalid;
+  const fields=recordShape(type);
+  if(fields){
+    const children=[...fields].map(([name,t])=>[name,predicate(t)]);
+    const test=value=>{
+      if(!value||typeof value!=='object'||Array.isArray(value))return false;
+      const proto=Object.getPrototypeOf(value);
+      if(proto!==null&&proto!==Object.prototype)return false;
+      const keys=Reflect.ownKeys(value);
+      return keys.length===children.length&&children.every(([name,check],i)=>{
+        if(keys[i]!==name)return false;
+        const d=Object.getOwnPropertyDescriptor(value,name);
+        return d?.enumerable&&Object.hasOwn(d,'value')&&check(d.value);
+      });
+    };
+    predicates.set(type,test);
+    return test;
+  }
   const match=/^(.+)\[(0|[1-9]\d*|)\]$/.exec(type);
   if(!match||+match[2]>4096)return invalid;
   const item=predicate(match[1]),width=match[2]===""?null:+match[2];
@@ -29,7 +47,9 @@ function predicate(type){
 }
 export const matchesShape=(value,type)=>predicate(type)(value);
 export function decodeVector(value){
-  return Array.isArray(value)?value.map(decodeVector):numberValue(value);
+  if(Array.isArray(value))return value.map(decodeVector);
+  if(!value||typeof value!=='object'||Object.hasOwn(value,'F64Bits'))return numberValue(value);
+  return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,decodeVector(v)]));
 }
 
 const N='number',U='number[2]',V='number[3]',M='number[9]';

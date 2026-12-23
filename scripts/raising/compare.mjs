@@ -61,7 +61,10 @@ console.log({files,functions:all,eligible:candidates.length,withoutMath:selected
 let verified=0,withMath=0,pairs=0;
 let seed=1337;
 const rng=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296-.5)*12;
-const close=(a,b)=>Array.isArray(a)?Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>close(x,b[i])):Object.is(a,b)||((!vectors||a!==0||b!==0)&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=2e-12*Math.max(1,Math.abs(a),Math.abs(b)));
+const close=(a,b)=>a&&typeof a==='object'&&!Array.isArray(a)?
+  !!b&&typeof b==='object'&&!Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+    Object.keys(a).every((k,i)=>Object.keys(b)[i]===k&&close(a[k],b[k])):
+  Array.isArray(a)?Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>close(x,b[i])):Object.is(a,b)||((!vectors||a!==0||b!==0)&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=2e-12*Math.max(1,Math.abs(a),Math.abs(b)));
 const edge=[0,-0,-1,1,.5,2,-.5,NaN,Infinity,-Infinity,Number.MIN_VALUE,-Number.MIN_VALUE,Number.MAX_VALUE,
   -Number.MAX_VALUE,2**-1022,1e-12,-1e-12,Math.PI,-Math.PI,1e20,-1e20,2**53,-(2**53),.9999999999999999];
 const emitted=[];

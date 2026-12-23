@@ -2,6 +2,7 @@
 // to user-defined iterators. A caller enables this domain with an explicit
 // signature, e.g. number[3] or number[3][2] (two three-component vectors).
 import ts from 'typescript';
+import {bindFields,recordDefault} from './records.mjs';
 import {arrayFrom,pureCallback} from './array-from.mjs';
 
 const MAX_WIDTH=4096;
@@ -21,7 +22,7 @@ export function vectorInkType(type,inkType){
 const number=code=>({type:'number',code});
 const numeric=i=>number('f64_from_u32('+i+')');
 const shapeOf=(element,length)=>element+'['+(length??'')+']';
-function get(source,key,at,fail){
+function get(source,key,at,fail,inkType){
   const shape=vectorShape(source.type);
   if(!shape)fail(at,'Expected a fixed-shape array for indexing');
   if((key.limit===null||shape.length===null)?key.owner!==source.code:key.limit>shape.length)fail(at,'Array index is outside the reviewed shape');
@@ -31,14 +32,16 @@ function get(source,key,at,fail){
     return {type,code:'vectors.'+read+'('+source.code+','+key.code+')'};
   }
   if(type==='string')return {type,code:'('+source.code+').at_or('+key.code+',"")'};
-  if(!vectorShape(type))fail(at,'Expected a fixed-shape primitive or nested array');
-  return {type,code:'('+source.code+').at_or('+key.code+',[])'};
+  const fallback=recordDefault(type,inkType);
+  if(!fallback)fail(at,'Expected a fixed-shape primitive, record or nested array');
+  return {type,code:'('+source.code+').at_or('+key.code+','+fallback+')'};
 }
 function constant(i){return {code:String(i),limit:i+1};}
 
 export function bindingNames(pattern,fail){
   if(ts.isIdentifier(pattern))return [pattern.text];
-  if(!ts.isArrayBindingPattern(pattern))fail(pattern,'Expected an array or identifier binding');
+  if(!ts.isArrayBindingPattern(pattern)&&!ts.isObjectBindingPattern(pattern))
+    fail(pattern,'Expected a record, array or identifier binding');
   const names=[];
   for(const match of pattern.elements){
     if(ts.isOmittedExpression(match))continue;
@@ -48,7 +51,8 @@ export function bindingNames(pattern,fail){
   return names;
 }
 
-export function bindPattern(pattern,value,env,fail){
+export function bindPattern(pattern,value,env,fail,inkType){
+  if(ts.isObjectBindingPattern(pattern))return bindFields(pattern,value,env,fail,(p,v,e,f)=>bindPattern(p,v,e,f,inkType));
   if(ts.isIdentifier(pattern)){
     env.set(pattern.text,value);
     return;
@@ -59,7 +63,7 @@ export function bindPattern(pattern,value,env,fail){
   for(const [i,match] of pattern.elements.entries()){
     if(ts.isOmittedExpression(match))continue;
     if(match.dotDotDotToken||match.initializer)fail(match,'Array rest/default bindings require general JavaScript semantics');
-    bindPattern(match.name,get(value,constant(i),match,fail),env,fail);
+    bindPattern(match.name,get(value,constant(i),match,fail,inkType),env,fail,inkType);
   }
 }
 
@@ -126,7 +130,7 @@ function callback(fn,params,env,context){
       if(names.has(key))fail(p,'Duplicate array callback binding');
       names.add(key);
     }
-    bindPattern(p.name,params[i],local,fail);
+    bindPattern(p.name,params[i],local,fail,context.inkType);
   }
   if(!ts.isBlock(fn.body))return expression(fn.body,local);
   return pureCallback(fn.body.statements,local,{...context,bindPattern,bindingNames});
@@ -136,7 +140,7 @@ function iterate(source,op,args,env,context){
   const shape=vectorShape(source.type),item={type:shape.element,code:binding()};
   const idx=binding(),index={...numeric(idx),ordinal:{code:idx,limit:shape.length,owner:source.code}};
   if(op==='reduce'){
-    const initial=args.length===2?expression(args[1],env):get(source,constant(0),args[0],fail);
+    const initial=args.length===2?expression(args[1],env):get(source,constant(0),args[0],fail,context.inkType);
     const state={type:initial.type,code:binding()};
     const body=callback(args[0],[state,item],env,context);
     if(body.type!==initial.type)fail(args[0],'Array accumulator must have a stable shape');
@@ -201,9 +205,9 @@ function arrayMethod(node,env,context){
     const i=literalIndex(args[0]);
     if(i!==undefined&&i<0){
       if(i < -shape.length)fail(node,'Negative array index outside shape');
-      return get(source,constant(shape.length+i),node,fail);
+      return get(source,constant(shape.length+i),node,fail,context.inkType);
     }
-    return get(source,subscript(args[0],env,context),node,fail);
+    return get(source,subscript(args[0],env,context),node,fail,context.inkType);
   }
   if(args.length===1||op==='reduce'&&args.length===2){
     if(['map','every','some','reduce','filter'].includes(op))return iterate(source,op,args,env,context);
@@ -217,7 +221,7 @@ export function vectorExpression(node,env,context){
     if(node.questionDotToken)fail(node,'Optional indexing needs nullable values');
     const object=expression(node.expression,env);
     if(!vectorShape(object.type))return;
-    return get(object,subscript(node.argumentExpression,env,context),node,fail);
+    return get(object,subscript(node.argumentExpression,env,context),node,fail,context.inkType);
   }
   if(ts.isPropertyAccessExpression(node)&&node.name.text==='length'){
     if(node.questionDotToken)fail(node,'Optional length needs nullable values');
