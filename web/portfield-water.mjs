@@ -117,6 +117,101 @@ export function installWater({ink,provide,load,original}){
       sediment: { color: color.slice(), strength, height, scale }, styled: deepTint !== undefined || strength > 0 });
   }
 
+  const C=ink('portfield_columns');
+  // Keep the renderer-owned objects for Studio's private WeakMap. The public
+  // query adapter reads the same sampled columns, without resampling the user.
+  const rendererBodies=new WeakMap(),sceneInputs=new WeakMap();
+  function create({id,bounds,resolution=[1,1],sample,optics}={}){
+    const rows=[];
+    const capture=(x,z)=>{
+      const row=sample(x,z);
+      if(row==null){
+        rows.push({bed:0,surface:0,current:[0,0]});
+        return null;
+      }
+      const {bed,surface,current=[0,0]}=row;
+      const column={bed,surface,current:Array.isArray(current)?current.slice():current};
+      rows.push(column);
+      return column;
+    };
+    const renderer=original(prefix+'create')({id,bounds,resolution,optics,sample:typeof sample==='function'?capture:sample});
+    const [nx,nz]=resolution;
+    const grid=C.grid(bounds.min,bounds.max,nx,nz),state=C.body(grid,rows);
+    function columnAt(x,z){
+      if(!Number.isFinite(x)||!Number.isFinite(z))return null;
+      const cell=state.cells[C.index(grid,x,z)];
+      if(!cell)return null;
+      const hit=C.column(cell);
+      return hit.depth>0?hit:null;
+    }
+    function particles({count=64,seed=0}={}){
+      if(!Number.isInteger(count)||count<0||count>10000||!Number.isSafeInteger(seed))
+        throw new RangeError('Water particles need a count from 0 to 10000 and an integer seed');
+      return C.particles(state,Array.from({length:id.length},(_,i)=>id.charCodeAt(i)),seed>>>0,count);
+    }
+    const body=Object.freeze({...renderer,columnAt,shoreline:()=>C.shoreline(state),particles});
+    rendererBodies.set(body,renderer);
+    return body;
+  }
+  function fromShallowWater(snapshot,{id,resolution=[snapshot?.width,snapshot?.height],optics}={}){
+    if(typeof snapshot?.sample!=='function')throw new TypeError('Expected a shallow-water snapshot');
+    return create({id,resolution,optics,bounds:snapshot.bounds,sample(x,z){
+      const local=snapshot.sample(x,z);
+      if(!local||!C.wetDepth(+local.depth||0))return null;
+      return {bed:local.bed,surface:local.level,current:local.velocity};
+    }});
+  }
+  function fromSpans(grid,options){
+    // Keep the private renderer atlas for scene packing. Public medium queries
+    // use the span columns directly, including connected layers across IDs.
+    const renderer=original(prefix+'fromSpans')(grid,options);
+    const labels=new Map(renderer.media.map((row,i)=>[row.id,i+1]));
+    const kind=v=>v==='water'?1:v==='air'?2:0;
+    const media=Object.freeze(renderer.media.map(row=>{
+      function query(x,y,z){
+        const at=grid.locate(x,z);
+        if(!at||!Number.isFinite(y)||y<grid.bounds.min[1]||y>=grid.bounds.max[1])return null;
+        const column=grid.column(...at);
+        const hit=C.probe(column.map(r=>({top:r.max,kind:kind(r.kind),
+          label:labels.get(r.id??(r.kind==='water'?renderer.id:null))??0})),y,kind(row.kind),labels.get(row.id));
+        return {...hit,row:column[hit.index]};
+      }
+      const sdf=(x,y,z)=>query(x,y,z)?.distance??1;
+      if(row.kind==='air')return Object.freeze({...row,sdf});
+      return Object.freeze({...row,sdf,surfaceAt(x,y,z){
+        const hit=query(x,y,z);
+        if(!hit)throw new TypeError("Cannot read properties of null (reading 'max')");
+        return hit.top;
+      },current:(x,y,z)=>(query(x,y,z)?.row??null).current});
+    }));
+    const body=Object.freeze({...renderer,media});
+    rendererBodies.set(body,renderer);
+    return body;
+  }
+  function scene(bodies,{airPockets=[]}={}){
+    const host=original(prefix+'scene');
+    const inputs=Array.isArray(bodies)?bodies.map(b=>rendererBodies.get(b)??b):bodies;
+    // The host validates private span/body tags and owns the renderer atlas.
+    const result=host(inputs,{airPockets});
+    const sorted=inputs.slice().sort(compare);
+    const shape=C.scene(sorted.map(b=>({min:(b.grid??b).bounds.min,max:(b.grid??b).bounds.max,layered:!!b.grid})));
+    if(shape.left!==shape.right)throw new RangeError('Water body bounds overlap: '+sorted[shape.left].id+' and '+sorted[shape.right].id);
+    const pockets=result.media.slice(result.media.length-airPockets.length);
+    sceneInputs.set(result,{physical:shape.physical.map(i=>sorted[i]),pockets});
+    return result;
+  }
+  function combine(...scenes){
+    const present=scenes.filter(Boolean);
+    if(present.length<2)return present[0];
+    if(present.some(s=>!sceneInputs.has(s)))return original(prefix+'combine')(...scenes);
+    const rows=[],token=v=>rows.push(v)-1;
+    const plan=C.combine(present.map(s=>{
+      const {physical,pockets}=sceneInputs.get(s);
+      return {physical:physical.map(token),pockets:pockets.map(token)};
+    }));
+    return scene(plan.physical.map(i=>rows[i]),{airPockets:plan.pockets.map(i=>rows[i])});
+  }
+  for(const [key,fn] of Object.entries({create,fromShallowWater,fromSpans,scene,combine}))provide(prefix+key,fn,{partial:true});
   function sceneFromSpans(tiles,{previous,optics:look,onWork}={}){
     const old=tileScenes.get(previous);
     // External scenes may still carry only the original private cache.

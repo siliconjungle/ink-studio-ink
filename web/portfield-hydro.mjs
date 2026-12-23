@@ -1,8 +1,9 @@
+import {retained} from './geometry-retained.mjs';
 import {xyz,array} from './portfield-sample.mjs';
 import {numberValue} from './numeric-values.mjs';
 const numeric=v=>Number.isFinite(v)?v:{F64Bits:Number.isNaN(v)?'9221120237041090560':v<0?'18442240474082181120':'9218868437227405312'};
 
-export function installHydro({ink,provide,load}){
+export function installHydro({ink,provide,load,compiledModule}){
   const I=ink('portfield_hydro');
   const budget=(n,max)=>Number.isSafeInteger(n)&&n>=1&&n<=max;
   const positive=n=>Number.isFinite(n)&&n>0;
@@ -25,6 +26,38 @@ export function installHydro({ink,provide,load}){
       return q.ids.length?numberValue(I.bilinear(q,q.ids.map(i=>numeric(field[i])))):null;
     };
     return {c,count,fields,lakes,points,lookup};
+  }
+  function breach(basin, { grade = 0.002, maxDepth = 1.25, maxLength = 25, maxPaths = 4000, maxVisits = 1500000 } = {}) {
+    if (
+      !positive(grade) || grade > 1 || !positive(maxDepth) || !positive(maxLength) ||
+      !budget(maxPaths, 40000) || !budget(maxVisits, 10000000)
+    ) throw new Error('Breaching needs positive grade, cut limits and a work budget');
+    const module=compiledModule?compiledModule('portfield_breach'):{functions:ink('portfield_breach')};
+    const B=module.functions;
+    const {c,lakes,fields,lookup,points}=grid(basin);
+    const raw=Array.from(fields.elevation),elevation=Float64Array.from(raw);
+    const {pits,dry}=B.regions(c,raw,Array.from(fields.drainageHeight),lakes);
+    const path=retained(module,{receiver:Array.from(fields.receiver),lakes},raw.length<=65536)('path');
+    const channels=[],config={grade,maxDepth,maxLength,maxVisits};
+    let visits=0;
+    for(const {id,count} of pits){
+      if(channels.length>=maxPaths)throw new Error('Breaching exceeds its path budget');
+      const rows=path(id).map(i=>({id:i,natural:elevation[i],original:raw[i],lake:lakes[i],dry:dry[i]}));
+      const draft=B.plan(c,config,rows,visits,count);
+      if(draft.reason==='budget')throw new Error('Breaching exceeds its traversal budget');
+      const level=draft.reason==='ask'?(basin.sample(...points[draft.last]).lakeLevel??elevation[draft.last]):0;
+      const {edits,volume,from,reason}=B.resolve(c,draft,rows,level);
+      visits=draft.visits;
+      Object.freeze(from);
+      if(reason)channels.push(Object.freeze({status:'blocked',reason,from}));
+      else{
+        for(const {id,y} of edits)if(!lakes[id])elevation[id]=y;
+        const route=load('KIT.procedural.routes.polyline')(edits.map(edit=>edit.point));
+        channels.push(Object.freeze({status:'ok',from,volume,route}));
+      }
+    }
+    const work=Object.freeze({visits,depressionCount:channels.length});
+    return Object.freeze({elevation,height:lookup(elevation),channels:Object.freeze(channels),work});
   }
   function incise(basin, { strength = 0.2, areaExponent = 0.45, slopeExponent = 1,
     areaUnit = 1, maxDepth = 1, steps = 3, minArea = 0, allow, maxWork = 10000000 } = {}) {
@@ -156,5 +189,5 @@ export function installHydro({ink,provide,load}){
     return Object.freeze({sample,floodplain:(x,z)=>sample(x,z).floodplain,levee:(x,z)=>sample(x,z).levee,
       height:(x,z)=>numberValue(R.height(numeric(height(x,z)),sample(x,z).levee))});
   }
-  for(const [key,fn] of Object.entries({incise,habitat,meander,corridor}))provide('KIT.procedural.hydrology.'+key,fn);
+  for(const [key,fn] of Object.entries({incise,habitat,meander,corridor,breach}))provide('KIT.procedural.hydrology.'+key,fn);
 }

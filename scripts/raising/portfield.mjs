@@ -1,6 +1,7 @@
 // Raise the pinned sample operators. Keep the raster host responsible for storage.
 import ts from 'typescript';
 import {readFileSync,writeFileSync} from 'node:fs';
+import {emitClosureInk} from './closures.mjs';
 import {emitScalarInk} from './scalar.mjs';
 
 const code=['module StudioPortfieldOps;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
@@ -78,3 +79,25 @@ for(const [file,signatures] of [
   }
 }
 writeFileSync('src/portfield_plane.ink',plane.join('\n')+'\n');
+
+// Lift the grid center and shoreline closures with their lexical captures.
+const wet=['module StudioPortfieldWetMath;', 'import "js_vectors.ink" as vectors;',
+  'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
+for(const [file,key,environment] of [
+  ['pcu-vertical-spans','center',{min:'number[3]',dx:'number',dz:'number'}],
+  ['p83-water-bodies','edge',{min:'number[2]',max:'number[2]',dx:'number',dz:'number'}]
+]){
+  const path=root+'kit/'+file+'.js';
+  const src=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true);
+  function visit(node){
+    if((ts.isVariableDeclaration(node)||ts.isPropertyAssignment(node))&&node.name.getText()===key&&
+       ts.isArrowFunction(node.initializer)){
+      const fn=node.initializer;
+      const raised=emitClosureInk(fn,key,{types:fn.parameters.map(()=>'number'),environment});
+      wet.push(raised.source);
+    }
+    ts.forEachChild(node,visit);
+  }
+  ts.forEachChild(src,visit);
+}
+writeFileSync('src/portfield_wet_math.ink',wet.join('\n').trimEnd()+'\n');
