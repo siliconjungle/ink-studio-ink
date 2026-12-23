@@ -144,7 +144,7 @@ export function curves(I,spaces) {
   return Object.freeze({ color, scalar, ramp, rgba, prepare, luminance, segmentIndex, weight, modes: Object.freeze(modes) });
 }
 
-export function perceptual(I,ColorSpace,ColorCurves) {
+export function perceptual(I,ColorSpace,ColorCurves,freeze) {
   const {toOKLab:lab,fromOKLab:gamut}=ColorSpace;
   function parse(input) {
     if (Array.isArray(input) && input.length === 3 && input.every(v => Number.isFinite(v) && I.unit(v)))
@@ -184,8 +184,7 @@ export function perceptual(I,ColorSpace,ColorCurves) {
     }
     const colors = Array.from({ length: steps }, (_, i) => sample(i / (steps - 1)));
     const hex=colors.map(color=>I.pack(...color));
-    colors.forEach(Object.freeze);
-    return Object.freeze({rgb:Object.freeze(colors),hex:Object.freeze(hex),sample});
+    return freeze({rgb:colors,hex,sample});
   }
   return {parse,lab,gamut,ramp};
 }

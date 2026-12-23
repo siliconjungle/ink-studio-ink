@@ -5,8 +5,9 @@ import {install} from '../web/porttype.mjs';
 
 const {near,report,random,vec}=suite('print, engraving, stippling and typography');
 const get=path=>path.split('.').reduce((v,k)=>v[k],original);
-const ports=new Map();
-install({ink:key=>{assert.equal(key,'porttype_core');return I;},original:get,provide(path,fn){
+const ports=new Map(),partial=new Set();
+install({ink:key=>{assert.equal(key,'porttype_core');return I;},original:get,load:get,provide(path,fn,options){
+  if(options?.partial)partial.add(path);
   assert.equal(typeof get(path),'function');
   assert.ok(!ports.has(path));
   ports.set(path,fn);
@@ -31,8 +32,8 @@ const recipes=[true,false,S.preset(),S.preset('cmyk'),{space:'screen',spacing:7}
     {channel:'red',shape:'diamond',angle:0.45,blend:'knockout',range:[0.1,0.8],invert:true},
     {channel:'green',shape:'line',gamma:0.5,frequency:2,offset:[1,-2]},
     {channel:'blue',enabled:false}]}];
-for(const key of ['ScreenPrint','Engraving.print','KIT.engraving.print']){
-  for(const method of ['mark','shade','separate','pack'])assert.equal(ports.get(key+'.'+method),ports.get('ScreenPrint.'+method));
+for(const key of ['ScreenPrint','Engraving.print','KIT.engraving.print','KIT.screenPrint']){
+  for(const method of ['mark','shade','separate','pack','prepare','preset'])assert.equal(ports.get(key+'.'+method),ports.get('ScreenPrint.'+method));
   for(const shape of S.shapes)for(const area of [0,0.3,0.97,1]){
     compare(key+'.mark',shape,0,0,area);
     compare(key+'.mark',shape,-0.71,1.38,area,0.6);
@@ -43,7 +44,7 @@ for(const key of ['ScreenPrint','Engraving.print','KIT.engraving.print']){
     if(p){
       const data=compare(key+'.pack',p);
       assert.deepEqual(data,S.pack(p));
-      if(typeof p==='object')assert.equal(data,ports.get(key+'.pack')(S.prepare(p)));
+      if(typeof p==='object')assert.equal(data,ports.get(key+'.pack')(ports.get(key+'.prepare')(p)));
     }
   }
 }
@@ -94,7 +95,9 @@ for(let i=0;i<40;i++){
   const v=vec(3,1e5);
   compare('Stippling.hash',v,i-10);
   const color=[random()*255,50,90];
-  assert.equal(compare('Stippling.paint',palette,color,v),original.Stippling.paint(palette,color,v));
+  const painted=compare('Stippling.paint',palette,color,v);
+  assert.equal(ports.get('Stippling.prepare')(palette).palette.indexOf(painted),
+    palette.palette.indexOf(original.Stippling.paint(palette,color,v)));
 }
 const profile={views:[[1,0,0]],zones:[{at:pos,radius:1,strength:0.4}],importance:c=>{
   assert.ok(Object.isFrozen(c)&&Object.isFrozen(c.normal)&&Object.isFrozen(c.position));return 0.6;
@@ -138,6 +141,142 @@ const result=compare('Stippling.sample',candidates,profile);
 assert.ok(result.stats.accepted>12&&result.stats.rejected>0);
 assert.ok(Object.isFrozen(result)&&Object.isFrozen(result.marks)&&Object.isFrozen(result.marks[0])&&Object.isFrozen(result.stats));
 for(const key of ['maxMarks','maxCandidates','maxChecks'])invalid('Stippling.sample',candidates,{[key]:1});
-assert.equal(checked.size,32);
+for(const key of ['ScreenPrint','Engraving.print','KIT.engraving.print','KIT.screenPrint']){
+  compare(key+'.prepare');
+  compare(key+'.prepare',false);
+  compare(key+'.prepare','cmyk');
+  const p=compare(key+'.prepare',recipes[5]);
+  assert.ok(Object.isFrozen(p)&&Object.isFrozen(p.plates[0].range));
+  assert.equal(p,ports.get(key+'.prepare')(p));
+  assert.equal(p,ports.get(key+'.prepare')(recipes[5]));
+  compare(key+'.preset');
+  compare(key+'.preset','mono',{spacing:3});
+  invalid(key+'.preset','not-a-recipe');
+  invalid(key+'.prepare',{plates:[{range:[0,0]}]});
+  invalid(key+'.prepare',{plates:[{id:'a'},{id:'a'}]});
+}
+compare('Stippling.prepare');
+compare('Stippling.prepare',true);
+const preparedProfile=compare('Stippling.prepare',profile);
+assert.equal(ports.get('Stippling.prepare')(profile),preparedProfile);
+assert.equal(ports.get('Stippling.prepare')(preparedProfile),preparedProfile);
+invalid('Stippling.prepare',{light:[0,0,0]});
+invalid('Stippling.prepare',{density:10});
+for(const key of ['Engraving','KIT.engraving']){
+  compare(key+'.prepare');
+  compare(key+'.prepare','woodcut');
+  const opts={resolution:32,along:[0.4,0.5,0.6],across:[1,1,0],screenPrint:'mono'};
+  const prepared=compare(key+'.prepare',opts);
+  assert.equal(prepared,ports.get(key+'.prepare')(opts));
+  assert.equal(prepared,ports.get(key+'.prepare')(prepared));
+  invalid(key+'.prepare',{along:[0,1,0]});
+  invalid(key+'.prepare',{brushwork:true,screenPrint:true});
+  invalid(key+'.maps',false);
+  for(const style of original.Engraving.styles){
+    const def={resolution:32,style,seed:128};
+    const maps=ports.get(key+'.maps')(def);
+    assert.deepEqual(maps,get(key+'.maps')(def));
+    assert.equal(maps,ports.get(key+'.maps')({...def,scale:2}));
+    checked.add(key+'.maps');
+  }
+}
+for(const direction of ['axis','contour','curvature']){
+  const def={brushwork:{direction,axis:[1,2,3],probe:0.2},seed:2999};
+  compare('Engraving.prepare',def);
+  for(let i=0;i<12;i++)compare('Engraving.shade',def,vec(3,2),normal,rgb,
+    {footprint:i*0.03,restTangent:i%2?vec():undefined});
+}
+function world(){
+  const data=new Float32Array(16*6),normals=new Float32Array(18),curveStations=new Float32Array(42);
+  for(let i=0;i<6;i++){
+    data.set([i,1,2,1],16*i);
+    normals.set([1,i,3],3*i);
+  }
+  data[11]=32;
+  data[27]=16;
+  normals.fill(0,15);
+  data.set([1,1,0,-161291.375],92);
+  curveStations.set([1,0,0],39);
+  return {count:6,data,renderMetadata:{normals},curveStations};
+}
+function mutate(key,a,b,...args){
+  near(get(key)(a,...args),ports.get(key)(b,...args),key);
+  assert.deepEqual(b,a);
+  checked.add(key);
+}
+for(const prefix of ['Engraving','KIT.engraving']){
+  const key=prefix+'.';
+  const layout=compare(key+'layout',3,[true],new Uint16Array([1,0]),new Float32Array(6),new Float32Array(12));
+  const w={count:3,engraving:layout};
+  assert.ok(Object.isFrozen(layout));
+  invalid(key+'layout',0,[],new Uint16Array(1),new Float32Array(3),new Float32Array(6));
+  invalid(key+'layout',1,[],new Uint16Array([1]),new Float32Array(3),new Float32Array(6));
+  compare(key+'validate',w);
+  compare(key+'validate',{});
+  invalid(key+'validate',{count:1,engraving:layout});
+  compare(key+'subset',w,[2,1,0,0]);
+  invalid(key+'subset',w,[-1]);
+  compare(key+'join',[{count:2},w,w]);
+  compare(key+'join',[]);
+  const a=world(),b=world();
+  mutate(key+'bindMany',a,b,[['all',{brushwork:{direction:'contour'}}],[[1,2],true]]);
+  mutate(key+'bind',a,b,[1,4],false);
+  mutate(key+'update',a,b,1,'hatching');
+  invalid(key+'update',a,0,true);
+  invalid(key+'bind',a,[6],true);
+  invalid(key+'bindMany',{},[]);
+}
+const chart={chart:{projection:'cylinder'},spacing:0.6};
+compare('KIT.screenPrint.chart',chart);
+compare('KIT.screenPrint.chart',false);
+compare('KIT.screenPrint.chart','mono');
+invalid('KIT.screenPrint.chart',{chart:{bogus:true}});
+const wa=world(),wb=world();
+mutate('KIT.screenPrint.bind',wa,wb,'all',chart);
+mutate('KIT.screenPrint.update',wa,wb,1,{spacing:0.4,chart:{radius:2}});
+invalid('KIT.screenPrint.update',wa,2,{});
+const font=original.Typography.font({unitsPerEm:10,ascender:8,descender:-2,lineGap:1,
+  glyphs:{A:{advance:7,commands:[['M',0,0],['Q',4,12,6,0],['L',3,1],['Z']]},
+    '?':{advance:2},' ':{advance:3}},kerning:{'A,A':-0.4}});
+const text='AA \tA\r\n😀';
+const options={align:'center',tracking:0.13,size:4};
+const run=compare('Typography.layout',text,font,options);
+compare('KIT.typography.layout',text,{font,...options});
+compare('KIT.typography.layout','Ab');
+compare('Typography.layout','',font);
+invalid('Typography.layout','a',{});
+invalid('KIT.typography.layout','a',{font,align:'bad'});
+for(const key of ['Typography.','KIT.typography.']){
+  const loops=compare(key+'outline',font,'A');
+  assert.equal(loops,ports.get(key+'outline')(font,'A'));
+  assert.ok(Object.isFrozen(loops[0][0]));
+  invalid(key+'outline',{},'a');
+  compare(key+'raster',font,' ');
+  for(const samples of [1,2,4])compare(key+'raster',font,'A',{samples,color:0x6f2aa0,pixelsPerEm:16});
+  invalid(key+'raster',font,'A',{samples:3});
+  compare(key+'pose',run);
+  const curve={length:4,frame:d=>({p:new Float32Array([d,0,1]),T:[1,0,0],N:[0,1,0],B:[0,0,1]})};
+  for(const wrap of [true,false])compare(key+'pose',run,0.5,{path:curve,offset:-1,wrap,fit:true,
+    scale:1.7,position:pos,rotation:[0.4,0.2,-0.2],scramble:{seed:5,chars:'A?😀'},
+    writeOn:{reverse:true,stagger:0.1},transform:g=>({position:[0,g.index,1],rotation:[1,0,2],scale:[2,3,4],opacity:0.2})});
+  invalid(key+'pose',run,0,{transform:()=>({scale:-1})});
+  invalid(key+'pose',{});
+  const bits=new Map([['A',new Uint8Array([1,1,0,1,0,1,1,1,1])]]);
+  const args=[bits,{width:3,height:3,baseline:2}];
+  const f=get(key+'bitmapFont')(...args),g=ports.get(key+'bitmapFont')(...args);
+  for(const ch of ['A','?']){
+    near(f.glyph(ch),g.glyph(ch));
+    near(f.has(ch),g.has(ch));
+    near(original.Typography.raster(f,ch),ports.get(key+'raster')(g,ch));
+  }
+  checked.add(key+'bitmapFont');
+  invalid(key+'bitmapFont',{});
+}
+const dependencies=new Set(['KIT.screenPrint.bind']);
+for(const key of ['Engraving','KIT.engraving'])for(const name of ['bind','bindMany'])dependencies.add(key+'.'+name);
+for(const key of ['Typography','KIT.typography'])
+  for(const name of ['layout','pose','raster','outline','bitmapFont'])dependencies.add(key+'.'+name);
+assert.deepEqual(partial,dependencies);
+assert.equal(checked.size,76);
 assert.equal(checked.size,ports.size);
 report();

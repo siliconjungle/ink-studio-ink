@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portcolor/core.mjs';
-import {install} from '../web/portcolor.mjs';
+import {installCore as install} from '../web/portcolor.mjs';
 
 const {near,vec,random,report}=suite('portcolor');
 const find=path=>path.split('.').reduce((value,key)=>value[key],original);
@@ -82,7 +82,7 @@ for(const prefix of ['ColorCurves.',M+'colorCurves.']){
 for(const space of ['lab','lch'])for(const hue of ['short','long','increasing','decreasing']){
   pair(M+'ramp',fn=>{
     const p=fn([0xff0000,{at:.3,color:'#0088cc'},0xffffff],{space,hue,steps:16,interpolation:'smooth'});
-    return [p.hex,p.rgb,samples.map(p.sample),Object.isFrozen(p),Object.isFrozen(p.rgb[0])];
+    return [p.hex,p.rgb,samples.map(p.sample),Object.isFrozen(p),Object.isFrozen(p.rgb[0]),original.KIT.procedural.data.isImmutable(p.rgb[0])];
   });
 }
 pair(M+'ramp',fn=>fn([]));

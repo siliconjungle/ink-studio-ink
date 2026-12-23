@@ -1,4 +1,5 @@
 module StudioPrint;
+import "porttype_raised.ink" as raised;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "rig.ink" as r;
@@ -52,10 +53,7 @@ pub fn area(value:f64,contrast:f64,invert:Bool,lo:f64,hi:f64,gamma:f64,gain:f64,
 }
 fn scramble(h:f64)->f64 {return m.imul(n.bit_xor(h,n.unsigned_right(h,16f64)),2246822519f64);}
 pub fn grain(x:f64,y:f64,scale:f64,seed:f64,width:f64,amount:f64)->f64 {
-    let a=m.imul(n.bit_and(floor(x*scale),65535f64),1664525f64);
-    let b=m.imul(n.bit_and(floor(y*scale),65535f64),1013904223f64);
-    let h=scramble(n.bit_xor(n.bit_xor(a,b),seed));
-    let noise=n.unsigned_right(n.bit_xor(h,n.unsigned_right(h,13f64)),8f64)/16777216f64;
+    let noise=raised.paperNoise(x*scale,y*scale,seed);
     return 1f64+(noise-0.5f64)*(amount*(1f64-smooth(0.03f64,0.2f64,width)));
 }
 pub fn divide(x:f64,y:f64)->f64 {return x/y;}
@@ -133,10 +131,9 @@ pub fn lighting(ambient:f64,nd:f64,visibility:f64)->f64 {
     return ambient+(1f64-ambient)*nd*visibility;
 }
 pub fn sizes(base:f64,lit:f64,importance:f64,coarse:f64,fine:f64,density:f64,toneDensity:f64,limit:f64,lo:f64,hi:f64)->r.Point {
-    let tone=1f64-lit;
-    let scale=interpolate(coarse,fine,importance);
-    let spacing=base*scale/sqrt(density*(1f64-toneDensity+toneDensity*(0.3f64+0.7f64*tone)));
-    return r.point(tone,spacing,m.min(base*limit,spacing*interpolate(lo,hi,tone)));
+    let spec=raised.Shape_sizes_0 {coarse:coarse,fine:fine,density:density,toneDensity:toneDensity,radiusLimit:limit,size:[lo,hi],};
+    let sizes=raised.sizes(base,lit,importance,spec);
+    return r.point(sizes.tone,sizes.spacing,sizes.radius);
 }
 pub fn tangent(v:r.Point)->r.Point {
     if m.abs(v.y)<0.9f64 {return r.point(v.z,0f64,-v.x);}
@@ -254,4 +251,247 @@ pub fn conflict(a:r.Point,b:r.Point,u:r.Point,v:r.Point,s:f64,t:f64,threshold:f6
     let radius=(s+t)/2f64;
     let d=r.sub(a,b);
     return r.dot(d,d)<radius*radius*(1f64-1e-9f64);
+}
+
+pub fn within(x:f64,lo:f64,hi:f64)->Bool {return x>=lo && x<=hi;}
+pub fn angle(numerator:f64,denominator:f64)->f64 {return r.pi()*numerator/denominator;}
+pub fn validRange(lo:f64,hi:f64)->Bool {return hi-lo>=1e-5f64;}
+pub fn orthogonal(v:r.Point,axis:r.Point)->r.Point {return r.sub(v,r.scale(axis,r.dot(v,axis)));}
+fn unit3(v:r.Point)->r.Point {return normalize(v,length3(v));}
+pub fn brushTangent(axis:r.Point,normal:r.Point,contour:Bool)->r.Point {
+    let a=unit3(axis);
+    let v=unit3(normal);
+    if contour {
+        let tangent=r.cross(a,v);
+        if length3(tangent)>1e-10f64 {return unit3(tangent);}
+    }
+    let u=orthogonal(a,v);
+    if length3(u)>1e-10f64 {return unit3(u);}
+    let fallback=if m.abs(v.x)<0.7f64 {r.point(1f64,0f64,0f64)} else {r.point(0f64,0f64,1f64)};
+    return unit3(orthogonal(fallback,v));
+}
+fn layer(i:f64,j:f64,k:f64,u:f64,v:f64,seed:f64)->f64 {
+    let a=interpolate(raised.octet(raised.brushHash(i,j,k,seed),24f64),raised.octet(raised.brushHash(i+1f64,j,k,seed),24f64),u);
+    let b=interpolate(raised.octet(raised.brushHash(i,j+1f64,k,seed),24f64),raised.octet(raised.brushHash(i+1f64,j+1f64,k,seed),24f64),u);
+    return interpolate(a,b,v);
+}
+fn noise3(p:r.Point,seed:f64)->f64 {
+    let i=floor(p.x);
+    let j=floor(p.y);
+    let k=floor(p.z);
+    let u=smooth(0f64,1f64,p.x-i);
+    let v=smooth(0f64,1f64,p.y-j);
+    let w=smooth(0f64,1f64,p.z-k);
+    return interpolate(layer(i,j,k,u,v,seed),layer(i,j,k+1f64,u,v,seed),w);
+}
+pub fn brushBase(q:r.Point,scale:f64,footprint:f64,size:f64,contrast:f64,seed:f64,lo:f64,hi:f64,width:f64,tone:f64)->XY {
+    let pixels=scale/m.max(1e-8f64,footprint);
+    let group=smooth(0.65f64,1.8f64,pixels*size);
+    let noise=noise3(normalize(q,size),n.bit_xor(seed,2654435769f64));
+    let grouping=contrast*group*(smooth(0.24f64,0.76f64,noise)-0.5f64);
+    return XY {x:tone+grouping,y:smooth(lo,hi,2f64*width*pixels),};
+}
+pub fn brushDetail(q:r.Point,tangent:r.Point,normal:r.Point,width:f64,seed:f64,base:XY)->f64 {
+    let i=floor(q.x);
+    let j=floor(q.y);
+    let k=floor(q.z);
+    let across=r.cross(normal,tangent);
+    var amount:f64=0f64;
+    var total:f64=0f64;
+    for code in [0f64,1f64,2f64,3f64,4f64,5f64,6f64,7f64] {
+        let a=n.unsigned_right(code,2f64);
+        let b=n.bit_and(n.unsigned_right(code,1f64),1f64);
+        let c=n.bit_and(code,1f64);
+        let h=raised.brushHash(i+a,j+b,k+c,seed);
+        let d=r.point(q.x-i-a-0.12f64*(raised.octet(h,0f64)-0.5f64),q.y-j-b-0.12f64*(raised.octet(h,8f64)-0.5f64),q.z-k-c-0.12f64*(raised.octet(h,16f64)-0.5f64));
+        let along=r.dot(d,tangent)/(0.68f64+0.2f64*raised.octet(h,8f64));
+        if m.abs(along)<1f64 {
+            let waist=r.dot(d,across)/(width*(0.8f64+0.4f64*raised.octet(h,16f64)));
+            let depth=r.dot(d,normal)/0.68f64;
+            let w=1f64-smooth(0.54f64,1f64,along*along+waist*waist+depth*depth);
+            amount=amount+w*(raised.octet(h,24f64)-0.5f64);
+            total=total+w;
+        }
+    }
+    return clamp(base.x+base.y*0.9f64*(amount/m.max(1f64,total)));
+}
+
+// At most 1024 dots per tile, so eleven digits suffice in either base.
+fn radical(value:f64,base:f64)->f64 {
+    var digit:f64=value;
+    var result:f64=0f64;
+    var factor:f64=1f64/base;
+    for i in 0..11 {
+        if digit>0f64 {
+            result=result+n.remainder(digit,base)*factor;
+            digit=floor(digit/base);
+            factor=factor/base;
+        }
+    }
+    return result;
+}
+pub fn dotMark(indexValue:f64,seed:f64,width:f64,dark:f64)->r.Point {
+    let birth=raised.mapHash(indexValue,seed)*0.92f64;
+    if dark<birth {return r.zero();}
+    let x=raised.fract(radical(indexValue+1f64,2f64)+raised.mapHash(1f64,seed));
+    let y=raised.fract(radical(indexValue+1f64,3f64)+raised.mapHash(2f64,seed));
+    let radius=(0.5f64+0.7f64*smooth(birth,m.min(1f64,birth+0.24f64),dark))*width;
+    return r.point(x,y,radius);
+}
+fn periodic(x:f64)->f64 {return m.min(m.abs(x),1f64-m.abs(x));}
+pub fn touchesRow(dot:r.Point,v:f64,size:f64)->Bool {
+    return periodic(v-dot.y)*size<=dot.z+0.5f64;
+}
+pub fn dotPixel(dots:List<r.Point>,u:f64,v:f64,size:f64)->f64 {
+    var result:f64=0f64;
+    for dot in dots {
+        let dx=periodic(u-dot.x);
+        let dy=periodic(v-dot.y);
+        if dx*size<=dot.z+0.5f64 && dy*size<=dot.z+0.5f64 {
+            result=m.max(result,1f64-smooth(dot.z-0.5f64,dot.z+0.5f64,m.hypot(dx,dy)*size));
+        }
+    }
+    return result;
+}
+pub fn lineMark(indexValue:f64,count:f64,family:f64,seed:f64,jitter:f64,width:f64,dark:f64)->r.Point {
+    let start=if family==0f64 {0f64} else {if family==1f64 {0.3f64} else {0.64f64}};
+    var rank:f64=0f64;
+    var bits:f64=indexValue;
+    var limit:f64=count;
+    var num:f64=indexValue;
+    var den:f64=count;
+    for i in 0..5 {
+        if limit>1f64 {
+            rank=rank*2f64+n.bit_and(bits,1f64);
+            bits=n.right(bits,1f64);
+            limit=limit/2f64;
+        }
+        if den>1f64 && n.bit_and(num,1f64)==0f64 {
+            num=num/2f64;
+            den=den/2f64;
+        }
+    }
+    let amount=clamp(clamp((dark-start)/(1f64-start))*count-rank);
+    let at=indexValue/count+jitter*0.12f64*m.sin(num*6.3f64+seed)/den;
+    let half=width*(0.78f64+0.22f64*raised.mapHash(indexValue+family*71f64,seed))*0.5f64;
+    return r.point(at,half,amount);
+}
+pub fn mapCoord(indexValue:f64,size:f64)->f64 {return (indexValue+0.5f64)/size;}
+pub fn hatchPhase(u:f64,v:f64,wood:Bool,jitter:f64,seed:f64)->r.Point {
+    let wave=if wood {0.045f64} else {0.012f64};
+    let offset=wave*m.sin(2f64*r.pi()*u)*(1f64+jitter*m.sin(4f64*r.pi()*v+seed));
+    return r.point(v+offset,u+offset,u+v+offset);
+}
+fn lines(marks:List<r.Point>,q:f64,size:f64,scale:f64)->f64 {
+    var result:f64=0f64;
+    for line in marks {
+        let dist=m.abs(raised.fract(q-line.x+0.5f64)-0.5f64)*size/scale;
+        result=m.max(result,line.z*(1f64-smooth(line.y-0.45f64,line.y+0.45f64,dist)));
+    }
+    return result;
+}
+pub fn hatchPixel(a:List<r.Point>,b:List<r.Point>,c:List<r.Point>,q:r.Point,size:f64,wood:Bool)->f64 {
+    let first=lines(a,q.x,size,1f64);
+    let second=lines(b,q.y,size,1f64);
+    let third=lines(c,q.z,size,1.4142135623730951f64);
+    let value=m.max(first,m.max(second,third));
+    return if wood {1f64-value} else {value};
+}
+
+pub fn layoutShape(count:f64,styles:f64,rows:f64,anchors:f64,frames:f64)->Bool {
+    return within(count,0f64,16777215f64) && styles<=16f64 && rows<=count && anchors==rows*3f64 && frames==rows*6f64;
+}
+pub fn compatible(version:f64,rows:f64,count:f64)->Bool {return version==1f64 && !(rows>count);}
+pub fn rowOffset(row:f64,stride:f64)->f64 {return row*stride;}
+pub fn rowAction(size:f64,flags:f64,brush:Bool)->f64 {
+    let bits=n.round(flags);
+    if size<=0f64 || n.bit_and(bits,33056f64)!=0f64 {return 0f64;}
+    if brush && (size<1f64 || n.bit_and(bits,2271f64)!=0f64) {return -1f64;}
+    return 1f64;
+}
+pub fn curveRow(marker:f64,flags:f64,a:f64,b:f64)->Bool {
+    let code=-161291.375f64-marker;
+    let packed=-marker-1048576f64;
+    let direct=floor(code)==code && within(code,0f64,5f64);
+    let hard=floor(packed)==packed && within(packed,4f64,4194302f64) && n.bit_and(packed,3f64)<3f64;
+    return (direct || hard) && n.bit_and(flags,15f64)==0f64 && a>0f64 && b>0f64;
+}
+pub fn curveNormal(axis:r.Point)->r.Point {
+    let helper=if m.abs(axis.z)<0.8f64 {r.point(0f64,0f64,1f64)} else {r.point(0f64,1f64,0f64)};
+    return r.cross(axis,helper);
+}
+pub fn frameAxes(normal:r.Point,brush:Bool,axis:r.Point,contour:Bool)->r.Matrix {
+    let v=unit3(normal);
+    let helper=if m.abs(v.x)<0.8f64 {r.point(1f64,0f64,0f64)} else {r.point(0f64,1f64,0f64)};
+    let u=if brush {brushTangent(axis,v,contour)} else {unit3(r.cross(helper,v))};
+    let w=if brush {unit3(v)} else {v};
+    return r.Matrix {x:u,y:r.cross(w,u),z:w,};
+}
+
+pub fn leading(asc:f64,desc:f64,gap:f64,scale:f64)->f64 {return (asc-desc+gap)*scale;}
+pub fn lineMetrics(cursor:f64,tracking:f64,align:f64,line:f64,height:f64)->r.Point {
+    let width=m.max(0f64,cursor-tracking);
+    let shift=if align==1f64 {-width/2f64} else {if align==2f64 {-width} else {0f64}};
+    return r.point(width,shift,-line*height);
+}
+pub fn advance(width:f64,scale:f64,tab:Bool)->f64 {return width*scale*(if tab {4f64} else {1f64});}
+pub fn cursor(x:f64,width:f64,tracking:f64)->f64 {return x+(width+tracking);}
+pub fn height(asc:f64,desc:f64,scale:f64,line:f64,spacing:f64)->f64 {return (asc-desc)*scale+line*spacing;}
+pub fn rotation(p:r.Point)->r.Matrix {
+    let a=m.cos(p.x);
+    let b=m.sin(p.x);
+    let c=m.cos(p.y);
+    let d=m.sin(p.y);
+    let e=m.cos(p.z);
+    let f=m.sin(p.z);
+    let x=r.axes(r.point(1f64,0f64,0f64),r.point(0f64,a,-b),r.point(0f64,b,a));
+    let y=r.axes(r.point(c,0f64,d),r.point(0f64,1f64,0f64),r.point(-d,0f64,c));
+    let z=r.axes(r.point(e,-f,0f64),r.point(f,e,0f64),r.point(0f64,0f64,1f64));
+    return r.multiply(y,r.multiply(x,z));
+}
+pub fn scrambleIndex(i:f64,time:f64,start:f64,stagger:f64,duration:f64,rate:f64,seed:f64,count:f64)->f64 {
+    let local=time-start-i*stagger;
+    if local<0f64 || local>=duration {return -1f64;}
+    let x=i*65537f64+floor(local*rate);
+    return n.remainder(raised.glyphHash(x,seed),count);
+}
+pub fn progress(i:f64,count:f64,reverse:Bool,time:f64,start:f64,stagger:f64,duration:f64)->f64 {
+    let order=if reverse {count-1f64-i} else {i};
+    return clamp((time-start-order*stagger)/duration);
+}
+pub fn fit(length:f64,width:f64)->f64 {return length/m.max(width,1e-8f64);}
+pub fn travel(offset:f64,x:f64,anchor:f64,width:f64,factor:f64)->f64 {return offset+(x-anchor+width/2f64)*factor;}
+pub fn wrap(d:f64,length:f64)->f64 {return n.remainder(n.remainder(d,length)+length,length);}
+pub fn onPath(v:f64,t:f64,width:f64,factor:f64,normal:f64,y:f64)->f64 {return v-t*width*factor/2f64+normal*y*factor;}
+pub fn shift(basis:r.Matrix,offset:r.Point)->r.Point {return r.apply(basis,offset);}
+pub fn position(global:r.Matrix,p:r.Point,origin:r.Point,scale:f64)->r.Point {return r.add(origin,r.scale(r.apply(global,p),scale));}
+fn scaleRow(row:r.Point,s:r.Point,scale:f64,factor:f64)->r.Point {
+    return r.scale(r.scale(r.point(row.x*s.x,row.y*s.y,row.z*s.z),scale),factor);
+}
+pub fn glyphAxes(global:r.Matrix,basis:r.Matrix,turn:r.Point,s:r.Point,scale:f64,factor:f64)->r.Matrix {
+    let a=r.multiply(global,r.multiply(basis,rotation(turn)));
+    return r.axes(scaleRow(a.x,s,scale,factor),scaleRow(a.y,s,scale,factor),scaleRow(a.z,s,scale,factor));
+}
+pub fn bitmapCell(x:f64,y:f64,baseline:f64)->r.Point {return r.point(x+1f64,baseline-y-1f64,baseline-y);}
+pub fn rasterLow(v:f64,k:f64)->f64 {return floor(v*k);}
+pub fn rasterHigh(v:f64,k:f64)->f64 {let x=v*k; let y=0f64-x; let z=floor(y); return -z;}
+pub fn rasterSize(hi:f64,lo:f64,pad:f64)->f64 {return m.max(1f64,hi-lo+pad*2f64);}
+pub fn rasterBudget(width:f64,height:f64,samples:f64,count:f64)->Bool {
+    return width*height<=4194304f64 && height*samples*count<=64000000f64;
+}
+pub fn scanY(top:f64,y:f64,pad:f64,sy:f64,samples:f64,k:f64)->f64 {
+    return raised.scanY([0f64,top],y,pad,sy,samples,k);
+}
+pub fn crossing(ax:f64,ay:f64,bx:f64,by:f64,y:f64,k:f64,lo:f64,pad:f64,samples:f64)->f64 {
+    return (((bx-ax)*(y-ay)/(by-ay)+ax)*k-lo+pad)*samples;
+}
+pub fn span(start:f64,end:f64,width:f64,samples:f64)->XY {
+    return XY {x:m.max(0f64,rasterHigh(start-0.5f64,1f64)),y:m.min(width*samples,rasterHigh(end-0.5f64,1f64)),};
+}
+pub fn rgbBytes(color:f64)->r.Point {
+    return r.point(n.unsigned_right(color,16f64),n.bit_and(n.unsigned_right(color,8f64),255f64),n.bit_and(color,255f64));
+}
+pub fn alpha(hits:f64,samples:f64)->f64 {return n.round(hits/(samples*samples)*255f64);}
+pub fn textScale(size:f64,units:f64)->f64 {
+    return raised.textScale(size,raised.Shape_textScale_0 {unitsPerEm:units,});
 }

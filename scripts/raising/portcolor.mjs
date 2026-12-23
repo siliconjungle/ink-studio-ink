@@ -2,8 +2,11 @@ import ts from 'typescript';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {emitScalarInk} from './scalar.mjs';
 
-const output=['module StudioColorRaised;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
+const output=['module StudioColorRaised;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;', 'import "js_vectors.ink" as vectors;'];
 for(const [file,names] of Object.entries({
+  'kit/kza-ascii':[],
+  'palette-distributions':['hsv','fraction'],
+  'kit/p71-dither-fit':['distance'],
   'color-space':['decode','encode'],
   'color-curves':['mix','clamp','weight','cubic'],
   'kit/p70-palette-ramps':['lerp','angle']
@@ -18,8 +21,21 @@ for(const [file,names] of Object.entries({
   }
   visit(source);
   for(const name of names){
-    const types=name==='weight'?['string','number']:name==='angle'?['number','number','string']:undefined;
+    const types=name==='hsv'?['number[3]']:name==='distance'?['number[3]','number[3]']:
+      name==='weight'?['string','number']:name==='angle'?['number','number','string']:undefined;
     output.push('// '+file+' '+name,emitScalarInk(bindings.get(name),name,{types,link:true}).source);
+  }
+  if(file==='kit/kza-ascii'){
+    // Decimal labels only. Adafruit GFX glcdfont, BSD, (c) 2012 Adafruit Industries.
+    const font=bindings.get('FONT');
+    if(!ts.isStringLiteral(font))throw Error('Expected packed Studio font');
+    const digits=Buffer.from(font.text,'base64').subarray(48*5,58*5);
+    if(digits.length!==50)throw Error('Missing chart digits');
+    output.push('// Adafruit GFX glcdfont digits, BSD, (c) 2012 Adafruit Industries.',
+      'pub fn digit(i:u32,x:u32,y:u32)->Bool {',
+      '    let columns:List<u32>=['+digits.join(',')+'];',
+      '    return x<5 && (wrapping_shr(columns.at_or(i*5+x,0),y)&1)==1;',
+      '}');
   }
   // Fold only the private D65 matrix literals, preserving JS evaluation order.
   if(file==='color-space'){

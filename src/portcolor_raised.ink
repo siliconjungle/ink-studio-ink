@@ -2,6 +2,30 @@
 module StudioColorRaised;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
+import "js_vectors.ink" as vectors;
+// Adafruit GFX glcdfont digits, BSD, (c) 2012 Adafruit Industries.
+pub fn digit(i:u32,x:u32,y:u32)->Bool {
+    let columns:List<u32>=[62,81,73,69,62,0,66,127,64,0,114,73,73,73,70,33,65,73,77,51,24,20,18,127,16,39,69,69,69,57,60,74,73,73,49,65,33,17,9,7,54,73,73,73,54,70,73,73,41,30];
+    return x<5 && (wrapping_shr(columns.at_or(i*5+x,0),y)&1)==1;
+}
+// palette-distributions hsv
+pub fn hsv(web_local_0:List<f64>)->List<f64> {
+let web_local_1:f64=numeric.max(numeric.max(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1)),vectors.atNumber(web_local_0,2));
+let web_local_2:f64=number.subtract(web_local_1,numeric.min(numeric.min(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1)),vectors.atNumber(web_local_0,2)));
+if !(number.truthy(web_local_2)) {
+return [f64_from_bits(0),f64_from_bits(0)];
+}
+let web_local_3:f64=choose((vectors.atNumber(web_local_0,0)==web_local_1),number.divide(number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_0,2)),web_local_2),choose((vectors.atNumber(web_local_0,1)==web_local_1),number.add(f64_from_bits(4611686018427387904),number.divide(number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_0,0)),web_local_2)),number.add(f64_from_bits(4616189618054758400),number.divide(number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1)),web_local_2))));
+return [floor(number.remainder(number.add(number.add(number.multiply(web_local_3,f64_from_bits(4611686018427387904)),f64_from_bits(4602678819172646912)),f64_from_bits(4622945017495814144)),f64_from_bits(4622945017495814144))),number.divide(web_local_2,web_local_1)];
+}
+// palette-distributions fraction
+pub fn fraction(web_local_0:f64,web_local_1:f64)->f64 {
+return choose(number.truthy(web_local_1),number.divide(web_local_0,web_local_1),f64_from_bits(0));
+}
+// kit/p71-dither-fit distance
+pub fn distance(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
+return numeric.hypot_all([number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))]);
+}
 // color-space decode
 pub fn decode(web_local_0:f64)->f64 {
 return choose((numeric.abs(web_local_0)<=f64_from_bits(4585990280393462802)),number.divide(web_local_0,f64_from_bits(4623462931452961751)),number.multiply(numeric.sign(web_local_0),numeric.pow(number.divide(number.add(numeric.abs(web_local_0),f64_from_bits(4588087156379966505)),f64_from_bits(4607430116779522785)),f64_from_bits(4612586738352862003))));

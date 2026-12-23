@@ -1,3 +1,5 @@
+import {textMethods} from './porttype-text.mjs';
+import {bindings,charts} from './porttype-bindings.mjs';
 import {axes,point,xyz} from './geometry-values.mjs';
 import {screenPrint} from './porttype-print.mjs';
 import {engraving} from './porttype-engraving.mjs';
@@ -76,16 +78,25 @@ function typography(I){
   return {transform,strokes,flatten};
 }
 
-export function install({ink,provide,original}){
+export function install({ink,provide,original,load}){
   const I=ink('porttype_core');
   const print=screenPrint(I,original('ScreenPrint'));
   function register(paths,methods,partial=[]){
     for(const [name,fn] of Object.entries(methods))
       for(const path of paths)provide(path+'.'+name,fn,{partial:partial.includes(name)});
   }
-  register(['ScreenPrint','Engraving.print','KIT.engraving.print'],print,['separate','shade','pack']);
-  register(['Engraving','KIT.engraving'],engraving(I,original('Engraving'),print),['sample','shade']);
-  register(['Typography','KIT.typography'],typography(I));
+  register(['ScreenPrint','Engraving.print','KIT.engraving.print','KIT.screenPrint'],print);
+  const etch=engraving(I,original('Engraving'),print);
+  Object.assign(etch,bindings(I,etch.prepare,load));
+  register(['Engraving','KIT.engraving'],etch,['bind','bindMany']);
+  register(['KIT.screenPrint'],charts(print,etch),['bind']);
+  const type=typography(I);
+  register(['Typography','KIT.typography'],type);
+  const {layout,...text}=textMethods(I,original('Typography'),type.flatten);
+  register(['Typography','KIT.typography'],text,Object.keys(text));
+  provide('Typography.layout',layout,{partial:true});
+  provide('KIT.typography.layout',(value,{font=load('KIT.typography.fonts.sans')(),...options}={})=>
+    layout(value,font,options),{partial:true});
   provide('KIT.ascii.zone',function zone(o){
     const grow=o.grow||2,back=o.back||grow,start=o.t0||0,r=o.r,soft=o.soft||3;
     return {soft,at(t){
@@ -95,5 +106,5 @@ export function install({ink,provide,original}){
       return [p[0],p[1],p[2],frame.radius];
     }};
   });
-  register(['Stippling'],stippling(I,original('Stippling')),['features','paint','measure','sample']);
+  register(['Stippling'],stippling(I));
 }
