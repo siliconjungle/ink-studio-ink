@@ -16,8 +16,12 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,42);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,15);
+assert.equal(registered.size,57);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,9);
+assert.equal(registered.get('KIT.world.sparseSolver').fn,registered.get('KIT.world.solvers.sparse').fn);
+for(const path of ['spatialFields.define','signalCrossings.bind'])assert.ok(registered.get('KIT.world.'+path).partial);
+for(const path of ['solvers.root','traceMeasurements.frequency','traceMeasurements.spectrum','spatialFields.grid'])
+  assert.equal(registered.get('KIT.world.'+path).partial,false);
 const seen=new Set();
 function outcome(fn,args){
   try{return {value:fn(...args)};}catch(e){return {error:[e.name,e.message]};}
@@ -70,7 +74,7 @@ for(const x of [-0,1,Infinity,NaN,Number.MAX_VALUE,-7]){
   r('add',x,x,'number');r('add',[x,1,2],[3,4,5],'vec3');
   r('add',new Float32Array([x,2]),[3,4],'vec3');
 }
-for(const [x,y] of [[1,0],[0,-0],[42,18],[-8,12],[4.5,3],[NaN,2],[14,Infinity],["12","8"]])r('gcd',x,y);
+for(const [x,y] of [[1,0],[0,-0],[42,18],[-8,12],[4.5,3],[NaN,2],[14,Infinity],[4,NaN],[1,Number.MIN_VALUE],[1.25,Number.EPSILON],[Number.MAX_SAFE_INTEGER,1234567],["12","8"]])r('gcd',x,y);
 for(const schedule of [undefined,null,{}, {every:3600},{every:0},{every:'1'},{every:3,substeps:2},{substeps:64},{substeps:65},{substeps:3},{bad:true}]){
   const world={connections:[],systems:{a:{schedule},b:{schedule:{substeps:4}}}};
   r('schedules',world,{a:{step:true},b:{output:true}});

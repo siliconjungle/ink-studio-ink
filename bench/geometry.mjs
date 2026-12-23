@@ -226,4 +226,19 @@ export function workloads(add){
       return grid.points[31]+grid.triangles.length;
     };
   },{minSamples:8});
+  add('fields/place 256 colored plane splats',({KIT:{fieldViews}})=>{
+    const field=fieldViews.source({type:'number',bounds:bounds([0,0,0],1),sample:(x,y,z)=>x*z});
+    const slice=fieldViews.slice(field,{counts:[16,16]});
+    let count=0,sum=0;
+    const builder={count:()=>count,dab(x,y,z,normal,u,width,height,depth,color,density){
+      count++;
+      sum+=x+z+color[0]*density+width+depth;
+    }};
+    return i=>{
+      count=0;
+      sum=0;
+      const report=fieldViews.stamp(builder,slice,{style:{opacity:.5+(i&31)/64}});
+      return sum+report.count;
+    };
+  },{minSamples:8});
 }

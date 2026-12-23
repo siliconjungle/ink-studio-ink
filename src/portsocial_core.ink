@@ -41,6 +41,13 @@ pub fn eventBudget(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
 return (number.add(web_local_0,web_local_1)<=web_local_2);
 }
 
+// Each pair of Euclidean steps at least halves the smaller magnitude.
+// 4200 covers the full binary64 exponent range down to the least subnormal.
+record Pair {a:f64,b:f64,}
+pub fn gcd(a:f64,b:f64)->f64 {
+    return repeat_until(4200,Pair{a:a,b:b},fn(p)=>p.b==0f64||is_nan(p.b),
+        fn(i)=>fn(p)=>Pair{a:p.b,b:remainder(p.a,p.b)}).a;
+}
 pub fn clampTime(a:f64,b:f64,t:f64)->f64 {return numeric.max(a,numeric.min(b,t));}
 pub fn timestamp(t:f64)->Bool {return is_finite(t)&&t>=0f64;}
 pub fn fraction(t:f64)->Bool {return timestamp(t)&&t<=1f64;}

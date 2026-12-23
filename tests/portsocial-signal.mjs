@@ -4,7 +4,7 @@ import {functions as I} from '../build/portsocial/signal.mjs';
 import {measurements} from '../web/portsocial-signal.mjs';
 
 const s=suite('world trace measurements'),W=original.KIT.world;
-const port=measurements(I,original.KIT), ref=W.traceMeasurements;
+const port=measurements(I), ref=W.traceMeasurements;
 function result(fn,args){
   try{return {value:fn(...args)};}catch(e){return {error:[e.name,e.message]};}
 }
@@ -42,4 +42,18 @@ for(const row of [[1,1,1],[1,2,3],[0,1,0],[NaN,1,3],[1,4,2],[-1,0,1]])check('pea
 for(let i=0;i<64;i++)check('peakOffset',s.random(),1,s.random());
 assert.equal(check('frequency',a,{}).status,'ok');
 assert.equal(check('decay',a,{blockSamples:8}).status,'ok');
+for(const n of [1,2,4,8,32,64,256,1024])for(const taper of [true,false]){
+  check('spectrum',tone(n),n,taper);
+  check('spectrum',s.vec(n+3),n,taper);
+  check('spectrum',tone(Math.floor(n*.75)),n,taper);
+}
+for(const n of [0,3,-1,1.5,undefined])check('spectrum',[1,2],n,true);
+check('spectrum',[NaN,0,Infinity],8,false);
+for(const n of [16,31,32,33,127,255,256,257]){
+  const sample=trace(s.vec(n,3));
+  check('frequency',sample,{window:{from:11,to:n+9},band:[5,509]});
+  check('decay',sample,{window:{from:11,to:n+9},blockSamples:4,output:'t60'});
+}
+check('decay',trace([1,2,3,4,Infinity,6]),{blockSamples:2});
+check('arrival',trace([0,Number.MAX_VALUE]),{threshold:1,baseline:-Number.MAX_VALUE,holdSamples:2});
 s.report();

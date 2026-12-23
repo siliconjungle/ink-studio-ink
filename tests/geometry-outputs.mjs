@@ -2,17 +2,20 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {fieldOutputs} from '../web/geometry-outputs.mjs';
 import {fieldViews} from '../web/geometry-views.mjs';
+import {fieldVisuals} from '../web/geometry-visuals.mjs';
 import {texturedSurface} from '../web/geometry-grid.mjs';
 import {functions as V} from '../build/geometry/views.mjs';
 import {functions as R} from '../build/geometry/recipes.mjs';
 import {functions as G} from '../build/geometry/grid.mjs';
+import {functions as I} from '../build/geometry/visuals.mjs';
 
 const {KIT:K,ColorCurves}=original,P=K.procedural;
 const views=fieldViews(V,P.data,null,K.fieldViews);
 const services={'ColorCurves.color':ColorCurves.color,'ColorCurves.ramp':ColorCurves.ramp,
   'KIT.fieldViews.source':views.source,'KIT.fieldViews.slice':views.slice,'KIT.fieldViews.glyphs':views.glyphs,
-  'KIT.fieldViews.stamp':K.fieldViews.stamp,'TexturedSurface.grid':texturedSurface(G,K.V).grid,
+  'KIT.world.data.id':K.world.data.id,'TexturedSurface.grid':texturedSurface(G,K.V).grid,
   'KIT.procedural.density.bounded':P.density.bounded};
+services['KIT.fieldViews.stamp']=fieldVisuals(I,P.data,key=>services[key]).stamp;
 const A=K.fieldOutputs.create,B=fieldOutputs(V,R,P.data,key=>services[key]);
 const {near,random,report}=suite('Named field channels, mapped sources, pigment, density and raised relief');
 const bounds={min:new Float64Array([-1,-1]),max:[1,1]};

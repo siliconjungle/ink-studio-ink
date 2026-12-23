@@ -52,6 +52,9 @@ function finish(name,keys){
 }
 
 select('pu186-world-timed-events','  W.timedEvents =');
+edit('const W = K.world, {check,record,copy} = W.data, {freeze} = K.procedural.data;',`const {copy}=K.world.data, {freeze}=K.procedural.data;
+  function check(ok,message){if(!ok)throw Error(message);}
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);`);
 edit('4*Number.EPSILON','8.881784197001252e-16');
 lift('near','Math.abs(a-b)<=8.881784197001252e-16*Math.max(Math.abs(a),Math.abs(b))','a b');
 edit('I.near(a,b)','I.near(+a,+b)');
@@ -68,7 +71,8 @@ finish('timedEvents','at,timeOf,delivery,within,withinTime,select,boundaries');
 
 select('pu18-world-rates','  function phases');
 lift('remainder','a%b','a b');
-edit('numberValue(I.remainder(a,b))',"typeof a==='number'&&typeof b==='number'?numberValue(I.remainder(a,b)):a%b");
+edit('while(b) [a,b] = [b,numberValue(I.remainder(a,b))];',`if(typeof a==='number'&&typeof b==='number')return numberValue(I.gcd(a,b));
+    while(b) [a,b]=[b,a%b];`);
 edit('Number.isSafeInteger(every)',"typeof every==='number' && typeof substeps==='number' && Number.isSafeInteger(every)");
 lift('validSchedule',`Number.isSafeInteger(every) && every>=1 && every<=3600 && Number.isSafeInteger(substeps) &&
         substeps>=1 && substeps<=maxSubdivision && (every===1 || substeps===1)`,'every substeps maxSubdivision');
@@ -89,6 +93,13 @@ edit('value*n','numberValue(I.multiply(+value,+n))');
 edit('v*n','numberValue(I.multiply(+v,+n))');
 finish('rates','schedules,policy,buffered,zero,add,scale,gcd,isAdvanced');
 ink.push(`
+// Each pair of Euclidean steps at least halves the smaller magnitude.
+// 4200 covers the full binary64 exponent range down to the least subnormal.
+record Pair {a:f64,b:f64,}
+pub fn gcd(a:f64,b:f64)->f64 {
+    return repeat_until(4200,Pair{a:a,b:b},fn(p)=>p.b==0f64||is_nan(p.b),
+        fn(i)=>fn(p)=>Pair{a:p.b,b:remainder(p.a,p.b)}).a;
+}
 pub fn clampTime(a:f64,b:f64,t:f64)->f64 {return numeric.max(a,numeric.min(b,t));}
 pub fn timestamp(t:f64)->Bool {return is_finite(t)&&t>=0f64;}
 pub fn fraction(t:f64)->Bool {return timestamp(t)&&t<=1f64;}
@@ -102,3 +113,137 @@ pub fn zero(kind:String)->List<f64> {
 host.push('  const {isAdvanced,...methods}=rates;\n  return {timedEvents,rates:methods,signalCrossings:{isAdvanced}};\n}');
 writeFileSync('src/portsocial_core.ink',ink.join('\n')+'\n');
 writeFileSync('web/portsocial-timing.mjs',host.join('\n')+'\n');
+
+// Extract named formulas from the source and combine them into record kernels.
+// Keep JS option defaults, callback calls and cache identity at the ABI.
+const numerics=[header,'module StudioWorldNumerics;',...ink.slice(2,4)];
+function kernel(name,params,statements){
+  const args=Object.keys(params);
+  const fn=parse(file,'function raised('+args.join(',')+'){'+statements+'}').statements[0];
+  numerics.push('// '+name+' from '+file,emitScalarInk(fn,name,{types:Object.values(params)}).source);
+}
+function fragment(first,until){
+  const start=body.indexOf(first),end=body.indexOf(until,start+first.length);
+  if(start<0||end<0)throw Error('Missing '+first+' in '+file);
+  return body.slice(start,end).trim();
+}
+const N='number',B='boolean';
+select('pu185-world-signal-crossings','  W.signalCrossings =');
+kernel('stride',{rate:'{every:number,substeps:number}',subdivision:N},
+  'const {every,substeps}=rate;return '+fragment('every*subdivision',';')+';');
+kernel('offset',{delay:N,subdivision:N,sourceStride:N,fractional:B},
+  'const offset='+fragment('delay*subdivision',', coefficients')+';return {offset:fractional?offset:offset+sourceStride,immediate:fractional&&offset<sourceStride};');
+kernel('spec',{sourceStride:N,targetStride:N},fragment('const ratio = targetStride','check(ratio')+
+  'return {ratio,taps:'+fragment('2*Math.ceil(8*ratio)',' : filter.taps')+'};');
+kernel('layout',{offset:N,sourceStride:N,subdivision:N,taps:N},
+  'const slots='+fragment('Math.ceil(offset/sourceStride)',';').replace('(taps??1)','taps')+';'+
+  fragment('const whole = Math.floor(offset)','return Object.freeze')+
+  'return {slots,whole,fraction,'+fragment('latencyTicks:(offset+',',\n').replace('taps===undefined?0:','')+'};');
+kernel('describe',{crossing:'{sourceStride:number,targetStride:number,slots:number,latencyTicks:number}'},
+  'const {sourceStride,targetStride,slots,latencyTicks}=crossing;return '+fragment('{sourceStride,targetStride,historySlots:slots',',...')+'};');
+kernel('tap',{ratio:N,taps:N,cutoff:N,i:N},fragment('const half = (taps','const weights')+fragment('const x = i-half','\n      });'));
+kernel('position',{phase:N,whole:N,sourceStride:N,fraction:N},
+  fragment('const elapsed = phase','if (weight<0)').replace('let index','const index')+
+  'return {index:weight<0?index-1:index,weight:weight<0?weight+1:weight};');
+kernel('savedLength',{capacity:N,tick:N,subdivision:N,sourceStride:N},
+  'return '+fragment('Math.min(capacity,Math.floor',';')+';');
+kernel('firstIndex',{at:N,subdivision:N,sourceStride:N,count:N},
+  'const last='+fragment('Math.floor((at-1)',';')+';return last-count+1;');
+select('puhm-numerical-solvers','  W.solvers=');
+kernel('nextRoot',{bounds:'{left:number,right:number,a:number,b:number}',controls:'{xTolerance:number,relativeXTolerance:number,fTolerance:number,maxEvaluations:number}',evaluations:N,best:N},
+  'const {left,right,a,b}=bounds;const {xTolerance,relativeXTolerance,fTolerance,maxEvaluations}=controls;'+
+  fragment('const width=right-left','if(Math.abs(best.value)')+
+  fragment('const weight=Math.abs(a)','if(x===left')+
+  'return {x,decision:Math.abs(best)<=fTolerance?1:'+fragment('width<=Math.max','\n        return').slice(0,-1)+'?2:evaluations>=maxEvaluations?3:x===left||x===right?4:0};');
+numerics.push(`
+// Root callbacks run on the host. Each return value advances this state machine.
+// phase 0 and 1 evaluate the endpoints, phase 2 refines the bracket.
+record RootState {bounds:Shape_nextRoot_0,phase:u32,x:f64,evaluations:f64,bestX:f64,bestY:f64,status:String,reason:String,}
+fn outcome(b:Shape_nextRoot_0,phase:u32,x:f64,n:f64,bx:f64,by:f64,status:String,reason:String)->RootState {
+    return RootState{bounds:b,phase:phase,x:x,evaluations:n,bestX:bx,bestY:by,status:status,reason:reason};
+}
+pub fn startRoot(left:f64,right:f64)->RootState {
+    let b=Shape_nextRoot_0{left:left,right:right,a:0f64,b:0f64};
+    return outcome(b,0,left,0f64,0f64,0f64,"","");
+}
+fn iterate(b:Shape_nextRoot_0,n:f64,opts:Shape_nextRoot_1)->RootState {
+    let left=numeric.abs(b.a)<=numeric.abs(b.b);
+    let bx=if left {b.left} else {b.right};
+    let by=if left {b.a} else {b.b};
+    if (b.a<0f64)==(b.b<0f64) {return outcome(b,2,0f64,n,bx,by,"unbracketed","sign");}
+    let next=nextRoot(b,opts,n,by);
+    if next.decision==1f64 {return outcome(b,2,0f64,n,bx,by,"converged","function");}
+    if next.decision==2f64 {return outcome(b,2,0f64,n,bx,by,"converged","interval");}
+    if next.decision==3f64 {return outcome(b,2,0f64,n,bx,by,"work-limit","evaluations");}
+    if next.decision==4f64 {return outcome(b,2,0f64,n,bx,by,"resolution","interval");}
+    return outcome(b,2,next.x,n,bx,by,"","");
+}
+pub fn advanceRoot(s:RootState,y:f64,opts:Shape_nextRoot_1)->RootState {
+    let b=s.bounds;
+    let n=s.evaluations+1f64;
+    if !is_finite(y) {return outcome(b,s.phase,0f64,n,s.bestX,s.bestY,"non-finite","function");}
+    if y==0f64 {
+        let exact=Shape_nextRoot_0{left:s.x,right:s.x,a:if s.phase==0 {y} else {0f64},b:if s.phase==1 {y} else {0f64}};
+        return outcome(exact,2,0f64,n,s.x,y,"converged","function");
+    }
+    if s.phase==0 {
+        let first=Shape_nextRoot_0{left:b.left,right:b.right,a:y,b:0f64};
+        return outcome(first,1,b.right,n,s.x,y,"","");
+    }
+    if s.phase==2&&((y<0f64)==(b.a<0f64)) {
+        return iterate(Shape_nextRoot_0{left:s.x,right:b.right,a:y,b:b.b},n,opts);
+    }
+    return iterate(Shape_nextRoot_0{left:b.left,right:s.x,a:b.a,b:y},n,opts);
+}
+pub fn residual(y:f64)->f64 {return numeric.abs(y);}
+record Filter {weights:List<f64>,valid:Bool,}
+pub fn coefficients(ratio:f64,taps:f64,cutoff:f64,count:u32)->Filter {
+    let start:Buffer<f64>=Buffer.empty();
+    let weights=repeat_until(count,start,fn(old)=>false,fn(i)=>fn(old)=>old.push(tap(ratio,taps,cutoff,f64_from_u32(i)))).freeze();
+    var sum:f64=0f64;
+    for w in weights {sum=sum+w;}
+    let dc=sum;
+    if !is_finite(dc)||dc<=0f64 {return Filter{weights:[],valid:false};}
+    return Filter{weights:weights.map(fn(w)=>w/dc),valid:true};
+}
+pub fn aligned(source:f64,target:f64,offset:f64)->Bool {
+    let pair=repeat_until(128,[source,target],fn(v)=>v.at_or(1,0f64)==0f64,fn(i)=>fn(v)=>
+        [v.at_or(1,0f64),number.remainder(v.at_or(0,0f64),v.at_or(1,0f64))]);
+    return offset>=source-pair.at_or(0,0f64);
+}
+pub fn capacity(existing:f64,slots:f64)->f64 {return numeric.max(existing,slots);}
+pub fn total(slots:List<f64>)->f64 {
+    var sum:f64=0f64;
+    for n in slots {sum=sum+n;}
+    return sum;
+}
+record Read {index:f64,gain:f64,}
+pub fn reads(index:f64,coefficients:List<f64>)->List<Read> {
+    var out:Buffer<Read>=Buffer.empty();
+    var i:f64=index;
+    for gain in coefficients {
+        if gain!=0f64&&!is_nan(gain) {out=out.push(Read{index:i,gain:gain});}
+        i=i-1f64;
+    }
+    return out.freeze();
+}
+pub fn accumulate(before:List<f64>,sample:List<f64>,gain:f64)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for value in before {
+        out=out.push(value+sample.at_or(i,numeric.nan())*gain);
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn blend(a:List<f64>,b:List<f64>,weight:f64)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for x in a {
+        out=out.push(x*(1f64-weight)+b.at_or(i,numeric.nan())*weight);
+        i=i+1;
+    }
+    return out.freeze();
+}
+`);
+writeFileSync('src/portsocial_numerics.ink',numerics.join('\n').trimEnd()+'\n');

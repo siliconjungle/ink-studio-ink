@@ -6,7 +6,9 @@ export function timing(I,K){
   const plus=(a,b)=>typeof a==='number'&&typeof b==='number'?numberValue(I.plus(a,b)):a+b;
 
   const timedEvents=(()=>{
-  const W = K.world, {check,record,copy} = W.data, {freeze} = K.procedural.data;
+  const {copy}=K.world.data, {freeze}=K.procedural.data;
+  function check(ok,message){if(!ok)throw Error(message);}
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const format = 'ink-studio/event-time', maxBoundaries = 256;
   const near = (a,b) => I.near(+a,+b);
   const due = (time,end) => time===undefined || time<=end || near(time,end);
@@ -71,7 +73,8 @@ export function timing(I,K){
   const W = K.world, {check,record,own} = W.data, freeze = K.procedural.data.freeze;
   const maxSubdivision = 64, maxEvents = 10000;
   function gcd(a,b) {
-    while(b) [a,b] = [b,typeof a==='number'&&typeof b==='number'?numberValue(I.remainder(a,b)):a%b];
+    if(typeof a==='number'&&typeof b==='number')return numberValue(I.gcd(a,b));
+    while(b) [a,b]=[b,a%b];
     return a;
   }
   function schedules(world,systems,chunks,timed=false) {

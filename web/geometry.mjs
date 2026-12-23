@@ -17,6 +17,7 @@ import {waves} from './geometry-waves.mjs';
 import {fieldViews} from './geometry-views.mjs';
 import {convolution} from './geometry-lic.mjs';
 import {fieldOutputs} from './geometry-outputs.mjs';
+import {fieldVisuals} from './geometry-visuals.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -186,6 +187,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const views=fieldViews(viewMath,data,load,original('KIT.fieldViews'),convolution(compiledModule('geometry_lic')));
   for(const [name,fn] of Object.entries(views))
     provide('KIT.fieldViews.'+name,fn,{partial:!['source','fromQuery'].includes(name)});
+  for(const [name,fn] of Object.entries(fieldVisuals(ink('geometry_visuals'),data,load)))
+    provide('KIT.fieldViews.'+name,fn,{partial:name==='stampQuery'});
   provide('KIT.fieldOutputs.create',fieldOutputs(viewMath,ink('geometry_recipes'),data,load),{partial:true});
   for(const [key,fn] of Object.entries(linkGeometry(ink('geometry_links'))))
     provide('KIT.world.linkGeometry.'+key,fn);
