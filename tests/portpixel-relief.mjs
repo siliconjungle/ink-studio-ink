@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {original,suite} from './geometry-reference.mjs';
+import {functions as portpixel_relief} from '../build/portpixel/relief.mjs';
+import {functions as portpixel_rows} from '../build/portpixel/rows.mjs';
+import {functions as RI} from '../build/portfield/raster.mjs';
+import {functions as RO} from '../build/portfield/ops.mjs';
+import {functions as D} from '../build/geometry/distance.mjs';
+import {functions as M} from '../build/portcolor/masks.mjs';
+import {distances} from '../web/geometry-distance.mjs';
+import {masks} from '../web/portcolor-masks.mjs';
+import {raster} from '../web/portfield-raster.mjs';
+import {functions as portpixel_vision} from '../build/portpixel/vision.mjs';
+import {installVision} from '../web/portpixel-vision.mjs';
+import {installRelief} from '../web/portpixel-relief.mjs';
+const {near,report,random}=suite('pixel relief effects');
+const R=raster(RI,RO),G=distances(D),A=masks(M,G.distanceTransform);
+const lookup=path=>path.split('.').reduce((o,k)=>o[decodeURIComponent(k)],original);
+const api={},seen=new Set();
+const load=path=>{
+  const [group,name]=path.split('.').slice(-2);
+  return ({raster:R,geometry:G,materials:A})[group]?.[name]??lookup(path);
+};
+const studio={ink:k=>({portpixel_relief,portpixel_rows,portpixel_vision})[k],load,
+  provide(path,fn){assert.equal(typeof lookup(path),'function');api[path]=fn;}};
+installVision(studio,installRelief(studio));
+function call(name,source,options){
+  for(const [key,args] of [[name,[source,options]],['operations.fx%2E'+name+'.run',[{source,options},{seed:12,time:.7}]]]){
+    const path='KIT.procedural.pixelEffects.'+key;
+    let a;
+    try{a=lookup(path)(...args);}catch(e){assert.throws(()=>api[path](...args),{name:e.name,message:e.message});continue;}
+    near(a,api[path](...args),key+JSON.stringify([source.channels,options.axis,options.key,options.order]),0);seen.add(key);
+  }
+}
+for(const channels of [1,2,3,4]){
+  const source={width:8,height:6,channels,pivot:[1,3],
+    data:Uint8Array.from({length:48*channels},(_,i)=>i%7?random()*256:0)};
+  for(const options of [{},{threshold:30,channel:0,invert:true},{threshold:500}]){
+    call('outline',source,{...options,outer:1.5,inner:2,feather:.7,color:'#00112255',innerColor:'#abcdef88'});
+    call('bevel',source,{...options,width:2.5,direction:[.3,-.4],strength:.7,shadow:'#10101033'});
+    call('erode',source,{...options,radius:1.1});
+    call('repair',source,{...options,radius:1.6});
+    call('repair',source,{...options,method:'bridge',maxGap:3,color:'#fafa00'});
+  }
+  for(const axis of ['horizontal','vertical','diagonal','antidiagonal']){
+    for(const key of ['hue','saturation','lightness','luma',0]){
+      call('pixelSort',source,{axis,key});
+      call('pixelSort',source,{axis,key,order:'desc',range:[5,215],mask:source,maskThreshold:53,minLength:3});
+    }
+  }
+  call('pixelSort',source,{range:[9,2]});
+  for(const pointMode of ['centroids','boundary','pixels','none']){
+    call('analyze',source,{pointMode});
+    call('analyze',source,{pointMode,paths:false,connectivity:8,minArea:2,stride:3});
+    call('analyze',source,{pointMode,limit:1});
+  }
+  call('analyze',source,{stride:0});
+  call('tvStatic',source,{seed:121,time:1.75});
+  call('erode',source,{radius:0});
+  call('repair',source,{radius:0});
+  call('outline',source,{color:'bad'});
+  call('bevel',source,{direction:[0,0]});
+  call('repair',source,{maxGap:0});
+}
+const sample={width:109,height:156,channels:4,data:Uint8Array.from({length:109*156*4},()=>random()*256)};
+call('repair',sample,{method:'bridge',maxGap:3});
+assert.equal(seen.size,14);
+report();

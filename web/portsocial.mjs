@@ -9,11 +9,19 @@ import {runtimeServices} from './portsocial-runtime.mjs';
 import {simulationServices} from './portsocial-simulation.mjs';
 import {eventServices} from './portsocial-events.mjs';
 import {policies} from './portsocial-policy.mjs';
+import {exchanges} from './portsocial-exchange.mjs';
+import {sediment} from './portsocial-sediment.mjs';
+import {friction} from './portsocial-friction.mjs';
 import {stories} from './portsocial-story.mjs';
 
 // These still walk dynamic story graphs or use Studio's validation,
 // equality, query registry, callback or checkpoint services.
 const partialMethods={
+  // Contact hashing, provider registration, mutable bed updates and
+  // transactional endpoint writes retain host callbacks or orchestration.
+  transferCoupling:['registerLaw','create'],
+  stickSlip:['contact'],
+  sediment:['create'],
   query:['projection','keyedChanges'],
   storyCleanup:['compile'],
   storyBudgets:['create','unrelated'],
@@ -48,6 +56,9 @@ export function install({ink,provide,original}){
   const groups={
     ...timingGroups,
     ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
+    ...exchanges(ink('portsocial_exchange'),K),
+    sediment:sediment(ink('portsocial_sediment')),
+    stickSlip:friction(ink('portsocial_friction'),K),
     query:{...story.query,...run.query},
     storyEvents:eventServices(ink('portsocial_events'),K),
     solvers:{...direct(ink('portsocial_direct')),root:rootSolver(numerics),sparse},

@@ -396,6 +396,16 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// kr-route-followers.js mod
+pub fn route_mod(web_local_0:f64,web_local_1:f64)->f64 {
+return number.remainder(number.add(number.remainder(web_local_0,web_local_1),web_local_1),web_local_1);
+}
+
+// kr-route-followers.js positive
+pub fn route_positive(web_local_0:f64)->Bool {
+return ((is_finite(web_local_0))&&(web_local_0>f64_from_bits(0)));
+}
+
 // phc-clip-sequence.js xz
 pub fn sequence_xz(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
 return [number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),f64_from_bits(0),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))];

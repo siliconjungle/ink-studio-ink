@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / banked convoy with wheelbase',K=>{
+    const route=K.anim.route({length:Math.PI*2,closed:true,
+      at:d=>({p:[Math.sin(d),.12*Math.sin(2*d),Math.cos(d)]})},{
+      bank:{gain:.6},speed:1.5,acceleration:1,stops:[{at:2,duration:.3}]});
+    const train={count:3,spacing:.52,wheelbase:.28};
+    return i=>route.vehicles(i*dt,train).reduce((sum,v)=>sum+v.p[0]+v.matrix[3]+v.speed,0);
+  }));
   add(...setup('Animation / clip sequence travel loop',K=>{
     const walk=K.anim.clip({dur:1,tracks:{'root.pos':[[0,zeros],[1,[.85,0,.25],'linear']]}});
     const plan=K.anim.sequence.create({clips:{walk},root:'root',alignment:'root',

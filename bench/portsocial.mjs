@@ -1,4 +1,4 @@
-// Fixed fixtures exercise a solver and story eligibility independently of the
+// Fixed fixtures exercise world services independently of the
 // runtime scheduler. Construct all inputs before entering the measured loop.
 export function workloads(add){
   add('world/tridiagonal 64-row solver',({KIT:{world:{solvers}}})=>{
@@ -6,6 +6,18 @@ export function workloads(add){
       diagonal:Float64Array.from({length:64},(_,i)=>i%7===0 ? .25 : 4)};
     const rhs=Float64Array.from({length:64},(_,i)=>Math.sin(i*.25));
     return i=>solvers.tridiagonal(matrix,rhs).solution[i&63];
+  });
+  add('world/signed vector transfer settlement',({KIT:{world:{transfers}}})=>{
+    const account={type:'vec3',resource:'momentum',units:'kg m/s',
+      read:balance=>({balance,min:[-10,-10,-10],max:[10,10,10]}),write:(_,value)=>value};
+    const plan=transfers.bind({a:{accounts:{v:account}},b:{accounts:{v:account}}});
+    const request={from:'a/v',to:'b/v',amount:[1,-4,2]};
+    const a=[3,1,-2],b=[0,-8,0],root=value=>value;
+    return i=>{
+      const states={a,b};
+      const receipt=plan.settle(states,request,i,'world',root);
+      return receipt.applied[1]+states.a[2]+states.b[0];
+    };
   });
   add('world/story eligibility across 48 objectives',({KIT:{world:{storyStages}}})=>{
     const keys=Array.from({length:48},(_,i)=>'task'+i);

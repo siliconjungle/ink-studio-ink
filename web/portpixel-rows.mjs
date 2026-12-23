@@ -2,7 +2,7 @@ import {validRaster} from './portpixel-values.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 const finite=Number.isFinite;
 const coordinate=n=>Number.isSafeInteger(n)&&n>=0&&n<=65536;
-function view(source){
+export function view(source){
   if(!validRaster(source)||source.width>8192||source.height>8192||source.width*source.height>4e6)
     throw new RangeError('Pixel effects need a bounded raster of at most four million pixels');
   return source;
@@ -19,7 +19,7 @@ function changes(edits=[]){
     return {mode,start,count,source:source??-1};
   });
 }
-function rgba(value){
+export function rgba(value){
   if(typeof value!=='string'||!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))
     throw new TypeError('Drawing color must be #rrggbb or #rrggbbaa');
   return value.slice(1).match(/../g).map(s=>parseInt(s,16));

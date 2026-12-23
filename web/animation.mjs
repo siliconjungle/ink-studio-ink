@@ -21,6 +21,7 @@ import {timeDomains} from './animation-domains.mjs';
 import {blocking} from './animation-blocking.mjs';
 import {motionReview} from './animation-review.mjs';
 import {sequences} from './animation-sequence.mjs';
+import {routes} from './animation-route.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -52,6 +53,7 @@ export function install({ink,provide,load,original}){
     character(ink('animation_character')));
   anim.clip=clips(P,T,anim,load);
   const E=ink('animation_events');
+  provide('KIT.anim.route',routes(ink('animation_route'),E));
   const events=animationEvents(E,load);
   for(const [name,fn] of Object.entries(events))
     provide('KIT.anim.animationEvents.'+name,fn);

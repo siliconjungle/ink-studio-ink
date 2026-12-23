@@ -14,6 +14,14 @@ for(const name of ['sampleEdit.validate','sampleEdit.create','sampleEdit.edit','
   'sampleCatalog.capture','sampleCatalog.create','audioPrint.metadata','audioPrint.edit','audioPrint.prepare',
   ...['captureSample','searchSamples','print','proposeSampleSlices','editSample'].map(key=>'operations.audio%2E'+key+'.run')])
   partial.add(name);
+const rhythmPaths=new Set(['padPattern.perform','padPattern.capture','padPattern.edit','padPattern.validate','rhythmProjection.project',
+  'sliceComposition.compose','timbrePalettes.load','extractGroove','operations.audio%2EextractGroove.run',
+  'operations.music%2Eclock.instantiate','operations.music%2Escore.instantiate',
+  ...['programPads','capturePadPerformance','editPadPerformance','projectRhythm','composeSlices','timbrePalette','fitGroove']
+    .map(k=>'operations.music%2E'+k+'.run')]);
+for(const path of rhythmPaths)partial.add(path);
+rhythmPaths.add('sampleKit.route');
+rhythmPaths.add('operations.music%2ErouteSampleKit.run');
 const services=new Set();
 let active='';
 function guarded(path){
@@ -27,7 +35,7 @@ install({ink:name=>{assert.equal(name,'portmedia_core');return I;},original:guar
   assert.ok(path.startsWith(base)&&!ports.has(path));
   assert.equal(typeof lookup(path),'function');
   assert.equal(flags.partial,partial.has(path.slice(base.length)),path);
-  if(!/instrumentSession\.|InstrumentSession|prepareImpulseResponse/.test(path)&&!samplePaths.test(path)&&!path.startsWith(base+'operations.music%2E')&&!/[sS]oundRecipe|gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples|harmonicPercussive|separateHarmonic|separateEditorial|warp|shapeInstrumentSample|sampleInstrument\.audition|auditionInstrumentRange/.test(path))ports.set(path,fn);
+  if(!rhythmPaths.has(path.slice(base.length))&&!/instrumentSession\.|InstrumentSession|prepareImpulseResponse/.test(path)&&!samplePaths.test(path)&&!path.startsWith(base+'operations.music%2E')&&!/[sS]oundRecipe|gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples|harmonicPercussive|separateHarmonic|separateEditorial|warp|shapeInstrumentSample|sampleInstrument\.audition|auditionInstrumentRange/.test(path))ports.set(path,fn);
 }});
 function compare(name,args,invoke=fn=>fn(...args)){
   active=name;
@@ -317,7 +325,7 @@ for(const invoke of [f=>f({now:1}),f=>f({origin:1}).write([],0),f=>f({origin:0})
 const isolated=new Map();
 install({ink:()=>I,original(path){assert.fail('Unexpected service '+path);},
   provide(path,fn){isolated.set(path.slice(base.length),fn);}});
-assert.equal(isolated.size,98);
+assert.equal(isolated.size,118);
 const offline=(name,...args)=>isolated.get(name)(...args);
 for(const name of ['audioWindow','analyze','fft','series']){
   const options={fps,channel:'mix',offset:.001};

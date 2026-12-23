@@ -66,44 +66,38 @@ export function installLayers({ink,provide}){
   const none={pixels:[],trace:[]};
   const snapshot=p=>({alpha:p.alpha,color:p.alpha?p.color:null});
   function render(width,height,colors,stack,read,{capture,references=false,trace}={}){
-    const rows=unpack(stack),layers=rows.map(encode),jobs=I.order(layers,'');
-    const size=width*height,palette=Array.from(colors),masks=new Map(),sources=capture?new Map():undefined;
-    const branches=new Map(),steps=[];
-    const branch=(shown,steps)=>({state:I.blank(size),shown,steps,alpha:false});
-    branches.set(undefined,branch(true,trace));
-    for(const job of jobs){
-      const row=rows[job.layer],layer=layers[job.layer],base=branches.get(row.parent);
-      const group=row.kind==='group',clip=masks.get(row.clip);
-      const painted=group?undefined:read(row.id);
-      const child=job.close?branches.get(row.id):undefined;
-      const style=I.style(layer,painted?.celOpacity??255,base.shown,!!references,
-        group?!!child?.alpha:!!painted.alpha,stack.rows.get(row.clip)?.kind==='mask');
-      if(base.steps&&!job.close){
+    const rows=unpack(stack),layers=rows.map(encode);
+    const {jobs,events}=I.program(layers,!!references,!!trace,capture===true,typeof capture==='string'?capture:'');
+    const size=width*height,palette=Array.from(colors),masks=[],sources=capture?new Map():undefined;
+    const branches=[{state:I.blank(size),alpha:false}],steps=[],children=[trace];
+    for(const job of events){
+      const row=rows[job.layer],layer=layers[job.layer],clip=masks[job.clip];
+      const painted=job.read?read(row.id):undefined;
+      const slots=job.read?Array.from(painted.slots,v=>v??-1):[];
+      const alpha=painted?.alpha?Array.from(painted.alpha,v=>v??255):[];
+      const result=I.execute(width,height,job,layer,!!references,palette,clip?Array.from(clip):[],
+        branches[job.base],branches[job.owner]??{state:none,alpha:false},slots,alpha,!!painted?.alpha,painted?.celOpacity??255);
+      const {style}=result;
+      if(job.begin){
         const step={id:row.id,label:row.label??row.id,kind:row.kind,blend:layer.blend,opacity:style.opacity,
           visible:style.visible,locked:style.locked,...(row.parent!==undefined&&{parent:row.parent}),
           ...(row.clip!==undefined&&{clip:{layer:row.clip,alpha:clip[0]}}),
-          ...(row.destination!==undefined&&{destination:row.destination}),...(group&&{children:[]}),contributes:false};
+          ...(row.destination!==undefined&&{destination:row.destination}),...(job.open&&{children:[]}),contributes:false};
         steps[job.layer]=step;
-        base.steps.push(step);
+        children[job.base].push(step);
+        children[job.owner]=step.children;
       }
-      const step=steps[job.layer];
-      if(group&&!job.close){
-        branches.set(row.id,branch(style.visible,step?.children));
+      if(result.issue)throw new RangeError(result.issue);
+      if(job.open){
+        branches[job.owner]=result.branch;
         continue;
       }
-      if(!group&&(capture===true||capture===row.id))sources.set(row.id,{...painted,clipping:clip,locked:style.locked});
-      const before=base.state,inside=child?.state??none;
-      const slots=painted?Array.from(painted.slots,v=>v??-1):[];
-      const alpha=painted?.alpha?Array.from(painted.alpha,v=>v??255):[];
-      const mask=clip?Array.from(clip):[];
-      if(style.visible){
-        const result=I.overlay(width,height,layer,row.index,style.opacity,palette,mask,before,inside,slots,alpha);
-        if(result.issue)throw new RangeError(result.issue);
-        base.state=result.state;
-        masks.set(row.id,Uint8Array.from(result.coverage));
-      }else masks.set(row.id,new Uint8Array(size));
-      if(step){
-        const sample=I.observe(layer,style.opacity,base.shown,style.visible,palette,mask,before,base.state,inside,slots,alpha);
+      if(job.capture)sources.set(row.id,{...painted,clipping:clip,locked:style.locked});
+      branches[job.base]=result.branch;
+      masks[job.owner]=Uint8Array.from(result.coverage);
+      if(job.close)branches[job.owner]=undefined;
+      for(const sample of result.samples){
+        const step=steps[job.layer];
         Object.assign(step,{slot:sample.slot<0?null:sample.slot,color:sample.slot<0?null:sample.color,
           sourceAlpha:sample.alpha,knockout:sample.slot===-2,status:sample.status});
         if(sample.effective>=0){
@@ -112,10 +106,8 @@ export function installLayers({ink,provide}){
           if(sample.written)step.after=snapshot(sample.after);
         }
       }
-      base.alpha||=style.alpha;
-      if(group)branches.delete(row.id);
     }
-    const {state,alpha}=branches.get(undefined),{pixels}=state,owners=I.owners(state.trace);
+    const {state,alpha}=branches[0],{pixels}=state,owners=I.owners(state.trace);
     const raster={width,height,slots:Int16Array.from(pixels,p=>p.slot),owners:Uint8Array.from(owners,p=>p.owner),
       locks:Uint8Array.from(pixels,p=>p.locked),underSlots:Int16Array.from(owners,p=>p.underSlot),
       underOwners:Uint8Array.from(owners,p=>p.underOwner),layerIds:[null,...stack.rows.keys()],
@@ -154,5 +146,5 @@ export function installLayers({ink,provide}){
     return {slots,...(alpha.length&&{alpha}),...(knockouts.length&&{knockouts})};
   }
   for(const [name,fn] of Object.entries({validOffset,prepare,descendants,mergePlan,compose,inspect,image,bake}))
-    provide('KIT.pixelLayerStack.'+name,fn,{partial:['compose','inspect'].includes(name)});
+    provide('KIT.pixelLayerStack.'+name,fn,{partial:false});
 }

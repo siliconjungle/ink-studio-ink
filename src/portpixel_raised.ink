@@ -71,3 +71,11 @@ return numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_0,f64_
 pub fn uvOf(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->List<f64> {
 return choose((numeric.abs(web_local_4)>f64_from_bits(4604480259023595110)),[web_local_0,web_local_2,f64_from_bits(0)],choose((numeric.abs(web_local_3)>numeric.abs(web_local_5)),[number.multiply(web_local_2,numeric.sign(choose(number.truthy(web_local_3),web_local_3,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4607182418800017408)],[number.multiply(number.negate(web_local_0),numeric.sign(choose(number.truthy(web_local_5),web_local_5,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4611686018427387904)]));
 }
+// pixel-craft lumOf
+pub fn lumOf(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.divide(number.add(number.add(number.multiply(web_local_0,f64_from_bits(4599057925072241033)),number.multiply(web_local_1,f64_from_bits(4603462445507809378))),number.multiply(web_local_2,f64_from_bits(4592878986383488713))),f64_from_bits(4643176031446892544));
+}
+// pixel-craft colOf
+pub fn colOf(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.bit_or(number.bit_or(number.left(web_local_0,f64_from_bits(4625196817309499392)),number.left(web_local_1,f64_from_bits(4620693217682128896))),web_local_2);
+}

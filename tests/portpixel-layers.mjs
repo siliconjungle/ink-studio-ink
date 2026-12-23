@@ -6,7 +6,7 @@ import {installLayers} from '../web/portpixel-layers.mjs';
 const {near,report}=suite('pixel layer stack');
 const api={},ref=original.KIT.pixelLayerStack,seen=new Set();
 installLayers({ink:name=>({portpixel_layers,portpixel_stamp})[name],provide(path,fn,{partial}){
-  const name=path.split('.').at(-1);assert.equal(partial,['compose','inspect'].includes(name));
+  const name=path.split('.').at(-1);assert.equal(partial,false);
   assert.equal(typeof ref[name],'function');api[name]=fn;
 }});
 function check(name,run){
@@ -50,6 +50,16 @@ for(const blend of ['normal','overlay','add','multiply','screen']){
 }
 for(const list of [[{id:'base',protect:true},{id:'light'}],[{id:'base',visible:false},{id:'light',clip:'base'}],[{id:'base'}]]){
   check('compose',(f,s)=>f(3,2,colors,s.prepare(list),id=>cels[id]));
+}
+for(const capture of ['ink','light',true,false]){
+  for(const visible of [true,false]){
+    const list=layers.map(row=>row.id==='g'?{...row,visible,locked:true,opacity:.4}:row);
+    check('compose',(f,s)=>{
+      const calls=[],trace=[];
+      const {layerSources,...image}=f(3,2,colors,s.prepare(list),id=>{calls.push(id);return cels[id];},{trace,capture});
+      return {image,sources:[...layerSources??[]],trace,calls};
+    });
+  }
 }
 assert.equal(seen.size,8);
 report();

@@ -35,4 +35,17 @@ export function workloads(add){
       return output[i&511]+output[output.length-1];
     };
   });
+  add('mediaGraph/route four kit tracks',({KIT:{procedural:{mediaGraph}}})=>{
+    const tracks={},routes={};
+    for(let i=0;i<4;i++){
+      const name='part'+i;
+      routes[name]={pad:'pad'+i};
+      tracks[name]=Array.from({length:24},(_,j)=>({time:(j*4+i)/12,gate:.08,midi:36+i,velocity:.2+(j%8)/10}));
+    }
+    const op=mediaGraph.operations['music.routeSampleKit'];
+    return i=>{
+      const {value}=op.run({tracks,routes});
+      return value[i%96].time+value.length;
+    };
+  });
 }

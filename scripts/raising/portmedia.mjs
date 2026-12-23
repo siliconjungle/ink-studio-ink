@@ -528,3 +528,81 @@ modelKernel('convolution_cost',numericArgs('size partitions'),'return '+get(impu
 const sessionCode=[header,'module StudioMediaSessionMath;','import "js_number.ink" as number;',
   'import "js_math.ink" as numeric;',...modelCode.slice(sessionStart)];
 writeFileSync(new URL('src/portmedia_sessionmath.ink',root),sessionCode.join('\n')+'\n');
+
+
+// Lower graph record projections only when the adapter contains one
+// approved call and otherwise consists of binding and output selection.
+const rhythmTargets={
+  'music.routeSampleKit':'sampleKit.route','music.programPads':'padPattern.perform',
+  'music.projectRhythm':'rhythmProjection.project','music.capturePadPerformance':'padPattern.capture',
+  'music.editPadPerformance':'padPattern.edit','music.composeSlices':'sliceComposition.compose',
+  'audio.extractGroove':'extractGroove','music.timbrePalette':'timbrePalettes.load'
+};
+const rhythmABI=[header,'export function rhythmOperations(bind,api){'];
+for(const [name,target] of Object.entries(rhythmTargets)){
+  const run=get(get(ops,name).initializer,'run');
+  const call=find(run,ts.isCallExpression);
+  if(run.parameters.length!==1||!ts.isObjectBindingPattern(run.parameters[0].name)||
+    !run.parameters[0].name.elements.every(e=>ts.isIdentifier(e.name)&&e.name.text===e.getText())||
+    call.expression.getText()!=='A.'+target||call.arguments.map(x=>x.getText()).join(',')!==
+      run.parameters[0].name.elements.map(x=>x.name.text).join(','))throw Error('Changed rhythm ABI '+name);
+  const visit=node=>{
+    if(ts.isBinaryExpression(node)&&node.operatorToken.kind!==ts.SyntaxKind.QuestionQuestionToken||
+      ts.isConditionalExpression(node)||ts.isNewExpression(node)||ts.isFunctionLike(node)||
+      ts.isStatement(node)&&!ts.isBlock(node)&&!ts.isVariableStatement(node)&&!ts.isReturnStatement(node))
+      throw Error('Non-projection in '+name);
+    ts.forEachChild(node,visit);
+  };
+  visit(run.body);
+  rhythmABI.push("  bind('"+name+"',("+run.parameters[0].getText()+")=>"+run.body.getText().replace('A.'+target,'api.'+target)+
+    ","+(target!=='sampleKit.route')+");");
+}
+rhythmABI.push('}');
+const paletteSource=parse('par-audio-timbre-palettes.js');
+const paletteNames=declaration(paletteSource,'names').arguments[0].elements.map(e=>e.text);
+let choice=find(paletteSource,n=>ts.isIfStatement(n)&&ts.isBlock(n.parent));
+rhythmABI.push('export const palettes={');
+for(const [i,name] of paletteNames.entries()){
+  const branch=ts.isIfStatement(choice)?choice.thenStatement:choice;
+  if(ts.isIfStatement(choice)&&choice.expression.right.text!==name)throw Error('Changed palette order');
+  const jobs=[];
+  for(const statement of branch.statements){
+    if(!ts.isVariableStatement(statement))continue;
+    for(const decl of statement.declarationList.declarations){
+      const call=decl.initializer;
+      if(call.expression.getText()!=='baked'||call.arguments.length!==4)throw Error('Changed palette generator');
+      const [id,model,duration,parameters]=call.arguments;
+      jobs.push({slot:decl.name.text,key:'timbre-'+name+'-'+id.text,model:model.text,
+        duration:literal(duration),parameters:literal(parameters)});
+    }
+  }
+  const table=key=>find(branch,n=>ts.isBinaryExpression(n)&&n.left.getText()===key).right;
+  const patches=table('patches');
+  const allowed=new Set(jobs.map(x=>x.slot));
+  function verify(n){
+    if(ts.isObjectLiteralExpression(n))return n.properties.forEach(p=>verify(ts.isSpreadAssignment(p)?p.expression:p.initializer));
+    if(ts.isArrayLiteralExpression(n))return n.elements.forEach(verify);
+    if(ts.isElementAccessExpression(n)&&n.expression.getText()==='stock'&&ts.isStringLiteral(n.argumentExpression))return;
+    if(ts.isIdentifier(n)&&allowed.has(n.text)||ts.isStringLiteral(n)||n.kind===ts.SyntaxKind.FalseKeyword)return;
+    literal(n);
+  }
+  verify(patches);
+  rhythmABI.push('  '+JSON.stringify(name)+':{jobs:'+JSON.stringify(jobs)+',room:'+JSON.stringify(literal(table('room')))+
+    ',patches:(stock,{'+[...allowed].join(',')+'})=>('+patches.getText()+')},');
+  choice=choice.elseStatement;
+}
+rhythmABI.push('};');
+writeFileSync(new URL('web/portmedia-rhythm-ops.mjs',root),rhythmABI.join('\n')+'\n');
+const rhythmStart=modelCode.length;
+const padEmit=functionBody(parse('par-audio-pad-pattern.js'),'emit');
+modelKernel('ramp',numericArgs('sub count a b'),'const u='+expr(padEmit,'u').replace('repeat.count','count')+
+  ';return '+declaration(padEmit,'ramp').body.getText()+';');
+const grooveFit=functionBody(parse('p06gj-music-performance-groove.js'),'fit');
+formula('placement',grooveFit,'relative index offset slot cycle','beat startBeat step slots');
+const observe=functionBody(parse('par-audio-performance-groove.js'),'observe');
+modelKernel('block',numericArgs('sampleRate'),'return '+expr(observe,'block')+';');
+const rhythmSource=parse('par-audio-rhythm-projection.js');
+modelKernel('frame',numericArgs('time rate'),'return '+declaration(rhythmSource,'frame').body.getText()+';');
+const rhythmMath=[header,'module StudioMediaRhythmMath;','import "js_number.ink" as number;',
+  'import "js_math.ink" as numeric;',...modelCode.slice(rhythmStart)];
+writeFileSync(new URL('src/portmedia_rhythmmath.ink',root),rhythmMath.join('\n')+'\n');

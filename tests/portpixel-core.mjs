@@ -100,5 +100,10 @@ for(const amount of [0,1,.2,.5]){
   graph('morph',{a:source,b:other,control,amount,options:settings});
 }
 bad('grid',source,{});bad('mesh',source,{...control,triangles:[0,0,1]});bad('morph',source,other,control,1.2);
+const wide={width:1031,height:7,channels:1,data:Uint8Array.from({length:1031*7},(_,i)=>i*19)};
+call('field',{width:wide.width,height:wide.height,matrix});
+call('refract',source,wide,{depth:11});
+call('polar',source,{width:wide.width,height:wide.height,angle:.2});
+call('displace',source,{...wide,data:Array.from(wide.data)},{continuousEdges:true,edge:'transparent'});
 assert.equal(seen.size,functions.size);
 report();

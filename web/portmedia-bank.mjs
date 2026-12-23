@@ -176,5 +176,5 @@ export function installBank({I,register,op,plain,int,range,audio,transientSettin
   register('sampleInstrument.analyze',analyze,false);
   for(const [key,fn] of Object.entries(api.gestureBank))register('gestureBank.'+key,fn,false);
   gestureOperations(op,api);
-  return {input,analyze,detection,checkAttacks,takeId};
+  return {input,analyze,detection,checkAttacks,takeId,synthesizeGesture};
 }

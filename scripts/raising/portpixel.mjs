@@ -51,6 +51,10 @@ raise('kit/kpx-pixel',{level:undefined,uvOf:undefined,rampStep:undefined},src=>
     'const rampStep = (count, b, d) => Math.max(0, Math.min(count - 1, b + d));')
     .replace('Math.sign(nx || 1)','Math.sign(nx ? nx : 1)')
     .replace('Math.sign(nz || 1)','Math.sign(nz ? nz : 1)'));
+// Scalarize one RGB triplet per iteration of the native craft scan.
+raise('pixel-craft',{colOf:undefined,lumOf:undefined},src=>src
+  .replaceAll('(rgb, i) =>','(r, g, b) =>')
+  .replaceAll('rgb[i * 3 + 2]','b').replaceAll('rgb[i * 3 + 1]','g').replaceAll('rgb[i * 3]','r'));
 writeFileSync('src/portpixel_raised.ink',code.join('\n')+'\n');
 
 // Extract plain authored data once. Do not ship Studio's preset functions.

@@ -13,7 +13,7 @@ install({
   },
   original(path){assert.fail('Unexpected service '+path);},
   provide(path,run,{partial}){
-    if(!path.startsWith(prefix))return;
+    if(!path.startsWith(prefix)||!/^(fifths|scale|scaleChord|scaleMap|quantizePitch|interval|roughness)\.run$/.test(path.slice(prefix.length)))return;
     assert.ok(path.endsWith('.run')&&!ports.has(path));
     assert.equal(partial,false);
     ports.set(path.slice(prefix.length,-4),run);

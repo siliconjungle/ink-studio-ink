@@ -2113,3 +2113,500 @@ policyGroup('storyBudgets','validate,create,unrelated');
 policyHost.push('  return {storyCleanup,storyBudgets,soundEvents};\n}');
 writeFileSync('src/portsocial_policy.ink',policyInk.join('\n').trimEnd()+'\n');
 writeFileSync('web/portsocial-policy.mjs',policyHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');
+
+// Transaction plans: retain identity of provider objects, defer publication
+// until both post-write quotes pass, and share kernels with trial settlement.
+const exchangeInk=[header,'module StudioWorldExchange;',...ink.slice(2,4)];
+const exchangeHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function exchanges(I,K){
+  const W=K.world,{id,copy,own,endpoint}=W.data,{freeze}=K.procedural.data;
+  const check=(ok,message)=>{if(!ok)throw Error(message);};
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const numeric=x=>typeof x==='number'?x:NaN;
+`];
+const exchangeRule=(name,params,code)=>rule(name,params,code,exchangeInk);
+
+storySource('pu15-world-transfers','transfers','  const sizes');
+exchangeRule('size',{type:S},"return type==='number'||type==='integer'?1:type==='vec2'?2:type==='vec3'?3:0;");
+exchangeRule('component',{n:N,integer:B,bound:B,absent:B},
+  'return bound&&absent||(integer?Number.isSafeInteger(n):Number.isFinite(n));');
+exchangeRule('bound',{amount:N,lo:N,hi:N,integer:B,minAbsent:B,maxAbsent:B},
+  `const low=minAbsent?(integer?Number.MIN_SAFE_INTEGER:-Infinity):lo;
+   const high=maxAbsent?(integer?Number.MAX_SAFE_INTEGER:Infinity):hi;
+   return {low,high,valid:low<=amount&&amount<=high};`);
+exchangeRule('near',{a:N,b:N},'return Number.isFinite(a)&&(a===b||Math.abs(a-b)<=1e-8*Math.max(Math.abs(a),Math.abs(b)));');
+exchangeRule('receipt',{status:S,n:N,requested:N},
+  `return status==='blocked'?n===0:status==='full'?n===requested:n===0&&requested===0||
+    (n>0&&requested>0||n<0&&requested<0)&&Math.abs(n)<=Math.abs(requested);`);
+exchangeRule('cap',{amount:N,balance:N,low:N,high:N,source:B},
+  'return (amount<0)===source?high-balance:balance-low;');
+exchangeRule('post',{balance:N,low:N,high:N,delta:N},
+  'return Math.min(high,Math.max(low,balance+delta));');
+exchangeRule('denied',{owned:B,same:B},'return owned&&!same;');
+exchangeRule('quantity',{scalar:B,first:N,allowZero:B,nonzero:B},'return (!scalar||first>=0)&&(allowZero||nonzero);');
+exchangeInk.push(`
+record Account {balance:List<f64>,low:List<f64>,high:List<f64>,}
+record Capacity {values:List<f64>,ratio:f64,}
+record Allocation {available:List<f64>,room:List<f64>,applied:List<f64>,debit:List<f64>,credit:List<f64>,
+    status:String,limitedBy:List<String>,blockers:List<String>,}
+fn capacity(amounts:List<f64>,account:Account,source:Bool)->Capacity {
+    var out:Buffer<f64>=Buffer.empty();
+    var ratio:f64=1f64;
+    var i:u32=0;
+    for n in amounts {
+        let limit=cap(n,account.balance.at_or(i,0f64),account.low.at_or(i,0f64),account.high.at_or(i,0f64),source);
+        out=out.push(limit);
+        if n!=0f64 {ratio=numeric.min(ratio,limit/numeric.abs(n));}
+        i=i+1;
+    }
+    return Capacity{values:out.freeze(),ratio:ratio};
+}
+fn adjusted(q:Account,applied:List<f64>,sign:f64)->List<f64> {
+    var result:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for amount in applied {
+        result=result.push(post(q.balance.at_or(i,0f64),q.low.at_or(i,0f64),q.high.at_or(i,0f64),sign*amount));
+        i=i+1;
+    }
+    return result.freeze();
+}
+pub fn posted(before:List<f64>,after:List<f64>,sign:f64,applied:List<f64>,requested:List<f64>,integer:Bool)->Bool {
+    var ok:Bool=true;
+    var i:u32=0;
+    for n in after {
+        let prior=before.at_or(i,0f64);
+        let expected=sign*applied.at_or(i,0f64);
+        let difference=n-prior;
+        ok=ok&&is_finite(n)&&(if integer {difference==expected} else {near(difference,expected)})&&
+            (requested.at_or(i,0f64)==0f64||n!=prior);
+        i=i+1;
+    }
+    return ok;
+}
+fn issues(a:Bool,b:Bool,precision:Bool)->List<String> {
+    var names:Buffer<String>=Buffer.empty();
+    if a {names=names.push("source");}
+    if b {names=names.push("destination");}
+    if precision {names=names.push("precision");}
+    return names.freeze();
+}
+fn scale(amounts:List<f64>,a:Capacity,b:Capacity,factor:f64)->List<f64> {
+    if length(amounts)==1 {
+        return [numeric.min(amounts.at_or(0,0f64),numeric.min(a.values.at_or(0,0f64),b.values.at_or(0,0f64)))];
+    }
+    var out:Buffer<f64>=Buffer.empty();
+    for amount in amounts {out=out.push(amount*factor);}
+    return out.freeze();
+}
+pub fn allocate(amounts:List<f64>,source:Account,destination:Account,exact:Bool,integer:Bool,diagnostic:Bool)->Allocation {
+    let a=capacity(amounts,source,true);
+    let b=capacity(amounts,destination,false);
+    let factor=numeric.min(a.ratio,b.ratio);
+    let blocked=factor==0f64||(exact&&factor<1f64);
+    let moved=scale(amounts,a,b,factor);
+    let debit=adjusted(source,moved,-1f64);
+    let credit=adjusted(destination,moved,1f64);
+    let precision=!blocked&&(!posted(source.balance,debit,-1f64,moved,amounts,integer)||
+        !posted(destination.balance,credit,1f64,moved,amounts,integer));
+    let status=if blocked||precision {"blocked"} else {if factor<1f64 {"partial"} else {"full"}};
+    return Allocation{available:a.values,room:b.values,debit:debit,credit:credit,status:status,
+        applied:if status=="blocked" {buffer_fill(length(amounts),0f64).freeze()} else {moved},
+        limitedBy:issues(a.ratio==factor&&factor<1f64,b.ratio==factor&&factor<1f64,precision),
+        blockers:issues(diagnostic&&a.ratio<1f64,diagnostic&&b.ratio<1f64,precision)};
+}
+`);
+region('  const near','  function components',`const sizeOf=type=>I.size(String(type));`);
+region('    const size = sizes[type]',"    'Invalid '+type+' transfer quantity'",`const size=sizeOf(type), values=size===1?[value]:value;
+    check(size!==0&&Array.isArray(values)&&values.length===size&&Array.from(values).every(n=>
+      I.component(numeric(n),type==='integer',!!bound,n===null)),`);
+edit('sizes[type] === 1','sizeOf(type)===1');
+exchangeRule('defaultMinimum',{size:N,absent:B},'return absent&&size===1;');
+edit('const vector = sizes[type] > 1;', 'const zero=I.defaultMinimum(sizeOf(type),result.min===undefined);');
+edit('balance.map(() => vector ? null : 0)','balance.map(()=>zero?0:null)');
+region('    const low = min.map','    return {balance,low,high',`const caps=balance.map((n,i)=>I.bound(n,numeric(min[i]),numeric(max[i]),type==='integer',min[i]===null,max[i]===null));
+    check(caps.every(row=>row.valid),'Balance outside limits for '+name);
+    const low=caps.map(row=>num(row.low)),high=caps.map(row=>num(row.high));`);
+edit('(sizes[from.type] > 1 || requested[0] >= 0) && (allowZero || requested.some(n => n !== 0))',
+  'I.quantity(sizeOf(from.type)===1,requested[0],!!allowZero,I.nonzero(requested))');
+edit('account.ownerOnly&&requester!==account.system','I.denied(!!account.ownerOnly,requester===account.system)');
+region('      const available = requested.map','\n    }\n\n    function preview',`const integer=type==='integer';
+      const {available,room,...out}=I.allocate(requested,a,b,mode==='exact',integer,diagnostic);
+      const finite=list=>shape(type,list.map(n=>Number.isFinite(num(n))?num(n):null));
+      const validChange=(before,after,sign)=>I.posted(before,after,sign,out.applied,requested,integer);
+      return {...result,...out,...(diagnostic&&{available:finite(available),room:finite(room)}),
+        validChange,sourceBalance:a.balance,destinationBalance:b.balance};`);
+region('        check(applied.every', "        'Invalid saved transfer amount'",`check(applied.every((n,i)=>I.receipt(value.status,n,requested[i])),`);
+group('transfers','bind,components,shape,balanceOf',exchangeHost);
+storySource('puh9-world-transfer-coupling','transferCoupling','  const marker');
+exchangeRule('positive',{n:N},'return Number.isFinite(n)&&n>0;');
+exchangeRule('nonnegative',{n:N},'return Number.isFinite(n)&&n>=0;');
+exchangeRule('revisionOK',{n:N},'return Number.isSafeInteger(n)&&n>0;');
+exchangeRule('trials',{iterations:N,relaxation:N,count:N},
+  'const maxTrials=iterations+1;return {maxTrials,maxSettlements:(maxTrials+(relaxation===1?0:iterations-1))*count};');
+exchangeRule('flow',{source:N,destination:N,gain:N,dt:N},'return (source-destination)*gain*dt;');
+exchangeRule('elapsed',{tick:N,dt:N},'return tick*dt;');
+exchangeRule('direction',{size:N,first:N},"return size===1&&first<0;");
+exchangeRule('backward',{value:N},'return value===0?0:-value;');
+exchangeRule('decision',{ratio:N,iteration:N,iterations:N,onLimit:S,relaxation:N},
+  `const converged=ratio<=1;
+   return {status:converged?'converged':'limit',done:converged||iteration===iterations,
+     fail:!converged&&onLimit==='error',committed:converged||onLimit==='accept',direct:relaxation===1};`);
+exchangeInk.push(`
+record Link {tolerance:f64,relativeTolerance:f64,}
+record Residual {residual:f64,ratio:f64,}
+record Iteration {valid:Bool,errors:List<Residual>,worst:u32,residualRatio:f64,relaxed:List<List<f64>>,}
+pub fn nonzero(amounts:List<f64>)->Bool {
+    var found:Bool=false;
+    for n in amounts {found=found||n!=0f64;}
+    return found;
+}
+record Trial {valid:Bool,error:Residual,relaxed:List<f64>,}
+fn trial(link:Link,before:List<f64>,after:List<f64>,rate:f64)->Trial {
+    var residual:f64=0f64;
+    var ratio:f64=0f64;
+    var valid:Bool=true;
+    var next:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for a in before {
+        let b=after.at_or(i,0f64);
+        let difference=numeric.abs(a-b);
+        let scale=link.tolerance+link.relativeTolerance*numeric.max(numeric.abs(a),numeric.abs(b));
+        residual=numeric.max(residual,difference);
+        ratio=numeric.max(ratio,difference/scale);
+        valid=valid&&is_finite(residual)&&is_finite(scale)&&is_finite(ratio);
+        next=next.push((1f64-rate)*a+rate*b);
+        i=i+1;
+    }
+    return Trial{valid:valid,error:Residual{residual:residual,ratio:ratio},relaxed:next.freeze()};
+}
+pub fn iterate(links:List<Link>,before:List<List<f64>>,after:List<List<f64>>,rate:f64)->Iteration {
+    var errors:Buffer<Residual>=Buffer.empty();
+    var next:Buffer<List<f64>>=Buffer.empty();
+    var worst:u32=0;
+    var ratio:f64=0f64;
+    var valid:Bool=true;
+    var i:u32=0;
+    for link in links {
+        let row=trial(link,before.at_or(i,[]),after.at_or(i,[]),rate);
+        valid=valid&&row.valid;
+        errors=errors.push(row.error);
+        next=next.push(row.relaxed);
+        if row.error.ratio>ratio {worst=i;ratio=row.error.ratio;}
+        i=i+1;
+    }
+    return Iteration{valid:valid,errors:errors.freeze(),worst:worst,residualRatio:ratio,relaxed:next.freeze()};
+}
+`);
+// Keep Studio's private registry authoritative. Old provider instances and
+// laws installed outside this adapter retain their original capabilities.
+region('  const marker','  const fields',`const T=transfers,native=W.transferCoupling,laws=new Map();
+  const maxLinks=64,maxIterations=64;`);
+region('  const revisionOK','  const idle=',`const revisionOK=n=>I.revisionOK(numeric(n));
+  const positive=n=>I.positive(numeric(n)),nonnegative=n=>I.nonnegative(numeric(n));`);
+region('  const idleStates','  function registerLaw','');
+edit('const versions=laws.get(kind)??new Map();',`native.registerLaw(kind,factory,{revision});
+    const versions=laws.get(kind)??new Map();`);
+edit('    const spec=settings(config), byAccount=',`    if(!laws.get(config?.law)?.has(config?.revision??1))return native.create(config,transfers);
+    const spec=settings(config), byAccount=`);
+region('    const maxTrials=iterations+1','    const describe=',`const {maxTrials,maxSettlements}=I.trials(iterations,relaxation,links.length);`);
+edit('const time=tick*dt;','const time=num(I.elapsed(tick,dt));');
+edit('!amount.some(n=>n!==0)','!I.nonzero(amount)');
+edit('amount.length===1&&amount[0]<0','I.direction(amount.length,amount[0])');
+edit('reverse?-amount[0]:T.shape(type,amount)','reverse?I.backward(amount[0]):T.shape(type,amount)');
+edit('receipt.applied===0?0:-receipt.applied','I.backward(receipt.applied)');
+region('        const errors=links.map','            throw Error(\'Transfer coupling ',`const {valid,errors,worst,residualRatio,relaxed}=I.iterate(links,current.applied,next.applied,relaxation);
+        check(valid,'Transfer coupling residual exceeds the numeric range');
+        const {done,fail,committed,status,direct}=I.decision(residualRatio,iteration,iterations,onLimit,relaxation);
+        if(done){
+          if(fail)`);
+edit("          const committed=converged||onLimit==='accept';\n",'');
+edit("report:{status:converged?'converged':'limit',","report:{status,");
+region('        current=relaxation===1?next:project','\n      }','current=direct?next:project(relaxed);');
+region('  function bind(systems,transfers,schedule)',"  registerLaw('proportional'",'');
+edit("registerLaw('proportional',(parameters,links)=>{","laws.set('proportional',new Map([[1,(parameters,links)=>{");
+edit('(from.balance-to.balance)*gain*dt','num(I.flow(from.balance,to.balance,gain,dt))');
+edit("  });\n  W.runtime.register('transfer-coupling',system);","  }]]));");
+group('transferCoupling','create,registerLaw',exchangeHost);
+exchangeHost.push('  return {transfers,transferCoupling};\n}');
+writeFileSync('src/portsocial_exchange.ink',exchangeInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-exchange.mjs',exchangeHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');
+
+// Sediment exchanges are accumulated before any concentration is updated.
+const sedimentInk=[header,'module StudioWorldSediment;',...ink.slice(2,4)];
+const sedimentHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function sediment(I){
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const check=(ok,message)=>{if(!ok)throw Error(message);};
+  const numeric=n=>typeof n==='number'?n:NaN;
+  const list=values=>Array.from(values,numeric);
+  const decode=row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,num(v)]));
+  const vector=v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite);
+  function patchList(source){
+    check(Array.isArray(source)&&source.length<=4096,'Expected a bounded list of field regions');
+    for(const row of source){
+      const b=row.bounds;
+      check(record(b)&&vector(b.min)&&vector(b.max)&&b.min.every((x,i)=>x<=b.max[i]),'Invalid world bounds');
+      check(Number.isFinite(row.value),'A field region needs a finite value');
+    }
+    return source;
+  }
+`];
+storySource('pu47-world-sediment','sediment','  const minHeight');
+const sedimentRule=(name,params,code)=>rule(name,params,code,sedimentInk);
+sedimentRule('inRange',{n:N,a:N,b:N},'return Number.isFinite(n)&&n>=a&&n<=b;');
+sedimentRule('bedrock',{height:N,layer:N},'return Math.max(-1e7,height-layer);');
+sedimentRule('conserved',{error:N,initial:N,fed:N,editedIn:N},
+  'return Math.abs(error)<1e-7*Math.max(1,initial+fed+editedIn);');
+sedimentRule('edit',{before:N,after:N,base:N,area:N,editedIn:N,editedOut:N},
+  `const previous=before-base;const bedrock=Math.min(after,base);const change=(after-bedrock-previous)*area;
+   return {bedrock,editedIn:editedIn+Math.max(0,change),editedOut:editedOut+Math.max(0,-change)};`);
+sedimentRule('feed',{previous:N,thickness:N,area:N,fed:N},
+  'const next=previous+thickness;return {next,fed:fed+(next-previous)*area};');
+sedimentRule('take',{old:N,amount:N,available:N,fraction:N},
+  'const next=old-old*Math.min(1,amount*fraction/available);return {next,moved:old-next};');
+sedimentRule('add',{before:N,moved:N,area:N},'return before+moved*area;');
+sedimentRule('fraction',{settling:N,seconds:N},'return -Math.expm1(-settling*seconds);');
+sedimentRule('erosion',{water:N,dry:N,mx:N,mz:N,maxConcentration:N,capacity:N,suspended:N,floor:N,base:N},
+  `const wet=water>dry;const speed=wet?Math.hypot(mx,mz)/water:0;
+   const gap=water*Math.min(maxConcentration,capacity*speed)-suspended;
+   return {wet,speed,gap,erode:gap>0&&wet&&floor>base,deposit:gap<0};`);
+sedimentRule('wear',{speed:N,threshold:N,rate:N,seconds:N,floor:N,base:N,gap:N},
+  'return Math.max(base,floor-Math.min(gap,Math.max(0,speed-threshold)*rate*seconds));');
+sedimentRule('deposit',{floor:N,gap:N,wet:B,fraction:N},
+  'return Math.min(1e7,floor-gap*(wet?fraction:1));');
+sedimentRule('settled',{before:N,after:N,amount:N,eroded:N,deposited:N,area:N,erode:B},
+  `const delta=erode?before-after:after-before;
+   return {amount:erode?amount+delta:Math.max(0,amount-delta),eroded:erode?eroded+delta*area:eroded,
+     deposited:erode?deposited:deposited+delta*area};`);
+sedimentRule('dirty',{bounds:'{minX:number,minZ:number,maxX:number,maxZ:number}',i:N,width:N},
+  `const x=i%width;const z=Math.floor(i/width);
+   return {minX:Math.min(bounds.minX,x),minZ:Math.min(bounds.minZ,z),maxX:Math.max(bounds.maxX,x),maxZ:Math.max(bounds.maxZ,z)};`);
+sedimentInk.push(`
+record Extent {min:List<f64>,max:List<f64>,}
+record Patch {bounds:Extent,value:f64,}
+pub fn region(patches:List<Patch>,point:List<f64>,base:f64)->f64 {
+    var result:f64=base;
+    for patch in patches {
+        var inside:Bool=true;
+        var i:u32=0;
+        for x in point {
+            inside=inside&&x>=patch.bounds.min.at_or(i,numeric.nan())&&x<=patch.bounds.max.at_or(i,numeric.nan());
+            i=i+1;
+        }
+        if inside {result=patch.value;}
+    }
+    return result;
+}
+record Ledger {initial:f64,fed:f64,editedIn:f64,editedOut:f64,exported:f64,}
+record Report {bed:f64,suspended:f64,volume:f64,error:f64,initial:f64,}
+pub fn report(bed:List<f64>,base:List<f64>,particles:List<f64>,area:f64,totals:Ledger)->Report {
+    var solid:f64=0f64;
+    var floating:f64=0f64;
+    var i:u32=0;
+    for y in bed {solid=solid+(y-base.at_or(i,numeric.nan()));i=i+1;}
+    for n in particles {floating=floating+n;}
+    let a=solid*area;
+    let b=floating*area;
+    let error=a+b+totals.exported+totals.editedOut-totals.initial-totals.fed-totals.editedIn;
+    return Report{bed:a,suspended:b,volume:a+b,error:error,initial:(floating+solid)*area};
+}
+record Flux {left:u32,right:u32,rate:f64,exit:Bool,}
+record Motion {source:u32,target:u32,volume:f64,}
+record Partition {share:List<f64>,lost:List<f64>,motion:List<Motion>,}
+fn partition(suspended:List<f64>,depth:List<f64>,flows:List<Flux>,dt:f64)->Partition {
+    let n=length(suspended);
+    var out:Buffer<f64>=buffer_fill(n,0f64);
+    var lost:Buffer<f64>=buffer_fill(n,0f64);
+    var motion:Buffer<Motion>=Buffer.empty();
+    for flow in flows {
+        let forward=flow.rate>0f64||flow.exit;
+        let source=if forward {flow.left} else {flow.right};
+        let target=if forward {flow.right} else {flow.left};
+        let volume=(if flow.exit {flow.rate} else {numeric.abs(flow.rate)})*dt;
+        let previous=out.at_or(source,0f64);
+        out=out.set(source,previous+volume);
+        if flow.exit {
+            let old=lost.at_or(source,0f64);
+            lost=lost.set(source,old+volume);
+        } else {
+            motion=motion.push(Motion{source:source,target:target,volume:volume});
+        }
+    }
+    var share:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for amount in suspended {
+        let volume=out.at_or(i,0f64);
+        share=share.push(if volume>0f64 {amount/numeric.max(volume,depth.at_or(i,0f64))} else {0f64});
+        i=i+1;
+    }
+    return Partition{share:share.freeze(),lost:lost.freeze(),motion:motion.freeze()};
+}
+record Movement {suspended:List<f64>,advected:f64,exported:f64,}
+pub fn advect(suspended:List<f64>,depth:List<f64>,flows:List<Flux>,dt:f64,area:f64,advected:f64,exported:f64)->Movement {
+    let plan=partition(suspended,depth,flows,dt);
+    var delta:Buffer<f64>=buffer_fill(length(suspended),0f64);
+    var movedTotal:f64=advected;
+    var lostTotal:f64=exported;
+    for item in plan.motion {
+        let moved=item.volume*plan.share.at_or(item.source,0f64);
+        let source=delta.at_or(item.source,0f64);
+        delta=delta.set(item.source,source-moved);
+        let target=delta.at_or(item.target,0f64);
+        delta=delta.set(item.target,target+moved);
+        movedTotal=movedTotal+moved*area;
+    }
+    var result:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for amount in suspended {
+        let lost=plan.lost.at_or(i,0f64);
+        let removed=lost*plan.share.at_or(i,0f64);
+        let change=delta.at_or(i,0f64);
+        if lost!=0f64 {lostTotal=lostTotal+removed*area;}
+        result=result.push(numeric.max(0f64,amount+(if lost!=0f64 {change-removed} else {change})));
+        i=i+1;
+    }
+    return Movement{suspended:result.freeze(),advected:movedTotal,exported:lostTotal};
+}
+`);
+edit('const number=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;', 'const number=(n,a,b)=>I.inRange(numeric(n),a,numeric(b));');
+edit('  const sum=values=>values.reduce((total,n)=>total+n,0);','');
+edit('Math.max(minHeight,y-regions(erodible,point(i),erodibleDepth))','num(I.bedrock(y,I.region(erodible,point(i),erodibleDepth)))');
+edit('regions(initial,point(i),0)','num(I.region(initial,point(i),0))');
+edit('(sum(suspended)+bed.reduce((n,y,i)=>n+(y-bedrock[i]),0))*cellArea','num(I.report(list(bed),list(bedrock),list(suspended),cellArea,totals).initial)');
+region('      const bedVolume=','\n    }',`const {initial,error,...summary}=decode(I.report(list(bed),list(state.bedrock),list(state.suspended),cellArea,state.totals));
+      return {...summary,...state.totals,error};`);
+edit('Math.abs(error)<1e-7*Math.max(1,initial+fed+editedIn)','I.conserved(error,initial,fed,editedIn)');
+region('        const previous=before[i]','        datum[i]',`const next=decode(I.edit(before[i],after[i],bedrock[i],cellArea,totals.editedIn,totals.editedOut));
+        bedrock[i]=next.bedrock;
+        totals.editedIn=next.editedIn;
+        totals.editedOut=next.editedOut;`);
+region('        const next=suspended[i]+thickness;', '\n      }',`const row=I.feed(suspended[i],thickness,cellArea,totals.fed);
+        suspended[i]=num(row.next);
+        totals.fed=num(row.fed);`);
+region('      const out=new Float64Array(size)','      },checkpoint()',`const flows=[];
+      let dt,bounds={minX:width,minZ:height,maxX:-1,maxZ:-1};
+      function take(i,amount,available,fraction){
+        const row=I.take(suspended[i],amount,available,fraction);
+        suspended[i]=num(row.next);
+        return num(row.moved);
+      }
+      return {begin(seconds){
+        dt=seconds;
+        flows.length=0;
+      },face(left,right,rate){
+        flows.push({left,right,rate,exit:false});
+      },exit(source,rate){
+        flows.push({left:source,right:source,rate,exit:true});
+      },advect(depth){
+        const moved=I.advect(list(suspended),list(depth),flows,dt,cellArea,totals.advected,totals.exported);
+        suspended.set(moved.suspended.map(num));
+        totals.advected=num(moved.advected);
+        totals.exported=num(moved.exported);
+      },drain(i,amount,available){
+        if(drainFraction)totals.exported=num(I.add(totals.exported,take(i,amount,available,drainFraction),cellArea));
+      },pump(from,to,amount,available){
+        const moved=take(from,amount,available,1);
+        suspended[to]=num(I.add(suspended[to],moved,1));
+        totals.pumped=num(I.add(totals.pumped,moved,cellArea));
+      },settle(bed,depth,mx,mz,seconds,dry){
+        const fraction=num(I.fraction(settling,seconds));
+        for(let i=0;i<size;i++){
+          const floor=bed[i];
+          const step=I.erosion(depth[i],dry,mx[i],mz[i],maxConcentration,capacity,suspended[i],floor,bedrock[i]);
+          if(step.erode){
+            const profile=materialAt?.(i)?.erosion;
+            bed[i]=num(I.wear(num(step.speed),profile?.threshold??threshold,profile?.rate??rate,seconds,floor,bedrock[i],num(step.gap)));
+          }else if(step.deposit){
+            bed[i]=num(I.deposit(floor,num(step.gap),step.wet,fraction));
+          }else continue;
+          // Read back the actual height after host typed-array rounding.
+          const next=I.settled(floor,bed[i],suspended[i],totals.eroded,totals.deposited,cellArea,step.erode);
+          suspended[i]=num(next.amount);
+          totals.eroded=num(next.eroded);
+          totals.deposited=num(next.deposited);
+          if(bed[i]!==floor)bounds=I.dirty(bounds,i,width);
+        }`);
+edit('dirty:()=>maxX<0?null:{minX,minZ,maxX,maxZ}', 'dirty:()=>bounds.maxX<0?null:{...bounds}');
+sedimentHost.push(body.trimEnd(),'  return {create};\n}');
+writeFileSync('src/portsocial_sediment.ink',sedimentInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-sediment.mjs',sedimentHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');
+
+// The registered dynamic friction helper stays in the shared scalar module.
+// This module raises the state transitions around it, including pulse spacing.
+const frictionInk=[header,'module StudioWorldFriction;',...ink.slice(2,4)];
+const frictionHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function friction(I,K){
+  const {hash}=K.procedural.data;
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const check=(ok,message)=>{if(!ok)throw Error(message);};
+  const tag=x=>typeof x==='string'?x:'';
+  const numeric=n=>typeof n==='number'?n:NaN;
+`];
+storySource('pu66d-stick-slip','stickSlip','  const finite');
+const frictionRule=(name,params,code)=>rule(name,params,code,frictionInk);
+frictionRule('finite',{n:N,min:N,max:N},'return Number.isFinite(n)&&n>=min&&n<=max;');
+const pulse=readFileSync('node_modules/ink-studio/src/contact-pulse.js','utf8');
+const pulseBounds=pulse.match(/function valid\(pulse\)\s*\{[\s\S]*?&&((?:finite\(pulse\.[\s\S]*?));/);
+if(!pulseBounds)throw Error('Missing contact pulse limits');
+edit("InkContactPulse.valid({phase:'slip',body,decay,hardness})",pulseBounds[1].replaceAll('pulse.',''));
+edit('const finite=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;', 'const finite=(n,min,max)=>I.finite(numeric(n),min,max);');
+const dynamic=fragment('kinetic+.15',';');
+region('  const clamp','  function compile','');
+frictionRule('limits',{load:N,speed:N,kinetic:N,custom:B,staticFriction:N,kineticFriction:N,roughness:N,random:N,scale:N},
+  `const stat=custom?Math.min(4,kinetic+staticFriction-kineticFriction):staticFriction;
+   const high=stat*load*(1+roughness*.38*(random/4294967296-.5));
+   const low=Math.min(high,(${dynamic})*load);
+   return {high,low,canSlip:load>0&&stat>kinetic&&high>low};`);
+frictionRule('allow',{energy:N,phase:S,time:N,last:N,interval:N},
+  "return !(energy<=0||phase==='slip'&&time-last+1e-9<interval);");
+frictionRule('amplitude',{energy:N,reference:N,k:N,gain:N,random:N,roughness:N,ordinal:N},
+  `const referenceEnergy=reference*reference/(2*k);
+   return {gain:gain*Math.min(1,Math.sqrt(energy/referenceEnergy)),pitch:1+(random/4294967296-.5)*roughness*.44,ordinal:ordinal+1};`);
+frictionRule('advance',{from:N,to:N,canSlip:B,speed:N,high:N,k:N,shear:N,stick:B},
+  `const at=Math.max(from,to-1);
+   const active=at>from?0:shear;
+   const still=speed<=1e-5;
+   return {at,run:canSlip&&!still&&!stick,shear:!canSlip?0:still?shear:stick?Math.min(high/k,active+speed*(to-at)):active};`);
+frictionRule('crossing',{at:N,to:N,shear:N,high:N,low:N,k:N,speed:N,last:N,interval:N,released:B,canSlip:B},
+  `const crossing=at+Math.max(0,(high/k-shear)/speed);
+   const next=Math.max(crossing,last+interval);
+   const done=next>to;
+   return {emit:canSlip&&!done,phase:released?'slip':'breakaway',time:next,
+     energy:(high*high-low*low)/(2*k),shear:!canSlip?0:done?Math.min(high/k,shear+speed*(to-at)):low/k};`);
+frictionRule('transition',{previous:B,released:B,before:S,after:S,previousSpeed:N,speed:N,high:N,low:N,k:N,shear:N,canSlip:B},
+  `const stop=previous&&released&&(before!=='stick'&&after==='stick'||previousSpeed>1e-5&&speed<=1e-5);
+   const start=before==='stick'&&after==='slip'&&speed>1e-5;
+   const force=Math.min(high,Math.max(low,k*shear));
+   return {phase:!canSlip?'':stop?'catch':start?'breakaway':'',
+     energy:stop?force*force/(2*k):(high*high-low*low)/(2*k),
+     shear:!canSlip||stop?0:start?low/k:shear,released:canSlip&&!stop&&(start||released)};`);
+edit('hash(label+ordinal,salt)/4294967296','hash(label+ordinal,salt)');
+region('      const stat=friction===','\n    }',`return I.limits(load,speed,kinetic,friction!==undefined,settings.staticFriction,settings.kineticFriction,
+        roughness,random('threshold:'),settings.slipScale);`);
+region('      if(energy<=0','      if(gain)pulses.push',`if(!I.allow(energy,phase,time,last,minInterval))return;
+      const {speed,load,at}=reading;
+      const pulse=I.amplitude(energy,reference,k,settings.gain,random('pitch:'),roughness,ordinal);
+      const gain=num(pulse.gain),pitch=num(pulse.pitch);
+      last=time;
+      ordinal=pulse.ordinal;`);
+region('      if(!canSlip){shear=0;return;}', '\n    }\n    function update',`const plan=I.advance(time,to,canSlip,speed,high,k,shear,frictionState==='stick');
+      shear=num(plan.shear);
+      if(!plan.run)return;
+      let at=num(plan.at);
+      while(at<to){
+        const row=limits(previous);
+        const step=I.crossing(at,to,shear,num(row.high),num(row.low),k,speed,last,minInterval,released,row.canSlip);
+        shear=num(step.shear);
+        if(!step.emit)break;
+        at=num(step.time);
+        emit(step.phase,at,previous,num(step.energy),pulses);
+        released=true;
+      }`);
+region('      if(!canSlip){shear=0;released=false;}', '      previous=current;',`const step=I.transition(!!previous,released,tag(previous?.frictionState),tag(reading.frictionState),
+        numeric(previous?.speed),reading.speed,num(high),num(low),k,shear,canSlip);
+      if(step.phase)emit(step.phase,time,current,num(step.energy),pulses);
+      shear=num(step.shear);
+      released=step.released;`);
+frictionHost.push(body.trimEnd(),'  return {compile,contact};\n}');
+writeFileSync('src/portsocial_friction.ink',frictionInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-friction.mjs',frictionHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');

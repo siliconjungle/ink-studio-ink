@@ -104,6 +104,49 @@ pub fn polar(u:f64,v:f64,w:f64,h:f64,cx:f64,cy:f64,lo:f64,hi:f64,angle:f64,clock
     let radius=(lo+(hi-lo)*v)*fit;
     return r.point(cx+m.cos(theta)*radius/w,cy+m.sin(theta)*radius/h,1f64);
 }
+// Batches cover whole rows. Refraction receives one extra row on each
+// available side so the gradient stencil is independent of batch size.
+record Strip { width:u32,height:u32,start:u32,count:u32,channels:u32, }
+record Projection { kind:String,a:r.Point,b:r.Point,w:f64,h:f64,clockwise:Bool,strip:Bool, }
+fn project(q:Projection,s:Strip,data:List<f64>,i:u32)->r.Point {
+    let y=quot_or(i,s.width,0);
+    let x=i-y*s.width;
+    let u=center(f64_from_u32(x),f64_from_u32(s.width));
+    let v=center(f64_from_u32(s.start+y),f64_from_u32(s.height));
+    if q.kind=="field" { return affine(u,v,q.a,q.b); }
+    if q.kind=="polar" { return polar(u,v,q.w,q.h,q.a.x,q.a.y,q.b.x,q.b.y,q.a.z,q.clockwise,q.strip); }
+    if q.kind=="displace" {
+        let j=i*s.channels;
+        return displacement(u,v,data.at_or(j,0f64),data.at_or(j+s.channels-1,0f64),q.a.x,q.a.y,q.b.x,q.b.y,q.a.z);
+    }
+    let j=if s.start>0 { i+s.width } else { i };
+    let left=if x>0 { j-1 } else { j };
+    let right=if x+1<s.width { j+1 } else { j };
+    let top=if y+s.start>0 { j-s.width } else { j };
+    let bottom=if y+s.start+1<s.height { j+s.width } else { j };
+    return refract(u,v,q.w,q.h,data.at_or(left,0f64),data.at_or(right,0f64),
+        data.at_or(top,0f64),data.at_or(bottom,0f64),q.a.x,q.a.y,q.a.z);
+}
+pub fn coordinates(q:Projection,s:Strip,data:List<f64>)->List<f64> {
+    let ticks:Buffer<u32>=buffer_fill(s.count*s.width,0);
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    var failure:u32=0;
+    for tick in ticks.freeze() {
+        let p=project(q,s,data,i);
+        if failure==0 {
+            if p.z<0f64 { failure=1; }
+            else { if !(m.abs(p.x)<=1e9f64 && m.abs(p.y)<=1e9f64) { failure=2; } }
+        }
+        out=out.push(p.x);
+        out=out.push(p.y);
+        if q.kind=="polar" || (q.kind=="displace" && q.a.z>=0f64) { out=out.push(p.z); }
+        i=i+1;
+    }
+    if failure==1 { return [-1f64]; }
+    if failure==2 { return []; }
+    return out.freeze();
+}
 pub fn bilinear(a:f64,b:f64,c:f64,d:f64,u:f64,v:f64)->f64 {
     let top=a+(b-a)*u;
     let low=c+(d-c)*u;

@@ -89,6 +89,50 @@ fn trace_write(row:f.Layer,opacity:f64,shown:Bool,visible:Bool,input:f.Source,co
     if current.effective.fold(fn(v)=>false,fn(unit)=>true) { return old; }
     return f.Observation{..current,after:current.after.fold(fn(v)=>Some(v),fn(unit)=>old.after)};
 }
+// Each event advances to the next host read, preserving callback order
+// and allowing the host to release a group's backing store at close.
+record Event { layer:u32,owner:u32,base:u32,clip:u32,masked:Bool,read:Bool,open:Bool,
+    close:Bool,capture:Bool,begin:Bool,trace:Bool,shown:Bool, }
+record Program { jobs:List<Job>,events:List<Event>, }
+pub fn program(layers:List<f.Layer>,references:Bool,trace:Bool,all:Bool,target:String)->Program {
+    let jobs=order(layers,"");
+    var events:Buffer<Event>=Buffer.empty();
+    var visible:Buffer<Bool>=buffer_fill(length(layers)+1,true);
+    for job in jobs {
+        let layer=layers.at_or(job.layer,f.empty_layer());
+        let base=parent(layers,layer.parent);
+        let clip=parent(layers,layer.clip);
+        let masked=clip>0 && layers.at_or(clip-1,f.empty_layer()).kind=="mask";
+        let group=layer.kind=="group";
+        let shown=visible.at_or(base,true);
+        if group && !job.close {
+            visible=visible.set(job.layer+1,f.visible(layer,shown,layer.opacity,references));
+        }
+        events=events.push(Event{layer:job.layer,owner:job.layer+1,base:base,clip:clip,masked:masked,
+            read:!group,open:group && !job.close,close:job.close,capture:!group && (all || target==layer.id),
+            begin:trace && !job.close,trace:trace,shown:shown});
+    }
+    return Program{jobs:jobs,events:events.freeze()};
+}
+record Branch { state:State,alpha:Bool, }
+record EventResult { branch:Branch,coverage:List<u32>,issue:String,style:Style,samples:List<Sample>, }
+pub fn execute(width:u32,height:u32,event:Event,row:f.Layer,references:Bool,colors:List<u32>,clip:List<u32>,
+    base:Branch,child:Branch,slots:List<i32>,alpha:List<u32>,has_alpha:Bool,cel:f64)->EventResult {
+    let attrs=style(row,cel,event.shown,references,if event.read { has_alpha } else { child.alpha },event.masked);
+    let size=width*height;
+    if event.open {
+        return EventResult{branch:Branch{state:blank(size),alpha:false},coverage:[],issue:"",style:attrs,samples:[]};
+    }
+    let zero:u32=0;
+    let result=if attrs.visible {
+        overlay(width,height,row,event.owner,attrs.opacity,colors,clip,base.state,child.state,slots,alpha)
+    } else { ResultLayer{state:base.state,coverage:buffer_fill(size,zero).freeze(),issue:""} };
+    let samples=if event.trace && result.issue=="" {
+        [observe(row,attrs.opacity,event.shown,attrs.visible,colors,clip,base.state,result.state,child.state,slots,alpha)]
+    } else { [] };
+    return EventResult{branch:Branch{state:result.state,alpha:base.alpha || attrs.alpha},
+        coverage:result.coverage,issue:result.issue,style:attrs,samples:samples};
+}
 record Trace { owner:u32,underOwner:u32,underSlot:i32, }
 pub fn owners(trace:List<u32>)->List<Trace> {
     return trace.map(fn(t)=>Trace{owner:f.owner(t),underOwner:f.under_owner(t),underSlot:n.int32(f64_from_u32(f.under_swatch(t)))-1});

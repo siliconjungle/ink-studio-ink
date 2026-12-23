@@ -45,6 +45,8 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
+  ['kr-route-followers.js','mod','route_mod',[N,N]],
+  ['kr-route-followers.js','positive','route_positive',[N]],
   ['phc-clip-sequence.js','xz','sequence_xz',['number[3]','number[3]']],
   ['phc-clip-sequence.js','distance','sequence_distance',['number[3]','number[3]']],
   ['pha-pose-blocking.js','unit','blocking_weight',[N]],

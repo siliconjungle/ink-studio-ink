@@ -1,3 +1,4 @@
+import {installRhythm} from './portmedia-rhythm.mjs';
 import {installSession} from './portmedia-session.mjs';
 import {installSamples} from './portmedia-samples.mjs';
 import {installRecipe} from './portmedia-recipe.mjs';
@@ -23,7 +24,7 @@ function mediaTime(time,take,options){
   return {time,...(!local&&take!==undefined&&{take}),...options};
 }
 
-export function install({ink,provide,original}){
+export function install({ink,provide,original,load}){
   const I=ink('portmedia_core'),T=mediaTimecode(I,original);
   const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
   // Frame identity and timeline immutability are observable outside mediaGraph.
@@ -272,7 +273,8 @@ export function install({ink,provide,original}){
   installSpectral({instrumentSession,kernels:()=>ink('portmedia_spectral'),bank,register,op,plain,int,range,audio,T});
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
-  const midi=installMusic(op,()=>ink('portmedia_music'));
+  const {midi,stepsFor}=installMusic(op,()=>ink('portmedia_music'));
+  installRhythm({kernels:()=>ink('portmedia_rhythm'),load,original,register,plain,id:bank.takeId,int,range,T,midi,stepsFor,bank,events,audio});
   installSamples({kernels:()=>ink('portmedia_samples'),bank,register,plain,int,audio,original,midi,normalize});
   installStems({I,T,register,mediaTime,plain,range,int,fail,audio,layout,setup,windowData,events});
   op('input.editRecording',({source,edits})=>{

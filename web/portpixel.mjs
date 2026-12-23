@@ -19,6 +19,11 @@ import {installLookup} from './portpixel-lookup.mjs';
 import {installMaterials} from './portpixel-material.mjs';
 import {installPalette} from './portpixel-palette.mjs';
 import {installLook} from './portpixel-look.mjs';
+import {installGuides} from './portpixel-guides.mjs';
+import {installSelections} from './portpixel-select.mjs';
+import {installCraft} from './portpixel-craft.mjs';
+import {installVision} from './portpixel-vision.mjs';
+import {installRelief} from './portpixel-relief.mjs';
 import {installCanvas} from './portpixel-canvas.mjs';
 import {installPaint} from './portpixel-paint.mjs';
 import {installPresets} from './portpixel-presets.mjs';
@@ -39,6 +44,10 @@ function size(width,height){
 function output(source,{width=source.width,height=source.height}={}){return size(width,height);}
 
 export function install(studio){
+  installGuides(studio);
+  installSelections(studio);
+  installCraft(studio);
+  installVision(studio,installRelief(studio));
   installCanvas(studio);
   installPaint(studio);
   installBrushes(studio);
@@ -85,10 +94,26 @@ export function installWarp({ink,provide,load}){
     }
     return raster(width,height,channels,data);
   }
+  function batches(width,height,outputChannels,projection,input,channels=0){
+    size(width,height);
+    const data=new Float32Array(width*height*outputChannels);
+    const q={a:point([0,0,0]),b:point([0,0,0]),w:width,h:height,clockwise:false,strip:false,...projection};
+    const step=Math.max(1,Math.floor(4096/width)),halo=q.kind==='refract'?1:0;
+    for(let start=0;start<height;start+=step){
+      const count=Math.min(step,height-start);
+      const lo=Math.max(0,start-halo)*width*channels,hi=(start+count+halo)*width*channels;
+      const values=input?Array.from(input.subarray?input.subarray(lo,hi):input.slice(lo,hi)):[];
+      const batch=I.coordinates(q,{width,height,start,count,channels},values);
+      if(batch.length===1)throw new RangeError('Refraction height gradients are out of range');
+      if(!batch.length)throw new RangeError('UV field produced a nonfinite or out-of-range coordinate');
+      data.set(batch,start*width*outputChannels);
+    }
+    return raster(width,height,outputChannels,data);
+  }
   function field({width,height,matrix=[[1,0,0],[0,1,0]]}={}){
     if(!tuple(matrix,2,row=>tuple(row,3)))throw new TypeError('UV transform needs a finite 2 by 3 matrix');
     const [a,b]=matrix.map(point);
-    return fieldFrom(width,height,2,(u,v)=>I.affine(u,v,a,b));
+    return batches(width,height,2,{kind:'field',a,b});
   }
 
   // Preserve the caller's output storage, including rounding at every tap
@@ -180,8 +205,8 @@ export function installWarp({ink,provide,load}){
     if(continuousEdges&&(!edges.slice(0,3).includes(edge)||settings.edgeU||settings.edgeV))
       throw new RangeError('Continuous UV edges need one empty, clamp, or wrap policy');
     const mode=continuousEdges?edges.indexOf(edge):-1;
-    const uv=fieldFrom(width,height,continuousEdges?3:2,(u,v,x,y,p)=>
-      I.displacement(u,v,data[p*channels],data[p*channels+channels-1],...offset,sx,sy,mode));
+    const uv=batches(width,height,continuousEdges?3:2,{kind:'displace',
+      a:point([...offset,mode]),b:point([sx,sy,0])},data,channels);
     return mapped(source,uv,continuousEdges?{...settings,edge:'clamp'}:settings);
   }
   function refract(source,map,{channel=0,heightScale=1/255,index=1.33,depth=8,...settings}={}){
@@ -190,12 +215,8 @@ export function installWarp({ink,provide,load}){
     if(!bounded(heightScale)||!finite(index)||index<1||index>4||!finite(depth)||depth<0||depth>4096)
       throw new RangeError('Invalid refraction height scale, index or depth');
     const a=load('KIT.procedural.raster.channel')(map,{channel}).data;
-    const uv=fieldFrom(width,height,2,(u,v,x,y,p)=>{
-      const q=I.refract(u,v,source.width,source.height,a[x?p-1:p],a[x+1<width?p+1:p],
-        a[y?p-width:p],a[y+1<height?p+width:p],heightScale,index,depth);
-      if(q.z<0)throw new RangeError('Refraction height gradients are out of range');
-      return q;
-    });
+    const uv=batches(width,height,2,{kind:'refract',w:source.width,h:source.height,
+      a:point([heightScale,index,depth])},a,1);
     return mapped(source,uv,settings);
   }
   function polar(source,{mode='fromPolar',center=[.5,.5],radii=[0,.5],angle=0,clockwise=true,...settings}={}){
@@ -204,7 +225,8 @@ export function installWarp({ink,provide,load}){
     if(!['fromPolar','toPolar'].includes(mode)||!tuple(center,2)||!tuple(radii,2,n=>finite(n)&&n>=0&&n<=16)||
        radii[0]>=radii[1]||!bounded(angle)||typeof clockwise!=='boolean')throw new RangeError('Invalid polar mapping coordinates');
     const dim=strip?{width,height}:source;
-    const uv=fieldFrom(width,height,3,(u,v)=>I.polar(u,v,dim.width,dim.height,...center,...radii,angle,clockwise,strip));
+    const uv=batches(width,height,3,{kind:'polar',w:dim.width,h:dim.height,
+      a:point([...center,angle]),b:point([...radii,0]),clockwise,strip});
     return mapped(source,uv,strip?{...settings,edgeU:settings.edgeU??'wrap'}:settings);
   }
   function flowSampler(motion,{confidence,minConfidence=.15,scale=1}={}){
