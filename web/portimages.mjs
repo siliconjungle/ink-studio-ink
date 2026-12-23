@@ -21,11 +21,11 @@ const path='KIT.procedural.graphImages.';
 export function install({ink,provide,load}) {
   const chunk=16384;
   const slice=(data,start,count)=>Array.isArray(data)?data.slice(start,start+count):data.subarray(start,start+count);
-  const raw=ink('portimages_core'),I={...raw};
+  const raw=ink('portimages_core'),I=Object.create(raw);
   // The compiled ABI boxes nonfinite results, including empty distance fields.
   for(const key of ['distance','exterior','combine','composite','gain','straight','decode','mul',
     'accumulate','mix','relief','slope','detail','sharpen','magnitude','normalRead','stops','elevation','layerValue','layerColor'])
-    I[key]=(...args)=>numberValue(raw[key](...args));
+    Object.defineProperty(I,key,{value:(...args)=>numberValue(raw[key](...args))});
   const service=key=>(...args)=>load(key)(...args);
   const ColorSpace={prepare:service('ColorSpace.prepare'),convert:service('ColorSpace.convert'),
     toOKLab:service('ColorSpace.toOKLab')};
@@ -665,7 +665,12 @@ export function install({ink,provide,load}) {
     'image.shuffle': channelRouter('image.shuffle'),
   });
   const field=({width,height,channels},{u,v})=>({width,height,channels,u:edges.indexOf(u),v:edges.indexOf(v)});
-  const shared={load,P:ink('portimages_patterns'),I,chunk,slice,native,field,record,validGray,RasterBlendModes,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
+  // The transfer tables depend only on the encoding, never on mutable
+  // image storage. Build each on its first use after linking.
+  const bytes=ink('portimages_bytes');
+  let linearTable,nativeTable;
+  const byteTable=linearize=>linearize?(linearTable??=bytes.byteTable(true)):(nativeTable??=bytes.byteTable(false));
+  const shared={bytes,byteTable,load,P:ink('portimages_patterns'),I,chunk,slice,native,field,record,validGray,RasterBlendModes,valid,grayDescriptor,dimensions,requireImage,declare,descriptor,wrap,storage,pack,integerMax,convertColor,fields,
     axis,ColorSpace,precisionOf,raster,alignedGrid,edges,alphaAt,luminance,ColorCurves};
   const transfers=makeTransfers(shared);
   const {measure,morphology}=makeMorphology(shared);

@@ -3589,6 +3589,8 @@ region('      if (new Set([...entries.keys()', '      return api;',`const slots=
         entry.cursor=state.cursor;
         entry.active=state.active;
       }`);
+edit('prepared.set(result, { draw:', 'prepared.set(result, { quantile:result.quantile, draw:');
+edit('c.compiled.quantile(u[i])','prepared.get(c.compiled).quantile(u[i])');
 const randomBody=body;
 service('p42-randomness','  const P =','  const api =');
 edit('Randomness.isStream(stream)','isStream(stream)');
@@ -3601,12 +3603,21 @@ region('      let value = 0,','\n    }\n    const field',`const plan=I.layers(po
       return jet?output:output.value;`);
 body=randomBody+`
   const isStream=value=>handles.has(value)||native.isStream(value);
+  // The original stream accepts only its private WeakMap keys. Issue those
+  // frozen public recipes but retain Ink draws and channel quantiles locally.
+  function publish(raw){
+    const local=distribution(raw);
+    if(local===raw)return raw;
+    const handle=native.distribution(raw===undefined?undefined:local.spec);
+    prepared.set(handle,prepared.get(local));
+    return handle;
+  }
   const correlated=spec=>{
     record(spec,['channels','correlation'],'correlated recipe');
-    return distribution({type:'correlated',...spec});
+    return publish({type:'correlated',...spec});
   };
 `+body;
-emitService('random',randomInk,'export function randomness(I,K,native){','create,from,distribution,correlated,isStream,spatial');
+emitService('random',randomInk,'export function randomness(I,K,native){','create,from,distribution:publish,correlated,isStream,spatial');
 
 service('puig-sensor-sources','  const W=','  W.sensorSources=');
 const sensorInk=[header,'module StudioSensorSources;',...ink.slice(2,4)];
@@ -3638,3 +3649,149 @@ edit('const at=node*3, point=(Array.isArray(picked)||ArrayBuffer.isView(picked))
   'const range=I.nodeRange(node,(Array.isArray(picked)||ArrayBuffer.isView(picked))?picked.length??0:0), point=range.valid?');
 edit('picked.slice(at,at+3)','picked.slice(range.start,range.end)');
 emitService('sensors',sensorInk,'export function sensorSources(I,K){','prepare,missing,value');
+
+service('pu38-world-surface-state','  const W=','  W.surfaceState=');
+const chartInk=[header,'module StudioSurfaceCharts;',...ink.slice(2,4)];
+const chartRule=(name,params,code)=>rule(name,params,code,chartInk);
+chartRule('faceOK',{face:S},"return "+['-x','+x','-y','+y','-z','+z'].map(f=>"face==='"+f+"'").join('||')+';');
+chartRule('chartName',{body:S,face:S},"return body+'/'+face;");
+chartRule('rampValue',{value:N},'return Number.isSafeInteger(value)&&value>=0&&value<=255;');
+chartRule('targetName',{trimmed:N,size:N},'return trimmed>0&&size<=256;');
+chartRule('size',{u:N,v:N},'return {width:u*2,height:v*2};');
+chartRule('into',{value:N,min:N,max:N},'return min+value*(max-min);');
+chartRule('sliceFace',{along:N,u:N,negative:B,axis:N,index:N,parts:N},
+  `const same=along===axis,outer=negative?index===0:index===parts-1;
+   const lo=index/parts,hi=(index+1)/parts,first=u===axis;
+   return {retain:same&&outer,create:same&&!outer,x0:first?lo:0,y0:first?0:lo,x1:first?hi:1,y1:first?1:hi};`);
+chartRule('swatch',{available:B,index:N,count:N},'return available?index:Math.min(1,count-1);');
+chartRule('freshMaterial',{captured:B,fresh:B},'return captured&&fresh;');
+chartRule('project',{x:N,y:N,z:N,xx:N,xy:N,xz:N,yx:N,yy:N,yz:N,zx:N,zy:N,zz:N},
+  'return {x:xx*x+yx*y+zx*z,y:xy*x+yy*y+zy*z,z:xz*x+yz*y+zz*z};');
+chartRule('translated',{x:N,y:N,z:N,px:N,py:N,pz:N},'return {x:x-px,y:y-py,z:z-pz};');
+chartRule('bendSpan',{along:N,half:N,count:N},
+  `const t=Math.min(1,Math.max(0,.5+along/(2*half)))*(count-1);
+   const i=Math.min(count-2,Math.floor(t)),length=half*2/(count-1);
+   const j=Math.min(count-2,Math.max(0,Math.floor((along+half)/length)));
+   return {lo:i,hi:i+1,weight:t-i,first:j,last:j+1,length};`);
+chartRule('unbend',{value:N,lo:N,hi:N,t:N},'return value-(lo+(hi-lo)*t);');
+chartRule('normalSlope',{base:N,x:N,y:N,z:N,ax:N,ay:N,az:N,bx:N,by:N,bz:N,length:N},
+  'return base+(x*(bx-ax)+y*(by-ay)+z*(bz-az))/length;');
+chartRule('nearest',{x:N,y:N,z:N,hx:N,hy:N,hz:N,normal:B,nx:N,ny:N,nz:N},
+  `const a=normal?Math.abs(nx):-Math.abs(Math.abs(x)-hx);
+   const b=normal?Math.abs(ny):-Math.abs(Math.abs(y)-hy);
+   const c=normal?Math.abs(nz):-Math.abs(Math.abs(z)-hz);
+   const first=a>-Infinity?a:-Infinity,second=b>first?b:first;
+   const axis=c>second?2:b>first?1:0;
+   const value=axis===0?(normal?nx:x):axis===1?(normal?ny:y):(normal?nz:z);
+   return (value<0?'-':'+')+(axis===0?'x':axis===1?'y':'z');`);
+chartRule('uv',{v:N,half:N},'return Math.min(1,Math.max(0,.5+v/(2*half)));');
+chartInk.push(`
+fn index(x:f64)->u32 {return u32_from_f64(x).fold(fn(n)=>n,fn(unit)=>0);}
+fn component(v:List<f64>,i:u32)->f64 {return v.at_or(i,numeric.nan());}
+fn rotate(v:List<f64>,r:List<f64>)->List<f64> {
+    let p=project(component(v,0),component(v,1),component(v,2),
+      component(r,0),component(r,1),component(r,2),component(r,3),component(r,4),
+      component(r,5),component(r,6),component(r,7),component(r,8));
+    return [p.x,p.y,p.z];
+}
+record Local {p:List<f64>,n:List<f64>,}
+fn straighten(p:List<f64>,n:List<f64>,half:List<f64>,axis:u32,offsets:List<List<f64>>)->Local {
+    if length(offsets)==0 {return Local{p:p,n:n};}
+    let span=bendSpan(component(p,axis),component(half,axis),f64_from_u32(length(offsets)));
+    let a=offsets.at_or(index(span.lo),[]);
+    let b=offsets.at_or(index(span.hi),[]);
+    let lo=offsets.at_or(index(span.first),[]);
+    let hi=offsets.at_or(index(span.last),[]);
+    var adjusted:Buffer<f64>=Buffer.empty();
+    var normals:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for x in p {
+        adjusted=adjusted.push(unbend(x,component(a,i),component(b,i),span.weight));
+        let normal=if i==axis&&length(n)>0 {
+            normalSlope(component(n,i),component(n,0),component(n,1),component(n,2),
+              component(lo,0),component(lo,1),component(lo,2),component(hi,0),component(hi,1),component(hi,2),span.length)
+        } else {component(n,i)};
+        normals=normals.push(normal);
+        i=i+1;
+    }
+    return Local{p:adjusted.freeze(),n:normals.freeze()};
+}
+record Hit {face:String,u:f64,v:f64,}
+pub fn locate(point:List<f64>,normal:List<f64>,origin:List<f64>,rotation:List<f64>,
+              half:List<f64>,axis:u32,offsets:List<List<f64>>,chosen:String,side:String)->Hit {
+    let d=translated(component(point,0),component(point,1),component(point,2),
+        component(origin,0),component(origin,1),component(origin,2));
+    let position=rotate([d.x,d.y,d.z],rotation);
+    let rotated=if length(normal)>0 {rotate(normal,rotation)} else {[]};
+    let local=straighten(position,rotated,half,axis,offsets);
+    let p=local.p;
+    let n=local.n;
+    let face=if chosen!="" {chosen} else {
+        nearest(component(p,0),component(p,1),component(p,2),
+            component(half,0),component(half,1),component(half,2),
+            length(normal)>0,component(n,0),component(n,1),component(n,2))
+    };
+    let x=if chosen!="" {side=="x"} else {face=="+x"||face=="-x"};
+    let y=if chosen!="" {side=="y"} else {face=="+y"||face=="-y"};
+    let u:u32=if x {2} else {0};
+    let v:u32=if y {2} else {1};
+    return Hit{face:face,u:uv(component(p,u),component(half,u)),v:uv(component(p,v),component(half,v))};
+}
+pub fn retained(size:u32,refs:List<u32>)->List<Bool> {
+    var used:Buffer<Bool>=buffer_fill(size,false);
+    for slot in refs {if slot<size {used=used.set(slot,true);}}
+    return used.freeze();
+}
+pub fn shared(others:List<Bool>,matches:List<List<Bool>>)->Bool {
+    var i:u32=0;
+    var found:Bool=false;
+    for row in matches {
+        if others.at_or(i,false) {
+            for same in row {if same {found=true;}}
+        }
+        i=i+1;
+    }
+    return found;
+}`);
+
+edit('  const {clamp}=W.fields;',`  const isFace=face=>typeof face==='string'&&I.faceOK(face);
+  const targetName=value=>typeof value==='string'&&I.targetName(value.trim().length,value.length);
+  const into=(point,box=S.full)=>point.map((v,i)=>num(I.into(+v,+box.min[i],+box.max[i])));
+  const vector3=v=>[+v[0],+v[1],+v[2]];`);
+edit('faces.includes(face)','isFace(face)');
+edit('faces.includes(args.face)','isFace(args.face)');
+edit('TargetSelectors.name(', 'targetName(',4);
+edit('body+\'/\'+face',"I.chartName(''+body,''+face)");
+edit('Number.isSafeInteger(n)&&n>=0&&n<=255',"typeof n==='number'&&I.rampValue(n)");
+edit('({size:axes[face[1]].slice(1).map(i=>half[i]*2),stamps,fresh});',`{
+    const [,u,v]=axes[face[1]],{width,height}=I.size(+half[u],+half[v]);
+    return {size:[num(width),num(height)],stamps,fresh};
+  };`);
+edit(`      if(along===axis) {
+        const outer=face[0]==='-'?index===0:index===parts-1;
+        if(outer)mapping[face]=previous;`,`      const piece=I.sliceFace(along,u,face[0]==='-',typeof axis==='number'?axis:NaN,index,parts);
+      if(piece.retain||piece.create) {
+        if(piece.retain)mapping[face]=previous;`);
+region('        const rc=u===axis?', '\n      }\n    }\n    return {...child',`const lo=[num(piece.x0),num(piece.y0)],hi=[num(piece.x1),num(piece.y1)];
+        mapping[face]={...previous,window:{min:into(lo,previous.window),max:into(hi,previous.window)}};`);
+region('    const retained=new Set','\n  }\n  function checkStamp',`const names=Object.keys(charts),slots=new Map(names.map((name,i)=>[name,i]));
+    const refs=Object.values(bodies).flatMap(body=>Object.values(body.surfaceState?.faces??{})
+      .map(row=>slots.get(stateId(row))??names.length));
+    const keep=I.retained(names.length,refs);
+    names.forEach((name,i)=>{if(!keep[i])delete charts[name];});`);
+region('    const shared=Object.values','    const edited=',`const all=Object.values(state.bodies);
+    const shared=I.shared(all.map(other=>other.id!==key),all.map(other=>
+      Object.values(other.surfaceState?.faces??{}).map(row=>stateId(row)===source)));`);
+region('    const inverse=M.tr','    return locate;',`const rotation=Array.from(body.rotation??M.id());
+    function locate(point,normal,chosen) {
+      const bend=body.bend;
+      if(chosen&&!axes[chosen[1]])throw new TypeError("Cannot read properties of undefined (reading 'slice')");
+      const hit=I.locate(vector3(point),normal?vector3(normal):[],vector3(body.position),rotation,
+        vector3(body.half),bend?.axis??0,bend?bend.offsets.map(vector3):[],chosen?String(chosen):'',chosen?chosen[1]:'');
+      return {face:chosen||hit.face,uv:[num(hit.u),num(hit.v)]};
+    }`);
+edit('S.into(uv,mapping.window)','into(uv,mapping.window)');
+edit('palette[swatch]?swatch:Math.min(1,palette.length-1)','num(I.swatch(!!palette[swatch],swatch,palette.length))');
+edit('hit.captured && hit.fresh ?', 'I.freshMaterial(!!hit.captured,!!hit.fresh) ?');
+emitService('charts',chartInk,'export function surfaceCharts(I,K){',
+  'init,fragment,prune,checkStamp,apply,validate,frame,sample,materialSampler,captured,bindCaptured,isFace');

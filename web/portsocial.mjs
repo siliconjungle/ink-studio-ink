@@ -1,3 +1,4 @@
+import {surfaceCharts} from './portsocial-charts.mjs';
 import {randomness} from './portsocial-random.mjs';
 import {sensorSources} from './portsocial-sensors.mjs';
 import {timing} from './portsocial-timing.mjs';
@@ -26,6 +27,9 @@ import {stories} from './portsocial-story.mjs';
 const partialMethods={
   // Contact hashing, provider registration, mutable bed updates and
   // transactional endpoint writes retain host callbacks or orchestration.
+  // Dynamic chart allocation, brush compilation, and material appearance
+  // still use Studio's atlas and channel services.
+  surfaceState:['init','fragment','checkStamp','apply','validate','sample','materialSampler','captured','bindCaptured'],
   sensorSources:['prepare'],
   transferCoupling:['registerLaw','create'],
   stickSlip:['contact'],
@@ -88,6 +92,7 @@ export function install({ink,provide,original}){
   provide('KIT.world.waveDelay',waveDelay,{partial:true});
   const groups={
     ...timingGroups,
+    surfaceState:surfaceCharts(ink('portsocial_charts'),K),
     sensorSources:sensorSources(ink('portsocial_sensors'),K),
     ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
     ...exchanges(ink('portsocial_exchange'),K),

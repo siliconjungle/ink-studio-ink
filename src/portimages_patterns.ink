@@ -22,25 +22,38 @@ fn enqueue(w:Walk,p:u32,id:u32,x:f64,y:f64)->Walk {
     return Walk{..w,labels:w.labels.set(p,id),xs:w.xs.set(p,x),ys:w.ys.set(p,y),
         queue:w.queue.set(w.tail,p),tail:w.tail+1};
 }
-fn neighbor(d:Domain,active:List<Bool>,w:Walk,id:u32,p:u32,step:XY)->Walk {
-    let x=real(xpos(p,d))+step.x;
-    let y=real(ypos(p,d))+step.y;
-    let u=if d.wrapX {mod(x,real(d.width))} else {x};
-    let v=if d.wrapY {mod(y,real(d.height))} else {y};
-    if u<0f64 || v<0f64 || u>=real(d.width) || v>=real(d.height) {return w;}
-    let q=g.unsigned(v)*d.width+g.unsigned(u);
+// A single grid step can only cross an edge once. Use the extent as
+// the sentinel for a missing neighbor on a nonperiodic axis.
+fn adjacent(x:u32,size:u32,delta:f64,wrap:Bool)->u32 {
+    if delta==0f64 { return x; }
+    if delta<0f64 {
+        if x>0 { return x-1; }
+        return if wrap { size-1 } else { size };
+    }
+    return if x+1==size && wrap { 0 } else { x+1 };
+}
+record Origin { x:u32,y:u32,u:f64,v:f64, }
+fn neighbor(d:Domain,active:List<Bool>,w:Walk,id:u32,p:Origin,step:XY)->Walk {
+    let x=adjacent(p.x,d.width,step.x,d.wrapX);
+    let y=adjacent(p.y,d.height,step.y,d.wrapY);
+    if x==d.width || y==d.height {return w;}
+    let q=y*d.width+x;
     if !active.at_or(q,false) {return w;}
     let mark=w.labels.at_or(q,0);
-    let a=w.xs.at_or(p,0f64)+step.x;
-    let b=w.ys.at_or(p,0f64)+step.y;
+    let a=p.u+step.x;
+    let b=p.v+step.y;
     if mark==0 {return enqueue(w,q,id,a,b);}
     if mark!=id {return w;}
-    return Walk{..w,wx:w.wx || (d.wrapX && w.xs.at_or(q,0f64)!=a),wy:w.wy || (d.wrapY && w.ys.at_or(q,0f64)!=b)};
+    if d.wrapX && !w.wx && w.xs.at_or(q,0f64)!=a {return Walk{..w,wx:true,wy:w.wy || (d.wrapY && w.ys.at_or(q,0f64)!=b)};}
+    if d.wrapY && !w.wy && w.ys.at_or(q,0f64)!=b {return Walk{..w,wy:true};}
+    return w;
 }
 fn visit(d:Domain,active:List<Bool>,steps:List<XY>,id:u32,w:Walk)->Walk {
     let p=w.queue.at_or(w.head,0);
-    let start=Walk{..w,head:w.head+1};
-    return foldl(steps,start,fn(step)=>fn(s)=>neighbor(d,active,s,id,p,step));
+    let origin=Origin{x:xpos(p,d),y:ypos(p,d),u:w.xs.at_or(p,0f64),v:w.ys.at_or(p,0f64)};
+    var state:Walk=Walk{..w,head:w.head+1};
+    for step in steps { state=neighbor(d,active,state,id,origin,step); }
+    return state;
 }
 record Bounds {left:f64,top:f64,right:f64,bottom:f64,u:f64,v:f64,}
 record Moments {xx:f64,yy:f64,xy:f64,}
@@ -103,11 +116,11 @@ fn component(d:Domain,active:List<Bool>,steps:List<XY>,p:u32,s:Split)->Split {
     let shifted=repeat_until(w.tail,w,fn(z)=>false,fn(i)=>fn(z)=>writePosition(z,d,row,i));
     return Split{walk:shifted,rows:s.rows.push(row),count:s.count+1};
 }
-pub fn flood(values:List<f64>,d:Domain,diagonal:Bool,threshold:f64,flip:Bool)->Field {
+pub fn flood(values:List<f64>,d:Domain,diagonal:Bool,threshold:f64,flip:Bool,divisor:f64)->Field {
     let four=[xy(1f64,0f64),xy(-1f64,0f64),xy(0f64,1f64),xy(0f64,-1f64)];
     let steps=if diagonal {four.concat([xy(1f64,1f64),xy(-1f64,1f64),xy(1f64,-1f64),xy(-1f64,-1f64)])} else {four};
     let count=length(values);
-    let active=values.map(fn(x)=>(x>=threshold)!=flip);
+    let active=values.map(fn(x)=>(x/divisor>=threshold)!=flip);
     let w=Walk{labels:buffer_fill(count,0),xs:buffer_fill(count,0f64),ys:buffer_fill(count,0f64),
         queue:buffer_fill(count,0),head:0,tail:0,wx:false,wy:false};
     let initial=Split{walk:w,rows:Buffer.empty(),count:0};

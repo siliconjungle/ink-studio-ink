@@ -210,7 +210,7 @@ export function randomness(I,K,native){
         if (cost > budget) throw new RangeError('Randomness: sample exceeds its word budget');
         const latent=items.map(c=>I.normal(I.openUnit(derive(key,'latent',[c.name]))));
         const u=I.correlate(factor.lower,latent);
-        return Object.fromEntries(items.map((c,i)=>[c.name,c.compiled.quantile(u[i])]));
+        return Object.fromEntries(items.map((c,i)=>[c.name,prepared.get(c.compiled).quantile(u[i])]));
       };
     }
     freeze(spec);
@@ -224,7 +224,7 @@ export function randomness(I,K,native){
         }
       })
     };
-    prepared.set(result, { draw: draw ?? ((key,budget)=>quantile(open(key,budget))) });
+    prepared.set(result, { quantile:result.quantile, draw: draw ?? ((key,budget)=>quantile(open(key,budget))) });
     return Object.freeze(result);
   }
   function create(seed = 0, options = {}) {
@@ -396,9 +396,18 @@ export function randomness(I,K,native){
   }
 
   const isStream=value=>handles.has(value)||native.isStream(value);
+  // The original stream accepts only its private WeakMap keys. Issue those
+  // frozen public recipes but retain Ink draws and channel quantiles locally.
+  function publish(raw){
+    const local=distribution(raw);
+    if(local===raw)return raw;
+    const handle=native.distribution(raw===undefined?undefined:local.spec);
+    prepared.set(handle,prepared.get(local));
+    return handle;
+  }
   const correlated=spec=>{
     record(spec,['channels','correlation'],'correlated recipe');
-    return distribution({type:'correlated',...spec});
+    return publish({type:'correlated',...spec});
   };
   const P = K.procedural;
   function spatial(stream, options = {}) {
@@ -465,5 +474,5 @@ export function randomness(I,K,native){
     field.cost = octaves;
     return Object.freeze(field);
   }
-  return {create,from,distribution,correlated,isStream,spatial};
+  return {create,from,distribution:publish,correlated,isStream,spatial};
 }

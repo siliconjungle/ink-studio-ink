@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portimages/core.mjs';
+import {functions as B} from '../build/portimages/bytes.mjs';
 import {functions as P} from '../build/portimages/patterns.mjs';
 import {install} from '../web/portimages.mjs';
 
@@ -35,7 +36,7 @@ const ref=original.KIT.procedural.graphImages;
 const prefix='KIT.procedural.graphImages.';
 const paths=new Map(),seen=new Set(),partialPaths=new Set();
 const get=(root,name)=>name.split('.').reduce((target,key)=>target[key.replaceAll('%2E','.')],root);
-install({ink:key=>{if(key==='portimages_patterns')return P;assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
+install({ink:key=>{if(key==='portimages_patterns')return P;if(key==='portimages_bytes')return B;assert.equal(key,'portimages_core');return I;},load:key=>{assert.ok(services.has(key),key);return services.get(key);},
   provide(path,fn,{partial=false}={}){
     if(partial)partialPaths.add(path.slice(prefix.length));
     assert.ok(path.startsWith(prefix));
@@ -754,12 +755,63 @@ for(const [image,key] of [[larger,'sampleGray'],[rgba,'sampleColor']]){
   near(expected,ref.textureSampling[key](image,uv,opts,ours),'reading Ink cache',0);
   assert.equal(ours.bytes,refs.bytes);
 }
+// Check both sides of every byte rounding boundary against the original
+// color service, including the narrow direct-transfer fallback.
+{
+  const cuts=B.cuts(),encode=original.ColorSpace.prepare('srgb-linear','srgb');
+  const offsets=[-1e-6,-1.1e-10,-1e-13,-Number.EPSILON,0,Number.EPSILON,1e-13,1.1e-10,1e-6];
+  for(const edge of cuts)for(const delta of offsets){
+    const x=edge+delta;
+    near(Math.round(255*encode([x,x,x])[0]),B.displayByte(x,cuts),'display byte boundary',0);
+  }
+}
+// Compare the byte fast paths on periodic, mirrored and unequal axes.
+// Reuse storage after mutation to catch any stale decoded image cache.
+{
+  const width=64,height=48,n=width*height;
+  const mask=ref.declare({width,height,data:Uint8Array.from({length:n},(_,i)=>(17*i+(i>>6)*39+(i>>3)*11)&255)},
+    {intent:'mask',tiling:{u:'wrap',v:'mirror'},sampling:'linear'});
+  const elevation=ref.toHeight(mask,{scale:2,offset:-1});
+  const options={opacity:.7,transform:{rotation:25,filter:'linear',border:'mirror'},height:{softness:.25}};
+  const source=ref.declare({width,height,data:Uint8Array.from({length:n*4},(_,i)=>(i*71+13)&255)},
+    {intent:'color',alpha:'straight',sampling:'linear'});
+  const layer=material({baseColor:source,height:elevation});
+  assert.ok(check('layerMaterials',layer,layer,options,mask));
+  assert.ok(check('corrections.threshold',source,{level:.35,softness:.2}));
+  assert.ok(check('regions.floodRegions',mask,{connectivity:8,threshold:.7}));
+  source.raster.data.fill(255,0,17);
+  assert.ok(check('layerMaterials',layer,layer,options,mask));
+  for(const colorSpace of ['srgb','srgb-linear','display-p3','display-p3-linear']){
+    for(const channels of [3,4]){
+      const image=ref.declare({width:7,height:5,channels,data:Uint8Array.from({length:35*channels},(_,i)=>i*93)},
+        {intent:'color',colorSpace});
+      for(const channel of ['r','g','b','alpha','luminance'])
+        check('corrections.threshold',image,{channel,softness:.83,invert:true,useAlpha:false,precision:'unorm16'});
+      const pair=material({baseColor:image});
+      check('layerMaterials',pair,pair,{transform:options.transform},null);
+    }
+  }
+  for(const [w,h] of [[1,1],[1,13],[9,1],[15,7]]){
+    const plane=ref.declare({width:w,height:h,data:Uint16Array.from({length:w*h},(_,i)=>i*17317)},
+      {intent:'mask',tiling:{u:'wrap',v:'wrap'}});
+    for(const connectivity of [4,8])check('regions.floodRegions',plane,{connectivity,threshold:.38,invert:true});
+  }
+}
 // Exercise the scanline boundary without retaining benchmark artifacts.
 const unormScalar=ref.declare({width:129,height:131,data:Uint8Array.from(streamed.raster.data,(_,i)=>i%256)},gray);
 const graded=check('layerMaterials',material({roughness:unormScalar}),material({roughness:mask}),
   {transform:{rotation:25,filter:'linear',border:'mirror'}},larger);
 assert.ok(graded.maps.roughness);
 assert.ok(check('corrections.threshold',odd,{level:.35,softness:.2}));
+{
+  const heights=data=>material({height:ref.declare({width:data.length,height:1,data},{intent:'height',units:'mm'})});
+  const base32=heights(new Float32Array([0,1,-2]));
+  const shifted=heights(new Float64Array([2,-1,3,4]));
+  assert.ok(check('layerMaterials',base32,shifted,{height:{softness:.75},transform:{filter:'linear',border:'mirror'}},null));
+  const huge=heights(new Float64Array([1e40]));
+  assert.throws(()=>ref.layerMaterials(base32,huge,{},null),/float32 range/);
+  check('layerMaterials',base32,huge,{},null);
+}
 const relief=material({baseColor:premul,height});
 assert.ok(check('layerMaterials',relief,relief,
   {opacity:.7,transform:{rotation:25,filter:'linear',border:'mirror'},height:{softness:.25}},mask));

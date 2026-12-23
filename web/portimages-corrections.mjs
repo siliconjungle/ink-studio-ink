@@ -1,7 +1,7 @@
 // Correction image contracts from paq-color-corrections. Studio supplies
 // authored curve evaluation, color conversion and swatch parsing.
 import {numberValue} from './numeric-values.mjs';
-export function makeCorrections({I,chunk,slice,requireImage,descriptor,wrap,storage,pack,integerMax,
+export function makeCorrections({I,bytes,byteTable,chunk,slice,requireImage,descriptor,wrap,storage,pack,integerMax,
   convertColor,ColorSpace,ColorCurves}) {
   const point=v=>({x:v[0],y:v[1],z:v[2]});
   const finite = Number.isFinite;
@@ -194,6 +194,16 @@ export function makeCorrections({I,chunk,slice,requireImage,descriptor,wrap,stor
       precision, units: 'unitless', colorSpace: 'none', alpha: 'none', domain: undefined });
     const output = new storage[precision](width * height);
     const config={...selection,useAlpha,invert};
+    const linearize=selection.channel===1&&!spec.colorSpace.endsWith('-linear');
+    if(!selection.color&&input.color&&spec.precision==='unorm8'&&spec.alpha!=='premultiplied'&&
+        (selection.channel!==1||spec.colorSpace.startsWith('srgb'))){
+      const table=byteTable(linearize),stride=input.grid.channels;
+      for(let p=0;p<output.length;p+=chunk){
+        const block=slice(data,p*stride,chunk*stride);
+        output.set(bytes.byteThreshold(block,stride,table,config,integerMax(precision)),p);
+      }
+      return wrap({width,height,channels:1,pivot,data:output},target);
+    }
     let p=0;
     for(const {row,start} of scan(input)){
       const values=row.map(({i,visible})=>visible||!useAlpha?decode(start+i):zero);

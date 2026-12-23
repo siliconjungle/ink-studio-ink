@@ -507,8 +507,10 @@ pub fn spinPlan(width:f64,height:f64,u:f64,v:f64,radius:f64,samples:u32,spin:Boo
     return Plan{items:row.freeze(),linear:true,visits:samples*4,radial:true,cx:x,cy:y};
 }
 fn pixelIndex(grid:Grid,x:f64,y:f64,c:u32)->u32 {
-    let u=address(grid.u,x,f64_from_u32(grid.width));
-    let v=address(grid.v,y,f64_from_u32(grid.height));
+    let w=f64_from_u32(grid.width);
+    let h=f64_from_u32(grid.height);
+    let u=if x>=0f64 && x<w { x } else { address(grid.u,x,w) };
+    let v=if y>=0f64 && y<h { y } else { address(grid.v,y,h) };
     if u<0f64 || v<0f64 {return grid.width*grid.height*grid.channels;}
     return (g.unsigned(v)*grid.width+g.unsigned(u))*grid.channels+c;
 }
@@ -1526,6 +1528,10 @@ fn materialRead(plane:MaterialPlane,i:u32)->MaterialValue {
             error:if g.largest(v)<m.infinity() {0} else {2}};
     }
     let x=materialLane(s,i,0);
+    if s.stride==1 {
+        let bad=plane.kind==1 && (x<0f64 || x>1f64);
+        return MaterialValue{x:x,y:0f64,z:0f64,w:0f64,a:1f64,bounds:1f64,error:if bad {1} else {0}};
+    }
     let y=materialLane(s,i,1);
     let z=materialLane(s,i,2);
     let w=materialLane(s,i,3);
@@ -1545,16 +1551,22 @@ fn materialTap(plane:MaterialPlane,t:Tap,sum:MaterialValue)->MaterialValue {
     return MaterialValue{x:sum.x+a*(p.x*u),y:sum.y+a*(p.y*v),z:sum.z+a*p.z,w:sum.w+a*p.w,
         a:sum.a+a,bounds:sum.bounds+t.w,error:p.error};
 }
-fn materialTaps(grid:Grid,linear:Bool,q:UV)->List<Tap> {
+fn materialSample(plane:MaterialPlane,q:UV)->MaterialValue {
+    let grid=plane.grid;
     let x=coordinate(q.x,grid.u)*f64_from_u32(grid.width);
     let y=coordinate(q.y,grid.v)*f64_from_u32(grid.height);
-    if !linear {return [tap(floor(x),floor(y),1f64)];}
+    if !plane.linear {
+        let hit=materialTap(plane,tap(floor(x),floor(y),1f64),materialEmpty());
+        return normalizedMaterial(hit);
+    }
     let t=taps(x-0.5f64,y-0.5f64,1f64);
-    return [tap(t.x,t.y,t.tl),tap(t.x+1f64,t.y,t.tr),tap(t.x,t.y+1f64,t.bl),tap(t.x+1f64,t.y+1f64,t.br)];
+    let a=materialTap(plane,tap(t.x,t.y,t.tl),materialEmpty());
+    if t.tr==0f64 && t.bl==0f64 && t.br==0f64 { return normalizedMaterial(a); }
+    let b=materialTap(plane,tap(t.x+1f64,t.y,t.tr),a);
+    let c=materialTap(plane,tap(t.x,t.y+1f64,t.bl),b);
+    return normalizedMaterial(materialTap(plane,tap(t.x+1f64,t.y+1f64,t.br),c));
 }
-fn materialSample(plane:MaterialPlane,q:UV)->MaterialValue {
-    let tapsForLevel=materialTaps(plane.grid,plane.linear,q);
-    let p=foldl(tapsForLevel,materialEmpty(),fn(t)=>fn(z)=>materialTap(plane,t,z));
+fn normalizedMaterial(p:MaterialValue)->MaterialValue {
     if p.a==0f64 {return p;}
     return MaterialValue{..p,x:p.x/p.a,y:p.y/p.a,z:p.z/p.a,w:p.w/p.a};
 }
@@ -1569,7 +1581,8 @@ fn materialWeight(stack:MaterialStack,rule:MaterialRule,p:MaterialValue,q:UV,t:U
     }
     let weight=strength(p.a,gate,rule.opacity,rule.amount);
     if weight==0f64 || !present(stack.above) {return MaterialValue{..p,a:weight};}
-    let high=materialSample(stack.above,t);
+    // The foreground height already uses the same grid and sampling as the gate.
+    let high=if rule.height {p} else {materialSample(stack.above,t)};
     if high.a==0f64 {return MaterialValue{..p,a:0f64};}
     let difference=elevation(high.x,rule.offset,materialSample(stack.below,q).x,rule.bias);
     if !(m.abs(difference)<m.infinity()) {return MaterialValue{..p,error:4};}

@@ -16,11 +16,15 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,218);
-const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(sensorSources\.|waveTopology\.|waveDistributed|waveDelay|waveNetworks\.|waterBoundaries\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
+assert.equal(registered.size,230);
+const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(surfaceState\.|sensorSources\.|waveTopology\.|waveDistributed|waveDelay|waveNetworks\.|waterBoundaries\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,114);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,123);
+for(const name of Object.keys(W.surfaceState)){
+  const entry=registered.get('KIT.world.surfaceState.'+name);
+  assert.equal(entry.partial,!['frame','isFace','prune'].includes(name));
+}
 for(const name of ['create','distribution','correlated','isStream','from','spatial']){
   const entry=registered.get('KIT.random.'+name);
   assert.equal(entry.partial,true);

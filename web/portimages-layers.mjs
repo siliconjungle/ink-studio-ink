@@ -1,8 +1,9 @@
 // Material channel and metadata contracts from paq-graph-image-layering.
 import {numberValue} from './numeric-values.mjs';
 import {makeMaps} from './portimages-maps.mjs';
-export function makeLayers({I,field,chunk,fields,record,valid,validGray,descriptor,wrap,storage,pack,integerMax,
+export function makeLayers({I,bytes,byteTable,slice,field,chunk,fields,record,valid,validGray,descriptor,wrap,storage,pack,integerMax,
   convertColor,ColorSpace,RasterBlendModes},normals,{borders}) {
+  let displayCuts;
   const TypedImageSpatialGeometry=makeMaps(I);
   const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
   const normalSpace = spec => spec.normalSpace ?? 'tangent';
@@ -48,7 +49,7 @@ export function makeLayers({I,field,chunk,fields,record,valid,validGray,descript
   // native representation until the Ink sampler actually visits a texel.
   const empty={grid:{width:0,height:0,channels:1,u:0,v:0},linear:false,kind:0,
     samples:{data:[],stride:1,scale:1,sign:1,premul:false,alpha:false}};
-  function plane(image,name,space,{filter,border={}}={}) {
+  function plane(image,name,space,{filter,border={}}={},reuse) {
     if(!image)return empty;
     const {raster:grid,descriptor:spec}=image;
     const color=spec.intent==='color',normal=name==='normal';
@@ -57,8 +58,13 @@ export function makeLayers({I,field,chunk,fields,record,valid,validGray,descript
         name==='flow'&&integerMax(spec.precision)))
       throw new TypeError('Material layer '+name+' needs unitless data with the expected encoding');
     const stride=color?4:grid.channels;
-    const data=color?new Float64Array(grid.width*grid.height*4):grid.data;
-    if(color){
+    const data=reuse??(color?new Float64Array(grid.width*grid.height*4):grid.data);
+    if(color&&!reuse&&spec.precision==='unorm8'&&spec.alpha!=='premultiplied'&&
+       spec.colorSpace.startsWith('display-p3')===space.startsWith('display-p3')){
+      const table=byteTable(!spec.colorSpace.endsWith('-linear'));
+      for(let p=0;p<grid.width*grid.height;p+=chunk)
+        data.set(bytes.bytePlane(slice(grid.data,p*grid.channels,chunk*grid.channels),grid.channels,table),p*4);
+    }else if(color&&!reuse){
       const read=convertColor(spec,space),rgb=[0,0,0];
       for(let i=0,j=0;i<grid.data.length;i+=grid.channels,j+=4){
         data[j+3]=read(grid.data,i,rgb);
@@ -92,8 +98,11 @@ export function makeLayers({I,field,chunk,fields,record,valid,validGray,descript
       throw new TypeError('Material layer ' + name + ' needs matching units or normal space');
     const spec=descriptor(grid,from),stride=grid.channels,rgba=spec.alpha!=='none';
     const linear=color&&(from.colorSpace.endsWith('-linear')?from.colorSpace:from.colorSpace+'-linear');
-    const encode=color&&ColorSpace.prepare(linear,spec.colorSpace);
-    const stack={back:plane(back,name,linear),front:plane(front,name,linear,settings.sampling),
+    const byteOutput=color&&spec.precision==='unorm8'&&spec.alpha!=='premultiplied';
+    const heightOutput=name==='height'&&stride===1&&spec.domain==='finite';
+    const encode=color&&!byteOutput&&ColorSpace.prepare(linear,spec.colorSpace);
+    const below=plane(back,name,linear);
+    const stack={back:below,front:plane(front,name,linear,settings.sampling,back===front?below.samples.data:undefined),
       mask:mask??empty,below:height?.below??empty,above:height?.above??empty};
     const mode=normal?['rnm','whiteout','lerp'].indexOf(rule.mode):RasterBlendModes[rule.mode];
     const plan={matrix:settings.geometry.projection,vector:normal?settings.inverse:settings.geometry.linear,
@@ -103,6 +112,17 @@ export function makeLayers({I,field,chunk,fields,record,valid,validGray,descript
     const lanes=[0,0,0,0],rgb=[0,0,0];
     const size=grid.width*grid.height;
     for(let start=0;start<size;start+=chunk){
+      if(byteOutput||heightOutput){
+        const source=slice(grid.data,start*stride,chunk*stride);
+        const block=heightOutput?bytes.heightLayer(stack,plan,start,source,spec.precision==='float32'):
+          bytes.byteLayer(stack,plan,start,source,stride,spec.colorSpace.endsWith('-linear')?[]:(displayCuts??=bytes.cuts()));
+        if(block.error===6)throw new RangeError('Image sample exceeds float32 range');
+        if(block.error===5)throw new RangeError(heightOutput?'Image conversion needs finite samples':'Color conversion needs finite RGB components');
+        if(block.error===4)throw new RangeError('Material height difference exceeds its numeric range');
+        if(block.error)throw new RangeError('Material layer mask.layer samples must be in [0, 1]');
+        data.set(block.values,start*stride);
+        continue;
+      }
       const pixels=I.materials(stack,plan,start,Math.min(chunk,size-start));
       for(let j=0;j<pixels.length;j++){
         const pixel=pixels[j],p=start+j,i=p*stride;

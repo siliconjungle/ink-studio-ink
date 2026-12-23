@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portsocial/random.mjs';
-import {randomness} from '../web/portsocial-random.mjs';
-const K=original.KIT,R=K.random,P=randomness(I,K,original.Randomness),s=suite('addressed randomness');
+import {install} from '../web/portsocial.mjs';
+const installed={},calls=new Map();
+const tracked=Object.fromEntries(Object.entries(I).map(([key,fn])=>[key,(...args)=>{
+  calls.set(key,(calls.get(key)??0)+1);
+  return fn(...args);
+}]));
+install({
+  ink:name=>name==='portsocial_random'?tracked:{},
+  original:key=>original[key],
+  provide(path,fn){
+    const names=path.split('.'),method=names.pop(),prefix=names.join('.');
+    if(['Randomness','KIT.random','KIT.procedural.random'].includes(prefix))(installed[prefix]??={})[method]=fn;
+  }
+});
+assert.equal(calls.size,0,'no Ink work during installation');
+const K=original.KIT,R=K.random,P=installed['KIT.random'],s=suite('addressed randomness');
 assert.equal(K.procedural.random,R);
 for(const name of ['create','from','distribution','correlated','isStream'])assert.equal(original.Randomness[name],R[name]);
 function run(fn){try{return {value:fn()};}catch(e){return {error:[e.name,e.message]};}}
@@ -91,4 +105,44 @@ compare('replay handles',api=>{
   root.restore({...snap,streams:[]});
   return {snap,failure,after,result,reset:root.snapshot(),cursors:[a.cursor,b.cursor]};
 });
+// Use actual registered aliases, native frozen handles, and native consumers.
+for(const [prefix,api] of Object.entries(installed)){
+  assert.deepEqual(Object.keys(api).sort(),Object.keys(P).filter(k=>prefix!=='Randomness'||k!=='spatial').sort());
+  for(const [name,fn] of Object.entries(api))assert.equal(fn,P[name]);
+  assert.equal(api.distribution(),R.distribution());
+  const old=R.create('handoff').stream('channel');
+  const root=api.create('handoff'),stream=root.stream('channel');
+  for(const recipe of recipes){
+    const handle=api.distribution(recipe);
+    assert.equal(R.distribution(handle),handle);
+    assert.equal(Object.isFrozen(handle),true);
+    for(const alias of Object.values(installed))assert.equal(alias.distribution(handle),handle);
+    const expected=old.batch(6,handle);
+    const sample=stream.batch(6,handle);
+    assert.deepStrictEqual(sample,expected);
+    s.near(expected,sample,prefix+' recipe',0);
+  }
+  const bundle=api.correlated({channels:[{name:'a',distribution:api.distribution({type:'normal'})}]});
+  assert.equal(R.distribution(bundle),bundle);
+  calls.clear();
+  assert.deepStrictEqual(old.next(bundle),stream.next(bundle));
+  for(const method of ['derive','openUnit','normal','correlate','normalValue','cursor']){
+    assert.ok(calls.get(method),prefix+' must use Ink '+method+' for a published recipe');
+  }
+  const resumed=R.from(root.snapshot()).stream(...stream.path);
+  assert.equal(R.isStream(resumed),true);
+  for(const alias of Object.values(installed)){
+    assert.equal(alias.isStream(stream),true);
+    assert.equal(alias.isStream(resumed),true);
+    assert.equal(alias.isStream({...stream}),false);
+    const restored=alias.from(root.snapshot()).stream(...stream.path);
+    assert.deepStrictEqual(restored.at(5),resumed.at(5));
+    if(alias.spatial){
+      const expected=R.spatial(resumed).sample(1,2,3);
+      assert.deepStrictEqual(alias.spatial(resumed).sample(1,2,3),expected);
+      assert.deepStrictEqual(alias.spatial(stream).sample(1,2,3),expected);
+    }
+  }
+}
+assert.equal(Object.keys(installed).length,3);
 s.report();

@@ -1,5 +1,5 @@
 // Region-field schema and graph ABI from paq-flood-region-images.
-export function makeRegions({P,valid:validImage,descriptor,wrap,fields,alignedGrid},measure,{borders,resample}) {
+export function makeRegions({P,integerMax,valid:validImage,descriptor,wrap,fields,alignedGrid},measure,{borders,resample}) {
   const format = 'ink-studio/region-field', version = 1, maxPixels = 4e6;
   const finite = Number.isFinite, integer = Number.isSafeInteger;
   const pair = (values, valid) => Array.isArray(values) && values.length === 2 && Array.from(values).every(valid);
@@ -38,12 +38,13 @@ export function makeRegions({P,valid:validImage,descriptor,wrap,fields,alignedGr
       throw new RangeError('Flood regions need a bounded grid, valid connectivity, threshold, area and seed');
     const tiling = borders(border, spec.tiling), { u, v } = tiling;
     const wrapX = u === 'wrap', wrapY = v === 'wrap', count = width * height;
-    const samples=new Float64Array(count);
-    for(let p=0;p<count;p++){
+    const scalar=spec.intent!=='color';
+    const samples=scalar?grid.data:new Float64Array(count);
+    if(!scalar)for(let p=0;p<count;p++){
       samples[p]=sample(p);
       if(!finite(samples[p]))throw new RangeError('Flood regions need finite decoded samples');
     }
-    const split=P.flood(samples,{width,height,wrapX,wrapY,minimum:minArea},connectivity===8,threshold,invert);
+    const split=P.flood(samples,{width,height,wrapX,wrapY,minimum:minArea},connectivity===8,threshold,invert,scalar?integerMax(spec.precision)||1:1);
     if(split.rows.length>32768)throw new RangeError('Raster exceeds its connected-component budget');
     const positions=new Float32Array(count*2);
     for(let p=0;p<count;p++){
