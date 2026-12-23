@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portgraph/core.mjs';
-import {install} from '../web/portgraph.mjs';
+import {installCore as install} from '../web/portgraph.mjs';
 
 const {near,vec,random,report}=suite('portgraph-core');
 const paths=new Map(),used=new Set();
@@ -230,6 +230,22 @@ for(const order of ['stack','height','depth']){
     run('raster.'+order,{width:1,height:1,layers});
   run('raster.'+order,{width:1,height:1,layers:[],options:{softness:-1}});
 }
+for(const [path,[before,after]] of paths){
+  if(path.includes('.graphFunctions.operations.')){
+    const [originalOp,portedOp]=paths.get(path.replace('.graphFunctions.','.graph.'));
+    // These are the same factories on two public branches. Every variant
+    // compared above must have the same implementation on both branches.
+    assert.equal(before,originalOp);
+    assert.equal(after,portedOp);
+    used.add(path);
+  }
+  if(path.endsWith('.arrays.broadcast')){
+    for(const options of [undefined,{mode:'cycle'},{mode:'zip'},{mode:'cartesianReverse',limit:5}]){
+      compare([before,after].map(fn=>arrays=>fn(arrays,options)),{a:[1,2],b:[3]},path);
+    }
+    used.add(path);
+  }
+}
 assert.deepEqual(used,new Set(paths.keys()));
-assert.equal(paths.size,37);
+assert.equal(paths.size,47);
 report();

@@ -144,3 +144,104 @@ pub fn graph_integerPower(a:f64,b:f64)->f64 {
     return product;
 }`);
 writeFileSync(new URL('src/portgraph_core.ink',root),output.join('\n')+'\n');
+
+// The socket registry includes opaque handles. Extract their names, not
+// their host validators. The array contract only asks whether a type exists.
+output.splice(0,output.length,output[0],'module StudioGraphGroups;',...output.slice(2,5));
+const ports=declarations('kit/pap-graph-types.js');
+function strings(list){
+  if(!ts.isArrayLiteralExpression(list))throw Error('Expected a graph literal array');
+  return list.elements.map(item=>{
+    if(!ts.isStringLiteral(item))throw Error('Expected a graph string');
+    return item.text;
+  });
+}
+const semantic=ports('semantics').properties.map(p=>[p.name.text,...strings(p.initializer)]);
+const oneOf=(x,values)=>values.map(v=>x+'=='+JSON.stringify(v)).join('||');
+function lookup(name,entries,fallback){
+  for(let i=0;i<entries.length;i+=8){
+    const id='graph_'+name,next=i+8<entries.length?id+(i+8)+'(key)':fallback;
+    output.push((i?'fn '+id+i:'pub fn '+id)+'(key:String)->String {',
+      ...entries.slice(i,i+8).map(([key,value])=>'    if key=='+JSON.stringify(key)+' { return '+JSON.stringify(value)+'; }'),
+      '    return '+next+';','}');
+  }
+}
+lookup('description',semantic,'key');
+lookup('conversion',ports('conversions').properties.map(p=>[p.name.text,p.initializer.text]),'""');
+lookup('environment',declarations('kit/paq-graph-control.js')('environmentTypes').properties.map(p=>[p.name.text,p.initializer.text]),'""');
+const valueTypes=['scalarTypes','vectorTypes','colorTypes'].flatMap(k=>strings(graph(k)));
+valueTypes.push(...graph('types').arguments[0].elements.filter(ts.isStringLiteral).map(x=>x.text));
+function allows(name,values){
+  output.push('pub fn graph_'+name+'(key:String)->Bool {');
+  for(let i=0;i<values.length;i+=8)
+    output.push('    if '+oneOf('key',values.slice(i,i+8))+' { return true; }');
+  output.push('    return false;','}');
+}
+allows('known',ports('checks').properties.map(p=>p.name.text));
+allows('validType',valueTypes);
+allows('validResultType',[...valueTypes,'functionLocals','field']);
+allows('validInputType',[...valueTypes,'functionLocals','field','grayImage','colorImage','array<field>']);
+allows('semantic',semantic.map(([key])=>key));
+for(const i of [2,3])lookup('base'+i,semantic.filter(row=>row[i]).map(row=>[row[0],row[i]]),'""');
+if(semantic.some(row=>row.length>4))throw Error('New graph compatibility base');
+raise('fnCompatible',`(from,to)=>from===to||to==='number'&&(from==='integer'||from==='unitScalar')||
+  to==='unitScalar'&&(from==='number'||from==='integer')`,['string','string']);
+// The two continuations after a terminal yes/no are semantic base expansion
+// and nested array descent. The adapter only unpacks the variable-length type.
+raise('compatibility',`(a,b)=>{
+  if(a===b||a==='any'||b==='any')return 1;
+  if(a==='integer')return b==='number'||b==='pixelCount'||b==='frames'||b==='unitScalar'?1:0;
+  if(b==='integer')return a==='pixelCount'||a==='frames'?1:0;
+  if(b==='typedImage'&&(a==='colorImage'||a==='grayImage'||a==='heightImage'||a==='normalImage'))return 1;
+  if(a==='typedImage'&&(b==='normalImage'||b==='heightImage'||b==='grayImage'))return 1;
+  if(b==='reliefHeight')return a==='heightImage'||a==='typedImage'||a==='scalarRaster'||a==='raster'?1:0;
+  if(a==='raster'&&b==='scalarRaster'||a==='scalarRaster'&&b==='raster')return 1;
+  if(a==='geometry'&&b==='mesh'||a==='mesh'&&b==='geometry'||a==='image'&&b==='raster'||a==='raster'&&b==='image')return 1;
+  return 2;
+}`,['string','string']);
+raise('arrayType',`s=>s.startsWith('array<')&&s.endsWith('>')`,['string']);
+raise('kind',`op=>({keyed:op==='array.mapById',sorting:op==='array.sort',
+  reducing:op==='array.reduce',filtering:op==='array.filter'})`,['string']);
+raise('groupPorts',`({keyed,sorting,reducing,filtering},item,value,accumulator)=>{
+  const element=keyed?'record':item;
+  const result=keyed||sorting||filtering?element:value;
+  return {items:'array<'+element+'>',output:reducing?accumulator:'array<'+result+'>'};
+}`,['{keyed:boolean,sorting:boolean,reducing:boolean,filtering:boolean}','string','string','string']);
+raise('groupError',`({keyed,sorting,reducing,filtering},p)=>{
+  if(!p.item||!p.value||!p.index)return 1;
+  if(keyed&&!p.recordItem)return 2;
+  if(reducing?!p.accumulator:p.extraAccumulator)return 3;
+  if(filtering&&!p.filterResult)return 4;
+  if(sorting&&!p.sortResult)return 5;
+  if(p.items||reducing&&p.initial||sorting&&p.direction)return 6;
+  return 0;
+}`,['{keyed:boolean,sorting:boolean,reducing:boolean,filtering:boolean}',
+  '{item:boolean,value:boolean,index:boolean,recordItem:boolean,accumulator:boolean,extraAccumulator:boolean,filterResult:boolean,sortResult:boolean,items:boolean,initial:boolean,direction:boolean}']);
+raise('order','(a,b,i,j,descending)=>a===b?i-j:a<b?(descending?1:-1):(descending?-1:1)',
+  ['number','number','number','number','boolean']);
+raise('sortDirection',`s=>s==='asc'?1:s==='desc'?-1:0`,['string']);
+raise('laneSeed','(h,c)=>Math.imul(h^c,16777619)>>>0');
+raise('visitBudget','(n,cost)=>!(n*Math.max(1,cost)>100000)');
+raise('zone','(n,limit,ceiling,seed)=>Number.isSafeInteger(n)&&n>=0&&!(n>limit||limit>ceiling)&&Number.isSafeInteger(seed)');
+raise('frame','(t,dt)=>Math.floor(t/dt+1e-8)');
+raise('sampleInfo','(frame,start,dt)=>({frame,time:frame*dt,steps:frame-start})');
+raise('checkpoint','(i,interval,frame)=>i%interval===0||i===frame');
+raise('quantity','(value,a,b,x,y)=>Math.abs(a-b)<=1.7763568394002505e-15*Math.max(a,b)&&x===y?value:(value*a+(x-y))/b');
+raise('groupOutput','(declared,result,single,output)=>!declared||single&&result===output',
+  ['boolean','string','boolean','string']);
+raise('dispatch','(remaining,cost)=>remaining-Math.max(1,cost)');
+raise('branch','condition=>condition?0:1',['boolean']);
+raise('canIterate','(count,limit)=>!(count<0||count>limit)');
+raise('bound','(limit,cap)=>Number.isSafeInteger(limit)&&limit>=1&&limit<=cap');
+raise('counter','n=>n+1');
+raise('inRange','(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max');
+raise('lookup','(found,actual,expected)=>!found?0:actual===expected?1:2',['boolean','string','string']);
+raise('systemType','(custom,declared,expected)=>custom?declared:declared!==""&&declared!==expected?"":expected',
+  ['boolean','string','string']);
+raise('reserved',`name=>name==='__proto__'||name==='prototype'||name==='constructor'`,['string']);
+raise('identifier',`(c,initial,world)=>{
+  if(c>=65&&c<=90||c>=97&&c<=122)return true;
+  if(initial&&!world)return false;
+  return c===95||c>=48&&c<=57||!initial&&(c===45||c===46);
+}`,['number','boolean','boolean']);
+writeFileSync(new URL('src/portgraph_groups.ink',root),output.join('\n')+'\n');

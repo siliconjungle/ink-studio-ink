@@ -1,4 +1,5 @@
 import {vectors} from './portgraph-vectors.mjs';
+import {installGroups} from './portgraph-groups.mjs';
 import {rasterRuns} from './portgraph-raster.mjs';
 import {conversions} from './portgraph-conversions.mjs';
 
@@ -189,7 +190,7 @@ function broadcast(K,{arrays,mode,limit=100000}){
     return [key,axes[j][index]];
   })))};
 }
-export function install({ink,provide}){
+export function installCore({ink,provide}){
   const K=Object.fromEntries(Object.entries(ink('portgraph_core')).filter(([key])=>key.startsWith('graph_'))
     .map(([key,fn])=>[key.slice(6),fn]));
   const api={typed,choose,need,valid,binary,literal,vectorTypes,colors,...arithmetic(K)};
@@ -199,10 +200,19 @@ export function install({ink,provide}){
   function register(key,method,fn,branch='operations.'){
     provide(prefix+branch+key.replaceAll('.','%2E')+'.'+method,fn);
   }
-  for(const [name,fn] of Object.entries({...simple,math:api.math,vector:vectors(K,api),color}))
+  for(const [name,fn] of Object.entries({...simple,math:api.math,vector:vectors(K,api),color})){
     register('fn.'+name,'specialize',fn);
+    provide('KIT.procedural.graphFunctions.operations.fn%2E'+name+'.specialize',fn);
+  }
   register('fn.toInteger','run',integer);
+  provide('KIT.procedural.graphFunctions.operations.fn%2EtoInteger.run',integer);
   for(const [key,fn] of Object.entries({...runs,...rasterRuns(K,valid)}))register(key,'run',fn);
   const align=args=>broadcast(K,args);
   for(const branch of ['operations.','arrays.operations.'])register('array.broadcast','run',align,branch);
+  provide(prefix+'arrays.broadcast',(arrays,{mode,limit}={})=>broadcast(K,{arrays,mode,limit}).value);
 }
+export function install(bridge){
+  installCore(bridge);
+  installGroups(bridge,{literal,valid});
+}
+export {literal,valid};
