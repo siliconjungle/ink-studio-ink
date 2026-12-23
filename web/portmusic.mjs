@@ -1,3 +1,7 @@
+import {installPolyphony} from './portmusic-polyphony.mjs';
+import {installInstruments} from './portmusic-instruments.mjs';
+import {installSubtractive} from './portmusic-subtractive.mjs';
+import {installClap} from './portmusic-clap.mjs';
 import {installReferences} from './portmusic-references.mjs';
 import {installEvidence} from './portmusic-evidence.mjs';
 import {installClips} from './portmusic-clips.mjs';
@@ -169,6 +173,10 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installPolyphony(ink('portmusic_polyphony'),provide);
+  installInstruments(ink('portmusic_instruments'),provide,load);
+  installSubtractive(ink('portmusic_subtractive'),provide,load);
+  installClap(ink('portmusic_clap'),provide,load);
   installReferences(ink('portmusic_references'),provide);
   installEvidence(ink('portmusic_evidence'),provide,load);
   installClips(ink('portmusic_clips'),provide,load,original);

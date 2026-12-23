@@ -2,6 +2,12 @@ import {numberValue as num} from './numeric-values.mjs';
 import {validRaster as valid} from './portpixel-values.mjs';
 import {meshes} from './portpixel-mesh.mjs';
 import {installFilters} from './portpixel-filter.mjs';
+import {installBrushes} from './portpixel-brush.mjs';
+import {installProtection} from './portpixel-protect.mjs';
+import {installLayers} from './portpixel-layers.mjs';
+import {installPatterns} from './portpixel-patterns.mjs';
+import {installCurve} from './portpixel-curve.mjs';
+import {installSchedule} from './portpixel-schedule.mjs';
 import {installRows} from './portpixel-rows.mjs';
 import {installScan} from './portpixel-scan.mjs';
 import {installAddress} from './portpixel-address.mjs';
@@ -35,6 +41,10 @@ function output(source,{width=source.width,height=source.height}={}){return size
 export function install(studio){
   installCanvas(studio);
   installPaint(studio);
+  installBrushes(studio);
+  installProtection(studio);
+  installLayers(studio);
+  installPatterns(studio);
   installPresets(studio);
   installStamps(studio);
   installLookup(studio);
@@ -42,10 +52,13 @@ export function install(studio){
   installPalette(studio,installLook(studio));
   installColor(studio);
   installFilters(studio);
-  installTiles(studio,installIndexed(studio));
+  const indexed=installIndexed(studio);
+  installTiles(studio,indexed);
+  installSchedule(studio,indexed);
   const warp=installWarp(studio);
   installTime(studio,warp);
   installAddress(studio,warp);
+  installCurve(studio,warp);
   installScan(studio,warp);
   installRows(studio);
 }

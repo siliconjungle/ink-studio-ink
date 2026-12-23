@@ -10,14 +10,27 @@ import {math} from '../web/geometry.mjs';
 import {deformation} from '../web/animation-deform.mjs';
 import {surfaces} from '../web/animation-surface.mjs';
 import {installLandmarks} from '../web/animation-landmarks.mjs';
+import {functions as portfield_draw} from '../build/portfield/draw.mjs';
+import {functions as portfield_track} from '../build/portfield/track.mjs';
+import {functions as sceneCore} from '../build/portscene/core.mjs';
+import {installDraw} from '../web/portfield-draw.mjs';
+import {scene} from '../web/portscene-mesh.mjs';
 
 const {near,vec,report}=suite('Tracked landmarks, planar Jacobians, oblique charts, normals and splat covariance');
 const A=original.KIT.procedural.motionDeformation,foot=original.SplatFootprints,deform=deformation(D,math(G));
 Object.assign(deform,surfaces(S,R,T,D,deform,foot.setFrames));
-const load=path=>path.split('.').reduce((item,key)=>item[key],original);
+const modules={portfield_draw,portfield_track},services=new Map();
+installDraw({ink:name=>modules[name]??{},provide:(name,fn)=>services.set(name,fn)},{});
+services.set('KIT.procedural.sceneGraph.mesh',scene(sceneCore,{}).A.mesh);
+const load=path=>{
+  if(services.has(path))return services.get(path);
+  const value=path.split('.').reduce((item,key)=>item[key],original);
+  assert.notEqual(typeof value,'function',path);
+  return value;
+};
 const methods=new Map(),prefix='KIT.procedural.motionDeformation.';
 installLandmarks({ink:name=>{assert.equal(name,'animation_landmarks');return I;},load,
-  provide:(path,fn)=>methods.set(path,fn)},deform);
+  provide(path,fn,options){assert.ok(!options?.partial,path);methods.set(path,fn);}},deform);
 const B=Object.fromEntries([...methods].map(([name,fn])=>[name.slice(prefix.length),fn]));
 assert.equal(B.map3D,methods.get('KIT.deform.motion'));
 assert.equal(A.map3D,original.KIT.deform.motion);

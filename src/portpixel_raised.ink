@@ -59,3 +59,15 @@ record Shape_coordinate_0 {offset:f64,scale:f64,}
 pub fn coordinate(web_local_0:Shape_coordinate_0,web_local_1:f64)->f64 {
 return number.subtract(number.divide(number.subtract(number.add(web_local_1,f64_from_bits(4602678819172646912)),(web_local_0).offset),(web_local_0).scale),f64_from_bits(4602678819172646912));
 }
+// kit/kpx-pixel level
+pub fn level(web_local_0:f64,web_local_1:f64)->f64 {
+return choose(number.truthy(web_local_1),number.multiply(web_local_0,numeric.pow(f64_from_bits(4611686018427387904),number.round(numeric.log2(number.divide(web_local_1,web_local_0))))),web_local_0);
+}
+// kit/kpx-pixel rampStep
+pub fn rampStep(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_0,f64_from_bits(4607182418800017408)),number.add(web_local_1,web_local_2)));
+}
+// kit/kpx-pixel uvOf
+pub fn uvOf(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->List<f64> {
+return choose((numeric.abs(web_local_4)>f64_from_bits(4604480259023595110)),[web_local_0,web_local_2,f64_from_bits(0)],choose((numeric.abs(web_local_3)>numeric.abs(web_local_5)),[number.multiply(web_local_2,numeric.sign(choose(number.truthy(web_local_3),web_local_3,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4607182418800017408)],[number.multiply(number.negate(web_local_0),numeric.sign(choose(number.truthy(web_local_5),web_local_5,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4611686018427387904)]));
+}

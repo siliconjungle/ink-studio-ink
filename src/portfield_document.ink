@@ -71,3 +71,32 @@ pub fn serialize(tags:List<Tag>)->List<String> {
     let rows=foldl(tags,initial,fn(tag)=>fn(q)=>emitTag(q,tag));
     return repeat_until(48,rows,fn(s)=>s.depth==0,fn(i)=>fn(s)=>flush(s)).out.freeze();
 }
+
+// The XML lexer validates tag pairing and exposes preorder depths. Recover
+// parent slots and reserve generated names even for forward ID collisions.
+record Opening {depth:u32,named:Bool,reserved:u32,}
+record Slot {parent:u32,name:u32,}
+pub fn assemble(rows:List<Opening>)->List<Slot> {
+    let n=length(rows);
+    var used:Buffer<Bool>=buffer_fill(n+1,false);
+    for row in rows {
+        if row.reserved>0 && row.reserved<=n {used=used.set(row.reserved,true);}
+    }
+    let taken=used.freeze();
+    var path:Buffer<u32>=buffer_fill(49,n);
+    var next:u32=1;
+    var index:u32=0;
+    var out:Buffer<Slot>=Buffer.empty();
+    for row in rows {
+        let parent=path.at_or(row.depth,n);
+        path=path.set(row.depth+1,index);
+        index=index+1;
+        if row.named {out=out.push(Slot{parent:parent,name:0});}
+        else {
+            let name=repeat_until(n,next,fn(i)=>!taken.at_or(i,false),fn(k)=>fn(i)=>i+1);
+            next=name+1;
+            out=out.push(Slot{parent:parent,name:name});
+        }
+    }
+    return out.freeze();
+}

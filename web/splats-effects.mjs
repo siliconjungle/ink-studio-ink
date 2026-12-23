@@ -1,6 +1,7 @@
 import {point} from './geometry-values.mjs';
 import {installStamps} from './splats-stamps.mjs';
 import {installEmitter} from './splats-emitter.mjs';
+import {installLayers} from './splats-layers.mjs';
 
 const vector = (value,n) => Array.isArray(value) && value.length===n && Array.from(value).every(Number.isFinite);
 const xyz = p => point([+p[0],+p[1],+p[2]]);
@@ -12,6 +13,7 @@ export function installEffects({ink,provide,load}) {
   const I = ink('splats_effects');
   installStamps({ink,provide,load},vector);
   installEmitter({ink,provide,load},I,vector);
+  installLayers({ink,provide,load},I,vector,coordinates,queried,raster);
   const axesError = 'Projection axes need distinct, nonzero directions';
   function project({ type = 'plane', origin = [0, 0, 0], along = [1, 0, 0], across = [0, 0, 1],
     up = [0, 1, 0], points, radius = 1 } = {}) {
@@ -53,10 +55,15 @@ export function installEffects({ink,provide,load}) {
       return Uint8Array.from(frame);
     });
     const image = {width,height,channels,fps,repeat,wrap,frames:pixels.length};
-    return ({u,v},offset,scale,time,slot) => {
+    return ({u,v},offset,scale,time,slot,result) => {
       const {frame,offset:q}=I.texel(image,{u,v},pair(offset),pair(scale),time);
       if (q<0) return 0;
       const data=pixels[frame];
+      if(result){
+        const [r,g,b,a]=ink('splats_layers').pixel(data[q],data[q+1],data[q+2],channels===4?data[q+3]:255);
+        result.set([r,g,b]);
+        return a;
+      }
       return I.channel(slot,data[q],data[q+1],data[q+2],channels===4?data[q+3]:255);
     };
   }
@@ -191,7 +198,6 @@ export function installEffects({ink,provide,load}) {
   provide('SplatEffects.fieldMask',fieldMask);
   for (const root of ['SplatEffects.','KIT.splatEffects.']) {
     provide(root+'project',project);
-    // Indexed masks require the external PixelStamps layout and frame service.
-    provide(root+'prepareMask',prepareMask,{partial:true});
+    provide(root+'prepareMask',prepareMask);
   }
 }

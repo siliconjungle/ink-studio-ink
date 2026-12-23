@@ -3,10 +3,13 @@ import {original,suite} from './geometry-reference.mjs';
 import {functions as G} from '../build/portfield/graph.mjs';
 import {functions as S} from '../build/portfield/sample.mjs';
 import {functions as I} from '../build/portfield/surface.mjs';
+import {functions as paint} from '../build/portfield/paint.mjs';
+import {functions as eliminate} from '../build/portfield/eliminate.mjs';
+import {functions as poisson} from '../build/portfield/poisson.mjs';
 import {installSurface} from '../web/portfield-surface.mjs';
 const {near,report,vec}=suite('portfield-surface');
 const ref=original.KIT.procedural.sampling,api={};
-installSurface({ink:key=>key==='portfield_graph'?G:key==='portfield_sample'?S:I,provide:(key,fn)=>api[key.split('.').at(-1)]=fn});
+installSurface({ink:key=>key==='portfield_poisson'?poisson:key==='portfield_eliminate'?eliminate:key==='portfield_paint'?paint:key==='portfield_graph'?G:key==='portfield_sample'?S:I,provide:(key,fn)=>api[key.split('.').at(-1)]=fn});
 function test(key,...args){
   let value;
   try{value=ref[key](...args);}catch(e){assert.throws(()=>api[key](...args),{message:e.message,name:e.name});return;}
@@ -35,4 +38,31 @@ const marks=[{triangle:0,weights:[.25,.5,.25],sigma:[.45,.8],color:0x123456},
   {triangle:1,weights:[.1,.2,.7],direction:[1,1,0],sigma:[.8,.6],color:0xff6000,opacity:.8}];
 test('bakeSurfacePaint',mesh,marks);test('bakeSurfacePaint',mesh,marks,{maxTraversals:1});
 test('bakeSurfacePaint',mesh,[]);test('poisson',{});
+const fan={positions:new Float32Array(vertices.flat()),indices:Uint16Array.from(
+  Array.from({length:38},(_,i)=>[0,i+1,i+2]).flat())};
+test('bakeSurfacePaint',fan,Array.from({length:8},(_,i)=>({...marks[i%2],triangle:i*3})));
+const degenerate={...mesh,indices:[0,0,1,0,1,2]};
+test('bakeSurfacePaint',degenerate,marks);
+test('bakeSurfacePaint',degenerate,[{...marks[0],opacity:0},marks[1]]);
+for(const coords of [Array.from({length:15},()=>[0,0]),
+  Array.from({length:81},(_,i)=>[i%9-4,Math.floor(i/9)-4]),vertices]){
+  for(const count of [1,7,coords.length])for(const progressive of [false,true]){
+    test('eliminate',coords,{count,progressive,radius:2.5});
+    test('eliminate',coords,{count,progressive,weights:coords.map((_,i)=>1+i%3)});
+  }
+}
+const bounds={min:[0,0],max:[2,2]};
+for(const opts of [{maxChecks:1},{maxTrials:1},{seeds:[[1,1],[1,1]]},{seeds:[[3,3]]},{maxPoints:1},
+  {mask:()=>false,reseed:3},{axisScale:[3,.6],reseed:2},{seeds:[[1,1],[.2,.2]],maxTrials:1}]){
+  for(const radius of [.4,()=>.4])test('poisson',{bounds,radius,minRadius:.4,maxRadius:.4,attempts:5,...opts});
+}
+const visits=[];
+for(const system of [ref,api]){
+  const calls=[];
+  const result=system.poisson({bounds,minRadius:.25,maxRadius:.5,attempts:4,seed:42,reseed:2,
+    mask:p=>{assert.ok(Object.isFrozen(p));calls.push(['mask',p]);return p[0]>.5;},
+    radius:p=>{calls.push(['radius',p]);return .3;}});
+  visits.push({calls,result});
+}
+near(visits[0],visits[1]);
 report();

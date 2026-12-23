@@ -214,7 +214,6 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
 
   const majorAxis=(direction,axis,angle)=>xyz(I.major(pack(direction),pack(axis),angle));
   const capTypes = ['rounded', 'blunt', 'tapered', 'fading'];
-  const smooth=I.smooth;
   function endStyle(value = 'rounded') {
     const type = typeof value === 'string' ? value : value?.type;
     const length = typeof value === 'string' ? .16 : value?.length ?? .16;
@@ -242,94 +241,21 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
     });
   }
 
-  function joinRanges(join, closed) {
-    const half = join.length / 2;
-    return (closed ? [-1, 0, 1] : [0]).map(shift =>
-      [Math.max(0, join.at + shift - half), Math.min(1, join.at + shift + half)]).filter(([a, b]) => a < b);
-  }
-
-  function strandEnds(knots, lengths, total, caps, joins, closed, profileCuts) {
-    const cuts = new Set(profileCuts);
-    const add = (from, to) => {
-      for (let i = 0; i <= 24; i++) cuts.add(from + (to - from) * i / 24);
-    };
-    const gaps = [];
-    for (const join of joins) for (const [from, to] of joinRanges(join, closed)) {
-      if (join.type === 'break') {
-        gaps.push({ from, to });
-        cuts.add(from);
-        cuts.add(to);
-      } else add(from, to);
+  const capRow=c=>({kind:capTypes.indexOf(c.type),span:c.length});
+  const joinRow=j=>({at:j.at,span:j.length,gap:j.type==='break',strength:j.strength??0,spread:j.spread??0});
+  function strandEnds(knots,lengths,total,caps,joins,closed,profileCuts){
+    const a=capRow(caps.start),b=capRow(caps.end);
+    const {runs,stops}=I.edits(profileCuts,joins.map(joinRow),a,b,!!closed);
+    const points=knots.map(pack);
+    function plane(u,sign){
+      const p=I.boundary(points,lengths,total,u,sign);
+      return p.ok?{point:xyz(p.point),normal:xyz(p.normal),segment:p.segment,blend:p.blend,sign}:null;
     }
-    gaps.sort((a, b) => a.from - b.from);
-    const merged = [];
-    for (const gap of gaps) {
-      const last = merged.at(-1);
-      if (last && last.to >= gap.from) last.to = Math.max(last.to, gap.to);
-      else merged.push(gap);
+    for(const run of runs){
+      if(run.bluntStart)run.start=plane(run.from,1);
+      if(run.bluntEnd)run.end=plane(run.to,-1);
     }
-    const runs = [];
-    let from = 0;
-    for (const gap of merged) {
-      if (gap.from > from) runs.push({ from, to: gap.from, bluntStart: from > 0, bluntEnd: true });
-      from = gap.to;
-    }
-    if (from < 1) runs.push({ from, to: 1, bluntStart: from > 0, bluntEnd: false });
-    if (!closed && runs[0]?.from === 0) {
-      runs[0].bluntStart = caps.start.type === 'blunt';
-      if (caps.start.type === 'fading' || caps.start.type === 'tapered') add(0, caps.start.length);
-    }
-    if (!closed && runs.at(-1)?.to === 1) {
-      runs.at(-1).bluntEnd = caps.end.type === 'blunt';
-      if (caps.end.type === 'fading' || caps.end.type === 'tapered') add(1 - caps.end.length, 1);
-    }
-    // The plane uses the tangent on the visible side of the authored boundary.
-    function plane(u, sign) {
-      const at = u * total, tolerance = total * 1e-12;
-      let distance = 0;
-      for (let i = 0; i < lengths.length; i++) {
-        const length = lengths[i];
-        if (length < 1e-7) continue;
-        const end = distance + length;
-        if (sign > 0 ? at < end - tolerance || end === total : at <= end + tolerance) {
-          const blend = Math.max(0, Math.min(1, (at - distance) / length));
-          return { point: K.V.lerp(knots[i], knots[i + 1], blend),
-            normal: K.V.mul(K.V.sub(knots[i + 1], knots[i]), sign / length), segment: i, blend, sign };
-        }
-        distance = end;
-      }
-      return null;
-    }
-    for (const run of runs) {
-      if (run.bluntStart) run.start = plane(run.from, 1);
-      if (run.bluntEnd) run.end = plane(run.to, -1);
-    }
-    return { runs, stops: [...cuts].filter(u => u > 0 && u < 1).sort((a, b) => a - b) };
-  }
-
-  function endWeights(sample, run, caps, closed) {
-    if (closed) return [1, 1];
-    let width = 1, fade = 1;
-    for (const [name, active, distance] of [['start', run.from === 0, sample.u], ['end', run.to === 1, 1 - sample.u]]) {
-      const cap = caps[name];
-      if (!active || distance >= cap.length) continue;
-      if (cap.type === 'tapered') width *= smooth(distance / cap.length);
-      if (cap.type === 'fading') fade *= smooth(distance / cap.length);
-    }
-    return [width, fade];
-  }
-
-  function poolAt(sample, pools, closed) {
-    let spread = 1, density = 1, tint;
-    for (const pool of pools) {
-      const delta = Math.abs(sample.u - pool.at), distance = closed ? Math.min(delta, 1 - delta) : delta;
-      const weight = smooth(1 - 2 * distance / pool.length);
-      if (weight === 0) continue;
-      spread += weight * pool.spread;
-      density += weight * pool.strength;
-      if (pool.color) tint = [...(tint ?? []), [pool.color, weight]];
-    }
-    return { spread, density, tint };
+    return {runs,stops,a,b};
   }
 
   const styledOpacity=(base,fade,density,edge)=>I.opacity(base,fade,density,edge==='hard');
@@ -350,10 +276,8 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
         if (!contains(hi)) hi = uv;
         return K.V.mul(K.V.sub(read(hi).p, read(lo).p), 1 / (hi[i] - lo[i]));
       });
-      const aa = K.V.dot(du, du), ab = K.V.dot(du, dv), bb = K.V.dot(dv, dv);
-      const det = aa * bb - ab * ab, a = K.V.dot(side, du), b = K.V.dot(side, dv);
-      if (!(det > aa * bb * 1e-10)) return {};
-      return { side, gradient: [(a * bb - b * ab) / det, (b * aa - a * ab) / det] };
+      const gradient=I.gradient(pack(side),pack(du),pack(dv));
+      return gradient.length?{side,gradient}:{};
     };
   }
 
@@ -458,6 +382,7 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
     const profileCuts = profileStops([profileWidth, profileTaper, framed && profileTwist, ...Object.values(materials),
       ...Object.values(light ?? {})], profileSamples);
     const caps = capStyles(capInput), joins = joinStyles(joinInput), pools = joins.filter(join => join.type === 'pool');
+    const poolRows=pools.map(joinRow);
     const endEdits = joins.length || caps.start.type !== 'rounded' || caps.end.type !== 'rounded';
     const fixedColor = typeof color === 'function' ? null : rgb(color);
     const timing = timingProgram(source, options);
@@ -547,8 +472,9 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
           const run = ends?.runs[runIndex];
           const active = !ends || run && sample.u >= run.from;
           if (active && (next - previous) * length >= 1e-7) {
-            const [tip, fade] = ends ? endWeights(sample, run, caps, closed) : [1, 1];
-            const pool = ends ? poolAt(sample, pools, closed) : { spread: 1, density: 1 };
+            const pool=ends?I.weights(u,run.from===0,run.to===1,ends.a,ends.b,poolRows,!!closed):
+              {tip:1,fade:1,spread:1,density:1,weights:[]};
+            const {tip,fade}=pool;
             const strandRadius = profileWidth ? profileWidth.sample(sample) / 2 : radius ?? strand.radiusAt?.(arc) ?? baseRadius;
             const size = I.size(strandRadius,profileTaper.sample(sample),tip,pool.spread);
             const rowOpacity = styledOpacity(materials.opacity?.sample(sample) ?? opacity, fade, pool.density, edge);
@@ -556,7 +482,8 @@ export function author(I,drivers,K,CurveBundles,PixelLook,makeBuilder,selectors)
             segments++;
             const role = materials.paletteRole?.sample(sample), pigment = materials.pigment?.sample(sample);
             let shade=role||pigment?xyz(I.tint(pack(role??pigment),pack(pigment??role),!!(role&&pigment))):fixedColor??rgb(color(sample));
-            for(const [tone,weight] of pool.tint??[])shade=xyz(I.pigment(pack(shade),pack(tone),weight));
+            for(const [i,weight] of pool.weights.entries())if(weight&&pools[i].color)
+              shade=xyz(I.pigment(pack(shade),pack(pools[i].color),weight));
             const roughness = materials.roughness?.sample(sample) ?? light?.roughness.sample(sample);
             const emission = materials.emission?.sample(sample) ?? 0;
             const emissionColor = materials.emissionColor?.sample(sample) ?? shade;

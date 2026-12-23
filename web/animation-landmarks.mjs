@@ -125,12 +125,11 @@ export function landmarkMotion(I,deform,load){
 
 export function installLandmarks({ink,provide,load},deform){
   const {instantiate,...methods}=landmarkMotion(ink('animation_landmarks'),deform,load);
-  for(const [name,fn] of Object.entries(methods))
-    provide(prefix+name,fn,{partial:name==='track'||name==='mesh'});
+  for(const [name,fn] of Object.entries(methods))provide(prefix+name,fn);
   provide('KIT.deform.motion',methods.map3D);
-  provide(prefix+'operations.motion%2Elandmarks.instantiate',instantiate,{partial:true});
+  provide(prefix+'operations.motion%2Elandmarks.instantiate',instantiate);
   provide(prefix+'operations.geo%2EmotionMesh.run',({source,control,options})=>
-    ({value:methods.mesh(source,control,options)}),{partial:true});
+    ({value:methods.mesh(source,control,options)}));
   provide(prefix+'operations.scene%2EmotionSplats.run',({source,ids,control,options})=>
     ({value:methods.splats(source,ids,control,options)}));
 }

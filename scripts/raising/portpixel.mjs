@@ -44,6 +44,13 @@ raise('pixel-paint-tools',{modulo:undefined,corner:['number[2]','number[2]','num
 raise('pixel-canvas-transforms',{coordinate:['{offset:number,scale:number}','number']},src=>
   src.replace('function coordinate(map,value,axis)','function coordinate(map,value)')
     .replace('map.offset[axis])/map.scale[axis]','map.offset)/map.scale'));
+// The pixel pattern kernels return ramp indices. Keep the user's ramp on
+// the host so arbitrary entries retain their identity across texture calls.
+raise('kit/kpx-pixel',{level:undefined,uvOf:undefined,rampStep:undefined},src=>
+  src.replace('const step = (ramp, b, d) => ramp[Math.max(0, Math.min(ramp.length - 1, b + d))];',
+    'const rampStep = (count, b, d) => Math.max(0, Math.min(count - 1, b + d));')
+    .replace('Math.sign(nx || 1)','Math.sign(nx ? nx : 1)')
+    .replace('Math.sign(nz || 1)','Math.sign(nz ? nz : 1)'));
 writeFileSync('src/portpixel_raised.ink',code.join('\n')+'\n');
 
 // Extract plain authored data once. Do not ship Studio's preset functions.

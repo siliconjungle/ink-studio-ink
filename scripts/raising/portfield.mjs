@@ -42,3 +42,17 @@ const fn=ts.createSourceFile('crossing.js','const sample='+crossing.replace('})=
   .statements[0].declarationList.declarations[0].initializer;
 affine.push(emitScalarInk(fn,'crossing',{types:['{x:number,direction:number,dx:number,dy:number,y:number}','number']}).source);
 writeFileSync('src/portfield_affine.ink',affine.join('\n')+'\n');
+
+// Shared sampling primitives for Voronoi sites and directed plumes.
+const helpers=['module StudioPortfieldGeneratorMath;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
+for(const file of ['par-generate-base','par-generate-flow-shapes']){
+  const src=ts.createSourceFile(file+'.js',readFileSync(root+'kit/'+file+'.js','utf8'),ts.ScriptTarget.Latest,true);
+  function visit(node){
+    if(ts.isFunctionDeclaration(node)&&node.name?.text==='hash')helpers.push(emitScalarInk(node,'hash').source);
+    if(ts.isVariableDeclaration(node)&&['unit','wrap'].includes(node.name.getText())&&ts.isArrowFunction(node.initializer))
+      helpers.push(emitScalarInk(node.initializer,node.name.getText()).source);
+    ts.forEachChild(node,visit);
+  }
+  ts.forEachChild(src,visit);
+}
+writeFileSync('src/portfield_generator_math.ink',helpers.join('\n')+'\n');

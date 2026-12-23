@@ -214,3 +214,22 @@ const blend=findOne(publish,node=>ts.isBinaryExpression(node)&&node.left.getText
 control('blend','cursor,j,fade,duration,old,fresh',['number','number','{sample:number}','number','number','number'],
   'const weight='+weight.getText()+';return '+blend.right.getText().replaceAll('[j]','')+';');
 writeFileSync(new URL('src/portagents_controlmath.ink',root),math.join('\n')+'\n');
+
+// Keep the two tolerance policies and conservation identity in sync with
+// the pinned ledger. Expand immutable JS constants before scalar lowering.
+const flow=ts.createSourceFile('flow.js',read('pu61-logistics-flow'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const formulas=['// Generated from pu61-logistics-flow by scripts/raising/portagents.mjs',
+  'module StudioFlowMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function formula(name,params,expr){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+params+'){return '+expr+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(expr);
+  formulas.push(emitScalarInk(file.statements[0],name,{types:params.split(',').map(()=>'number')}).source);
+}
+for(const name of ['close','rounded']){
+  const arrow=findOne(flow,node=>ts.isVariableDeclaration(node)&&node.name.getText()===name).initializer;
+  formula(name,'a,b',arrow.body.getText().replace('Number.EPSILON',String(Number.EPSILON)));
+}
+const ledger=findOne(flow,node=>ts.isFunctionDeclaration(node)&&node.name.text==='ledger');
+const residual=findOne(ledger,node=>ts.isPropertyAssignment(node)&&node.name.getText()==='error');
+formula('residual','total,initial,produced,consumed,received,sent',residual.initializer.getText().replaceAll('[i]',''));
+writeFileSync(new URL('src/portagents_flowmath.ink',root),formulas.join('\n')+'\n');

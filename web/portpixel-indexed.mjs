@@ -163,5 +163,5 @@ export function installIndexed({ink,load,provide}) {
     provide(prefix+name,fn);
     provide(prefix+'operations.fx%2E'+name+'.run',runs[name]);
   }
-  return {view,channel,int,tuple,plane};
+  return {view,channel,int,tuple,plane,prepare};
 }

@@ -171,5 +171,5 @@ export function installStamps({ink,provide,load},vector) {
   }
 
   provide('KIT.splatEffects.field',field);
-  provide('KIT.splatEffects.context',context,{partial:true});
+  provide('KIT.splatEffects.context',context);
 }

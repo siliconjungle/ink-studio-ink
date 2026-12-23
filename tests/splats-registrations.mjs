@@ -35,11 +35,21 @@ assert.ok(!entries.has('KIT.curveSplats.strandLod.visible'));
 for(const key of Object.keys(original.SplatFootprints).filter(k=>typeof original.SplatFootprints[k]==='function'))
   assert.equal(entries.get('SplatFootprints.'+key)?.partial,false,key);
 for(const key of Object.keys(original.KIT.splatEffects))
-  assert.equal(entries.get('KIT.splatEffects.'+key)?.partial,['prepareMask','context','surfaceSource'].includes(key),key);
+  assert.equal(entries.get('KIT.splatEffects.'+key)?.partial,key==='surfaceSource',key);
 for(const key of ['bundle','draw','bind','grow','bakedRibbon','world'])
   assert.equal(entries.get('KIT.curveSplats.'+key)?.partial,true,key);
 for(const key of ['appendStatic','join','subset'])
   assert.equal(entries.get('SplatProvenance.'+key)?.partial,false,key);
+for(const key of ['layer','colorCurve','colorLut','colorStack','prepareMask'])
+  assert.equal(entries.get('SplatEffects.'+key)?.partial,false,key);
+for(const key of Object.keys(original.KIT.light).filter(k=>typeof original.KIT.light[k]==='function'))
+  assert.equal(entries.get('KIT.light.'+key)?.partial,false,key);
+for(const key of Object.keys(original.KIT.procedural.lod).filter(k=>typeof original.KIT.procedural.lod[k]==='function'))
+  assert.equal(entries.get('KIT.procedural.lod.'+key)?.partial,['mergeSplats','reduceWorld'].includes(key),key);
+for(const key of Object.keys(original.KIT.procedural.lod.preview))
+  assert.ok(entries.has('KIT.procedural.lod.preview.'+key),key);
+for(const key of ['compile','restore'])
+  assert.equal(entries.get('KIT.splatInteractionDetail.'+key)?.partial,false,key);
 for(const key of Object.keys(original.SplatProvenance))
   assert.equal(studio.load('SplatProvenance.'+key),studio.load('KIT.procedural.splatProvenance.'+key));
 const {near,report}=suite('Lighting and splat installer paths with celestial relighting');

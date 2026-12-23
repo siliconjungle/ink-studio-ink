@@ -1,3 +1,4 @@
+import {installGenerator} from './portfield-generator.mjs';
 import {installSample} from './portfield-sample.mjs';
 import {installAttributes} from './portfield-attributes.mjs';
 import {installVector} from './portfield-vector.mjs';
@@ -9,6 +10,7 @@ import {installDraw} from './portfield-draw.mjs';
 
 export function install(studio){
   installFields(studio);
+  installGenerator(studio);
   installSurface(studio);
   installVector(studio);
   installAttributes(studio);

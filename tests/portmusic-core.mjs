@@ -18,7 +18,7 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,133);
+assert.equal(registered.size,152);
 const expectedPartial=new Set();
 for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])expectedPartial.add(name+'.makePhrase');
 for(const name of ['KIT.music.composer.motif','KIT.procedural.musicComposer.motif','KIT.procedural.musicMotif'])
@@ -30,7 +30,8 @@ for(const key of ['CompositionMoves.intervals','HarmonicBridge.chord','NoteExpre
   'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',
   'Ambience.open','LiveScoring.open','Timing.compile','Timing.resolveItems','TimingEdits.compile',
   'CritiqueEvidence.address','CritiqueEvidence.stats','CritiqueEvidence.measure','CritiqueEvidence.snippets',
-  'CritiqueDiagnosis.describeAttack','CritiqueDiagnosis.trimAttack'])
+  'CritiqueDiagnosis.describeAttack','CritiqueDiagnosis.trimAttack',
+  'Instruments.compile','Subtractive.articulate','ScoreSynth.render','Clap.events','Clap.render'])
   expectedPartial.add('KIT.procedural.music'+key);
 assert.deepEqual(partial,expectedPartial);
 for(const notes of [undefined,[],[null],['C4',60,'D5',null,74],['G#9']]){

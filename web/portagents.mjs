@@ -1,3 +1,6 @@
+import {supplyQuery} from './portagents-supply.mjs';
+import {flow} from './portagents-flow.mjs';
+import {bonds} from './portagents-bonds.mjs';
 import {lifecycle} from './portagents-lifecycle.mjs';
 import {models} from './portagents-models.mjs';
 import {modelChanges} from './portagents-changes.mjs';
@@ -98,7 +101,26 @@ export function installLifecycle({ink,original,provide}){
       provide('KIT.world.'+group+'.'+key,fn,{partial:!['begin','validate','reservation','deferred'].includes(key)});
 }
 
+export function installBonds({ink,provide}){
+  for(const [key,fn] of Object.entries(bonds(functions(ink('portagents_bonds')))))
+    provide('KIT.world.materialBonds.'+key,fn,{partial:false});
+}
+
+export function installFlow({ink,original,provide}){
+  const groups=flow(functions(ink('portagents_flow')),original('KIT.world'));
+  for(const [group,methods] of Object.entries(groups))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:key==='advance'||key==='work'||key==='compile'});
+}
+
+export function installSupply({ink,provide}){
+  provide('KIT.world.logisticsQuery.create',supplyQuery(functions(ink('portagents_supply'))),{partial:true});
+}
+
 export function install(studio){
+  installSupply(studio);
+  installFlow(studio);
+  installBonds(studio);
   installLifecycle(studio);
   installModels(studio);
   installChanges(studio);

@@ -9,6 +9,9 @@ import {strokes} from './splats-strokes.mjs';
 import {installAuthor} from './splats-author.mjs';
 import {bakedRibbon} from './splats-ribbon.mjs';
 import {installEffects} from './splats-effects.mjs';
+import {installLod} from './splats-lod.mjs';
+import {installDeposition} from './splats-deposition.mjs';
+import {installPreview} from './splats-preview.mjs';
 
 export function install(studio){
   const {ink,load,provide}=studio;
@@ -18,6 +21,9 @@ export function install(studio){
   installDrivers(studio);
   installAuthor(studio);
   installEffects(studio);
+  installLod(studio);
+  installDeposition(studio);
+  installPreview(studio);
   provide('KIT.curveSplats.bakedRibbon',bakedRibbon(ink('splats_ribbon'),load),{partial:true});
   let stroke;
   for(const name of ['surfacePath','carve']){

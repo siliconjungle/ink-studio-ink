@@ -1,60 +1,9 @@
 import {freeze} from './portfield-data.mjs';
 import {hash,array,xyz} from './portfield-sample.mjs';
 const point3=([x,y,z=0])=>({x,y,z});
-/* Internal binary min-heap shared by bounded procedural searches. */
-class ProceduralHeap {
-  constructor(before) {
-    this.items = [];
-    this.before = before;
-  }
-
-  get size() {
-    return this.items.length;
-  }
-
-  peek() {
-    return this.items[0];
-  }
-
-  push(value) {
-    const { items, before } = this;
-    let i = items.length;
-    items.push(value);
-    while (i > 0) {
-      const parent = (i - 1) >>> 1;
-      if (!before(value, items[parent])) break;
-      items[i] = items[parent];
-      i = parent;
-    }
-    items[i] = value;
-  }
-
-  pop() {
-    const { items, before } = this;
-    const first = items[0],
-      last = items.pop();
-    if (!items.length) return first;
-    let i = 0;
-    for (;;) {
-      let child = i * 2 + 1;
-      if (child >= items.length) break;
-      if (child + 1 < items.length && before(items[child + 1], items[child])) child++;
-      if (!before(items[child], last)) break;
-      items[i] = items[child];
-      i = child;
-    }
-    items[i] = last;
-    return first;
-  }
-}
-
 export function installSurface({ink,provide}){
-  const I=ink('portfield_surface'),S=ink('portfield_sample');
-  const binary=fn=>(a,b)=>array(fn(xyz(a),xyz(b)));
-  const V={len:a=>S.length3(xyz(a)),dist:(a,b)=>S.dist(xyz(a),xyz(b)),add:binary(I.add),sub:binary(S.sub),
-    cross:binary(S.cross),mul:(a,k)=>array(I.mul(xyz(a),k)),norm:binary(I.norm),
-    mad:(a,b,k)=>array(I.mad(xyz(a),xyz(b),k)),dot:(a,b)=>I.dot(xyz(a),xyz(b))};
-  const tangent=binary(I.tangent),transport=(v,a,b)=>array(I.transport(xyz(v),xyz(a),xyz(b)));
+  const S=ink('portfield_sample');
+  const V={len:a=>S.length3(xyz(a)),dist:(a,b)=>S.dist(xyz(a),xyz(b))};
   const buffer = value => Array.isArray(value) || ArrayBuffer.isView(value) && !(value instanceof DataView);
   const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
@@ -86,94 +35,19 @@ export function installSurface({ink,provide}){
     const cornerTints = new Float32Array(indices.length * 4);
     const work = { marks: brushes.length, paintedVertices: 0, traversals: 0 };
     if (!brushes.some(mark => mark.opacity)) return { cornerTints, tintBlend: 'alpha-blend', work };
-    const points = Array.from({ length: vertices }, (_, i) => Array.from(positions.slice(i * 3, i * 3 + 3)));
-    const normals = points.map(() => [0, 0, 0]);
-    const neighbors = points.map(() => new Set());
-    const faceNormal = (a, b, c) => V.cross(V.sub(points[b], points[a]), V.sub(points[c], points[a]));
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = indices[i], b = indices[i + 1], c = indices[i + 2];
-      const area = faceNormal(a, b, c);
-      if (V.len(area) < 1e-18) continue;
-      normals[a] = V.add(normals[a], area);
-      normals[b] = V.add(normals[b], area);
-      normals[c] = V.add(normals[c], area);
-      neighbors[a].add(b).add(c);
-      neighbors[b].add(a).add(c);
-      neighbors[c].add(a).add(b);
-    }
-    for (let i = 0; i < vertices; i++) {
-      const length = V.len(normals[i]);
-      normals[i] = length > 0 ? V.mul(normals[i], 1 / length) : [0, 1, 0];
-    }
-    const adjacent = neighbors.map((verts, a) => Array.from(verts, b => {
-      const delta = V.sub(points[b], points[a]);
-      const distance = V.len(delta);
-      const normal = V.norm(V.add(normals[a], normals[b]), normals[a]);
-      const alongSurface = V.mad(delta, normal, -V.dot(delta, normal));
-      const length = V.len(alongSurface);
-      const step = length > 1e-12 ? V.mul(alongSurface, distance / length) : delta;
-      return { vertex: b, distance, normal, step };
-    }));
-    const pigments = new Float32Array(vertices * 4);
-    const distances = new Float64Array(vertices), stamps = new Uint32Array(vertices);
-    const heap = new ProceduralHeap((a, b) => a.distance < b.distance ||
-      a.distance === b.distance && a.vertex < b.vertex);
-
-
-    for (const [index, brush] of brushes.entries()) {
-      const { triangle, weights, sigma, direction, color, opacity } = brush;
-      if (!opacity) continue;
-      const stamp = index + 1, widest = Math.max(...sigma);
-      const [a, b, c] = Array.from(indices.slice(triangle * 3, triangle * 3 + 3));
-      const area = faceNormal(a, b, c), length = V.len(area);
-      if (length < 1e-18) throw new RangeError('Surface paint cannot anchor to a degenerate triangle');
-      const normal = V.mul(area, 1 / length), axis = tangent(direction, normal);
-      const lateral = V.cross(normal, axis);
-      const origin = V.add(V.add(V.mul(points[a], weights[0]), V.mul(points[b], weights[1])), V.mul(points[c], weights[2]));
-      const rgb = [color >> 16, (color >> 8) & 255, color & 255].map(value => value / 255);
-      for (const vertex of [a, b, c]) {
-        const offset = V.sub(points[vertex], origin), distance = V.len(offset);
-        if (distance >= 3 * widest) continue;
-        stamps[vertex] = stamp;
-        distances[vertex] = distance;
-        heap.push({ vertex, distance, u: V.dot(offset, axis), v: V.dot(offset, lateral),
-          axis: transport(axis, normal, normals[vertex]) });
-      }
-      while (heap.size) {
-        const current = heap.pop(), from = current.vertex;
-        if (current.distance !== distances[from]) continue;
-        // Unfold the shortest connected path in the transported brush frame.
-        // Geodesic distance also fences paths that curve back towards the mark.
-        const radius = I.radius(current.distance,widest,current.u,current.v,...sigma);
-        if (radius < 3) {
-          const at = from * 4, alpha = I.opacity(radius,opacity);
-          if (!pigments[at + 3]) work.paintedVertices++;
-          for (let i = 0; i < 3; i++) pigments[at + i] = I.tint(alpha,rgb[i],pigments[at+i]);
-          pigments[at + 3] = I.tint(alpha,1,pigments[at+3]);
-        }
-        for (const link of adjacent[from]) {
-          if (++work.traversals > maxTraversals) throw new RangeError('Surface paint exceeds its traversal budget');
-          const vertex = link.vertex, distance = current.distance + link.distance;
-          if (distance >= 3 * widest || stamps[vertex] === stamp && distances[vertex] <= distance) continue;
-          stamps[vertex] = stamp;
-          distances[vertex] = distance;
-          const axis = transport(current.axis, normals[from], link.normal);
-          heap.push({ vertex, distance, u: current.u + V.dot(link.step, axis),
-            v: current.v + V.dot(link.step, V.cross(link.normal, axis)),
-            axis: transport(axis, link.normal, normals[vertex]) });
-        }
-      }
-    }
-    for (let i = 0; i < indices.length; i++) {
-      const at = indices[i] * 4;
-      cornerTints.set(pigments.subarray(at, at + 4), i * 4);
-    }
-    return { cornerTints, tintBlend: 'alpha-blend', work };
+    const points=Array.from({length:vertices},(_,i)=>xyz(positions.slice(i*3,i*3+3)));
+    const packed=brushes.map(({triangle,weights,sigma:[x,y],direction,color,opacity})=>
+      ({triangle,weights:xyz(weights),x,y,direction:xyz(direction),color,opacity}));
+    const result=ink('portfield_paint').bake(points,Array.from(indices),packed,maxTraversals);
+    if(result.error===1)throw new RangeError('Surface paint cannot anchor to a degenerate triangle');
+    if(result.error===2)throw new RangeError('Surface paint exceeds its traversal budget');
+    cornerTints.set(result.cornerTints);
+    return {cornerTints,tintBlend:'alpha-blend',work:{marks:brushes.length,
+      paintedVertices:result.paintedVertices,traversals:result.traversals}};
   }
 
   const finite = n => Number.isFinite(n) && Math.abs(n) <= 1e6,
     budget = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-  const within = (point, size) => point.every((value, i) => Number.isFinite(value) && value >= 0 && value <= size[i]);
 
   function poisson(spec = {}) {
     const {
@@ -198,92 +72,57 @@ export function installSurface({ink,provide}){
       !seeds.every(vector)
     ) throw new Error('Invalid Poisson bounds, radii, seed points or work limits');
 
-    const { min, max } = bounds,
-      domain = max.map((x, i) => I.scale(x,min[i],unit[i])),
-      cellSize = maxRadius,
-      scale = point => point.map((value, i) => I.scale(value,min[i],unit[i])),
-      unscale = point => point.map((value, i) => I.unscale(value,min[i],unit[i],max[i])),
-      cells = new Map(),
-      active = [],
-      samples = [],
-      key=hash(S,'bridson-poisson',seed),dice=()=>S.random(key,cursor++),
-      work = { trials: 0, checks: 0, restarts: 0 },
-      exhausted = Symbol('Poisson budget');
-    if (domain.some(d => !Number.isFinite(d) || d / cellSize > 1e13))
+    const P=ink('portfield_poisson'),zero=point3([0,0]),blank={position:zero,radius:0};
+    const c=P.config({low:point3(bounds.min),high:point3(bounds.max),width:zero,scale:point3([...unit,1]),
+      min:minRadius,max:maxRadius,fixed,dim:dimensions,key:hash(S,'bridson-poisson',seed),
+      maxChecks,maxTrials,maxPoints,attempts,reseed,seeds:seeds.length});
+    if(array(c.width).some(d=>!Number.isFinite(d)||d/maxRadius>1e13))
       throw new Error('Poisson lattice exceeds its coordinate budget');
-
-    let cursor=0;
-    function insert(position, exact) {
-      if (work.trials >= maxTrials) throw exhausted;
-      work.trials++;
-      if (!within(position, domain)) return false;
-      const point = Object.freeze(exact ? exact.slice() : unscale(position));
-      if (mask && !mask(point)) return false;
-      const r = fixed ? radius : radius(point);
-      if (!Number.isFinite(r) || r < minRadius || r > maxRadius) throw new Error('Sample radius is outside its declared bounds');
-      const [x, y, z = 0] = position.map(t => Math.floor(t / cellSize)),
-        depth = dimensions === 3 ? 1 : 0;
-      for (let k = z - depth; k <= z + depth; k++)
-        for (let j = y - 1; j <= y + 1; j++)
-          for (let i = x - 1; i <= x + 1; i++) {
-            const entries = cells.get(i + ':' + j + ':' + k);
-            if (!entries) continue;
-            for (const other of entries) {
-              if (work.checks >= maxChecks) throw exhausted;
-              work.checks++;
-              if(I.gap(point3(position),point3(other.position),r,other.radius))return false;
-            }
-          }
-      const key = x + ':' + y + ':' + z,
-        record = { position, radius: r };
-      if (!cells.has(key)) cells.set(key, []);
-      cells.get(key).push(record);
-      active.push(record);
-      samples.push(Object.freeze({ point, radius: r }));
-      return true;
+    const unpack=p=>Object.freeze(array(p).slice(0,dimensions));
+    function finish({status,trials,checks,restarts},samples){
+      if(status===4)throw new Error('Poisson seed violates its bounds, mask or spacing');
+      return Object.freeze({status:['','complete','point-limit','budget'][status],samples:Object.freeze(samples),
+        work:Object.freeze({trials,checks,restarts})});
     }
-
-    function around(record) {
-      const result=I.around(point3(record.position),minRadius,maxRadius,record.radius,dimensions,fixed,key,cursor);
-      cursor+=dimensions+Number(!fixed);
-      return array(result).slice(0,dimensions);
+    if(fixed&&!mask){
+      const {state,samples}=P.fixed(c,seeds.map(point3));
+      return finish(state,samples.map(({point,radius})=>Object.freeze({point:unpack(point),radius})));
     }
-
-    let status = 'complete';
-    try {
-      for (const point of seeds) {
-        if (!insert(scale(point), point)) throw new Error('Poisson seed violates its bounds, mask or spacing');
-      }
-      if (!samples.length)
-        for (let i = 0; i < attempts && !samples.length; i++) insert(domain.map(d => d * dice()));
-      while (samples.length < maxPoints) {
-        if (!active.length) {
-          if (work.restarts >= reseed) break;
-          work.restarts++;
-          insert(domain.map(d => d * dice()));
-          continue;
-        }
-        const index = Math.floor(dice() * active.length),
-          record = active[index];
-        let inserted = false;
-        for (let i = 0; i < attempts && !inserted; i++) inserted = insert(around(record));
-        if (!inserted) {
-          active[index] = active[active.length - 1];
-          active.pop();
+    // Callback bridge. Preserve the frozen point object passed to both callbacks
+    // and returned to callers. Ink drives trial generation and acceptance.
+    const cells=new Map(),active=[],samples=[];
+    const id=({x,y,z})=>x+':'+y+':'+z;
+    let state=P.start();
+    while(!state.status){
+      state=P.select(state,c);
+      if(state.status)break;
+      const trial=P.propose(state,c,seeds[state.count]?point3(seeds[state.count]):zero,active[state.index]??blank);
+      if(trial.state.status)return finish(trial.state,samples);
+      const point=trial.inside?unpack(trial.point):null;
+      let decision;
+      if(!point||(mask&&!mask(point)))decision=P.reject(trial.state,c);
+      else {
+        const r=fixed?radius:radius(point);
+        if(!Number.isFinite(r)||r<minRadius||r>maxRadius)throw new Error('Sample radius is outside its declared bounds');
+        const record={position:trial.position,radius:r};
+        const {cell,keys}=P.neighborhood(record.position,c);
+        decision=P.check(trial.state,c,record,keys.flatMap(k=>cells.get(id(k))??[]));
+        if(decision.store){
+          if(!cells.has(id(cell)))cells.set(id(cell),[]);
+          cells.get(id(cell)).push(record);
+          active.push(record);
+          samples.push(Object.freeze({point,radius:r}));
         }
       }
-      if (samples.length === maxPoints) status = 'point-limit';
-    } catch (error) {
-      if (error !== exhausted) throw error;
-      status = 'budget';
+      if(decision.retire){active[state.index]=active.at(-1);active.pop();}
+      state=decision.state;
     }
-    return Object.freeze({ status, samples: Object.freeze(samples), work: Object.freeze(work) });
+    return finish(state,samples);
   }
 
   const coord = n => Number.isFinite(n) && Math.abs(n) <= 1e6,
     point = (p, dimension=3) => Array.isArray(p) && p.length === dimension && p.every(coord),
-    limit = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max,
-    squared = (a, b) => I.distance(point3(a),point3(b));
+    limit = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
 
   function eliminate(input, {
     count, radius, weights, power = 8, progressive = false, maxChecks = 3000000
@@ -298,87 +137,10 @@ export function installSurface({ink,provide}){
         weights.some(w => !Number.isFinite(w) || w < 1e-6 || w > 1e6))) ||
       !limit(maxChecks, 1, 20000000)
     ) throw new Error('Sample elimination needs finite points, a target, optional positive weights and a work budget');
-    const points = input.map(p => p.slice()),
-      spans = Array.from({ length: dimension }, (_, axis) => {
-        let low = Infinity, high = -Infinity;
-        for (const p of points) {
-          low = Math.min(low, p[axis]);
-          high = Math.max(high, p[axis]);
-        }
-        return high - low;
-      }).filter(n => n >= 1e-8),
-      actual = Math.max(1, spans.length),
-      measure = spans.reduce((product, n) => product * n, 1),
-      range = n => I.range(radius??0,count,n,measure,actual),
-      offsets = [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(y => dimension === 2 ? [[x, y]] : [-1, 0, 1].map(z => [x, y, z]))),
-      work = { comparisons: 0, removals: 0 };
-    function pick(indices, target) {
-      if (indices.length <= target) return indices;
-      const r = range(target),
-        r2 = r * r,
-        grid = new Map(),
-        records = [];
-      for (const original of indices) {
-        const p = points[original],
-          cell = p.map(v => Math.floor(v / r)),
-          sample = { original, p, neighbors: [], pressure: 0, version: 0, kept: true };
-        for (const shift of offsets) {
-          const key = cell.map((v, i) => v + shift[i]).join(':');
-          for (const other of grid.get(key) ?? []) {
-            if (++work.comparisons > maxChecks) throw new Error('Sample elimination exceeds its comparison budget');
-            const d2 = squared(p, other.p);
-            if (d2 >= r2) continue;
-            const cost = I.eliminate(d2,r,power);
-            sample.neighbors.push({ other, cost });
-            other.neighbors.push({ other: sample, cost });
-            sample.pressure += cost;
-            other.pressure += cost;
-          }
-        }
-        const key = cell.join(':');
-        if (!grid.has(key)) grid.set(key, []);
-        grid.get(key).push(sample);
-        records.push(sample);
-      }
-      const queue = new ProceduralHeap((a, b) => a.score > b.score || (a.score === b.score && a.sample.original > b.sample.original));
-      function register(sample) {
-        queue.push({
-          sample,
-          score: sample.pressure / (weights?.[sample.original] ?? 1),
-          version: sample.version
-        });
-      }
-      for (const sample of records) register(sample);
-      for (let live = records.length; live > target;) {
-        const { sample, version } = queue.pop();
-        if (!sample.kept || version !== sample.version) continue;
-        sample.kept = false;
-        live--;
-        work.removals++;
-        for (const { other, cost } of sample.neighbors) {
-          if (!other.kept) continue;
-          other.pressure = I.subtract(other.pressure,cost);
-          other.version++;
-          register(other);
-        }
-      }
-      return records.filter(sample => sample.kept).map(sample => sample.original);
-    }
-    const chosen = pick(points.map((_, i) => i), count),
-      levels = [count];
-    let indices = chosen;
-    if (progressive) {
-      const strata = [];
-      while (indices.length > 1) {
-        const finer = pick(indices, Math.ceil(indices.length / 2)),
-          kept = new Set(finer);
-        strata.push(indices.filter(i => !kept.has(i)));
-        indices = finer;
-        levels.push(indices.length);
-      }
-      indices = indices.concat(...strata.reverse());
-    }
-    return freeze({ indices, points: indices.map(i => points[i]), levels: levels.reverse(), work });
+    const {indices,levels,comparisons,removals}=ink('portfield_eliminate').eliminate(input.map(point3),weights??[],
+      {count,radius:radius??0,power,progressive,maxChecks,three:dimension===3});
+    if(comparisons>maxChecks)throw new Error('Sample elimination exceeds its comparison budget');
+    return freeze({indices,points:indices.map(i=>input[i].slice()),levels,work:{comparisons,removals}});
   }
 
   function geodesicSpacing(points, links, { distance, candidates, maxTraversals = 3000000 } = {}) {
@@ -405,6 +167,7 @@ export function installSurface({ink,provide}){
     return freeze({indices,work:{traversals}});
   }
   provide('KIT.procedural.sampling.geodesicSpacing',geodesicSpacing);
-  for(const [key,fn] of Object.entries({bakeSurfacePaint,poisson,eliminate}))
-    provide('KIT.procedural.sampling.'+key,fn,{partial:true});
+  provide('KIT.procedural.sampling.bakeSurfacePaint',bakeSurfacePaint);
+  provide('KIT.procedural.sampling.eliminate',eliminate);
+  provide('KIT.procedural.sampling.poisson',poisson);
 }

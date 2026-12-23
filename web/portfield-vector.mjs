@@ -1,7 +1,7 @@
 // SVG tokenization, XML validation and ordered editable document storage.
 import {numberValue} from './numeric-values.mjs';
 const uv=([x,y])=>({x,y}),pair=({x,y})=>[numberValue(x),numberValue(y)];
-function paths(I){
+function paths(I,C,E){
   const arity = Object.freeze({ M:2,L:2,H:1,V:1,C:6,S:4,Q:4,T:2,A:7,Z:0 });
   const canonical = ['M','L','C','Q','A','Z'];
   const finite = n => Number.isFinite(n) && Math.abs(n) <= 1e9;
@@ -55,7 +55,7 @@ function paths(I){
   function parse(text) {
     if (typeof text !== 'string' || text.length > maxData) throw new RangeError('SVG path exceeds its text budget');
     const cursor = { text, at:0 }, segments = [];
-    let command, point = [0,0], start = point, previous;
+    let command;
     while (true) {
       skip(cursor);
       if (cursor.at === text.length) break;
@@ -66,33 +66,13 @@ function paths(I){
         throw new SyntaxError('Expected an SVG path command at ' + (cursor.at - Number(explicit)));
       if (segments.length >= maxSegments) throw new RangeError('SVG path exceeds its segment budget');
       const value = Array.from({ length:arity[kind] },(_,i)=>number(cursor,i>0 || !explicit,kind==='A'&&(i===3 || i===4)));
-      const to = (a,b) => command === kind ? [a,b] : I.add(...point,a,b);
-      const reflect = offset => I.reflect(...point,previous[offset],previous[offset+1]);
-      let segment;
-      switch (kind) {
-        case 'H': segment = ['L',to(value[0],0)[0],point[1]]; break;
-        case 'V': segment = ['L',point[0],to(0,value[0])[1]]; break;
-        case 'C': segment = ['C',...to(...value.slice(0,2)),...to(...value.slice(2,4)),...to(...value.slice(4))]; break;
-        case 'S': segment = ['C',...(previous?.[0]==='C' ? reflect(3) : point),
-          ...to(...value.slice(0,2)),...to(...value.slice(2))]; break;
-        case 'Q': segment = ['Q',...to(...value.slice(0,2)),...to(...value.slice(2))]; break;
-        case 'T': segment = ['Q',...(previous?.[0]==='Q' ? reflect(1) : point),...to(...value)]; break;
-        case 'A': segment = ['A',...value.slice(0,5),...to(...value.slice(5))]; break;
-        case 'Z': segment = ['Z']; break;
-        default: segment = [kind,...to(...value)]; break;
-      }
-      point = kind === 'Z' ? start : segment.slice(-2);
-      if (kind === 'M') {
-        start = point;
-        command = command === kind ? 'L' : 'l';
-      } else if (kind === 'Z') command = undefined;
-      segments.push(segment);
-      previous = segment;
+      segments.push({kind:'MLCQAZHVST'.indexOf(kind),relative:command!==kind,values:value});
+      if(kind==='M')command=command===kind?'L':'l';
+      else if(kind==='Z')command=undefined;
     }
-    return validate(segments);
+    return validate(E.normalize(segments).map(({kind,values})=>[canonical[kind],...values.map(numberValue)]));
   }
   const encode = segments => validate(segments).map(row=>row.join(' ')).join(' ');
-  const same = (a,b) => a[0]===b[0] && a[1]===b[1];
   function handles(segments) {
     const list=validate(segments);
     const info=I.handles(list.map(row=>({kind:row[0]==='M'?1:row[0]==='Z'?2:0,x:row.at(-2)??0,y:row[0]==='Z'?0:row.at(-1)})));
@@ -112,122 +92,26 @@ function paths(I){
     const rows = segments.map(row=>row.slice()), info = handles(rows), selected = info[index];
     if (!selected || selected.cmd==='Z' || !selected[handle])
       throw new RangeError('Selected SVG segment has no ' + handle + ' handle');
-    const write = (i,offset,value) => rows[i].splice(offset,2,...value.map(zero));
-    const inPair = before => (before?.cmd==='C' ? [before.index,3] : null);
-    const outPair = after => (after?.cmd==='C' ? [after.index,1] : null);
-    function loopEnd(begin) {
-      if (info[begin]?.cmd!=='M') return -1;
-      let i=begin+1;
-      while (info[i] && !['M','Z'].includes(info[i].cmd)) i++;
-      return info[i]?.cmd==='Z' && i>begin+1 && same(info[i-1].end,info[begin].end) ? i-1 : -1;
-    }
-    function loopStart(end) {
-      if (info[end+1]?.cmd!=='Z') return -1;
-      let i=end-1;
-      while (i>=0 && !['M','Z'].includes(info[i].cmd)) i--;
-      return info[i]?.cmd==='M' && same(info[i].end,info[end].end) ? i : -1;
-    }
-    if (handle==='end') {
-      const delta = at.map((n,i)=>n-selected.end[i]);
-      const moves = new Set([index]);
-      const twin = selected.cmd==='M' ? loopEnd(index) : loopStart(index);
-      if (twin>=0) moves.add(twin);
-      for (const i of moves) {
-        write(i,rows[i].length-2,at);
-        if (translateHandles) for (const pair of [inPair(info[i]),outPair(info[i+1])]) {
-          if (pair) {
-            const [segment,offset]=pair;
-            write(segment,offset,rows[segment].slice(offset,offset+2).map((n,c)=>n+delta[c]));
-          }
-        }
-      }
-    } else {
-      write(index,handle==='c2' ? 3 : 1,at);
-      if (tangent!=='free') {
-        if (handle==='control') throw new TypeError('Tangent pairing requires a cubic handle');
-        const first = loopStart(index);
-        const other = handle==='c1' ? inPair(info[index-1]) ?? inPair(info[loopEnd(index-1)]) :
-          outPair(info[index+1]) ?? (first>=0 ? outPair(info[first+1]) : null);
-        if (other) {
-          const anchor = handle==='c1' ? selected.start : selected.end;
-          const [segment,offset]=other,prior=rows[segment].slice(offset,offset+2);
-          const paired=I.paired(...anchor,...at,...prior,tangent==='mirrored');
-          if(paired.length)write(segment,offset,paired);
-        }
-      }
-    }
+    if(tangent!=='free'&&handle==='control')throw new TypeError('Tangent pairing requires a cubic handle');
+    const changes=E.edit(rows.map(([cmd,...values])=>({kind:canonical.indexOf(cmd),values})),index,
+      ['end','c1','c2','control'].indexOf(handle),uv(at),['free','aligned','mirrored'].indexOf(tangent),translateHandles);
+    for(const {index:i,offset,point} of changes)rows[i].splice(offset+1,2,...pair(point).map(zero));
     return validate(rows);
   }
 
-  // Endpoint-to-center conversion follows W3C SVG 2 Appendix B.
-  function arc(point,row) {
-    let [,rx,ry,angle,large,sweep,x,y]=row;
-    const end = [x,y];
-    if (same(point,end) || !rx || !ry) return;
-    return I.arc(...point,...row.slice(1));
-  }
-  function flatten(segments, map=p=>p.slice(), { tolerance=.125, maxPoints=16000 }={}) {
+  function flatten(segments,matrix,{tolerance=.125,maxPoints=16000}={},minimum=1){
     if (!Number.isFinite(tolerance) || tolerance<1e-6 || !Number.isSafeInteger(maxPoints) || maxPoints<1 || maxPoints>65536)
       throw new RangeError('Invalid SVG contour tolerance or point budget');
-    const contours=[];
-    let path, point, start, count=0;
-    const checked = point => {
-      const p=map(point);
-      if (!p.every(Number.isFinite) || p.some(n=>Math.abs(n)>1e12)) throw new RangeError('SVG mapped coordinate exceeds its range');
-      return p;
-    };
-    function push(p) {
-      if (path.points.length && same(path.points.at(-1),p)) return;
-      if (++count>maxPoints) throw new RangeError('SVG flattening exceeds its point budget');
-      path.points.push(p);
-    }
-    function begin(p) {
-      path={points:[],closed:false};
-      contours.push(path);
-      push(checked(p));
-    }
-    function bezier(points,depth){
-      const split=I.subdivide(uv(points[0]),uv(points[1]),uv(points.at(-2)),uv(points.at(-1)),points.length===4,tolerance);
-      if(split.flat)return push(points.at(-1));
-      if(depth===20)throw new RangeError('SVG curve exceeds its subdivision budget');
-      bezier(split.left.map(pair),depth+1);
-      bezier(split.right.map(pair),depth+1);
-    }
-    for (const row of validate(segments)) {
-      const [cmd]=row;
-      if (cmd==='M') {
-        point=start=row.slice(1);begin(point);continue;
-      }
-      if (cmd==='Z') {
-        path.closed=true;
-        if (path.points.length>1 && same(path.points[0],path.points.at(-1))) path.points.pop();
-        point=start;continue;
-      }
-      if (path.closed) begin(point);
-      const end=row.slice(-2);
-      if (cmd==='C' || cmd==='Q') {
-        const control=[checked(point)];
-        for (let i=1;i<row.length;i+=2) control.push(checked(row.slice(i,i+2)));
-        bezier(control,0);
-      } else if (cmd==='A') {
-        const ellipse=arc(point,row);
-        if (ellipse) {
-          const center=pair(ellipse.center),base=checked(center);
-          const endpoint=axis=>checked(I.add(...center,...pair(axis)).map(numberValue));
-          const steps=I.steps(ellipse.delta,tolerance,...base,...endpoint(ellipse.u),...endpoint(ellipse.v));
-          if(!Number.isFinite(steps)||steps+count>maxPoints)throw new RangeError('SVG arc exceeds its point budget');
-          for(let i=1;i<steps;i++)push(checked(I.arcPoint(ellipse,i,steps).map(numberValue)));
-        }
-        push(checked(end));
-      } else push(checked(end));
-      point=end;
-    }
-    return contours;
+    const commands=validate(segments).map(([cmd,...values])=>({kind:canonical.indexOf(cmd),values}));
+    const {error,paths}=C.flatten(commands,{matrix,tolerance,limit:maxPoints,minimum});
+    if(error)throw new RangeError(['','SVG mapped coordinate exceeds its range','SVG flattening exceeds its point budget',
+      'SVG curve exceeds its subdivision budget','SVG arc exceeds its point budget'][error]);
+    return paths.map(({points,closed})=>({points:points.map(pair),closed}));
   }
   return Object.freeze({ parse, validate, encode, handles, editPoint, numbers, flatten, maxSegments });
 
 }
-function resources(I,A,path,D){
+function resources(I,A,path,D,E){
   const format='ink-studio/vector', version=1, ns='http://www.w3.org/2000/svg', xlink='http://www.w3.org/1999/xlink';
   const maxText=2*1024**2, maxNodes=4096, maxDepth=48;
   const record = x => x && [Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -394,7 +278,7 @@ function resources(I,A,path,D){
     if (typeof xml!=='string' || !xml.length || !valueChars(xml) || new TextEncoder().encode(xml).length>maxText)
       throw new RangeError('SVG text exceeds its size or character budget');
     xml=xml.replace(/\r\n?/g,'\n');
-    const elements=[], stack=[], count={ n:0 };
+    const elements=[], openings=[], stack=[], count={ n:0 };
     let root, at=xml.charCodeAt(0)===0xfeff ? 1 : 0, prefixed=false, declaration=false;
     function body(text) {
       if (!text.trim() && !textTags.includes(stack.at(-1)?.tag)) return;
@@ -469,16 +353,15 @@ function resources(I,A,path,D){
         ...(textTags.includes(tag) ? {text:''} : {children:[]}) };
       elements.push(node);
       if (!root) root=node;
-      else stack.at(-1).children.push(node);
+      const reserved=/^_ink([1-9][0-9]{0,3})$/.exec(node.key);
+      openings.push({depth:stack.length,named:node.key!==undefined,reserved:reserved?Number(reserved[1]):0});
       if (!leaf) stack.push({ ...node, prefix, get text(){return node.text;}, set text(value){node.text=value;} });
     }
     if (!root || stack.length) throw new SyntaxError('SVG document needs one closed root element');
-    const named=new Set(elements.map(node=>node.key).filter(n=>n!==undefined));
-    let next=0;
-    for (const node of elements) if (node.key===undefined) {
-      do {node.key='_ink'+(++next);} while (named.has(node.key));
-      named.add(node.key);
-    }
+    D.assemble(openings).forEach(({name,parent},i)=>{
+      if(name)elements[i].key='_ink'+name;
+      if(parent<elements.length)elements[parent].children.push(elements[i]);
+    });
     const document={format,version,root};
     index(document);
     return document;
@@ -579,9 +462,10 @@ function resources(I,A,path,D){
       } else if (request.kind==='move' && fields(request,['kind','key','parent','index'])) {
         const before=table.get(node.key).parent, target=table.get(request.parent)?.node;
         if (!before||!target?.children||!childOf(target.tag,node.tag)) throw new RangeError('Choose a compatible SVG parent');
-        for(let ancestor=target;ancestor;ancestor=table.get(ancestor.key)?.parent)
-          if (ancestor===node) throw new RangeError('Cannot move an SVG node into its own subtree');
-        const max=target.children.length-Number(before===target), at=request.index??max;
+        const entries=[...table.values()],slots=new Map(entries.map(({node},i)=>[node,i]));
+        const {cycle,limit:max}=E.move(entries.map(({parent})=>slots.get(parent)??entries.length),slots.get(node),slots.get(target),target.children.length);
+        if(cycle)throw new RangeError('Cannot move an SVG node into its own subtree');
+        const at=request.index??max;
         if (!Number.isSafeInteger(at)||at<0||at>max) throw new RangeError('SVG move index is outside its destination');
         before.children.splice(before.children.indexOf(node),1);
         target.children.splice(at,0,node);
@@ -603,7 +487,8 @@ function resources(I,A,path,D){
 
 }
 export function installVector({ink,provide,load}){
-  const I=ink('portfield_vector'),A=ink('portfield_affine'),Pth=paths(I),V=resources(I,A,Pth,ink('portfield_document'));
+  const I=ink('portfield_vector'),A=ink('portfield_affine'),C=ink('portfield_contour'),
+    E=ink('portfield_edit'),Pth=paths(I,C,E),V=resources(I,A,Pth,ink('portfield_document'),E);
   const maxExtent=4096, maxPixels=2**20;
   function length(attrs,name,fallback=0) {
     const value=attrs[name];
@@ -617,24 +502,16 @@ export function installVector({ink,provide,load}){
     const {tag,attrs}=node, zero=n=>length(attrs,n);
     if (tag==='path') return node.segments;
     if (tag==='line') return [['M',zero('x1'),zero('y1')],['L',zero('x2'),zero('y2')]];
-    if (tag==='polyline'||tag==='polygon') {
-      const coords=Pth.numbers(attrs.points??''), segments=[];
-      for(let i=0;i<coords.length;i+=2) segments.push([i?'L':'M',coords[i],coords[i+1]]);
-      if (segments.length&&tag==='polygon') segments.push(['Z']);
-      return segments;
-    }
+    const decode=commands=>commands.map(({kind,values})=>['MLCQAZ'[kind],...values.map(numberValue)]);
+    if (tag==='polyline'||tag==='polygon')return decode(C.polygon(Pth.numbers(attrs.points??''),tag==='polygon'));
     if (tag==='circle'||tag==='ellipse') {
       const [x,y]=[zero('cx'),zero('cy')], a=zero(tag==='circle'?'r':'rx'), b=tag==='circle'?a:zero('ry');
-      return a>0&&b>0 ? [['M',x+a,y],['A',a,b,0,1,0,x-a,y],['A',a,b,0,1,0,x+a,y],['Z']] : [];
+      return decode(C.oval(x,y,a,b));
     }
     if (tag==='rect') {
       const x=zero('x'),y=zero('y'),w=zero('width'),h=zero('height');
       if (!(w>0&&h>0)) return [];
-      const a=Math.min(w/2,length(attrs,'rx',zero('ry'))), b=Math.min(h/2,length(attrs,'ry',zero('rx')));
-      if (!a||!b) return [['M',x,y],['L',x+w,y],['L',x+w,y+h],['L',x,y+h],['Z']];
-      return [['M',x+a,y],['L',x+w-a,y],['A',a,b,0,0,1,x+w,y+b],
-        ['L',x+w,y+h-b],['A',a,b,0,0,1,x+w-a,y+h],
-        ['L',x+a,y+h],['A',a,b,0,0,1,x,y+h-b],['L',x,y+b],['A',a,b,0,0,1,x+a,y],['Z']];
+      return decode(C.rectangle(x,y,w,h,length(attrs,'rx',zero('ry')),length(attrs,'ry',zero('rx'))));
     }
     throw new TypeError('Select an SVG path or basic shape for vector sampling');
   }
@@ -643,38 +520,35 @@ export function installVector({ink,provide,load}){
     const {nodes}=V.index(source), lookup=nodes.get(key);
     if (!lookup) throw new RangeError('Unknown vector element '+key);
     const {node}=lookup;
-    const hierarchy=[node];
-    for (let row=lookup;row.parent;row=nodes.get(row.parent.key)) hierarchy.unshift(row.parent);
-    if (hierarchy.slice(0,-1).some(n=>V.definitions.includes(n.tag)))
-      throw new TypeError('Vector sampling requires a visible SVG shape outside definitions');
+    const entries=[...nodes.values()],slots=new Map(entries.map(({node},i)=>[node,i]));
+    const lineage=C.parents(entries.map(({parent,node})=>({parent:slots.get(parent)??entries.length,
+      hidden:V.definitions.includes(node.tag)})),slots.get(node));
+    if(lineage.hidden)throw new TypeError('Vector sampling requires a visible SVG shape outside definitions');
+    const hierarchy=lineage.path.map(i=>entries[i].node);
     const root=hierarchy[0].attrs, box=V.viewBox(root.viewBox), rootTransform=V.matrix(root.transform);
     const windowTransform=screen ? V.viewport(box,...screen,root.preserveAspectRatio) : V.identity;
-    let elementTransform=V.identity, rule='nonzero';
-    for(let i=0;i<hierarchy.length;i++) {
-      const element=hierarchy[i], a=element.attrs, css=V.style(a.style);
-      const resolved=css['fill-rule']??a['fill-rule'];
-      if (resolved==='evenodd'||resolved==='nonzero') rule=resolved;
-      else if (resolved==='initial'||resolved==='revert') rule='nonzero';
-      if (!i) continue;
-      elementTransform=V.multiply(elementTransform,V.matrix(a.transform));
-      if (element.tag==='svg') {
+    const layers=hierarchy.map(({tag,attrs:a},i)=>{
+      const css=V.style(a.style),rule=css['fill-rule']??a['fill-rule']??'';
+      const matrix=i?V.matrix(a.transform):[];
+      let nested=[];
+      if(i&&tag==='svg'){
         const box=V.viewBox(a.viewBox);
-        const width=length(a,'width',box?.[2]), height=length(a,'height',box?.[3]);
-        if (box && !(width>0&&height>0)) throw new RangeError('Nested SVG viewBox needs positive viewport dimensions');
+        const width=length(a,'width',box?.[2]),height=length(a,'height',box?.[3]);
+        if(box&&!(width>0&&height>0))throw new RangeError('Nested SVG viewBox needs positive viewport dimensions');
         const offset=[1,0,0,1,length(a,'x'),length(a,'y')];
-        elementTransform=V.multiply(elementTransform,V.multiply(offset,V.viewport(box,width,height,a.preserveAspectRatio)));
+        nested=V.multiply(offset,V.viewport(box,width,height,a.preserveAspectRatio));
       }
-    }
-    return {node,rule,elementTransform,curves:shape(node),
-      transform:V.multiply(rootTransform,V.multiply(windowTransform,elementTransform))};
+      return {matrix,nested,rule};
+    });
+    const {transform,elementTransform,rule}=C.context(rootTransform,windowTransform,layers);
+    return {node,rule,curves:shape(node),transform:transform.map(numberValue),elementTransform:elementTransform.map(numberValue)};
   }
 
   function extract(source,key,{index=0,tolerance=.125,maxPoints=2048,space='document'}={}) {
     if (!['document','local'].includes(space)||!Number.isSafeInteger(index)||index<0)
       throw new RangeError('Vector contour needs an index and local or document coordinates');
     const context=selected(source,key);
-    const points=Pth.flatten(context.curves,space==='document' ? p=>V.point(context.transform,p) : undefined,{tolerance,maxPoints})
-      .filter(row=>row.points.length>=2);
+    const points=Pth.flatten(context.curves,space==='document'?context.transform:[],{tolerance,maxPoints},2);
     if (!points[index]) throw new RangeError('No nonempty vector contour at index '+index);
     return {value:points[index], contours:points,
       info:{key,rule:context.rule,space,transform:context.transform,elementTransform:context.elementTransform}};
@@ -685,30 +559,10 @@ export function installVector({ink,provide,load}){
         ![1,2,4].includes(samples)||rule!==undefined&&!['evenodd','nonzero'].includes(rule))
       throw new RangeError('Invalid vector fill extent, samples or winding rule');
     const context=selected(source,key,[width,height]), winding=rule??context.rule;
-    const contours=Pth.flatten(context.curves,p=>V.point(context.transform,p),{tolerance});
-    const rows=height*samples, columns=width*samples, starts=Array.from({length:rows},()=>[]);
-    const boundary=(n,max)=>I.boundary(n,max,samples);
-    for (const {points} of contours) for(let i=0;i<points.length;i++) {
-      const p=points[i], q=points[(i+1)%points.length];
-      if (p[1]===q[1]) continue;
-      const direction=p[1]<q[1]?1:-1, [a,b]=direction===1?[p,q]:[q,p];
-      const begin=boundary(a[1],rows), end=boundary(b[1],rows);
-      if (begin<end) starts[begin].push({x:a[0],y:a[1],dx:b[0]-a[0],dy:b[1]-a[1],end,direction});
-    }
-    const data=new Float32Array(width*height), scale=1/(samples*samples);
-    let active=[], work=0;
-    for(let y=0;y<rows;y++) {
-      active=active.filter(edge=>edge.end>y);
-      active.push(...starts[y]);
-      if (!active.length) continue;
-      work+=active.length*(1+Math.ceil(Math.log2(active.length)));
-      if (work>24e6) throw new RangeError('Vector fill exceeds its scanline budget');
-      const scan=(y+.5)/samples, offset=Math.floor(y/samples)*width;
-      const crossings=active.map(edge=>A.crossing(edge,scan)).sort((a,b)=>a[0]-b[0]);
-      for(const {lo,hi} of I.spans(crossings,columns,samples,winding==='evenodd')){
-        for(let x=lo;x<hi;x++)data[offset+Math.floor(x/samples)]+=scale;
-      }
-    }
+    const contours=Pth.flatten(context.curves,context.transform,{tolerance});
+    const mask=ink('portfield_fill').mask(contours.map(row=>row.points.map(uv)),{width,height,samples,even:winding==='evenodd'});
+    if(!mask.length)throw new RangeError('Vector fill exceeds its scanline budget');
+    const data=new Float32Array(mask);
     return {value:load('KIT.procedural.graphImages.declare')({width,height,data,channels:1},{intent:'mask',precision:'float32'}),
       info:{key,rule:winding,samples,contours:contours.length,viewBox:V.viewBox(source.root.attrs.viewBox)}};
   }
@@ -719,6 +573,7 @@ export function installVector({ink,provide,load}){
   const ops={import:p=>({value:V.parse(p.svg)}),export:p=>({value:V.write(p.source)}),
     edit:p=>({value:V.edit(p.source,p.edits)}),path:p=>extract(p.source,p.key,p.options),
     fillMask:p=>fillMask(p.source,p.key,p.options)};
-  for(const [key,fn] of Object.entries(api))provide(root+key,fn,{partial:!['handles','exportSVG','describe'].includes(key)});
-  for(const [key,fn] of Object.entries(ops))provide(root+'operations.vector%2E'+key+'.run',fn,{partial:key!=='export'});
+  // XML tokenization and namespace processing remain host-side.
+  for(const [key,fn] of Object.entries(api))provide(root+key,fn,{partial:key==='importSVG'});
+  for(const [key,fn] of Object.entries(ops))provide(root+'operations.vector%2E'+key+'.run',fn,{partial:key==='import'});
 }

@@ -20,6 +20,7 @@ function pair({n,d}){
   if(!d.digits.length)throw new RangeError('Timecode denominator must be positive');
   return [bigint(n),bigint(d)];
 }
+export {ratio as native,pair};
 const bounded=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 const unit=[1n,1n],safe=Number.MAX_SAFE_INTEGER;
 const mixed=()=>{throw new TypeError('Cannot mix BigInt and other types, use explicit conversions');};

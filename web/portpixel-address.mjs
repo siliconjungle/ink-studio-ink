@@ -2,9 +2,6 @@ import {numberValue as num} from './numeric-values.mjs';
 
 export function installAddress({ink,provide},{size,tuple,bounded,raster}){
   const I=ink('portpixel_address');
-  const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-  const pair = (value, min, max) => Array.isArray(value) && value.length === 2 &&
-    Array.from(value).every(n => integer(n, min, max));
   const record = value => value && Object.getPrototypeOf(value) === Object.prototype;
   const unit = n => n > 0 && n <= 4096 && Number.isFinite(n);
   function check(spec, keys) {
@@ -42,23 +39,7 @@ export function installAddress({ink,provide},{size,tuple,bounded,raster}){
     check(spec, ['schedule']);
     const { schedule = [] } = spec;
     const entries=typeof schedule==='function'?schedule({width,height,time})??[]:schedule;
-    if (!Array.isArray(entries) || entries.length > 1024)
-      throw new TypeError('Raster schedule needs an array of up to 1024 entries');
-    let previous = -1;
-    const changes=Array.from(entries, entry => {
-      if (!entry || Object.getPrototypeOf(entry) !== Object.prototype ||
-          Object.keys(entry).some(key => !['row', 'offset', 'pixelScale', 'palette'].includes(key)))
-        throw new TypeError('Invalid raster schedule entry');
-      const { row, offset, pixelScale, palette: writes } = entry;
-      if (!integer(row, 0, 65536) || row <= previous || offset === undefined && pixelScale === undefined && writes === undefined)
-        throw new RangeError('Raster schedule needs strictly increasing nonnegative rows with register writes');
-      if (offset !== undefined && !pair(offset, -65536, 65536) ||
-          pixelScale !== undefined && !pair(pixelScale, 1, 1024))
-        throw new RangeError('Raster schedule needs integer XY offsets and positive XY pixel sizes');
-      previous = row;
-      if(writes!==undefined)throw new RangeError('Raster schedule palette writes need an indexed palette and a list of slots');
-      return {row,offset:offset?.slice()??[],scale:pixelScale?.slice()??[]};
-    });
+    const changes=registerChanges(entries);
     return I.rows(I.registers(changes,height));
   }
   const types = { rotate, zoom, tunnel, rows };
@@ -82,4 +63,36 @@ export function installAddress({ink,provide},{size,tuple,bounded,raster}){
   provide(prefix+'addressField',addressField);
   provide(prefix+'operations.warp%2Eaddress.run',({width,height,transforms,options},{time})=>
     ({value:addressField({width,height,transforms,time:options.time??time})}));
+}
+
+export function registerChanges(entries,paletteSize=0,color){
+  const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+  const pair = (value, min, max) => Array.isArray(value) && value.length === 2 &&
+    Array.from(value).every(n => integer(n, min, max));
+    if (!Array.isArray(entries) || entries.length > 1024)
+      throw new TypeError('Raster schedule needs an array of up to 1024 entries');
+    let previous = -1;
+    const changes=Array.from(entries, entry => {
+      if (!entry || Object.getPrototypeOf(entry) !== Object.prototype ||
+          Object.keys(entry).some(key => !['row', 'offset', 'pixelScale', 'palette'].includes(key)))
+        throw new TypeError('Invalid raster schedule entry');
+      const { row, offset, pixelScale, palette: writes } = entry;
+      if (!integer(row, 0, 65536) || row <= previous || offset === undefined && pixelScale === undefined && writes === undefined)
+        throw new RangeError('Raster schedule needs strictly increasing nonnegative rows with register writes');
+      if (offset !== undefined && !pair(offset, -65536, 65536) ||
+          pixelScale !== undefined && !pair(pixelScale, 1, 1024))
+        throw new RangeError('Raster schedule needs integer XY offsets and positive XY pixel sizes');
+      previous = row;
+      if(writes!==undefined&&(!paletteSize||!Array.isArray(writes)||!writes.length||writes.length>paletteSize))
+        throw new RangeError('Raster schedule palette writes need an indexed palette and a list of slots');
+      const seen=new Set();
+      const edits=Array.from(writes??[],write=>{
+        if(!Array.isArray(write)||write.length!==2||!integer(write[0],0,paletteSize-1)||seen.has(write[0]))
+          throw new RangeError('Raster schedule palette writes need distinct in-range slots');
+        seen.add(write[0]);
+        return {slot:write[0],color:color(write[1])};
+      });
+      return {row,offset:offset?.slice()??[],scale:pixelScale?.slice()??[],writes:edits};
+    });
+    return changes;
 }

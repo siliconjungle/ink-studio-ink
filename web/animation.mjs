@@ -57,7 +57,7 @@ export function install({ink,provide,load,original}){
   provide('KIT.anim.animationGraph.create',graph.create);
   const overrides=motionLayers(ink('animation_layers'),E,anim,load);
   provide('KIT.anim.motionLayers.mix',overrides.mix);
-  provide('KIT.anim.motionLayers.create',overrides.create,{partial:true});
+  provide('KIT.anim.motionLayers.create',overrides.create);
   const camera=cameraImpulses(ink('animation_camera'),E);
   for(const path of ['KIT.cameraImpulses','CameraImpulses'])
     for(const [name,fn] of Object.entries(camera))provide(path+'.'+name,fn);

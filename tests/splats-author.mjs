@@ -27,6 +27,9 @@ function build(api,options){
   const world=builder.finish({id:'fixture'});
   return {range,...packed(world)};
 }
+opts.push({caps:{start:'blunt',end:'fading'},joins:[{type:'break',at:.2,length:.12},
+  {type:'break',at:.23,length:.2},{type:'pool',at:.4,strength:.2,color:'#ff4466'}]},
+  {caps:'blunt',joins:[{type:'break',at:0},{type:'break',at:1}]});
 for(const options of opts)near(build(A,options),build(B,options),'draw');
 const recipe={format:A.format,id:'study',version:1,strands:[{source:guide},{source:{kind:'spline',points:guide},edge:'hard'}],
   look:{curveWidth:{default:{mode:'minimum',pixels:1.2}}}};

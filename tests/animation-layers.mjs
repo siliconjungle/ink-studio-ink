@@ -8,10 +8,26 @@ import {functions as D} from '../build/animation/deform.mjs';
 import {motionLayers} from '../web/animation-layers.mjs';
 import {poses} from '../web/animation-pose.mjs';
 import {timing} from '../web/animation-timing.mjs';
+import {functions as TC} from '../build/animation/timecode.mjs';
+import {functions as graph} from '../build/portgraph/timeline.mjs';
+import {timecode} from '../web/animation-timecode.mjs';
+import {installTimeline} from '../web/portgraph-timeline.mjs';
 
 const {near,vec,random,report}=suite('Motion layers, masked overrides, clocks, rotation unwrapping and curves');
 const A=original.KIT.anim,B=timing(T,D);
-const load=path=>path==='KIT.anim.motionLayers.mix'?B.motionLayers.mix:path.split('.').reduce((o,k)=>o[k],original);
+const procedural={...original.KIT.procedural,takeTime:timecode(TC),animationGraph:{}};
+const load=path=>{
+  if(path==='KIT.anim.motionLayers.mix')return B.motionLayers.mix;
+  if(path==='KIT.procedural')return procedural;
+  if(path.startsWith('KIT.procedural.takeTime.'))return procedural.takeTime[path.split('.').at(-1)];
+  return path.split('.').reduce((o,k)=>o[k],original);
+};
+installTimeline({ink:name=>{assert.equal(name,'portgraph_timeline');return graph;},load,provide(path,fn,options){
+  if(path==='KIT.procedural.animationGraph.compileClock'){
+    assert.ok(!options.partial);
+    procedural.animationGraph.compileClock=fn;
+  }
+}});
 Object.assign(B,poses(P,T,B,load));
 B.motionLayers=motionLayers(L,E,B,load);
 const left=A.motionLayers,right=B.motionLayers;
@@ -41,7 +57,9 @@ const spec={duration:2.5,sources:{walk:clip},parts:['head','tail'],layers:[
   {id:'eyes',clip:'walk',parts:['head','head'],in:.2,out:1.2,start:.3,end:2,
     weight:[[1,.4],[.3,.3,'bezier',[.1,.3,.55,.8]],[2,1]]},
   {id:'body',clip:'walk',speed:1.5,loop:true,weight:.2},
-  {id:'fine',clip:'walk',weight:.1,start:.5,end:2,clock:{phase:0}}
+  {id:'fine',clip:'walk',weight:.1,start:.5,end:2,clock:{phase:{numerator:1,denominator:30},cues:[
+    {time:.75,rate:0},{time:{numerator:1001,denominator:1000},rate:1.125},{time:1.5,seek:'parent'}
+  ]}}
 ]};
 const runs=model=>{
   const source=model.create(spec),edited=source.edit('body',{enabled:false});

@@ -4,12 +4,8 @@ import {numberValue} from './numeric-values.mjs';
 
 export function installAttributes({ink,load,provide}){
   const I=ink('portfield_attributes');
-  const binary=fn=>(a,b)=>array(fn(xyz(a),xyz(b)));
-  const V={lerp:binary(I.midpoint),sub:binary(I.subtract),cross:binary(I.cross),
-    mul:(a,k)=>array(I.scale(xyz(a),k)),len:a=>numberValue(I.length3(xyz(a))),
-    dist:(a,b)=>numberValue(I.distance(xyz(a),xyz(b)))};
-  const geometry={closestTrianglePoint:(p,t)=>load('KIT.procedural.geometry.closestTrianglePoint')(p,t),
-    topology:mesh=>load('KIT.procedural.geometry.topology')(mesh)};
+  const V={dist:(a,b)=>numberValue(I.distance(xyz(a),xyz(b)))};
+  const geometry={topology:mesh=>load('KIT.procedural.geometry.topology')(mesh)};
   const topology=()=>load('KIT.meshTopology');
   const domains = Object.freeze(['vertex', 'face', 'edge', 'corner', 'point', 'curve', 'curve-control', 'instance', 'splat']);
   const meshDomains = ['vertex', 'face', 'corner', 'edge'];
@@ -123,37 +119,20 @@ export function installAttributes({ink,load,provide}){
     if (!source || !Array.isArray(source.points) || typeof source.read !== 'function')
       throw new TypeError('Expected a captured attribute table');
     const { points } = source;
-    function build(ids, depth = 0) {
-      if (!ids.length) return null;
-      const axis = depth % 3;
-      ids.sort((a, b) => points[a][axis] - points[b][axis] || a - b);
-      const middle = ids.length >> 1;
-      return { axis, index: ids[middle], lower: build(ids.slice(0, middle), depth + 1),
-        upper: build(ids.slice(middle + 1), depth + 1) };
-    }
-    const root = build(points.map((_, i) => i));
+    const search=ink('portfield_search'),tree=search.build(points.map(xyz));
     return { sample(p, accept) {
       if (!point(p)) throw new TypeError('Attribute queries need a finite XYZ point');
-      let distance = Infinity, index = -1;
-      function visit(node) {
-        if (!node) return;
-        const at=points[node.index];
-        const decision=I.consider(xyz(at),xyz(p),p[node.axis],at[node.axis],node.index,index,distance);
-        const candidate=numberValue(decision.distance),split=numberValue(decision.split);
-        if(decision.take&&(!accept||accept(node.index))){
-          index = node.index;
-          distance = candidate;
+      let state=search.start(tree.length),accepted=false;
+      const data=points.map(xyz);
+      do {
+        state=search.query(data,tree,xyz(p),state,!!accept,accepted);
+        if(state.ask){
+          accepted=!!accept(state.candidate);
+          if(!accepted)state.distance=numberValue(state.distance);
         }
-        if (split <= 0) {
-          visit(node.lower);
-          if (-split <= distance) visit(node.upper);
-        } else {
-          visit(node.upper);
-          if (split <= distance) visit(node.lower);
-        }
-      }
-      visit(root);
-      return index < 0 ? null : { point: points[index].slice(), distance,
+      } while(state.ask);
+      const {id:index,distance}=state;
+      return index===tree.length ? null : {point:points[index].slice(),distance:numberValue(distance),
         sourceId: source.entities[index]?.id ?? index, values: source.read(index) };
     } };
   }
@@ -171,42 +150,29 @@ export function installAttributes({ink,load,provide}){
     const vertex=positions.map((point,i)=>({id:retained ? retained.vertices[i].id : i,point}));
     const vslots=new Map(vertex.map(({id},i)=>[id,i]));
     const rings=retained ? retained.faces.map(face=>face.corners.map(row=>vslots.get(row.vertex))) : native.faces;
-    const face=rings.map((indices,i)=>({id:retained ? retained.faces[i].id : i,point:array(I.mean(indices.map(j=>xyz(positions[j]))))}));
-    const fslots=new Map(face.map(({id},i)=>[id,i])), corner=[], cslots=new Map(), cRows=[];
-    const edge=[], eRows=[], eSlots=new Map();
-    const edgeKey=(a,b)=>a<b ? a+'/'+b : b+'/'+a;
-    if(edgeData&&retained) for(const row of retained.edges) {
-      const [a,b]=row.vertices.map(id=>vslots.get(id));
-      eSlots.set(edgeKey(a,b),edge.length);
-      edge.push({id:row.id,point:V.lerp(positions[a],positions[b],.5),vertices:row.vertices.slice()});
-    }
-    for(const [f,ring] of rings.entries()) {
-      const corners=[], boundary=[];
-      for(let i=0;i<ring.length;i++) {
-        const a=ring[i], b=ring[(i+1)%ring.length];
-        const id=retained ? retained.faces[f].corners[i].id : 'corner/'+f+'/'+i;
-        cslots.set(id,corner.length);
-        corners.push(corner.length);
-        corner.push({id,point:positions[a],face:face[f].id,vertex:vertex[a].id});
-        if(!edgeData)continue;
-        const key=edgeKey(a,b);
-        if(!eSlots.has(key)) {
-          eSlots.set(key,edge.length);
-          edge.push({id:'edge/'+key,point:V.lerp(positions[a],positions[b],.5),vertices:[Math.min(a,b),Math.max(a,b)]});
-        }
-        boundary.push({index:eSlots.get(key),a:positions[a],b:positions[b]});
-      }
-      cRows.push(corners);
-      eRows.push(boundary);
-    }
+    const initial=edgeData&&retained?retained.edges.map(row=>row.vertices.map(id=>vslots.get(id))):[];
+    const layout=ink('portfield_topology').layout(positions.map(xyz),rings,initial,edgeData,!retained);
+    const face=layout.faces.map(({point},i)=>({id:retained?retained.faces[i].id:i,point:array(point)}));
+    const fslots=new Map(face.map(({id},i)=>[id,i])),corner=[],cslots=new Map();
+    const edge=layout.edges.map(({lo,hi,point},i)=>{
+      const row=retained?.edges?.[i];
+      return {id:row?.id??'edge/'+lo+'/'+hi,point:array(point),vertices:row?row.vertices.slice():[lo,hi]};
+    });
+    const eRows=layout.faces.map(({corners,boundary},f)=>{
+      const ring=rings[f];
+      corners.forEach((slot,i)=>{
+        const id=retained?retained.faces[f].corners[i].id:'corner/'+f+'/'+i;
+        cslots.set(id,slot);
+        corner[slot]={id,point:positions[ring[i]],face:face[f].id,vertex:vertex[ring[i]].id};
+      });
+      return boundary.map((index,i)=>({index,a:positions[ring[i]],b:positions[ring[(i+1)%ring.length]]}));
+    });
     function triangleRows() {
       if(retained) return topology().triangulate(retained).triangleSources.map(row=>{
         const corners=row.corners.map(id=>cslots.get(id));
         return {f:fslots.get(row.face),corners,vertices:corners.map(i=>vslots.get(corner[i].vertex))};
       });
-      return rings.flatMap((ids,f)=>Array.from({length:ids.length-2},(_,i)=>({
-        f,vertices:[ids[0],ids[i+1],ids[i+2]],corners:[cRows[f][0],cRows[f][i+1],cRows[f][i+2]]
-      })));
+      return layout.triangles;
     }
     return {positions,entities:{vertex,face,corner,edge},boundaries:eRows,triangleRows};
   }
@@ -235,55 +201,20 @@ export function installAttributes({ink,load,provide}){
         tables[domain]=table(domain,entities,channels,{allowMissing:true});
       } else tables[domain]=table(domain,entities,source);
     }
-    const triangles=[];
-    for(const row of layout.triangleRows()) {
-      const [a,b,c]=row.vertices.map(i=>layout.positions[i]);
-      const u=V.sub(b,a), v=V.sub(c,a), cross=V.cross(u,v), norm=V.len(cross);
-      if(norm<1e-10)continue;
-      const min=a.map((x,k)=>Math.min(x,b[k],c[k])), max=a.map((x,k)=>Math.max(x,b[k],c[k]));
-      triangles.push({...row,a,b,c,u,v,min,max,normal:V.mul(cross,1/norm)});
-    }
-    function tree(items) {
-      if (!items.length) return null;
-      const first = items[0], min = first.min.slice(), max = first.max.slice();
-      for (const p of items) for (let a = 0; a < 3; a++) {
-        min[a] = Math.min(min[a], p.min[a]);
-        max[a] = Math.max(max[a], p.max[a]);
-      }
-      if (items.length <= 8) return { min, max, items };
-      const extents = min.map((v, i) => max[i] - v), axis = extents.indexOf(Math.max(...extents));
-      items.sort((a, b) => a.min[axis] + a.max[axis] - b.min[axis] - b.max[axis]);
-      const mid = items.length >> 1;
-      return { min, max, left: tree(items.slice(0, mid)), right: tree(items.slice(mid)) };
-    }
-    const root = tree(triangles);
-    const boxDistance=(p,node)=>node?numberValue(I.box(xyz(p),xyz(node.min),xyz(node.max))):Infinity;
+    const triangles=layout.triangleRows(),B=ink('portfield_bvh');
+    const tree=B.build(layout.positions.map(xyz),triangles);
+    const slots=rows=>new Map(rows.map(({id},i)=>[id,i+1]));
+    const faces=slots(layout.entities.face),edges=slots(layout.entities.edge);
+    const addresses=layout.boundaries.map(rows=>rows.map(row=>row.index));
+    const addressSlot=(slots,key)=>key===undefined?0:slots.get(key)??slots.size+1;
     function sample(p, address = {}) {
       if (!point(p)) throw new TypeError('Attribute queries need a finite XYZ point');
       if (address?.domain!==undefined&&!meshDomains.includes(address.domain))
         throw new RangeError('Choose a source mesh attribute domain');
-      let best=maxDistance**2, hit;
-      function visit(node, lower) {
-        if (!node || lower > best) return;
-        if (node.items) for (const triangle of node.items) {
-          const f=layout.entities.face[triangle.f].id;
-          if(address.face!==undefined&&f!==address.face || address.edge!==undefined&&
-            !layout.boundaries[triangle.f].some(row=>layout.entities.edge[row.index].id===address.edge))continue;
-          const result=geometry.closestTrianglePoint(p,triangle), d=V.dist(p,result.at)**2;
-          if (d < best || (d === best && (!hit || triangle.f < hit.triangle.f))) {
-            best=d;
-            hit={triangle,...result};
-          }
-        }
-        else {
-          const l=boxDistance(p,node.left), r=boxDistance(p,node.right);
-          if(l<=r){visit(node.left,l);visit(node.right,r);}
-          else {visit(node.right,r);visit(node.left,l);}
-        }
-      }
-      visit(root,boxDistance(p,root));
-      if(!hit)return null;
-      const {triangle:t,weights,at}=hit;
+      const hit=B.closest(tree,{p:xyz(p),face:addressSlot(faces,address.face),edge:addressSlot(edges,address.edge),
+        faces:address.edge===undefined?[]:addresses},+maxDistance);
+      if(!hit.valid)return null;
+      const t=triangles[hit.id],weights=array(hit.weights),at=array(hit.point);
       const channels=(domain,indices,w)=>Object.fromEntries([...(tables[domain]?.channels??[])].flatMap(([name,data])=>{
         const value=blend(data,indices,w);
         return value===undefined ? [] : [[name,value]];
@@ -305,7 +236,7 @@ export function installAttributes({ink,load,provide}){
         edge:boundary ? channels('edge',[boundary.index],[1]) : {}
       };
       const sourceId=layout.entities.face[t.f].id;
-      return {point:at,normal:t.normal.slice(),sourceId,distance:Math.sqrt(best),weights,
+      return {point:at,normal:array(hit.normal),sourceId,distance:numberValue(hit.d),weights,
         values:address.domain ? domains[address.domain] : Object.assign({},...Object.values(domains)),
         ...((corner!==undefined||edge!==undefined)&&{source:{face:sourceId,corners:t.corners.map(i=>layout.entities.corner[i].id),
           ...(boundary&&{edge:boundary.id,edgeDistance:boundary.distance})}})
@@ -428,7 +359,7 @@ export function installAttributes({ink,load,provide}){
     const input=open(source), target=asset(domain,entities);
     if (!Array.isArray(lineage)||lineage.length>250000||typeof retain!=='boolean')
       throw new RangeError('Attribute remap needs a bounded lineage and an optional retain flag');
-    const joins=new Map(input.entities.map(({id},i)=>[id,i])), mappings=new Map();
+    const mappings=new Map();
     for(const row of lineage) {
       if(!record(row)||!validId(row.id)||mappings.has(row.id)||row.reason!==undefined&&
         (typeof row.reason!=='string'||!row.reason||row.from?.length))
@@ -438,32 +369,45 @@ export function installAttributes({ink,load,provide}){
     const channels=Object.fromEntries([...input.channels].map(([id,row])=>[id,{
       type:row.type,interpolation:row.interpolation,values:[],missing:[]
     }]));
-    const issues=[], rows=[], destinations=new Set(target.entities.map(row=>row.id));
-    for (const [targetIndex,{id}] of target.entities.entries()) {
-      const authored=mappings.get(id);
-      const from=authored?.from??(retain&&domain===input.domain&&joins.has(id)?[{id,weight:1}]:[]);
-      const missing=from.filter(row=>!joins.has(row.id));
-      const issue=authored?.reason??(!from.length?'unmapped-element':missing.length?'missing-source-element':null);
-      if(issue)issues.push({id,reason:issue,...(missing.length&&{sources:missing.map(row=>row.id)})});
-      const indices=from.map(row=>joins.get(row.id)), weights=from.map(row=>row.weight);
-      let known=0;
-      for (const [name,channel] of input.channels) {
-        const value=issue?undefined:blend(channel,indices,weights);
-        if(value===undefined) {
-          channels[name].values.push(...Array(channel.size).fill(null));
-          channels[name].missing.push(targetIndex);
-          if(!issue) issues.push({id,channel:name,reason:indices.some(i=>channel.missing.has(i)||
-            channel.type!=='label'&&channel.values[i*channel.size]===null)?'missing-source-value':'constant-conflict'});
-        } else {
-          channels[name].values.push(...[].concat(value));
-          known++;
-        }
-      }
-      rows.push({id,from,status:issue?'unmapped':known<input.channels.size?'partial':authored?'mapped':'retained'});
+    const ids=[],slots=new Map();
+    function intern(id){
+      if(!slots.has(id))slots.set(id,ids.push(id)-1);
+      return slots.get(id);
     }
-    const output=asset(domain,target.entities,channels);
-    return {asset:output,report:{format:'ink-studio/attribute-remap-report',version:1,from:input.domain,to:domain,
-      rows,issues,unusedLineage:[...mappings.keys()].filter(id=>!destinations.has(id))}};
+    const origins=input.entities.map(row=>intern(row.id)),targets=target.entities.map(row=>intern(row.id));
+    const maps=Array.from(mappings,([id,{from,reason=''}])=>({id:intern(id),reason,
+      from:from.map(r=>({id:intern(r.id),weight:r.weight}))}));
+    const specs=[...input.channels];
+    const packed=specs.map(([,channel])=>{
+      const mode=['linear','dominant','constant'].indexOf(channel.interpolation);
+      const numbers=[],labels=new Map();
+      const keys=origins.map((_,i)=>{
+        const value=at(channel,i);
+        if(!mode)numbers.push(value===undefined?[]:[].concat(value));
+        if(value===undefined)return 0;
+        if(mode!==2)return 1;
+        const key=JSON.stringify(value);
+        if(!labels.has(key))labels.set(key,labels.size+1);
+        return labels.get(key);
+      });
+      return {keys,numbers,size:channel.size,mode};
+    });
+    const result=ink('portfield_remap').remap(origins,targets,maps,packed,ids.length,retain&&domain===input.domain);
+    const issues=[];
+    const rows=result.rows.map(({reason,missing,values,status,from},i)=>{
+      const id=target.entities[i].id;
+      if(reason)issues.push({id,reason,...(missing.length&&{sources:missing.map(key=>ids[key])})});
+      specs.forEach(([name,channel],j)=>{
+        const value=values[j],out=channels[name];
+        if(!value||value.error){
+          out.values.push(...Array(channel.size).fill(null));out.missing.push(i);
+          if(value)issues.push({id,channel:name,reason:value.error===1?'missing-source-value':'constant-conflict'});
+        }else out.values.push(...(value.numbers.length?value.numbers.map(numberValue):[].concat(at(channel,value.source))));
+      });
+      return {id,from:from.map(r=>({id:ids[r.id],weight:r.weight})),status:['unmapped','partial','mapped','retained'][status]};
+    });
+    return {asset:asset(domain,target.entities,channels),report:{format:'ink-studio/attribute-remap-report',version:1,
+      from:input.domain,to:domain,rows,issues,unusedLineage:result.unused.map(key=>ids[key])}};
   }
 
   function links(raw,source,target,minConfidence) {
@@ -507,29 +451,22 @@ export function installAttributes({ink,load,provide}){
     const left=catalog(source), right=catalog(target);
     const faces=links(map.domains?.faces,left.faces,right.faces,minConfidence);
     const corners=links(map.domains?.corners,left.corners,right.corners,minConfidence);
-    let work=0;
-    const confidenceLinks=rows=>rows.filter(row=>row.confidence===1&&!row.evidence.method.startsWith('projected-'));
-    return [...right.corners.values()].map(row=>{
-      const {id,face,vertex}=row, candidates=faces.get(face)??[], allowed=new Set(candidates.map(row=>row.from));
-      const exact=confidenceLinks(corners.get(id)??[]).filter(link=>allowed.has(left.corners.get(link.from).face));
-      if(exact.length===1)return {id,from:[{id:exact[0].from,weight:1}]};
-      if(exact.length>1)return {id,from:[],reason:'ambiguous-corner'};
-      if(!allowed.size)return {id,from:[],reason:'unmapped-corner-face'};
-      const point=right.vertices.get(vertex).position, hits=[];
-      for(const sourceFace of [...allowed].sort()) for(const triangle of left.faces.get(sourceFace).triangles) {
-        if(work++>=maxChecks)return {id,from:[],reason:'projection-budget'};
-        const {at,weights}=geometry.closestTrianglePoint(point,triangle), distance=V.dist(point,at);
-        if(distance<=maxDistance) hits.push({distance,from:triangle.corners.map((id,i)=>({id,weight:weights[i]}))
-          .filter(row=>row.weight>1e-10).sort(stable)});
-      }
-      hits.sort((a,b)=>a.distance-b.distance);
-      if(!hits.length)return {id,from:[],reason:'unmapped-corner'};
-      const best=hits[0];
-      if(hits.some(hit=>hit.distance<=best.distance+ambiguityDistance&&(hit.from.length!==best.from.length||
-        hit.from.some((row,i)=>row.id!==best.from[i].id||Math.abs(row.weight-best.from[i].weight)>1e-7))))
-        return {id,from:[],reason:'ambiguous-corner-surface'};
-      return {id,from:best.from};
-    });
+    const faceIds=[...left.faces.keys()].sort(),cornerIds=[...left.corners.keys()].sort((a,b)=>order(JSON.stringify(a),JSON.stringify(b)));
+    const faceSlots=new Map(faceIds.map((id,i)=>[id,i])),cornerSlots=new Map(cornerIds.map((id,i)=>[id,i]));
+    const triangles=faceIds.map(id=>left.faces.get(id).triangles.map(({a,b,c,corners})=>
+      ({a:xyz(a),b:xyz(b),c:xyz(c),ids:corners.map(id=>cornerSlots.get(id))})));
+    const rows=[...right.corners.values()];
+    const queries=rows.map(({id,face,vertex})=>({
+      point:xyz(right.vertices.get(vertex).position),
+      faces:(faces.get(face)??[]).map(link=>faceSlots.get(link.from)),
+      links:(corners.get(id)??[]).map(link=>({id:cornerSlots.get(link.from),
+        face:faceSlots.get(left.corners.get(link.from).face),
+        exact:link.confidence===1&&!link.evidence.method.startsWith('projected-')}))
+    }));
+    const selections=ink('portfield_lineage').corners(queries,triangles,
+      {distance:maxDistance,ambiguity:ambiguityDistance,checks:maxChecks});
+    return selections.map(({from,reason},i)=>({id:rows[i].id,
+      from:from.map(({id,weight})=>({id:cornerIds[id],weight})),...(reason&&{reason})}));
   }
 
   function flatten(steps) {
@@ -576,13 +513,13 @@ export function installAttributes({ink,load,provide}){
     }
     for(const {face,corners:ids} of topology().triangulate(doc).triangleSources){
       const [a,b,c]=ids.map(id=>vertices.get(corners.get(id).vertex).position);
-      faces.get(face).triangles.push({a,b,c,u:V.sub(b,a),v:V.sub(c,a),corners:ids});
+      faces.get(face).triangles.push({a,b,c,corners:ids});
     }
     return {vertices,faces,corners};
   }
   const api={table,asset,open,blend,entities,nearest:nearestRows,mesh:meshSampler,
     sdf:sdfSampler,carrier:carrierSampler,transfer,paths,splats,remap,curveLineage,splatLineage,meshLineage};
-  // Topology decoding, the spatial tree and remap issue assembly still use host code.
-  const partial=new Set(['mesh','entities','meshLineage','nearest','remap']);
+  // Retained mesh decoding, revision checks and triangulation still depend on topology services.
+  const partial=new Set(['mesh','entities','meshLineage']);
   for(const [key,fn] of Object.entries(api))provide('KIT.procedural.attributes.'+key,fn,{partial:partial.has(key)});
 }
