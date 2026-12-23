@@ -2,6 +2,7 @@ import {xpbd} from './physics-xpbd.mjs';
 import {math} from './geometry.mjs';
 import {motionMatching} from './animation-matching.mjs';
 import {motion} from './animation-motion.mjs';
+import {character} from './animation-character.mjs';
 
 import {surfaces} from './animation-surface.mjs';
 import {poses,clips} from './animation-pose.mjs';
@@ -23,7 +24,8 @@ export function install({ink,provide,load}){
   const D=ink('animation_deform'),T=ink('animation_timing');
   const anim=timing(T,D);
   const P=ink('animation_pose');
-  Object.assign(anim,presentation(ink('animation_presentation'),load),poses(P,T,anim,load));
+  Object.assign(anim,presentation(ink('animation_presentation'),load),poses(P,T,anim,load),
+    character(ink('animation_character')));
   anim.clip=clips(P,T,anim,load);
   for(const [name,fn] of Object.entries(anim))
     provide('KIT.anim.'+name,fn,{partial:['clip','layers','camera'].includes(name)});
