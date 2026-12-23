@@ -3,6 +3,9 @@ export function spectralOperations(op,api){
   op('audio.separateHarmonicPercussive',({source,options})=>api.harmonicPercussive.split(source,options));
   op('audio.separateEditorial',({source,options})=>api.harmonicPercussive.session(source,options));
   op('audio.warp',({source,options})=>api.warpAudio(source,options));
+  op('audio.alignInstrumentSession',({source,assets,options})=>api.instrumentSession.align(source,assets,options));
+  op('audio.analyzeInstrumentSession',({source,assets})=>api.instrumentSession.analyze(source,assets));
+  op('audio.auditionInstrumentSessionTakes',({source,assets,options})=>api.instrumentSession.auditionTakes(source,assets,options));
   op('audio.shapeInstrumentSample',({source,options})=>api.shapeInstrumentSample(source,options));
   op('audio.auditionInstrumentRange',({assets,options})=>api.sampleInstrument.audition(assets,options));
 }

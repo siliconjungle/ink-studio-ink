@@ -11,6 +11,20 @@ const type=(ok,message)=>{if(!ok)throw new TypeError(message);};
 const printErrors=['','Paired prints need the same sample rate and an explicit end when tap lengths differ',
   'Audio print range is outside a selected tap','Audio print exceeds its PCM budget'];
 
+// Provenance is copied as strict finite JSON before freezing. Preserve
+// unsafe-key rejection and source paths even for deeply nested traces.
+export function copyJSON(plain,value,path='$'){
+  if(value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value))return value;
+  if(Array.isArray(value))return Array.from(value,(v,i)=>copyJSON(plain,v,path+'['+i+']'));
+  if(!plain(value))throw new Error(path+': expected finite JSON data');
+  const out={};
+  for(const k of Object.keys(value)){
+    if(['__proto__','prototype','constructor'].includes(k))throw new Error(path+': unsafe key '+k);
+    out[k]=copyJSON(plain,value[k],path+'.'+k);
+  }
+  return out;
+}
+
 export function installCatalog({kernels,fields,only,plain,id,int,hash,audio,midi,normalize,freeze,initial,check}){
   function pitchOf(value){
     if(typeof value==='string')return midi(value);
@@ -83,19 +97,6 @@ export function installCatalog({kernels,fields,only,plain,id,int,hash,audio,midi
     }});
   }
 
-  // Provenance is copied as strict finite JSON before freezing. Preserve
-  // unsafe-key rejection and source paths even for deeply nested traces.
-  function copy(value,path='$'){
-    if(value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value))return value;
-    if(Array.isArray(value))return Array.from(value,(v,i)=>copy(v,path+'['+i+']'));
-    if(!plain(value))throw new Error(path+': expected finite JSON data');
-    const out={};
-    for(const k of Object.keys(value)){
-      if(['__proto__','prototype','constructor'].includes(k))throw new Error(path+': unsafe key '+k);
-      out[k]=copy(value[k],path+'.'+k);
-    }
-    return out;
-  }
   function document({id,sampleRate,channels,frames,asset},markers){
     return initial({id,sampleRate,channels,frames,...(asset!==undefined&&{asset})},markers);
   }
@@ -104,7 +105,7 @@ export function installCatalog({kernels,fields,only,plain,id,int,hash,audio,midi
       variants.includes(raw.take)&&Number.isSafeInteger(raw.seed)&&Number.isFinite(raw.time)&&
       (raw.projectHash===undefined||hash(raw.projectHash))&&(raw.chain===undefined||Array.isArray(raw.chain)&&raw.chain.length<=2000)&&
       ['target','inputs','assets'].every(key=>raw[key]===undefined||plain(raw[key])),'Invalid audio print provenance');
-    const result=copy(raw);
+    const result=copyJSON(plain,raw);
     check(JSON.stringify(result).length<=2e6,'Audio print provenance exceeds its JSON budget');
     return freeze({...result,markers:document(entry,result.markers).markers});
   }

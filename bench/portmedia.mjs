@@ -24,4 +24,15 @@ export function workloads(add){
       return report.gain+value.samples[481];
     };
   });
+  add('mediaGraph/stereo impulse response',({KIT:{procedural:{mediaGraph}}})=>{
+    const impulse={sampleRate:16000,channels:1,samples:Float64Array.from({length:71},(_,i)=>Math.cos(i*.47)/(1+i))};
+    const processor=mediaGraph.prepareImpulseResponse('short-room',impulse,16000);
+    const input=Float32Array.from({length:512},(_,i)=>.35*Math.sin(i*.023));
+    const output=new Float64Array(input.length+2*processor.tail);
+    return i=>{
+      output.fill(0);
+      processor.block(input,output);
+      return output[i&511]+output[output.length-1];
+    };
+  });
 }

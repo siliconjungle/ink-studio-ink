@@ -23,6 +23,7 @@ import {distances} from './geometry-distance.mjs';
 import {planeClipping} from './geometry-planes.mjs';
 import {meshClipping} from './geometry-trim.mjs';
 import {triangulation} from './geometry-delaunay.mjs';
+import {patchSampling} from './geometry-patch.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -189,6 +190,10 @@ export function install({ink,compiledModule,provide:register,original,load}){
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
   const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
+  const patch=patchSampling(ink('geometry_patch'));
+  provide('KIT.procedural.data.hash',patch.hash);
+  provide('KIT.procedural.data.hash01',patch.hash01);
+  provide('KIT.procedural.geometry.samplePatch',patch.samplePatch);
   const viewMath=ink('geometry_views');
   const views=fieldViews(viewMath,data,load,original('KIT.fieldViews'),convolution(compiledModule('geometry_lic')));
   for(const [name,fn] of Object.entries(views))

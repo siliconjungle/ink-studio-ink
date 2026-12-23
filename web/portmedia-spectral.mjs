@@ -26,7 +26,7 @@ const recording=({sampleRate,channels,samples})=>({rate:sampleRate,channels,fram
 const pcm=(r,data)=>({sampleRate:r.rate,channels:r.channels,samples:Float64Array.from(data)});
 const number=n=>[BigInt(n),1n];
 
-export function installSpectral({kernels,bank,register,op,plain,int,range,audio,T}){
+export function installSpectral({instrumentSession,kernels,bank,register,op,plain,int,range,audio,T}){
   const fields=(o,keys)=>plain(o)&&Object.keys(o).every(k=>keys.includes(k));
   function separation(input,settings={}){
     const source=audio(input),{sampleRate,channels,samples}=source,frames=samples.length/channels;
@@ -177,7 +177,7 @@ export function installSpectral({kernels,bank,register,op,plain,int,range,audio,
     check(!result.error,'Invalid instrument audition PCM');
     return {value:pcm({rate:sampleRate,channels:2},result.data),report:{sampleRate,takes,rows,headroom:result.gain}};
   }
-  const api={harmonicPercussive:{split,session},warpAudio,warpTones,shapeInstrumentSample,sampleInstrument:{audition}};
+  const api={instrumentSession,harmonicPercussive:{split,session},warpAudio,warpTones,shapeInstrumentSample,sampleInstrument:{audition}};
   register('harmonicPercussive.split',split,false);
   register('harmonicPercussive.session',session,false);
   register('sampleInstrument.audition',audition,false);

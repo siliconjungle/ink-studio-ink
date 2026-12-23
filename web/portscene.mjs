@@ -1,3 +1,4 @@
+import {installServices} from './portscene-services.mjs';
 import {scene} from './portscene-mesh.mjs';
 import {raster} from './portscene-raster.mjs';
 import {fields} from './portscene-field.mjs';
@@ -10,6 +11,7 @@ import {paperNodes} from './portscene-paper.mjs';
 import {textileNodes} from './portscene-textile.mjs';
 
 export function install({ink,provide,original,load}){
+  installServices({ink,provide,load});
   const I=ink('portscene_core');
   const host={load,KIT:original('KIT'),AreaLights:{prepare:(...args)=>load('AreaLights.prepare')(...args)}};
   const adapters=scene(I,host), {A}=adapters;
@@ -22,9 +24,9 @@ export function install({ink,provide,original,load}){
   const prefix='KIT.procedural.sceneGraph.';
   fieldNodes(A,host.KIT.procedural.sceneGraph.sdfOperations,prefix,provide);
   // Independence from Studio alone is insufficient. Keep algorithms with
-  // JS control flow (e.g. clipping, raster volumes and brick sampling)
+  // JS control flow (e.g. index scrambling and brick sampling)
   // partial, including their graph entry points.
-  const complete=new Set(['light','lightOptions','spritePose','compileSpritePose','skinSprite',
+  const complete=new Set(['triangulate','extrudeImage','sliceStack','clip','light','lightOptions','spritePose','compileSpritePose','skinSprite',
     'transform','camera','bindSprite','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame']);
   for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!complete.has(name)});
   provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}));

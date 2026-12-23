@@ -12,31 +12,7 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
   }
 
 
-  const offsets = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-  const corners = [
-    [1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]
-  ];
-  const bits = i => [i & 1, i >> 1 & 1, i >> 2 & 1];
-  const octants = Array.from({ length: 8 }, (_, i) => bits(i));
   const orient = {x:true,y:true,z:true};
-
-  // Incident cells that meet only at an edge or corner need separate vertices.
-  const fans = Array.from({ length: 256 }, (_, mask) => {
-    const groups = Array(8).fill(-1);
-    for (let start = 0; start < 8; start++) {
-      if (!(mask & (1 << start)) || groups[start] !== -1) continue;
-      const queue = [start];
-      groups[start] = start;
-      for (const cell of queue) for (const adjacency of [1, 2, 4]) {
-        const next = cell ^ adjacency;
-        if (mask & (1 << next) && groups[next] === -1) {
-          groups[next] = start;
-          queue.push(next);
-        }
-      }
-    }
-    return groups;
-  });
 
   function meshVolume(slices, { pixelSize = .05, spacing = typeof pixelSize === 'number' ? pixelSize : pixelSize?.[0], center = [0, 0, 0], axis = 'z', alphaThreshold = 128,
     channel = 'alpha', edgeColor, extrude = false } = {}) {
@@ -47,86 +23,26 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
         !vector(size, 2) || size.some(n => !range(n, 1e-5, 1e3)) || !range(spacing, 1e-5, 1e3) || !vector(center, 3) ||
         !Object.hasOwn(orient, axis) || !integer(alphaThreshold, 1, 255))
       throw new RangeError('Slice mesh needs aligned rasters within its voxel budget, positive spacing and a valid axis');
-    const colors=slices.map(service('raster.rgba'));
-    const masks=slices.map(slice=>service('raster.channel')(slice,{channel}).data);
-    const at = (x, y) => I.pixel(x,y,width,height);
-    const filled = (x, y, z) => x >= 0 && x < width && y >= 0 && y < height && z >= 0 && z < count &&
-      masks[z][at(x, y)] >= alphaThreshold;
-    const pos = [], uv = [], tri = [], front = [], tmat = [], frontMaterials = [], materials = [], faces = new Map();
-    const vertexMap = new Map(), cache = new Map();
-    const edge = edgeColor === undefined ? null : color(edgeColor);
-    const rgbMaterial = rgb => {
-      const key = rgb.map(n => I.byte(n)).join(',');
-      if (!faces.has(key)) {
-        if (materials.length >= 65535) throw new RangeError('Slice mesh exceeds 65,535 materials');
-        faces.set(key, materials.length);
-        materials.push({ name: 'cell-' + key, rgb });
+    const rgba=slices.map(service('raster.rgba')).map(row=>row.data);
+    const mask=slices.map(slice=>service('raster.channel')(slice,{channel}).data);
+    const edge=edgeColor===undefined?null:color(edgeColor);
+    const output=I.volumeMesh({width,height,depth:count,threshold:alphaThreshold,mask,rgba,
+      spacing:vec([...size,spacing]),center:vec(center),axis:String(axis),
+      tinted:!!edge,edge:vec(edge??[0,0,0]),front:!!extrude});
+    if(output.error)throw new RangeError(output.error);
+    const materials=output.colors.map(rgb=>({name:'cell-'+unpack(I.volumeBytes(rgb)).join(','),rgb:unpack(rgb)}));
+    function mesh({vertices,indices,materials:slots}){
+      const pos=[],uv=[];
+      for(const {p,u,v} of vertices){
+        pos.push(p.x,p.y,p.z);
+        uv.push(u,v);
       }
-      return faces.get(key);
-    };
-    function vertex(x, y, z, corner) {
-      const [dx, dy, dz] = octants[corner], a = x + dx, b = y + dy, c = z + dz;
-      const cornerKey = I.cornerKey(a,b,c,width,height);
-      let groupMask = cache.get(cornerKey);
-      if (groupMask === undefined) {
-        groupMask = 0;
-        for (const [i, [u, v, w]] of octants.entries()) if (filled(a - u, b - v, c - w)) groupMask |= 1 << i;
-        cache.set(cornerKey, groupMask);
-      }
-      const key = cornerKey * 8 + fans[groupMask][corner];
-      if (!vertexMap.has(key)) {
-        if (pos.length >= 750000) throw new RangeError('Slice mesh exceeds the vertex budget');
-        vertexMap.set(key, pos.length / 3);
-        const point = unpack(I.voxel(vec([a,b,c]),vec([width,height,count]),vec([...size,spacing]),
-          vec(center),String(axis)==='x',String(axis)==='y'));
-        if (!vector(point, 3)) throw new RangeError('Slice geometry exceeds the coordinate budget');
-        pos.push(...point);
-        uv.push(I.ratio(a,width), I.textureV(b,height));
-      }
-      return vertexMap.get(key);
+      return {...make(pos,indices,null,slots,materials),uvs:Float32Array.from(uv)};
     }
-    let solid = 0;
-    for (let z = 0; z < count; z++) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      if (!filled(x, y, z)) continue;
-      solid++;
-      const i = at(x, y) * 4, rgb = Array.from(colors[z].data.subarray(i, i + 3), n => I.channel(n));
-      for (const [side, [dx, dy, dz]] of offsets.entries()) {
-        if (filled(x + dx, y + dy, z + dz)) continue;
-        if (tri.length >= 1500000) throw new RangeError('Slice mesh exceeds the triangle budget');
-        const [a, b, c, d] = corners[side].map(corner => vertex(x, y, z, corner));
-        const mat = rgbMaterial(edge && side < 4 ? edge : rgb);
-        tri.push(a, b, c, a, c, d);
-        tmat.push(mat, mat);
-        if (extrude && side === 4) {
-          front.push(a, b, c, a, c, d);
-          frontMaterials.push(mat, mat);
-        }
-      }
-    }
-    if (!solid) throw new RangeError('No raster cells meet the slice threshold');
-    const mesh = make(pos, tri, null, tmat, materials);
-    mesh.uvs = Float32Array.from(uv);
-    const report = { solid, slices: count, vertices: pos.length / 3, triangles: tri.length / 3, axis };
-    const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
-    for(const [i,n] of mesh.pos.entries()){
-      const a=i%3;
-      if(I.ordered(n,lo[a]))lo[a]=n;
-      if(I.ordered(hi[a],n))hi[a]=n;
-    }
-    const result = { value: mesh, bounds: { min: lo, max: hi }, report };
-    if (extrude) {
-      const frontPositions = [], frontUV = [], vertices = new Map();
-      const frontIndices = front.map(id => {
-        if (!vertices.has(id)) {
-          vertices.set(id, vertices.size);
-          frontPositions.push(...mesh.pos.subarray(id * 3, id * 3 + 3));
-          frontUV.push(...mesh.uvs.subarray(id * 2, id * 2 + 2));
-        }
-        return vertices.get(id);
-      });
-      result.front = make(frontPositions, frontIndices, null, frontMaterials, materials);
-      result.front.uvs = Float32Array.from(frontUV);
-    }
+    const {solid,value,lo,hi}=output;
+    const report={solid,slices:count,vertices:value.vertices.length,triangles:value.indices.length/3,axis};
+    const result={value:mesh(value),bounds:{min:unpack(lo),max:unpack(hi)},report};
+    if(extrude)result.front=mesh(output.front);
     return result;
   }
 

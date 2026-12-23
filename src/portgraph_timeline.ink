@@ -5,6 +5,7 @@ import "js_math.ink" as numeric;
 import "js_vectors.ink" as vectors;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
+import "animation_timecode.ink" as tc;
 pub fn graph_rotation(web_local_0:List<f64>,web_local_1:f64)->List<f64> {
 let web_local_2:f64=numeric.cos(web_local_1);
 let web_local_3:f64=numeric.sin(web_local_1);
@@ -30,8 +31,27 @@ return number.multiply(web_local_2,number.add(number.add(number.multiply(number.
 pub fn graph_wrapTime(web_local_0:f64,web_local_1:f64)->f64 {
 return number.subtract(web_local_0,number.multiply(web_local_1,floor(number.divide(web_local_0,web_local_1))));
 }
-pub fn graph_valid_ratio(web_local_0:f64,web_local_1:f64)->Bool {
-return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>=f64_from_bits(4607182418800017408)));
+record Shape_graph_sequence_0 {replace:Bool,local:Bool,}
+pub fn graph_sequence(web_local_0:Bool,web_local_1:f64,web_local_2:f64,web_local_3:Bool)->Shape_graph_sequence_0 {
+return Shape_graph_sequence_0{replace:(web_local_0||(web_local_1!=web_local_2)),local:(web_local_3&&(web_local_2!=f64_from_bits(0)))};
+}
+pub fn graph_cueCache(web_local_0:Bool,web_local_1:Bool,web_local_2:Bool)->Bool {
+return ((web_local_0&&web_local_1)&&web_local_2);
+}
+record Shape_graph_cueIdentity_0 {same:Bool,left:Bool,right:Bool,arrays:Bool,a:f64,b:f64,}
+pub fn graph_cueIdentity(web_local_0:Shape_graph_cueIdentity_0)->f64 {
+return choose(((web_local_0).same==true),f64_from_bits(4607182418800017408),choose((((((web_local_0).left==true)&&((web_local_0).right==true))&&((web_local_0).arrays==true))&&((web_local_0).a==(web_local_0).b)),f64_from_bits(4611686018427387904),f64_from_bits(0)));
+}
+pub fn graph_sourceFrame(web_local_0:f64,web_local_1:f64)->f64 {
+return number.add(web_local_0,web_local_1);
+}
+record Shape_graph_visualLayout_0 {width:f64,height:f64,first:f64,count:f64,}
+record Shape_graph_visualLayout_1 {pixels:f64,last:f64,bytes:f64,}
+pub fn graph_visualLayout(web_local_0:Shape_graph_visualLayout_0)->Shape_graph_visualLayout_1 {
+return Shape_graph_visualLayout_1{pixels:number.multiply((web_local_0).width,(web_local_0).height),last:number.subtract(number.add((web_local_0).first,(web_local_0).count),f64_from_bits(4607182418800017408)),bytes:number.multiply(number.multiply((web_local_0).width,(web_local_0).height),f64_from_bits(4616189618054758400))};
+}
+pub fn graph_measure(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:Bool)->f64 {
+return number.multiply(web_local_0,number.add(number.add(number.add(f64_from_bits(4616189618054758400),number.multiply(web_local_1,f64_from_bits(4620693217682128896))),choose(web_local_2,f64_from_bits(4621256167635550208),f64_from_bits(0))),choose(web_local_3,f64_from_bits(4625478292286210048),f64_from_bits(0))));
 }
 pub fn graph_elapsed(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.multiply(numeric.max(f64_from_bits(0),number.subtract(web_local_0,web_local_1)),web_local_2);
@@ -239,4 +259,100 @@ pub fn graph_changes(edits:List<Patch>)->Changes {
         }
     }
     return Changes{writes:out.freeze(),applied:length(edits)-skipped,skipped:skipped};
+}
+
+
+fn whole(x:u32)->tc.Ratio {
+    return tc.Ratio{n:tc.Integer{negative:false,digits:if x==0 {[]} else {[x]}},
+        d:tc.Integer{negative:false,digits:[1]}};
+}
+fn leftFirst(keys:List<tc.Ratio>,ids:List<u32>,left:u32,right:u32)->Bool {
+    let a=keys.at_or(ids.at_or(left,0),whole(0));
+    let b=keys.at_or(ids.at_or(right,0),whole(0));
+    return tc.compare(a,b)<=0f64;
+}
+fn mergeKeys(keys:List<tc.Ratio>,ids:List<u32>,width:u32)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var left:u32=0;
+    var right:u32=width;
+    var middle:u32=width;
+    var end:u32=width+width;
+    var at:u32=0;
+    for unused in ids {
+        if at==end {
+            left=at;
+            right=at+width;
+            middle=right;
+            end=middle+width;
+        }
+        if left<middle&&(right>=end||right>=length(ids)||leftFirst(keys,ids,left,right)) {
+            out=out.push(ids.at_or(left,0));
+            left=left+1;
+        } else {
+            out=out.push(ids.at_or(right,0));
+            right=right+1;
+        }
+        at=at+1;
+    }
+    return out.freeze();
+}
+pub fn graph_timeOrder(keys:List<tc.Ratio>)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    // Graph array inputs are limited to 100000 elements.
+    for pass in 0..17 {
+        if width<length(keys) {ids=mergeKeys(keys,ids,width);}
+        width=width+width;
+    }
+    return ids;
+}
+
+record Segment {at:tc.Ratio,rate:tc.Ratio,phase:tc.Ratio,cut:u32,}
+record Cue {at:tc.Ratio,rate:tc.Ratio,change:Bool,seek:tc.Ratio,jump:Bool,parent:Bool,}
+record Schedule {first:Segment,span:tc.Ratio,source:tc.Ratio,period:tc.Ratio,mode:String,reverse:Bool,}
+record Sample {value:tc.Ratio,progress:tc.Ratio,active:Bool,direction:f64,cut:u32,}
+fn later(a:tc.Ratio,b:tc.Ratio)->tc.Ratio {return if tc.compare(a,b)<0f64 {b} else {a};}
+fn advance(s:Segment,time:tc.Ratio,delay:tc.Ratio)->tc.Ratio {
+    return tc.add(s.phase,tc.mul(tc.sub(later(time,delay),later(s.at,delay)),s.rate));
+}
+pub fn graph_schedule(start:tc.Ratio,end:tc.Ratio,first:Segment,mode:String,reverse:Bool)->Schedule {
+    let span=tc.sub(end,start);
+    let period=if mode=="pingpong" {tc.add(span,span)} else {span};
+    return Schedule{first:first,span:span,source:start,period:period,mode:mode,reverse:reverse};
+}
+record Step {segment:Segment,duplicate:Bool,roundPhase:Bool,}
+pub fn graph_segment(prior:Segment,delay:tc.Ratio,cue:Cue,i:u32)->Step {
+    let phase=if cue.parent {cue.at} else {if cue.jump {cue.seek} else {advance(prior,cue.at,delay)}};
+    let rate=if cue.change {cue.rate} else {prior.rate};
+    let segment=Segment{at:cue.at,phase:phase,rate:rate,cut:if cue.jump {i+1} else {prior.cut}};
+    // The Studio clock narrows a cue phase only above a 128-bit denominator.
+    let limit=tc.Ratio{n:tc.Integer{negative:false,digits:[1456,6821,4317,4607,6337,4634,938,6692,2823,340]},d:whole(1).d};
+    let d=tc.Ratio{n:phase.d,d:whole(1).d};
+    return Step{segment:segment,duplicate:i>0&&tc.compare(prior.at,cue.at)==0f64,roundPhase:tc.compare(d,limit)>0f64};
+}
+pub fn graph_at(s:Schedule,segments:List<Segment>,time:tc.Ratio)->Sample {
+    var lo:u32=0;
+    var hi:u32=length(segments);
+    for i in 0..13 {
+        if lo<hi {
+            let mid=quot_or(lo+hi,2,0);
+            if tc.compare(segments.at_or(mid,s.first).at,time)<=0f64 {lo=mid+1;} else {hi=mid;}
+        }
+    }
+    let chosen=if lo==0 {s.first} else {segments.at_or(lo-1,s.first)};
+    let elapsed=advance(chosen,time,s.first.at);
+    let within=tc.compare(elapsed,s.span)<=0f64;
+    let start=tc.compare(time,s.first.at)>=0f64;
+    var x:tc.Ratio=elapsed;
+    if s.mode=="hold" {
+        x=later(whole(0),if within {elapsed} else {s.span});
+    } else {
+        let count=tc.Ratio{n:tc.round_down(tc.div(elapsed,s.period)),d:whole(1).d};
+        x=tc.sub(elapsed,tc.mul(s.period,count));
+    }
+    let bounce=s.mode=="pingpong"&&tc.compare(x,s.span)>=0f64;
+    if bounce {x=tc.sub(s.period,x);}
+    if s.reverse {x=tc.sub(s.span,x);}
+    let status=graph_status(s.mode,s.reverse,bounce,start,within);
+    return Sample{value:tc.add(s.source,x),progress:tc.div(x,s.span),direction:status.direction,active:status.active,cut:chosen.cut};
 }

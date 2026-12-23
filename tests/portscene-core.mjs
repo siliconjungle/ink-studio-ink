@@ -9,14 +9,15 @@ const {near,report,vec}=suite('scene graph');
 const lookup=path=>pathFields(path).reduce((a,k)=>a[k],original);
 const prefix='KIT.procedural.sceneGraph.';
 const entries=new Map(),tested=new Set(testedFields),standalone=new Set();
-const full=new Set(['light','lightOptions','operations.scene%2Elight.run','skinSprite','compileSpritePose',
+const full=new Set(['triangulate','operations.geo%2Etriangulate.run','extrudeImage','sliceStack','operations.geo%2EextrudeImage.run','operations.geo%2EsliceStack.run',
+  'clip','operations.geo%2Eclip.run','light','lightOptions','operations.scene%2Elight.run','skinSprite','compileSpritePose',
   'spritePose','operations.rig%2Epose.run','operations.rig%2EskinSprite.run','transform','camera','bindSprite','operations.geo%2Etransform.run',
   'operations.geo%2Etransform.specialize','operations.rig%2EbindSprite.run','operations.scene%2Ecamera.run','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame',
   ...['mesh','box','tube','measure','merge'].map(n=>'operations.geo%2E'+n+'.run'),
   'operations.geo%2Ebox.specialize','operations.geo%2Etube.specialize','operations.scene%2Eobject.run',
   'operations.sdf%2Ebounds.run','sdfOperations.sdf%2Ebounds.run']);
-// Supply the linked lighting, raster and landmark contracts in this single-module test.
-const linked=new Set(['AreaLights.prepare','raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
+// Supply the linked triangulation, lighting, raster and landmark contracts in this single-module test.
+const linked=new Set(['geometry.triangulatePolygon','AreaLights.prepare','raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
 function load(path){
   if(['makeBuilder','makeSculpt','KIT.mesh.box','KIT.mesh.look','KIT.mesh.field','KIT.mesh.solid',
       'TargetSelectors.prepare','KIT.procedural.geometry.dualContour','KIT.procedural.geometry.surfaceNets',
@@ -28,7 +29,7 @@ function load(path){
 }
 install({original:lookup,load,ink(name){assert.equal(name,'portscene_core');return I;},
   provide(path,fn,opts){
-    assert.ok(path.startsWith(prefix));
+    if(!path.startsWith(prefix))return; // Covered by portscene-services.
     const name=path.slice(prefix.length);
     assert.ok(!entries.has(name));
     assert.equal(typeof lookup(path),'function');
@@ -49,6 +50,7 @@ install({ink:()=>I,load:path=>{
     return load(path);
   },original:path=>path==='KIT'?{procedural:{sceneGraph:{operations:descriptors}}}:{},
   provide(path,fn){
+    if(!path.startsWith(prefix))return;
     const name=path.slice(prefix.length);
     if(standalone.has(name))entries.set(name,fn);
   }});
@@ -111,6 +113,13 @@ both('clip',[box,planes],{source:box,planes,options:{cap:true}});
 check('clip',tube,[{normal:[.3,1,.5],offset:2.1},{normal:[1,0,0],offset:.83}],{cap:true});
 check('clip',source,[{normal:[1,.2,.1],offset:.3}]);
 invalid('clip',box,[{normal:[1,0,0],offset:-3}]);
+check('clip',source,[...planes,...planes].map(p=>({...p,offset:.5})),{cap:true});
+check('clip',packedMesh,[{normal:[1,-.3,.4],offset:.8}],{cap:true});
+invalid('clip',{points:[[0,0,0],[1,0,0],[2,0,0]],faces:[[0,1,2]]},planes);
+for(let i=0;i<10;i++){
+  const cut=[{normal:[.12+i*.15,.65,-.14],offset:.02},{normal:[.26,-.53,.71],offset:.2}];
+  check('clip',box,cut,{cap:i%2===0});
+}
 invalid('box',{half:[1e-10,1e-10,1e-10]});
 invalid('tube',[0,0,0],[0,1e-6,0],{radius:1e-6});
 check('measure',{positions:new Float32Array([1,2,3,4,5,6,7,8,9]),indices:[0,1,2]});
@@ -200,6 +209,21 @@ for(const axis of ['x','y','z']){
   both('sliceStack',[slices,settings],{slices,options:settings});
 }
 invalid('sliceStack',[]);
+// Exhaust every incident-cell mask. Cells touching along an edge or a
+// single corner need distinct vertices even at the same world position.
+function layer(mask,z){
+  const data=new Uint8Array(16);
+  for(let i=0;i<4;i++)data.set([i*60,120,z*255,(mask&(1<<(z*4+i)))?255:0],i*4);
+  return {width:2,height:2,channels:4,data};
+}
+const [referenceVolume,inkVolume]=pair('sliceStack');
+for(let mask=1;mask<256;mask++){
+  const slices=[layer(mask,0),layer(mask,1)];
+  const settings={axis:['x','y','z'][mask%3],extrude:true,edgeColor:[.1,.3,.5]};
+  assert.deepStrictEqual(inkVolume(slices,settings),referenceVolume(slices,settings),'cell mask '+mask);
+}
+invalid('sliceStack',[layer(0,0)]);
+invalid('sliceStack',[layer(255,0)],{center:[1e6,0,0]});
 for(const channel of ['r','alpha','luma',1]){
   check('extrudeImage',{width:2,height:1,data:[255,200,0,50]},{channel,alphaThreshold:110});
 }

@@ -1,11 +1,10 @@
 import {clipMesh} from './portscene-clip.mjs';
-import {polygon} from './portscene-polygon.mjs';
 import {schema,make,record,list,shell} from './portscene-schema.mjs';
 import {point as vec,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 
-export function scene(I,{AreaLights}) {
-  const triangulatePolygon=polygon(I), types=schema(I);
+export function scene(I,{AreaLights,load}) {
+  const types=schema(I);
   const A={};
   const length=p=>Math.hypot(p[0],p[1],p[2]);
   const integer = (n, lo, hi) => Number.isSafeInteger(n) && I.within(n, lo, hi);
@@ -63,7 +62,7 @@ export function scene(I,{AreaLights}) {
 
   function triangulate(rings, { z = 0, color: tint = '#b7bccb' } = {}) {
     if (!range(z, -1e6, 1e6)) throw new RangeError('Invalid triangulation Z coordinate');
-    const { points, triangles } = triangulatePolygon(rings);
+    const { points, triangles } = load('KIT.procedural.geometry.triangulatePolygon')(rings);
     return indexed({ points: points.map(p => [...p, z]), faces: triangles, mats: [{ name: 'surface', rgb: color(tint) }] });
   }
 

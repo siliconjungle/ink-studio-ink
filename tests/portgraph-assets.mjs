@@ -4,16 +4,12 @@ import {functions as I} from '../build/portgraph/assets.mjs';
 import {installAssets} from '../web/portgraph-assets.mjs';
 const {near,report}=suite('portgraph-assets');
 const get=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
-// A second registry issues structurally identical frames with distinct identities.
-// Only the linked requireFrame can recognize these, as with Ink-created takes.
-const issued=new WeakMap();
-function linkedFrame(frame){
-  const copy=Object.freeze({...frame});
-  issued.set(copy,frame);
-  return copy;
-}
-const load=path=>path==='KIT.procedural.takeTime.requireFrame'?
-  frame=>get(path)(issued.get(frame)??frame):get(path);
+import {functions as T} from '../build/animation/timecode.mjs';
+import {timecode} from '../web/animation-timecode.mjs';
+const linkedTime=timecode(T,path=>get(path));
+const linkedFrame=frame=>linkedTime.create({fps:frame.fps}).at(frame.frame);
+const load=path=>path==='KIT.procedural.takeTime'?linkedTime:
+  path.startsWith('KIT.procedural.takeTime.')?linkedTime[path.split('.').at(-1)]:get(path);
 const paths=new Map(),used=new Set();
 installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return I;},original:get,load,
   provide(path,fn,{partial}){

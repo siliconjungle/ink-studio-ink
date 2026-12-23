@@ -1,3 +1,4 @@
+import {installSession} from './portmedia-session.mjs';
 import {installSamples} from './portmedia-samples.mjs';
 import {installRecipe} from './portmedia-recipe.mjs';
 import {installSpectral} from './portmedia-spectral.mjs';
@@ -267,7 +268,8 @@ export function install({ink,provide,original}){
   operations(op,api,mediaTime);
   const normalize=installRecipe({kernels:()=>ink('portmedia_recipe'),register,op,plain,int,range});
   const bank=installBank({I,register,op,plain,int,range,audio,transientSettings});
-  installSpectral({kernels:()=>ink('portmedia_spectral'),bank,register,op,plain,int,range,audio,T});
+  const instrumentSession=installSession({kernels:()=>ink('portmedia_session'),register,plain,int,range,audio,id:bank.takeId});
+  installSpectral({instrumentSession,kernels:()=>ink('portmedia_spectral'),bank,register,op,plain,int,range,audio,T});
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   const midi=installMusic(op,()=>ink('portmedia_music'));

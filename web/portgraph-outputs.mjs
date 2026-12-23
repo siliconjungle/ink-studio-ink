@@ -2,6 +2,7 @@ import {timingOutputs} from './portgraph-timing.mjs';
 import {geometryOutputs} from './portgraph-geometry.mjs';
 import {clockOutputs} from './portgraph-clock.mjs';
 import {sessionNodes} from './portgraph-sessions.mjs';
+import {worldNodes} from './portgraph-world.mjs';
 
 export function installOutputs({ink,provide,original,load=original},literal){
   const K=Object.fromEntries(Object.entries(ink('portgraph_outputs')).filter(([k])=>k.startsWith('graph_'))
@@ -10,10 +11,16 @@ export function installOutputs({ink,provide,original,load=original},literal){
     provide('KIT.procedural.'+branch+'.operations.'+name.replace('.','%2E')+'.'+method,fn,{partial});
   const geometry=geometryOutputs(K),timing=timingOutputs(K);
   for(const [key,fn] of Object.entries({...geometry,...timing}))bind(key,fn);
-  for(const [key,fn] of Object.entries(clockOutputs(K,original,load)))bind(key,fn,true);
-  const sessions=sessionNodes(K,original,geometry,load);
+  const clocks=clockOutputs(K,load);
+  for(const [key,fn] of Object.entries(clocks))bind(key,fn,key==='sim.outputEvents');
+  const sessions=sessionNodes(K,original,geometry,load,clocks['sim.outputEvents']);
+  const {world,pulse}=worldNodes(K,load,clocks['sim.outputEvents']);
+  bind('sim.world',world,true,'graph','instantiate');
+  bind('sim.worldPulse',pulse,true);
   bind('sim.define',sessions.define,true);
-  for(const kind of ['run','mpm'])bind('sim.'+kind,sessions[kind],true,'graph','instantiate');
+  for(const kind of ['run','mpm','model'])bind('sim.'+kind,sessions[kind],true,'graph','instantiate');
+  for(const kind of ['feedback','frameBank','datamosh','subjectFeedback'])
+    bind('anim.'+kind,sessions[kind],true,'graph','instantiate');
   // Intern property keys as handles. Ink can then plan dynamic schemas and
   // projections without serializing user values or converting property names.
   function handles(keys){

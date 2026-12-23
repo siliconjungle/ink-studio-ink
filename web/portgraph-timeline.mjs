@@ -1,7 +1,8 @@
 import {integer as int,all} from './portgraph-abi.mjs';
 import {plain as record,keyTracks} from './portgraph-tracks.mjs';
-import {mediaTimecode} from './portmedia-time.mjs';
+import {native,pair,timeServices} from './portgraph-exact.mjs';
 import {transforms} from './portgraph-transforms.mjs';
+import {visualSample} from './portgraph-visual.mjs';
 
 const range=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
 const vector=(v,n)=>Array.isArray(v)&&v.length===n&&all(v,k=>range(k,-1e6,1e6));
@@ -11,52 +12,34 @@ export function installTimeline({ink,provide,load}) {
   const expose=(name,fn,partial=false)=>provide('KIT.procedural.animationGraph.'+name,fn,{partial});
   const operation=(name,kind,fn,partial=false)=>provide('KIT.procedural.graph.operations.anim%2E'+name+'.'+kind,fn,{partial});
   const {track,cueTrack,orientation}=keyTracks(K);
-  // Exact cue arithmetic stays in the BigInt timecode adapter. Only issued
-  // take frames require the linked Studio frame registry.
-  const T=mediaTimecode(K,load);
+  const T=timeServices(load);
   const validRate = rate => rate === 0 || range(rate, 1e-5, 1e5);
-  const zero = T.read(0);
-  const max = (a, b) => T.compare(a, b) < 0 ? b : a;
-
-  // Each segment stores its source position at the cue, so holds, seeks and
-  // rate changes have the same result in playback and in a direct seek.
-  function compileCues(cues, phase, rate, delay) {
+  function compileCues(cues,phase,rate,delay) {
     function authoredTime(value) {
-      const point = T.read(value);
-      if (!range(T.seconds(point), -1e9, 1e9)) throw new RangeError('Layer clock cue or phase exceeds its time budget');
-      return point;
+      const point=T.read(value);
+      if (!range(T.seconds(point),-1e9,1e9)) throw new RangeError('Layer clock cue or phase exceeds its time budget');
+      return native(point);
     }
-    if (!Array.isArray(cues) || cues.length > 4096) throw new RangeError('Expected up to 4096 layer clock cues');
-    const rows = Array.from(cues, cue => {
-      if (!record(cue) || Object.keys(cue).some(key => !['time', 'rate', 'seek'].includes(key)) ||
-          (cue.rate === undefined && cue.seek === undefined) || (cue.rate !== undefined && !validRate(cue.rate)))
+    if (!Array.isArray(cues) || cues.length>4096) throw new RangeError('Expected up to 4096 layer clock cues');
+    const rows=Array.from(cues,cue=>{
+      if (!record(cue)||Object.keys(cue).some(key=>!['time','rate','seek'].includes(key)) ||
+          (cue.rate===undefined&&cue.seek===undefined)||(cue.rate!==undefined&&!validRate(cue.rate)))
         throw new TypeError('Layer clock cues need a time and a valid rate or seek');
-      const { time, rate, seek } = cue;
-      return { at: authoredTime(time), rate: rate === undefined ? undefined : T.read(rate),
-        seek: seek === 'parent' ? 'parent' : seek === undefined ? undefined : authoredTime(seek) };
-    }).sort((a, b) => T.compare(a.at, b.at));
-    const advance = (segment, time) =>
-      T.add(segment.phase, T.mul(T.sub(max(time, delay), max(segment.at, delay)), segment.rate));
-    const initial = { at: delay, phase: authoredTime(phase), rate, cut: 0 };
-    let prior = initial;
-    const segments = rows.map(({ at, rate, seek }, i) => {
-      if (i && T.compare(at, prior.at) === 0) throw new RangeError('Layer clock cue times must be unique');
-      const position = seek === 'parent' ? at : seek ?? advance(prior, at);
-      // Keep unusual mixtures of unrelated timebases bounded. Cue comparisons remain exact.
-      const phase = position[1] > (1n << 128n) ? T.read(T.seconds(position)) : position;
-      prior = { at, phase, rate: rate ?? prior.rate, cut: seek === undefined ? prior.cut : i + 1 };
-      return prior;
+      const {time,rate,seek}=cue;
+      return {at:authoredTime(time),rate:rate===undefined?delay:native(T.read(rate)),change:rate!==undefined,
+        seek:seek===undefined||seek==='parent'?delay:authoredTime(seek),jump:seek!==undefined,parent:seek==='parent'};
     });
-    return time => {
-      let low = 0, high = segments.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (T.compare(segments[middle].at, time) <= 0) low = middle + 1;
-        else high = middle;
-      }
-      const segment = segments[low - 1] ?? initial;
-      return { elapsed: advance(segment, time), cut: segment.cut };
-    };
+    const first={at:delay,rate:native(rate),phase:authoredTime(phase),cut:0};
+    let prior=first;
+    const segments=K.timeOrder(rows.map(row=>row.at)).map((id,i)=>{
+      const {segment,duplicate,roundPhase}=K.segment(prior,delay,rows[id],i);
+      if(duplicate)throw new RangeError('Layer clock cue times must be unique');
+      // Unrelated timebases may exceed the public schedule precision limit.
+      if(roundPhase)segment.phase=native(T.read(T.seconds(pair(segment.phase))));
+      prior=segment;
+      return segment;
+    });
+    return {first,segments};
   }
 
   function compile(spanOptions = {}, { end: exactEnd, rate: exactRate } = {}) {
@@ -72,22 +55,12 @@ export function installTimeline({ink,provide,load}) {
       return {...K.tick(start,duration,elapsed,mode,reverse,time>=delay),cut:0};
     };
 
-    const source = T.read(start), spanTime = T.sub(exactEnd ?? T.read(end), source), delayTime = T.read(delay);
-    const period = mode === 'pingpong' ? T.add(spanTime, spanTime) : spanTime;
-    const schedule = compileCues(cues === undefined ? [] : cues, phase === undefined ? 0 : phase,
-      exactRate ?? T.read(rate), delayTime);
-    return (time, exact = T.read(time)) => {
-      const { elapsed, cut } = schedule(exact);
-      const within=T.compare(elapsed,spanTime)<=0;
-      let amount = mode === 'hold' ? max(zero, T.compare(elapsed, spanTime) > 0 ? spanTime : elapsed)
-        : T.sub(elapsed, T.mul(period, [T.roundDown(T.div(elapsed, period)), 1n]));
-      const bounced=mode === 'pingpong' && T.compare(amount,spanTime)>=0;
-      if (bounced) {
-        amount = T.sub(period, amount);
-      }
-      if (reverse) amount=T.sub(spanTime,amount);
-      return { value:T.seconds(T.add(source,amount)),progress:T.seconds(T.div(amount,spanTime)),
-        ...K.status(mode,reverse,bounced,T.compare(exact,delayTime)>=0,within),cut };
+    const source=native(T.read(start)),stop=native(exactEnd??T.read(end)),delayTime=native(T.read(delay));
+    const {first,segments}=compileCues(cues===undefined?[]:cues,phase===undefined?0:phase,exactRate??T.read(rate),delayTime);
+    const schedule=K.schedule(source,stop,first,mode,reverse);
+    return (time,exact=T.read(time))=>{
+      const {value,progress,direction,active,cut}=K.at(schedule,segments,native(exact));
+      return {value:T.seconds(pair(value)),progress:T.seconds(pair(progress)),direction,active,cut};
     };
   }
   function publicSample({ cut, ...sample }) { return sample; }
@@ -141,8 +114,9 @@ export function installTimeline({ink,provide,load}) {
         const run = ({ timing, ...inputs }, { time, take, sequence, functionExecution, textureCache, ...ctx }, workers) => {
           if (timing !== priorTiming) { at = compile(timing); priorTiming = timing; }
           const { value, cut } = at(timing.time ?? time, exactStart(take, timing.time));
-          if (parentSequence !== sequence || segment !== cut) {
-            localSequence = sequence !== undefined && cut ? Object.freeze({}) : sequence;
+          const plan=K.sequence(parentSequence!==sequence,segment??-1,cut,sequence!==undefined);
+          if (plan.replace) {
+            localSequence = plan.local ? Object.freeze({}) : sequence;
             parentSequence = sequence;
             segment = cut;
           }
@@ -165,10 +139,10 @@ export function installTimeline({ink,provide,load}) {
           if (options !== prior) { at = compile(options); prior = options; }
           return publicSample(at(options.time ?? time, exactStart(take, options.time)));
         };
-  }, true);
+  });
   operation('stagger', 'run', function ({ count, options }, { time, take }) {
         return stagger(options.time ?? time, { ...options, count }, exactStart(take, options.time));
-  }, true);
+  });
   operation('keyframes', 'instantiate', function () {
         let compiled, priorKeys, priorChannels;
         return ({ channels, keys, options }, { time }) => {
@@ -183,20 +157,31 @@ export function installTimeline({ink,provide,load}) {
   operation('frame', 'run', function ({ frames, options }, { time, take }) {
         const sample = frameIndex(frames.length, options.time ?? time, options, exactStart(take, options.time));
         return { index: sample.index, time: sample.time, value: frames[sample.index] };
-  }, true);
-  operation('retime','specialize',groupOp,true);
+  });
+  operation('retime','specialize',groupOp);
+  operation('visualSample','instantiate',visualSample(K,T,frameIndex));
+  // Identity and enumerable keys belong to the host object ABI. Walk only
+  // compatible records, preserving the reference shortcut for shared keys.
+  function equal(a,b){
+    const same=a===b,left=a!==null&&typeof a==='object',right=b!==null&&typeof b==='object';
+    const arrays=Array.isArray(a)===Array.isArray(b),inspect=!same&&left&&right&&arrays;
+    const keys=inspect?Object.keys(a):[];
+    const step=K.cueIdentity({same,left,right,arrays,a:keys.length,b:inspect?Object.keys(b).length:0});
+    return step===1||step===2&&keys.every(key=>Object.hasOwn(b,key)&&equal(a[key],b[key]));
+  }
   operation('cueTrack','instantiate',()=>{
     let prior,lane;
     return (inputs,{time})=>{
-      const equal=load('KIT.world.data.equal');
-      if (!prior || inputs.duration!==prior.duration || !equal(inputs.cues,prior.cues) || !equal(inputs.keys,prior.keys)) {
+      const same=prior&&inputs.duration===prior.duration;
+      const named=!!same&&equal(inputs.cues,prior.cues);
+      if (!K.cueCache(!!same,named,named&&equal(inputs.keys,prior.keys))) {
         lane=cueTrack(inputs);
         prior=inputs;
       }
       return {value:lane.sample(time)};
     };
-  },true);
-  for(const [name,fn] of Object.entries({clock,compileClock,stagger,frameIndex}))expose(name,fn,true);
+  });
+  for(const [name,fn] of Object.entries({clock,compileClock,stagger,frameIndex}))expose(name,fn);
   expose('track',track);
   expose('cueTrack',cueTrack);
   transforms(K,orientation,operation,expose);

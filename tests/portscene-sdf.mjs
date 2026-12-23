@@ -17,6 +17,7 @@ for(const key of ['sdfTags','sdfTagCatalog','sdfSampler']){
 const KIT={...original.KIT,procedural:{...original.KIT.procedural,sceneGraph}};
 install({ink:name=>{assert.equal(name,'portscene_core');return I;},load:lookup,
   original:path=>path==='KIT'?KIT:lookup(path),provide(path,fn,opts){
+    if(!path.startsWith(prefix))return;
     assert.equal(typeof lookup(path),'function');
     assert.ok(!functions.has(path));
     functions.set(path,{fn,partial:!!opts?.partial});

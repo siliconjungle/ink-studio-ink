@@ -1,8 +1,7 @@
 import {point as vec,xyz,pose as asPose} from './geometry-values.mjs';
-import {polygon} from './portscene-polygon.mjs';
 
 export function paperNodes(I,{KIT,load},{A,types},value){
-  const P=KIT.procedural,triangulate=polygon(I);
+  const P=KIT.procedural;
   const fail = s => {
     throw new RangeError('Paper relief: ' + s);
   };
@@ -63,7 +62,7 @@ export function paperNodes(I,{KIT,load},{A,types},value){
       if (count > 2048 || vertices > budget.maxVertices) fail('vertex budget exceeded');
       const reverse=I.reverseRings(copied);
       const canonical=copied.map(({points},i)=>(reverse[i]?points.slice().reverse():points).map(({x,y})=>[x,y]));
-      const cap=triangulate(canonical, {
+      const cap=load('KIT.procedural.geometry.triangulatePolygon')(canonical, {
         maxChecks: Math.max(1, budget.maxChecks - checks),
         maxFlips: Math.max(1, budget.maxFlips - flips)
       });

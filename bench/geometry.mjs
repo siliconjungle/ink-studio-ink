@@ -307,4 +307,17 @@ export function workloads(add){
       return result.triangles[i%result.triangles.length][1]+result.work.checks;
     };
   },{minSamples:4});
+  add('geometry/sample curved surface with jitter',({KIT:{procedural:{geometry}}})=>{
+    const sample=(u,v)=>[u,.07*Math.sin(6*u-v),v];
+    return seed=>{
+      let sum=0;
+      const count=geometry.samplePatch({sample,seed,jitter:.6,curvature:.5,spacing:.29},
+        ([x,y,z])=>{sum+=x+y*z;});
+      return count+sum;
+    };
+  },{minSamples:4});
+  add('geometry/hash seeded procedural keys',({KIT:{procedural:{data}}})=>{
+    const key='terrain/嶺/patch-4/vegetation/ground';
+    return i=>data.hash01(key,i);
+  });
 }

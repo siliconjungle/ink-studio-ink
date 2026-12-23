@@ -5,10 +5,14 @@ import "geometry_grid.ink" as grid;
 import "noise.ink" as noise;
 import "portscene_raised.ink" as predicates;
 import "portscene_sdf.ink" as sdf;
+import "portscene_volume.ink" as rasterVolume;
 import "geometry_math.ink" as geo;
 import "geometry_profile.ink" as profile;
+import "geometry_planes.ink" as planes;
 import "js_math.ink" as math;
 
+pub fn volumeMesh(g:rasterVolume.Grid)->rasterVolume.VolumeMesh {return rasterVolume.build(g);}
+pub fn volumeBytes(rgb:r.Point)->r.Point {return rasterVolume.bytes(rgb);}
 pub fn sdfPrimitive(kind:String,d:r.Point,rounding:f64)->sdf.Plan { return sdf.primitive(kind,d,rounding); }
 pub fn sdfTransform(plan:sdf.Plan,pose:r.Transform)->sdf.Plan { return sdf.transform(plan,pose); }
 pub fn sdfBound(plan:sdf.Plan)->sdf.Plan { return sdf.bound(plan); }
@@ -202,6 +206,142 @@ pub fn cutAxis(n:r.Point)->r.Point {
     return r.cross(refAxis,n);
 }
 
+// Attributed meshes use a larger clipping tolerance than bare planar faces.
+// Preserve UV seams at corners while sharing geometry's stable angular sort.
+record ClipFace { material:u32,vertices:List<ClipVertex>, }
+record Clipped { faces:List<ClipFace>,cuts:List<r.Point>, }
+record Trimmed { face:ClipFace,cuts:List<r.Point>, }
+fn blankCorner()->ClipVertex {return ClipVertex{p:r.zero(),uv:r.zero(),n:r.zero()};}
+fn unitDirection(v:r.Point)->r.Point {return normalize(v,magnitude(v));}
+fn cornerAt(v:List<ClipVertex>,i:u32)->ClipVertex {return v.at_or(i,blankCorner());}
+fn initClip(row:ClipFace,hasNormals:Bool)->ClipFace {
+    let v=row.vertices;
+    let cross=faceCross(cornerAt(v,0).p,cornerAt(v,1).p,cornerAt(v,2).p);
+    if magnitude(cross)<1e-8f64*1e-8f64 {return ClipFace{..row,vertices:[]};}
+    if hasNormals {return row;}
+    let n=roundedPoint(unitDirection(cross));
+    return ClipFace{..row,vertices:v.map(fn(q)=>ClipVertex{..q,n:n})};
+}
+pub fn clipFaces(rows:List<ClipFace>,hasNormals:Bool)->List<ClipFace> {
+    return rows.map(fn(row)=>initClip(row,hasNormals)).filter(fn(row)=>length(row.vertices)>0);
+}
+fn trimCorners(output:List<ClipVertex>)->List<ClipVertex> {
+    var kept:Buffer<ClipVertex>=Buffer.empty();
+    var i:u32=0;
+    var previous:r.Point=r.zero();
+    for v in output {
+        if i==0 || magnitude(r.sub(v.p,previous))>1e-7f64 {kept=kept.push(v);}
+        previous=v.p;
+        i=i+1;
+    }
+    let points=kept.freeze();
+    let n=length(points);
+    if n>2 && magnitude(r.sub(cornerAt(points,0).p,cornerAt(points,n-1).p))<1e-7f64 {
+        return profile.indices(n-1).map(fn(k)=>cornerAt(points,k));
+    }
+    return points;
+}
+fn trimFace(row:ClipFace,n:r.Point,d:f64,closed:Bool)->Trimmed {
+    var output:Buffer<ClipVertex>=Buffer.empty();
+    var cuts:Buffer<r.Point>=Buffer.empty();
+    let count=length(row.vertices);
+    for i in profile.indices(count) {
+        let a=cornerAt(row.vertices,i);
+        let b=cornerAt(row.vertices,rem_or(i+1,count,0));
+        let edge=edgeTest(a.p,b.p,n,d);
+        if edge.inside {output=output.push(a);}
+        if edge.crossing {
+            let v=cut(a,b,edge.t);
+            output=output.push(ClipVertex{..v,n:unitDirection(v.n)});
+            if closed {cuts=cuts.push(v.p);}
+        }
+    }
+    return Trimmed{face:ClipFace{..row,vertices:trimCorners(output.freeze())},cuts:cuts.freeze()};
+}
+pub fn clipBatch(rows:List<ClipFace>,normal:r.Point,offset:f64,closed:Bool)->Clipped {
+    let size=magnitude(normal);
+    let n=r.scale(normal,1f64/size);
+    var faces:Buffer<ClipFace>=Buffer.empty();
+    var cuts:Buffer<r.Point>=Buffer.empty();
+    for row in rows {
+        let trimmed=trimFace(row,n,offset/size,closed);
+        if length(trimmed.face.vertices)>=3 {faces=faces.push(trimmed.face);}
+        for p in trimmed.cuts {cuts=cuts.push(p);}
+    }
+    return Clipped{faces:faces.freeze(),cuts:cuts.freeze()};
+}
+fn uniqueCuts(points:List<r.Point>)->List<r.Point> {
+    var result:Buffer<r.Point>=Buffer.empty();
+    var size:u32=0;
+    for p in points {
+        var found:Bool=false;
+        for i in profile.indices(size) {
+            if !found && magnitude(r.sub(result.at_or(i,r.zero()),p))<1e-7f64 {found=true;}
+        }
+        if !found {result=result.push(p);size=size+1;}
+    }
+    return result.freeze();
+}
+pub fn clipCap(points:List<r.Point>,normal:r.Point,material:u32)->List<ClipFace> {
+    let cuts=uniqueCuts(points);
+    if length(cuts)<3 {return [];}
+    let n=r.scale(normal,1f64/magnitude(normal));
+    let center=cutCenter(cuts,f64_from_u32(length(cuts)));
+    let x=unitDirection(cutAxis(n));
+    let y=r.cross(n,x);
+    let vertices=cuts.map(fn(p)=>ClipVertex{p:p,n:n,uv:project(p,center,x,y)});
+    let order=planes.order(vertices.map(fn(v)=>math.atan2(v.uv.y,v.uv.x)));
+    return [ClipFace{material:material,vertices:order.map(fn(i)=>cornerAt(vertices,i))}];
+}
+fn meanCorner(points:List<ClipVertex>)->ClipVertex {
+    let size=f64_from_u32(length(points));
+    let p=average(points.map(fn(v)=>v.p),size);
+    let uv=average(points.map(fn(v)=>v.uv),size);
+    let n=unitDirection(average(points.map(fn(v)=>v.n),size));
+    return ClipVertex{p:p,uv:uv,n:n};
+}
+record Triangles { corners:List<ClipVertex>,materials:List<u32>, }
+pub fn clipTriangles(faces:List<ClipFace>,closed:Bool)->Triangles {
+    var corners:Buffer<ClipVertex>=Buffer.empty();
+    var materials:Buffer<u32>=Buffer.empty();
+    for face in faces {
+        let v=face.vertices;
+        let n=length(v);
+        let fan=closed && n>3;
+        let a=if fan {meanCorner(v)} else {cornerAt(v,0)};
+        let count=if fan {n} else {n-2};
+        for i in profile.indices(count) {
+            let j=if fan {i} else {i+1};
+            let b=cornerAt(v,j);
+            let c=cornerAt(v,rem_or(j+1,n,0));
+            if magnitude(faceCross(a.p,b.p,c.p))>=1e-8f64*1e-8f64 {
+                corners=corners.push(a).push(b).push(c);
+                materials=materials.push(face.material);
+            }
+        }
+    }
+    return Triangles{corners:corners.freeze(),materials:materials.freeze()};
+}
+record Halfspace {normal:r.Point,offset:f64,}
+fn nextPlane(batches:List<List<ClipFace>>,plane:Halfspace,closed:Bool,material:u32)->List<List<ClipFace>> {
+    var next:Buffer<List<ClipFace>>=Buffer.empty();
+    var cuts:Buffer<r.Point>=Buffer.empty();
+    for rows in batches {
+        let result=clipBatch(rows,plane.normal,plane.offset,closed);
+        if length(result.faces)>0 {next=next.push(result.faces);}
+        for p in result.cuts {cuts=cuts.push(p);}
+    }
+    if closed {
+        let cap=clipCap(cuts.freeze(),plane.normal,material);
+        if length(cap)>0 {next=next.push(cap);}
+    }
+    return next.freeze();
+}
+pub fn clipGeometry(input:List<List<ClipFace>>,halfspaces:List<Halfspace>,closed:Bool,material:u32,hasNormals:Bool)->List<Triangles> {
+    let start=input.map(fn(rows)=>clipFaces(rows,hasNormals));
+    let faces=foldl(halfspaces,start,fn(plane)=>fn(batches)=>nextPlane(batches,plane,closed,material));
+    return faces.map(fn(rows)=>clipTriangles(rows,closed));
+}
 fn curve(a:f64,b:f64,t:f64)->f64 {
     let s=1f64-t;
     return t*(3f64*s*s*a+3f64*s*t*b+t*t);

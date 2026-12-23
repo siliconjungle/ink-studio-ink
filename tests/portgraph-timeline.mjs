@@ -3,16 +3,12 @@ import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portgraph/timeline.mjs';
 import {installTimeline} from '../web/portgraph-timeline.mjs';
 const {near,report}=suite('portgraph-timeline');
-// A second registry issues structurally identical frames with distinct identities.
-// Only the linked requireFrame can recognize these, as with Ink-created takes.
-const issued=new WeakMap();
-function linkedFrame(frame){
-  const copy=Object.freeze({...frame});
-  issued.set(copy,frame);
-  return copy;
-}
-const load=path=>path==='KIT.procedural.takeTime.requireFrame'?
-  frame=>get(path)(issued.get(frame)??frame):get(path);
+import {functions as T} from '../build/animation/timecode.mjs';
+import {timecode} from '../web/animation-timecode.mjs';
+const linkedTime=timecode(T,path=>get(path));
+const linkedFrame=frame=>linkedTime.create({fps:frame.fps}).at(frame.frame);
+const load=path=>path==='KIT.procedural.takeTime'?linkedTime:
+  path.startsWith('KIT.procedural.takeTime.')?linkedTime[path.split('.').at(-1)]:get(path);
 const paths=new Map(),used=new Set();
 const get=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
 const P=original.KIT.procedural;
@@ -22,10 +18,11 @@ installTimeline({ink:name=>{assert.equal(name,'portgraph_timeline');return I;},o
     const id=path.split('.').at(-2).startsWith('anim%2E')?'op.'+path.split('.').at(-2).slice(7):path.split('.').at(-1);
     if(id.startsWith('op.')){
       const op='anim.'+id.slice(3);
-      assert.equal(P.graph.operations[op],P.animationGraph.operations[op]);
+      const owner=id==='op.visualSample'?P.visualResampling:P.animationGraph;
+      assert.equal(P.graph.operations[op],owner.operations[op]);
       aliases++;
     }
-    assert.equal(partial,['clock','compileClock','stagger','frameIndex','op.clock','op.stagger','op.retime','op.frame','op.cueTrack'].includes(id),path);
+    assert.equal(partial,false,path);
     partials+=Number(partial);
     assert(!paths.has(id)&&typeof get(path)==='function',id);
     paths.set(id,[get(path),fn]);
@@ -155,8 +152,41 @@ for(const edits of [[],[{id:'b',from:'a'},{id:'a',from:'b'}],
     compare('op.staleTransforms',fn=>fn({source:rows,edits,snapshots,options:{missing}}));
   }
 }
-assert.equal(paths.size,17);
-assert.equal(aliases,8);
-assert.equal(partials,9);
+const clip=P.visualResampling.create({fps:ratio(24000,1001),startFrame:85,region:7,crop:[1,0,2,2]});
+const plane=(channels,x)=>({width:3,height:2,channels,data:Array.from({length:6*channels},(_,i)=>i+x)});
+for(let i=0;i<3;i++){
+  const labels={...plane(1,0),data:[7,7,0,7,7,7]};
+  clip.append(plane(4,5+i),{labels,...(i&&{data:{...plane(2,-i),colorSpace:'srgb-linear'},
+    depth:plane(1,.2),motion:plane(2,5),depthValid:plane(1,0),motionValid:plane(1,-3)})});
+}
+const source=clip.snapshot();
+const samples=compare('op.visualSample',fn=>{
+  const run=fn();
+  const rows=times.map(time=>run({source,options:{mode:'pingpong'}},{time}));
+  rows[0].value.data.fill(42);
+  return [...rows,run({source,options:{}},{time:0}),run({source,options:{}},{time:.5,take})];
+});
+assert.equal(samples.at(-1).info.sourceFrame,87);
+for(const bad of [{},{...source,fps:0},{...source,frames:[{}]},{...source,frames:[{depth:'abc'}]}])
+  compare('op.visualSample',fn=>fn()({source:bad,options:{}},{time:0}));
+const [before,after]=paths.get('op.visualSample');
+assert.deepEqual(before()({source,options:{}},{time:0,take}),after()({source,options:{}},{time:0,take:linked}));
+const precise={numerator:'1',denominator:'1'+'0'.repeat(60)};
+const complex={cues:[{time:precise,rate:.25},{time:0,seek:precise},{time:2,seek:'parent'}],mode:'pingpong'};
+compare('compileClock',fn=>{
+  const schedule=fn(complex);
+  return [schedule.sample(precise),schedule.sample(0),schedule.sample(.25),schedule.sample(1e-61)];
+});
+for(const fps of [24,ratio(30000,1001)]){
+  const legacy=P.takeTime.create({fps}),current=linkedTime.create({fps});
+  const old=paths.get('op.clock')[0](),ink=paths.get('op.clock')[1]();
+  for(const frame of [0,1,8,800]){
+    const options={mode:'loop',cues,range:[0,2]};
+    assert.deepEqual(ink({options},{time:0,take:current.at(frame)}),old({options},{time:0,take:legacy.at(frame)}));
+  }
+}
+assert.equal(paths.size,18);
+assert.equal(aliases,9);
+assert.equal(partials,0);
 assert.deepEqual(used,new Set(paths.keys()));
 report();

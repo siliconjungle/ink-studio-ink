@@ -69,6 +69,41 @@ return (((((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.a
 pub fn graph_sessionPlan(web_local_0:Bool,web_local_1:Bool,web_local_2:Bool,web_local_3:Bool)->Bool {
 return (((web_local_0||web_local_1)||web_local_2)||web_local_3);
 }
+record Shape_graph_sessionStep_0 {absent:Bool,options:Bool,sequence:Bool,reset:Bool,cut:Bool,}
+record Shape_graph_sessionStep_1 {create:Bool,reset:Bool,}
+pub fn graph_sessionStep(web_local_0:Shape_graph_sessionStep_0)->Shape_graph_sessionStep_1 {
+return Shape_graph_sessionStep_1{create:((((web_local_0).absent==true)||((web_local_0).options==true))||((web_local_0).sequence==true)),reset:(((web_local_0).reset==true)||((web_local_0).cut==true))};
+}
+record Shape_graph_feedbackStep_0 {sequence:Bool,bound:Bool,tick:f64,previous:f64,frames:Bool,flow:Bool,options:Bool,seed:Bool,first:f64,}
+record Shape_graph_feedbackStep_1 {create:Bool,first:f64,}
+pub fn graph_feedbackStep(web_local_0:Shape_graph_feedbackStep_0)->Shape_graph_feedbackStep_1 {
+let web_local_1:Bool=(((web_local_0).sequence==true)||(((web_local_0).bound==true)&&((web_local_0).tick<(web_local_0).previous)));
+let web_local_2:Bool=(((((web_local_0).frames==true)||((web_local_0).flow==true))||((web_local_0).options==true))||((web_local_0).seed==true));
+return Shape_graph_feedbackStep_1{create:(web_local_2||web_local_1),first:choose(web_local_1,choose((web_local_0).bound,(web_local_0).tick,f64_from_bits(0)),(web_local_0).first)};
+}
+record Shape_graph_modelStep_0 {model:Bool,commands:Bool,checkpoint:Bool,every:Bool,cache:Bool,}
+pub fn graph_modelStep(web_local_0:Shape_graph_modelStep_0)->Bool {
+return ((((((web_local_0).model==true)||((web_local_0).commands==true))||((web_local_0).checkpoint==true))||((web_local_0).every==true))||((web_local_0).cache==true));
+}
+pub fn graph_worldTick(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=number.divide(web_local_0,web_local_1);
+let web_local_3:f64=number.round(web_local_2);
+return choose((numeric.abs(number.subtract(web_local_2,web_local_3))<=number.multiply(f64_from_bits(4372995238176751616),numeric.max(f64_from_bits(4607182418800017408),numeric.abs(web_local_2)))),web_local_3,floor(web_local_2));
+}
+record Shape_graph_worldWindow_0 {start:f64,event:Bool,from:f64,previous:f64,tick:f64,}
+record Shape_graph_worldWindow_1 {first:f64,begin:f64,collect:Bool,valid:Bool,}
+pub fn graph_worldWindow(web_local_0:Shape_graph_worldWindow_0)->Shape_graph_worldWindow_1 {
+let web_local_1:f64=numeric.max((web_local_0).start,choose(((web_local_0).event==true),(web_local_0).from,number.add((web_local_0).previous,f64_from_bits(4607182418800017408))));
+return Shape_graph_worldWindow_1{first:web_local_1,begin:numeric.min(web_local_1,(web_local_0).tick),collect:(web_local_1<=(web_local_0).tick),valid:(web_local_1<=number.add((web_local_0).tick,f64_from_bits(4607182418800017408)))};
+}
+record Shape_graph_pulseMatch_0 {kind:Bool,system:Bool,story:Bool,branch:Bool,}
+pub fn graph_pulseMatch(web_local_0:Shape_graph_pulseMatch_0)->Bool {
+return (((((web_local_0).kind==true)&&((web_local_0).system==true))&&((web_local_0).story==true))&&((web_local_0).branch==true));
+}
+record Shape_graph_pulseReport_0 {status:String,count:f64,tick:f64,eventFrom:f64,}
+pub fn graph_pulseReport(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Shape_graph_pulseReport_0 {
+return Shape_graph_pulseReport_0{status:choose(number.truthy(web_local_0),"live","empty"),count:web_local_0,tick:web_local_1,eventFrom:web_local_2};
+}
 pub fn graph_sampleTick(web_local_0:f64,web_local_1:f64)->f64 {
 return floor(number.add(number.divide(web_local_0,web_local_1),f64_from_bits(4487126258331716666)));
 }
