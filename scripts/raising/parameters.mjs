@@ -23,6 +23,10 @@ function unwrap(node){
   return node;
 }
 const emptyObject=node=>ts.isObjectLiteralExpression(node)&&!node.properties.length;
+const vectorField=type=>{
+  const width=/^number\[([1-9][0-9]*)\]$/.exec(type);
+  return width&&+width[1]<=4096;
+};
 
 // 'types' entries can be ordinary typed arguments, or a reviewed projection
 // of a read-only argument into named primitive fields. Captures must name
@@ -57,7 +61,7 @@ export function specializeParameters(fn,{types,captures={}}){
     if(group===null||typeof group!=='object'||Array.isArray(group)||!Object.keys(group).length)
       fail('Expected explicit field types');
     for(const [key,type] of Object.entries(group)){
-      if(!key.split('.').every(plain)||!primitive.has(type))fail('Invalid projected field '+key);
+      if(!key.split('.').every(plain)||!(primitive.has(type)||vectorField(type)))fail('Invalid projected field '+key);
     }
     return group;
   }
@@ -311,5 +315,134 @@ export function specializeSamples(fn,{types,captures={},callback}){
     sampler:specializeParameters(plan,{types:args}),
     result:specializeParameters(final,{types:[...args,...slots.map(()=>types[callback])],captures}),
     callback,arity:types.length,width:+match[1]
+  };
+}
+
+// A common one-shot state change is a landing time or a first-contact
+// marker. Only accept a single guarded store to the reviewed nullable
+// field. Return a write bit so the host never assigns an untouched field.
+export function specializeMarker(fn,{types,captures={},marker}){
+  const fail=message=>{throw new SyntaxError(message+' at '+fn.getStart());};
+  const {index,field}=marker;
+  if(!ts.isArrowFunction(fn)||fn.modifiers?.length||!ts.isBlock(fn.body)||!plain(field)||
+     !Number.isInteger(index)||index<0||index>=types.length||!Object.hasOwn(types[index]??{},field)||
+     types[index][field]!=='number'||fn.parameters.length!==types.length||
+     fn.parameters.some(p=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken))
+    fail('Expected a numeric marker and simple arguments');
+  const root=fn.parameters[index].name.text,file=fn.getSourceFile();
+  const isField=node=>ts.isPropertyAccessExpression(node)&&!node.questionDotToken&&
+    ts.isIdentifier(node.expression)&&node.expression.text===root&&node.name.text===field;
+  const guards=fn.body.statements.filter(statement=>ts.isIfStatement(statement)&&!statement.elseStatement&&
+    ts.isExpressionStatement(statement.thenStatement)&&ts.isBinaryExpression(statement.thenStatement.expression)&&
+    statement.thenStatement.expression.operatorToken.kind===ts.SyntaxKind.EqualsToken&&
+    isField(statement.thenStatement.expression.left));
+  const returned=fn.body.statements.at(-1);
+  if(guards.length!==1||!returned||!ts.isReturnStatement(returned)||!returned.expression)
+    fail('Expected one guarded store followed by a result');
+  const guard=guards[0],rhs=guard.thenStatement.expression.right;
+  let prefix='ink_marker_';
+  while(file.text.includes(prefix))prefix+='_';
+  const input=prefix+'old',present=prefix+'set',written=prefix+'write',value=prefix+'value';
+  const edits=[];
+  function patch(node,text){edits.push({start:node.getStart(file),end:node.end,text});}
+  function visit(node){
+    if(ts.isFunctionLike(node)||ts.isReturnStatement(node)&&node!==returned)fail('Marker update requires one exit');
+    if(ts.isBinaryExpression(node)&&node.operatorToken.kind>=ts.SyntaxKind.FirstAssignment&&
+       node.operatorToken.kind<=ts.SyntaxKind.LastAssignment&&isField(node.left)&&node!==guard.thenStatement.expression)
+      fail('Unexpected additional marker write');
+    const after=node.getStart(file)>=guard.end;
+    if(ts.isBinaryExpression(node)&&
+       (node.operatorToken.kind===ts.SyntaxKind.EqualsEqualsEqualsToken||
+        node.operatorToken.kind===ts.SyntaxKind.ExclamationEqualsEqualsToken)&&
+       (isField(node.left)&&node.right.kind===ts.SyntaxKind.NullKeyword||
+        isField(node.right)&&node.left.kind===ts.SyntaxKind.NullKeyword)){
+      const test=after?'('+present+'||'+written+')':present;
+      patch(node,node.operatorToken.kind===ts.SyntaxKind.EqualsEqualsEqualsToken?'(!'+test+')':test);
+      return;
+    }
+    if(isField(node)){
+      patch(node,after?value:input);
+      return;
+    }
+    ts.forEachChild(node,visit);
+  }
+  visit(fn.body);
+  function rewrite(node){
+    let start=node.getStart(file),text='';
+    for(const edit of edits){
+      if(edit.start<start||edit.end>node.end)continue;
+      text+=file.text.slice(start,edit.start)+edit.text;
+      start=edit.end;
+    }
+    return text+file.text.slice(start,node.end);
+  }
+  const params=[...fn.parameters.map(p=>p.name.text),input,present];
+  const statements=fn.body.statements.map(statement=>{
+    if(statement===guard)return 'const '+written+'=!!('+rewrite(guard.expression)+'),'+value+'='+written+'?('+rewrite(rhs)+'):'+input+';';
+    if(statement===returned)return 'return {result:('+rewrite(returned.expression)+'),written:'+written+',value:'+value+'};';
+    return rewrite(statement);
+  });
+  const transformed=rebind(fn,'('+params.join(',')+')=>{'+statements.join('\n')+'}',params.length,fail);
+  const config=specializeParameters(transformed,{types:[...types,'number','boolean'],captures});
+  for(const input of config.layout){
+    if(input.kind!=='argument'||input.index<types.length)continue;
+    input.kind='marker';
+    input.index=index;
+    input.path=[field];
+  }
+  return {...config,marker:{index,field}};
+}
+
+// Split an unbounded Array.from into a query for the JS length and a pure
+// bounded fill. Offsets are added before the callback sees the index, so
+// a caller asking for more than one chunk gets a continuous sequence.
+export function specializeBatch(fn,{types,captures={},limit=4096}){
+  const fail=message=>{throw new SyntaxError(message+' at '+fn.getStart());};
+  if(!ts.isArrowFunction(fn)||fn.modifiers?.length||!ts.isBlock(fn.body)||types.length!==fn.parameters.length||
+     !Number.isInteger(limit)||limit<1||limit>4096||
+     fn.parameters.some(p=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken))
+    fail('Expected a bounded chunk size and simple arguments');
+  const file=fn.getSourceFile(),out=fn.body.statements.at(-1);
+  const call=out&&ts.isReturnStatement(out)&&out.expression&&unwrap(out.expression);
+  if(!call||!ts.isCallExpression(call)||call.questionDotToken||!ts.isPropertyAccessExpression(call.expression)||
+     call.expression.questionDotToken||call.expression.name.text!=='from'||
+     !ts.isIdentifier(call.expression.expression)||call.expression.expression.text!=='Array'||
+     bindingAt(call.expression.expression)!==undefined||call.arguments.length!==2)fail('Expected Array.from');
+  const [source,cb]=call.arguments;
+  if(!ts.isObjectLiteralExpression(source)||source.properties.length!==1||
+     !ts.isPropertyAssignment(source.properties[0])||source.properties[0].name.text!=='length'||
+     !ts.isArrowFunction(cb)||cb.modifiers?.length||cb.parameters.length!==2||
+     cb.parameters.some(p=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken))
+    fail('Expected explicit length and an indexed callback');
+  const params=fn.parameters.map(p=>p.name.text),setup=[],measure=[];
+  for(const statement of fn.body.statements.slice(0,-1)){
+    if(ts.isIfStatement(statement)){
+      const then=statement.thenStatement;
+      if(statement.elseStatement||!ts.isReturnStatement(then)||!then.expression||
+         !ts.isArrayLiteralExpression(then.expression)||then.expression.elements.length)
+        fail('Only an early empty result can precede a batch');
+      measure.push('if('+statement.expression.getText(file)+')return 0;');
+    }else{
+      if(!ts.isVariableStatement(statement)&&!ts.isExpressionStatement(statement))fail('Unsupported batch setup');
+      measure.push(statement.getText(file));
+      setup.push(statement.getText(file));
+    }
+  }
+  const length=source.properties[0].initializer.getText(file);
+  measure.push('return Math.max(0,Math.floor(('+length+')||0));');
+  const query=rebind(fn,'('+params.join(',')+')=>{'+measure.join('\n')+'}',params.length,fail);
+  let prefix='ink_batch_';
+  while(file.text.includes(prefix))prefix+='_';
+  const offset=prefix+'offset',count=prefix+'count',idx=prefix+'item';
+  const [unused,index]=cb.parameters.map(p=>p.name.text);
+  const block=ts.isBlock(cb.body)?cb.body.getText(file).slice(1,-1):'return ('+cb.body.getText(file)+');';
+  setup.push('return Array.from({length:Math.min('+limit+','+count+')},('+unused+','+idx+')=>{'+
+    'const '+index+'='+offset+'+'+idx+';'+block+'\n});');
+  const all=[...params,offset,count];
+  const fill=rebind(fn,'('+all.join(',')+')=>{'+setup.join('\n')+'}',all.length,fail);
+  return {
+    query:specializeParameters(query,{types,captures}),
+    result:specializeParameters(fill,{types:[...types,'number','number'],captures}),
+    limit,arity:types.length
   };
 }

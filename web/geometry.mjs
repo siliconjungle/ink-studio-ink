@@ -9,6 +9,7 @@ import {contours} from './geometry-contours.mjs';
 import {contacts} from './geometry-contacts.mjs';
 import {linkGeometry} from './geometry-recipes.mjs';
 import {hermite} from './geometry-hermite.mjs';
+import {dualSurfaces} from './geometry-dual.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -184,6 +185,11 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
+  const space=spatial(index);
+  const dual=dualSurfaces(ink('geometry_dual'),samples,data,space,field=>load('KIT.procedural.geometry.sdfSampling.grid')(field));
+  // Some authored SDFs still supply their optimized lattice sampler via
+  // Studio's private registry. Both paths share the same Ink extraction.
+  for(const [key,fn] of Object.entries(dual))provide('KIT.procedural.geometry.'+key,fn,{partial:true});
   const texture=texturedSurface(ink('geometry_grid'),kit.V);
   const carriers=surfaces(ink('geometry_surface'),kit,placement,data,texture.grid);
   const transport=ink('geometry_motion');
@@ -194,7 +200,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
     ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',motion],
     ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
     ['KIT.procedural.geometry',{...geometry,...procedures}],['KIT.sdf.JOIN',JOIN],
-    ['KIT.procedural.spatial',spatial(index)],
+    ['KIT.procedural.spatial',space],
     ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])
     for(const [key,fn] of Object.entries(set))provide(path+'.'+key,fn);
   for(const [name,field] of Object.entries(kit)){

@@ -150,4 +150,14 @@ export function workloads(add){
       return hit.error+hit.point[0]+hit.normal[2];
     };
   },{minSamples:32});
+  for(const method of ['dualContour','surfaceNets']){
+    add('geometry/'+method+' signed sphere',({KIT:{procedural:{geometry}}})=>{
+      const domain=bounds([0,0,0],1),normal=(x,y,z)=>[x,y,z];
+      const field=(x,y,z)=>Math.hypot(x,y,z)-.72;
+      return i=>{
+        const result=geometry[method](field,domain,{cell:.25,iso:(i&31)/2048,normal});
+        return result.points.length+result.triangles.length+result.errors[0];
+      };
+    },{minSamples:4});
+  }
 }

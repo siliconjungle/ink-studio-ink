@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 import {emitScalarInk} from '../scripts/raising/scalar.mjs';
-import {specializeParameters,specializeSamples} from '../scripts/raising/parameters.mjs';
+import {specializeParameters,specializeSamples,specializeMarker,specializeBatch} from '../scripts/raising/parameters.mjs';
 import {bindParameters,bindKernel} from '../web/animation-parameters.mjs';
 
 const N='number';
@@ -119,5 +119,69 @@ test('live sampler calls preserve order, guard boundaries, scratch vectors and c
     assert.deepEqual(log,[.125,.75]);
     assert.throws(()=>fn(.25,()=>{throw Error('fixture');}),/fixture/);
     assert.equal(fn(.75,t=>new Float64Array([t,t*2]),2),(1.25-.75)*2*3);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('nullable contact markers only write through on a successful transition',()=>{
+  const config={types:[{at:N,p:'number[3]'},N],marker:{index:0,field:'at'}};
+  const prepare=body=>specializeMarker(parse('const f=(x,t)=>{'+body+'};').declarationList.declarations[0].initializer,config);
+  const plan=prepare('if(x.p[1]<0&&x.at===null)x.at=t;return x.at!==null?t-x.at:0;');
+  assert.equal(plan.layout.filter(input=>input.kind==='marker').length,2);
+  assert.doesNotMatch(plan.node.getText(),/\.at\b|\bnull\b/);
+  const calls=[];
+  const read=bindKernel({fixture:(...args)=>{
+    calls.push(args);
+    return {written:calls.length===2,value:.5,result:'contact'};
+  }},{id:'fixture',layout:plan.layout,marker:plan.marker});
+  const row={p:new Float32Array([0,-1,0]),at:null};
+  assert.equal(read(Object.freeze({...row}),.1),'contact');
+  assert.equal(read(row,.5),'contact');
+  assert.equal(row.at,.5);
+  read(row,.9);
+  assert.equal(row.at,.5);
+  const presence=plan.layout.findIndex(input=>input.kind==='marker'&&input.type==='boolean');
+  assert.deepEqual(calls.map(values=>values[presence]),[false,false,true]);
+  for(const body of [
+    'x.at=t;return t;',
+    'if(t>0)x.other=t;return x.at;',
+    'if(t>0)x.at=t;if(t<0)x.at=0;return x.at;',
+    'if(t>0)x.at=t;x.at=0;return x.at;',
+    'if(t<0)return t;if(t>0)x.at=t;return x.at;'
+  ])assert.throws(()=>prepare(body),SyntaxError);
+});
+
+test('Array.from queries preserve empty guards, ToLength and increasing callback indices',async()=>{
+  const prepare=(body,limit=7)=>specializeBatch(parse('const f=(n,t)=>{'+body+'};').declarationList.declarations[0].initializer,
+    {types:[N,N],limit});
+  const source='t=t||2;if(t<0)return [];const a=t+1;return Array.from({length:n||3},(_,i)=>{const x=i*a;return x+t;});';
+  for(const limit of [0,-1,4097,2.5])assert.throws(()=>prepare(source,limit),SyntaxError);
+  for(const body of ['return Array.from(n,(_,i)=>i);','return Array.from({length:n},()=>0);',
+    'return Array.from({length:n},(_,i)=>i,{});','if(t<0)return [1];return Array.from({length:n},(_,i)=>i);'])
+    assert.throws(()=>prepare(body),SyntaxError);
+  const {query,result,limit,arity}=prepare(source);
+  const measure=emitScalarInk(query.node,'count_items',{types:query.types});
+  const fill=emitScalarInk(result.node,'fill_items',{types:result.types});
+  const dir=mkdtempSync('build/params-');
+  try{
+    const input=dir+'/chunks.ink',output=dir+'/chunks.mjs';
+    writeFileSync(input,'module Chunks;\nimport "../../src/js_number.ink" as number;\n'+
+      'import "../../src/js_math.ink" as numeric;\nimport "../../src/js_vectors.ink" as vectors;\n'+
+      measure.source+'\n'+fill.source);
+    execFileSync(process.env.INK||'ink',['build',input,'--target','javascript','-o',output],{stdio:['ignore','ignore','inherit']});
+    const {functions}=await import(pathToFileURL(resolve(output)));
+    const fn=bindKernel(functions,{id:'fill_items',layout:result.layout,
+      batch:{id:'count_items',layout:query.layout,limit,arity}});
+    const expected=(n,t)=>{
+      t=t||2;
+      if(t<0)return [];
+      const a=t+1;
+      return Array.from({length:n||3},(_,i)=>{const x=i*a;return x+t;});
+    };
+    for(const n of [-Infinity,-4.5,-0,0,1,6,7,8,10.5,14,15,64,NaN,undefined]){
+      for(const t of [-1,0,.25,2,undefined])assert.deepEqual(fn(n,t),expected(n,t));
+    }
+    assert.deepEqual(fn(8),expected(8));
+    assert.deepEqual(fn(Infinity,-1),[]);
+    assert.throws(()=>fn(Infinity),RangeError);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
