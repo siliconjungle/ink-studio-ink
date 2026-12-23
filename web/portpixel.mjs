@@ -2,6 +2,9 @@ import {numberValue as num} from './numeric-values.mjs';
 import {validRaster as valid} from './portpixel-values.mjs';
 import {meshes} from './portpixel-mesh.mjs';
 import {installFilters} from './portpixel-filter.mjs';
+import {installRows} from './portpixel-rows.mjs';
+import {installScan} from './portpixel-scan.mjs';
+import {installAddress} from './portpixel-address.mjs';
 import {installTime} from './portpixel-time.mjs';
 import {installTiles} from './portpixel-tiles.mjs';
 import {installIndexed} from './portpixel-indexed.mjs';
@@ -10,6 +13,10 @@ import {installLookup} from './portpixel-lookup.mjs';
 import {installMaterials} from './portpixel-material.mjs';
 import {installPalette} from './portpixel-palette.mjs';
 import {installLook} from './portpixel-look.mjs';
+import {installCanvas} from './portpixel-canvas.mjs';
+import {installPaint} from './portpixel-paint.mjs';
+import {installPresets} from './portpixel-presets.mjs';
+import {installStamps} from './portpixel-stamp.mjs';
 import {point} from './geometry-values.mjs';
 
 const finite=Number.isFinite;
@@ -26,13 +33,21 @@ function size(width,height){
 function output(source,{width=source.width,height=source.height}={}){return size(width,height);}
 
 export function install(studio){
+  installCanvas(studio);
+  installPaint(studio);
+  installPresets(studio);
+  installStamps(studio);
   installLookup(studio);
   installMaterials(studio);
   installPalette(studio,installLook(studio));
   installColor(studio);
   installFilters(studio);
   installTiles(studio,installIndexed(studio));
-  installTime(studio,installWarp(studio));
+  const warp=installWarp(studio);
+  installTime(studio,warp);
+  installAddress(studio,warp);
+  installScan(studio,warp);
+  installRows(studio);
 }
 
 export function installWarp({ink,provide,load}){
@@ -233,5 +248,5 @@ export function installWarp({ink,provide,load}){
     flowPoints:({points,motion,confidence,options})=>({value:flowPoints(points,motion,{...options,confidence:confidence??options.confidence})})
   };
   for(const [name,fn] of Object.entries(runs))register('operations.warp%2E'+name+'.run',fn);
-  return {view,size,center:I.center,raster,sampler:createSampler,paint};
+  return {view,size,tuple,bounded,sample,center:I.center,raster,sampler:createSampler,paint};
 }

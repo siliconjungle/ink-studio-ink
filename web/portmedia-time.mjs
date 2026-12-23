@@ -38,6 +38,7 @@ export function mediaTimecode(I,original){
     add:([a,b],[c,d])=>fraction(a*d+c*b,b*d),
     sub:([a,b],[c,d])=>fraction(a*d-c*b,b*d),
     mul:([a,b],[c,d])=>fraction(a*c,b*d),
+    div:([a,b],[c,d])=>fraction(a*d,b*c),
     roundDown:([n,d])=>n/d-BigInt(n<0n&&n%d!==0n),
     requireFrame:frame=>original('KIT.procedural.takeTime.requireFrame')(frame)
   };

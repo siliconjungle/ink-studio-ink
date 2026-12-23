@@ -345,3 +345,77 @@ recipeABI.push('}');
 patches.push(...modelCode.slice(startModel));
 writeFileSync(new URL('src/portmedia_patches.ink',root),patches.join('\n')+'\n');
 writeFileSync(new URL('web/portmedia-patches.mjs',root),recipeABI.join('\n')+'\n');
+
+// Reviewed template for direct media operations. The graph inputs must be
+// simple named fields in exactly the order consumed by the public method.
+const spectralOps=new Map(Object.entries({
+  'audio.separateHarmonicPercussive':'harmonicPercussive.split',
+  'audio.separateEditorial':'harmonicPercussive.session',
+  'audio.warp':'warpAudio',
+  'audio.shapeInstrumentSample':'shapeInstrumentSample',
+  'audio.auditionInstrumentRange':'sampleInstrument.audition'
+}));
+const spectralABI=[header,'export function spectralOperations(op,api){'];
+for(const [name,target] of spectralOps){
+  const run=get(get(ops,name).initializer,'run');
+  const pattern=run.parameters[0].name;
+  if(run.parameters.length!==1||!ts.isObjectBindingPattern(pattern)||
+      !pattern.elements.every(e=>ts.isIdentifier(e.name)&&e.getText()===e.name.text))throw Error('Invalid input shape '+name);
+  const args=pattern.elements.map(e=>e.name.text).join(',');
+  if(run.body.getText().replace(/\s/g,'')!=='{returnA.'+target+'('+args+');}')throw Error('Unreviewed operation '+name);
+  spectralABI.push("  op('"+name+"',({"+args+"})=>api."+target+"("+args+"));");
+}
+spectralABI.push('}');
+const spectralStart=modelCode.length;
+const separation=parse('par-audio-harmonic-percussive.js');
+const split=functionBody(separation,'split');
+const session=functionBody(separation,'session');
+const warp=parse('par-audio-warp.js');
+const tones=parse('par-audio-warp-tones.js');
+const formants=functionBody(parse('par-audio-instrument-formants.js'),'formants');
+const shape=functionBody(parse('par-audio-instrument-shape.js'),'shape');
+const auditionBank=functionBody(parse('par-audio-instrument-builder.js'),'audition');
+function formula(name,body,keys,args){
+  modelKernel(name,numericArgs(args),declarations(body,keys)+'return {'+keys.split(' ').join(',')+'};');
+}
+formula('grid',split,'half bins columns grid','size length hop');
+modelKernel('handles',{rate:'number',report:'{layerGain:number}'},declarations(session,'restoreGain overlap lead')+
+  'return {restoreGain,overlap,lead};');
+// Graph-specific controls are lifted only after host-side optional fields
+// have been decoded to finite numbers.
+modelKernel('mask',numericArgs('tonal transient sharpness'),'return '+
+  find(split,n=>ts.isBinaryExpression(n)&&n.left.getText()==='mask[k]').right.getText()+';');
+modelKernel('tonal_size',numericArgs('sampleRate'),'return '+expr(functionBody(tones,'warpTones'),'size')+';');
+modelKernel('formant_size',numericArgs('sampleRate'),'return '+expr(formants,'size')+';');
+modelKernel('cutoff',numericArgs('sampleRate half fundamental'),'return '+expr(formants,'cutoff')+';');
+formula('transpose',shape,'pitch intermediate','pitchCents outFrames');
+modelKernel('blend',numericArgs('i joinFrames'),'return '+expr(shape,'blend')+';');
+const speech=functionBody(warp,'speech'),repitch=functionBody(warp,'repitch');
+formula('search_params',speech,'coarse search','sampleRate');
+formula('resampling',repitch,'cutoff radius','rate');
+formula('target',shape,'target tailFrames outFrames','frames duration attackFrames');
+for(const [name,node,key,args] of [
+  ['speech_window',speech,'u','i overlap'],
+  ['speech_hop',speech,'hop','sampleRate to from size'],
+  ['speech_ideal',speech,'ideal','from offset rate maxSource'],
+  ['beat_fade',functionBody(warp,'beats'),'fade','sampleRate count'],
+  ['formant_gain',formants,'gain','logLevel original'],
+  ['envelope',shape,'envelope','formantCents pitchCents'],
+  ['audition_gain',auditionBank,'gain','peak']
+]){
+  let expression=expr(node,key);
+  if(name==='speech_ideal'){
+    const call=declaration(node,key);
+    if(!ts.isCallExpression(call)||call.expression.getText()!=='clamp'||call.arguments.length!==3)
+      throw Error('Expected clamped waveform search');
+    const [value,lo,hi]=call.arguments.map(arg=>arg.getText());
+    expression='Math.max('+lo+',Math.min('+value+','+hi+'))';
+  }
+  if(name==='formant_gain')expression=expression.replace('envelope[k]','original');
+  modelKernel(name,numericArgs(args),'return '+expression+';');
+}
+modelKernel('audition_edge',numericArgs('i sampleRate frames'),'return '+expr(auditionBank,'edge')+';');
+const spectralCode=[header,'module StudioMediaFormula;','import "js_number.ink" as number;',
+  'import "js_math.ink" as numeric;',...modelCode.slice(spectralStart)];
+writeFileSync(new URL('src/portmedia_formula.ink',root),spectralCode.join('\n')+'\n');
+writeFileSync(new URL('web/portmedia-spectral-ops.mjs',root),spectralABI.join('\n')+'\n');

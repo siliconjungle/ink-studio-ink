@@ -1,4 +1,5 @@
 import {installRecipe} from './portmedia-recipe.mjs';
+import {installSpectral} from './portmedia-spectral.mjs';
 import {installBank} from './portmedia-bank.mjs';
 import {installLive} from './portmedia-live.mjs';
 import {installMonitor} from './portmedia-monitor.mjs';
@@ -264,7 +265,8 @@ export function install({ink,provide,original}){
   register('yinPitchLag',yinPitchLag,false);
   operations(op,api,mediaTime);
   installRecipe({kernels:()=>ink('portmedia_recipe'),register,op,plain,int,range});
-  installBank({I,register,op,plain,int,range,audio,transientSettings});
+  const bank=installBank({I,register,op,plain,int,range,audio,transientSettings});
+  installSpectral({kernels:()=>ink('portmedia_spectral'),bank,register,op,plain,int,range,audio,T});
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   installMusic(op,()=>ink('portmedia_music'));
