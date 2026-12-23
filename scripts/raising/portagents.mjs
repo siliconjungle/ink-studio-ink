@@ -414,3 +414,48 @@ for(const name of ['digraphs','letters']){
   }
 }
 writeFileSync(new URL('src/portagents_spelling.ink',root),spelling.join('\n')+'\n');
+
+// Recover Jacobi coefficients in their original evaluation order. Treat
+// loop-invariant tolerances, speed and scale as explicit closure inputs.
+import {emitClosureInk} from './closures.mjs';
+const modalFile=ts.createSourceFile('modal.js',read('puhy-modal-mesh'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const modalMath=['// Generated from puhy-modal-mesh by scripts/raising/portagents.mjs',
+  'module StudioModalMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function liftedFormula(name,args,captures,expr){
+  const source='function scope('+captures+'){return ('+args+')=>'+expr+';}';
+  const file=ts.createSourceFile(name+'.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(expr);
+  const fn=file.statements[0].body.statements[0].expression;
+  const environment=Object.fromEntries(captures.split(',').map(x=>[x,'number']));
+  modalMath.push(emitClosureInk(fn,name,{types:args.split(',').map(()=>'number'),environment}).source.trimEnd());
+}
+const modalExpr=name=>findOne(modalFile,n=>ts.isVariableDeclaration(n)&&n.name.getText()===name).initializer.getText();
+liftedFormula('tau','p,q','b',modalExpr('tau'));
+liftedFormula('relative','residualSquared,normSquared','value',modalExpr('relativeResidual'));
+liftedFormula('frequency','value','scale,speed',modalExpr('hz'));
+liftedFormula('threshold','dofs','tolerance',modalExpr('zeroCut'));
+for(const [name,key] of [['rotateX','v[k][i]'],['rotateY','v[k][j]']]){
+  const expression=findOne(modalFile,n=>ts.isBinaryExpression(n)&&n.left.getText()===key).right.getText();
+  liftedFormula(name,'x,y','c,s',expression);
+}
+for(const name of ['t','c','s']){
+  const arg=name==='t'?'tau':name==='c'?'t':'t,c';
+  const file=ts.createSourceFile(name+'.js','function coefficient('+arg+'){return '+modalExpr(name)+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  modalMath.push(emitScalarInk(file.statements[0],'coefficient'+name.toUpperCase(),{types:arg.split(',').map(()=>'number')}).source.trimEnd());
+}
+writeFileSync(new URL('src/portagents_modalmath.ink',root),modalMath.join('\n')+'\n');
+
+// Preserve the pinned endpoint and exact lattice key expressions, with
+// per-map dimensions captured explicitly by the closure converter.
+const tileFile=ts.createSourceFile('tiles.js',read('pu36-navigation-tiles'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const tileMath=['// Generated from pu36-navigation-tiles by scripts/raising/portagents.mjs',
+  'module StudioTileMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+for(const [name,inputs] of [['keyOf',['nx']],['xAt',['nx','x1','x0','dx']],['zAt',['nz','z1','z0','dz']]]){
+  const closure=findOne(tileFile,n=>ts.isVariableDeclaration(n)&&n.name.getText()===name).initializer;
+  const environment=Object.fromEntries(inputs.map(key=>[key,'number']));
+  // x0/z0 are destructured in Studio. Present the same bindings as formal inputs.
+  const lifted=ts.createSourceFile(name+'.js','function scope('+inputs.join(',')+'){return '+closure.getText()+';}',
+    ts.ScriptTarget.Latest,true,ts.ScriptKind.JS).statements[0].body.statements[0].expression;
+  tileMath.push(emitClosureInk(lifted,name,{types:closure.parameters.map(()=>'number'),environment}).source.trimEnd());
+}
+writeFileSync(new URL('src/portagents_tilemath.ink',root),tileMath.join('\n')+'\n');

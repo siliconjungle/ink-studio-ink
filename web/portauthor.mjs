@@ -1,3 +1,7 @@
+import {installVariants} from './portauthor-variants.mjs';
+import {installRegions} from './portauthor-regions.mjs';
+import {installBreaks} from './portauthor-breaks.mjs';
+import {installReview} from './portauthor-review.mjs';
 import {installFixtures} from './portauthor-fixtures.mjs';
 import {installDocuments} from './portauthor-documents.mjs';
 import {installBrushes} from './portauthor-brushes.mjs';
@@ -33,6 +37,9 @@ export function install({ink,provide,original}){
   installCache(ink('portauthor_cache'),provide);
   const paths=installPaths(ink('portauthor_paths'),provide);
   records.world.selector=paths.selector;
+  installRegions(ink('portauthor_regions'),K,original('SplatProvenance'),original('makeBuilder'),provide,records.data.hash);
+  installBreaks(ink('portauthor_breaks'),original('TargetSelectors'),provide);
+  installReview(ink('portauthor_review'),K,original('SemanticTextureMipmaps'),provide,records.world,records.data.clone);
   installPropertyPlan(ink('portauthor_records'),K,records,provide);
   const services={};
   const prefabs=installPrefabs(ink('portauthor_prefabs'),K,provide,services,records);
@@ -52,6 +59,7 @@ export function install({ink,provide,original}){
     world:{data:records.world},diorama:{solidBounds:K.diorama.solidBounds,solidFrames:{inverse:prefabs.inverse}}};
   Object.assign(services,installCore({ink,provide,original},sheets,prefabs,localKit),{tilesets:sheets});
   installLayout(ink('portauthor_layout'),K,provide,services);
+  installVariants(ink('portauthor_variants'),K,provide,{...K.authoring,...services,customProperties:records.customProperties},records.world);
   const {worldFrame}=installFixtures(ink('portauthor_fixtures'),K,original('AreaLights'),provide,services,records.world,records.data.clone);
   installGroups(ink('portauthor_groups'),{data:{freeze:K.authoring.data.freeze,documentView:views.documentView},worldFrame},records.data,provide);
   services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provideTile,services);

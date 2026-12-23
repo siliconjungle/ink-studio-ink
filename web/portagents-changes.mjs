@@ -1,7 +1,8 @@
 // Adapted from puh8-model-changes. Studio owns prepared kernels, port
 // descriptors, typed buffers, checkpoints and the block publication hook.
 import {numberValue} from './numeric-values.mjs';
-export function modelChanges(I,K){
+export function modelChanges(I,K,resolve){
+  const kernels=()=>resolve?resolve('KIT.world.kernels'):K.world.kernels;
   const W=K.world, {check,copy,endpoint,equal,own,record}=W.data, {freeze}=K.procedural.data;
   const format='ink-studio/simulation-model-changes', checkpointFormat='ink-studio/model-changes-checkpoint';
   const maxSample=W.runtime.maxTick, maxEdits=4096, maxSwaps=128, maxBytes=256*1024*1024;
@@ -49,7 +50,7 @@ export function modelChanges(I,K){
         'Each topology needs a single prepared block kernel');
       check(initial || world.dt===dt,'Topology variants must share a sample clock');
       const {kind,operatorRevision,config}=world.systems[name];
-      const session=W.kernels.prepare(kind,operatorRevision,config,{id:name,dt:world.dt,seed:world.seed});
+      const session=kernels().prepare(kind,operatorRevision,config,{id:name,dt:world.dt,seed:world.seed});
       const {processor}=session, report=processor.report(), {buffers}=report.memory;
       const limit=I.limit(modelSpec.blockSize,processor.capacity.effectiveMaxSamples);
       const controlBuffers=parameters.map(([alias],i)=>{
@@ -127,7 +128,7 @@ export function modelChanges(I,K){
         const prior=swaps.at(-1), previous=activations.at(-1);
         check(!prior || sample>prior.sample && sample>=prior.end,'Topology swaps must advance and cannot overlap a crossfade');
         const next=kernelFor(model??plan.variants[variant],sample,false);
-        const transfer=policy==='remap' ? W.kernels.prepareStateTransfer(previous.processor,next.processor,mapping) : undefined;
+        const transfer=policy==='remap' ? kernels().prepareStateTransfer(previous.processor,next.processor,mapping) : undefined;
         account(next,policy==='crossfade'?previous:undefined,transfer);
         activations.push(next);
         swaps.push({sample,end:I.endAt(sample,duration??0),variant,policy,transfer});
@@ -218,7 +219,7 @@ export function modelChanges(I,K){
           stop=nextControl(previous,nextControl(current,stop));
           stop=prepareInputs(current,previous,stop);
           if (arriving) swap.transfer?.copy();
-          const length=I.distance(stop,cursor), status=previous ? W.kernels.processPair(previous.processor,current.processor,length) :
+          const length=I.distance(stop,cursor), status=previous ? kernels().processPair(previous.processor,current.processor,length) :
             current.processor.process(length);
           if (!I.accepted(status)) throw Error('Model changes playback stopped at sample '+cursor+' ('+status+')');
           publish(current,previous,swap,stop);

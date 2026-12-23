@@ -1,3 +1,11 @@
+import {presentation} from './portagents-presentation.mjs';
+import {occupancyReader} from './portagents-occupancy.mjs';
+import {kernelSessions} from './portagents-kernels.mjs';
+import {navigation} from './portagents-navigation.mjs';
+import {eventOutputs} from './portagents-events.mjs';
+import {resonance} from './portagents-resonance.mjs';
+import {modal} from './portagents-modal.mjs';
+import {records} from './portagents-records.mjs';
 import {portals} from './portagents-portals.mjs';
 import {phonemes} from './portagents-phonemes.mjs';
 import {cels} from './portagents-cels.mjs';
@@ -97,8 +105,8 @@ export function installInput({ink,provide,original,load}){
       provide('KIT.world.'+group+'.'+name,fn,{partial:!['channelId','lane','numeric','header','decode','decodeMIDI'].includes(name)});
 }
 
-export function installChanges({ink,original,provide}){
-  provide('KIT.world.modelChanges.create',modelChanges(functions(ink('portagents_changes')),original('KIT')),{partial:true});
+export function installChanges({ink,original,provide,load}){
+  provide('KIT.world.modelChanges.create',modelChanges(functions(ink('portagents_changes')),original('KIT'),load),{partial:true});
 }
 
 export function installModels({ink,original,provide}){
@@ -215,7 +223,64 @@ export function installPortals({ink,load,provide}){
     provide('KIT.world.portals.'+key,fn,{partial:false});
 }
 
+export function installRecords({ink,load,provide}){
+  const {port,history,materials}=records(ink('portagents_records'),load);
+  for(const key of ['Scalar','Record'])
+    provide('KIT.world.graphPorts.operations.sim%2Eworld'+key+'.instantiate',port(key==='Scalar'),{partial:false});
+  for(const [group,methods] of Object.entries({history,materials}))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:group==='history'||key==='catalog'});
+}
+
+export function installModal({ink,provide}){
+  for(const [key,fn] of Object.entries(modal(ink('portagents_modal'))))
+    provide('KIT.world.modalMesh.'+key,fn,{partial:false});
+}
+
+export function installResonance({ink,load,provide}){
+  for(const [key,fn] of Object.entries(resonance(ink('portagents_resonance'),load)))
+    provide('KIT.world.modalAssets.'+key,fn,{partial:key==='bake'});
+}
+
+export function installEventOutputs({ink,load,provide}){
+  const api=eventOutputs(ink('portagents_events'),load);
+  for(const [group,methods] of Object.entries(api))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:false});
+}
+
+export function installNavigation({ink,load,provide}){
+  const api=navigation(functions(ink('portagents_navigation')),load);
+  for(const [group,methods] of Object.entries(api))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:key==='create'});
+}
+
+export function installKernelSessions({ink,load,original,provide}){
+  const api=kernelSessions(functions(ink('portagents_kernels')),load,original);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.world.kernels.'+key,fn,{partial:true});
+}
+
+export function installOccupancy({ink,load,provide}){
+  provide('KIT.world.occupancy.create',occupancyReader(ink('portagents_occupancy'),load),{partial:true});
+}
+
+export function installPresentation({ink,load,provide}){
+  const api=presentation(ink('portagents_presentation'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.world.presentationCues.'+key,fn,{partial:true});
+}
+
 export function install(studio){
+  installPresentation(studio);
+  installOccupancy(studio);
+  installKernelSessions(studio);
+  installNavigation(studio);
+  installEventOutputs(studio);
+  installResonance(studio);
+  installModal(studio);
+  installRecords(studio);
   installPortals(studio);
   installPhonemes(studio);
   installCels(studio);

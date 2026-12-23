@@ -6,6 +6,7 @@ import {installChanges} from '../web/portagents.mjs';
 const {near,report}=suite('model change playback'),W=original.KIT.world;
 let create;
 installChanges({ink(name){assert.equal(name,'portagents_changes');return I;},
+  load(path){assert.equal(path,'KIT.world.kernels');return W.kernels;},
   original(path){assert.equal(path,'KIT');return original.KIT;},
   provide(path,fn,{partial}){assert.equal(path,'KIT.world.modelChanges.create');assert(partial);create=fn;}});
 
