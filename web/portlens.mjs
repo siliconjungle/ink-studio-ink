@@ -1,3 +1,9 @@
+import {surface} from './portlens-surface.mjs';
+import {textures} from './portlens-textures.mjs';
+import {pipeline} from './portlens-pipeline.mjs';
+import {director} from './portlens-director.mjs';
+import {shotLighting} from './portlens-shot.mjs';
+import {quality,shadows} from './portlens-quality.mjs';
 import {temporal} from './portlens-history.mjs';
 import {pigments} from './portlens-paint.mjs';
 import {anchorGeometry} from './portlens-anchors.mjs';
@@ -239,7 +245,42 @@ export function installHistory({ink,load,provide}){
   for(const [key,fn] of Object.entries(temporal(ink('portlens_history'),load)))
     provide('KIT.renderGraph.'+key,fn,{partial:true});
 }
+export function installQuality({ink,load,provide}){
+  const I=ink('portlens_quality');
+  for(const [key,fn] of Object.entries(quality(I,load)))
+    provide('KIT.passQuality.'+key,fn,{partial:key==='prepare'||key==='planRows'});
+  for(const [key,fn] of Object.entries(shadows(I,load)))
+    provide('KIT.shadowArt.'+key,fn,{partial:key==='allows'||key==='bind'});
+}
+export function installShot({ink,load,provide}){
+  const api=shotLighting(ink('portlens_shot'),ink('portlens_lightmath'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.shotLighting.'+key,fn,{partial:key!=='shade'&&key!=='needsCasters'});
+}
+export function installDirector({ink,load,provide}){
+  provide('KIT.cameraRig.compile',director(ink('portlens_director'),ink('portlens_frames'),load),{partial:true});
+}
+export function installPipeline({ink,load,provide,original}){
+  const api=pipeline(ink('portlens_pipeline'),load,original('KIT.renderGraph.prepare'));
+  for(const [key,fn] of Object.entries(api))provide('KIT.renderGraph.'+key,fn,{partial:true});
+}
+export function installTextures({ink,provide,load}){
+  const {upload,grid,lightMap,edgeAntialias}=textures(ink('portlens_textures'),load);
+  provide('KIT.rendering.edgeAntialias.create',edgeAntialias,{partial:true});
+  provide('KIT.rendering.splats.upload',upload);
+  provide('KIT.rendering.contactGrid.create',grid);
+  provide('KIT.rendering.lightMap.create',lightMap,{partial:true});
+}
+export function installSurface({ink,load,provide}){
+  provide('KIT.materialisation.anchors.splats',surface(ink('portlens_surface'),load),{partial:true});
+}
 export function install(studio){
+  installSurface(studio);
+  installTextures(studio);
+  installPipeline(studio);
+  installDirector(studio);
+  installShot(studio);
+  installQuality(studio);
   installHistory(studio);
   installPigments(studio);
   installAnchorGeometry(studio);

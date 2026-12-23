@@ -37,6 +37,26 @@ pub fn position(c:Camera,x:f64,y:f64,z:f64)->r.Point {
     let xy=k.surface(x,y,z,c.cx,c.cy,c.sx,c.sy,c.perspective);
     return r.add(r.add(r.add(c.origin,r.scale(c.forward,z)),r.scale(c.right,xy.across)),r.scale(c.up,xy.vertical));
 }
+record Layout {w:f64,h:f64,channels:u32,mode:u32,size:f64,}
+pub fn layout(width:f64,height:f64,name:String)->Layout {
+    var mode:u32=5;
+    var channels:u32=1;
+    if name=="depth" {mode=0;}
+    if name=="uv" {mode=1;channels=3;}
+    if name=="position" {mode=2;channels=3;}
+    if name=="color" {mode=3;channels=4;}
+    if name=="ids" {mode=4;}
+    return Layout{w:width,h:height,channels:channels,mode:mode,size:width*height*f64_from_u32(channels)};
+}
+pub fn ownerId(names:List<String>,owner:String)->f64 {
+    var index:f64=0f64;
+    var found:f64= -1f64;
+    for name in names {
+        if name==owner {found=index;}
+        index=index+1f64;
+    }
+    return found;
+}
 record Sample {id:f64,z:f64,u:f64,v:f64,}
 pub fn raster(items:List<Sample>,start:f64,width:f64,mode:u32,c:Camera,miss:f64)->List<f64> {
     var out:Buffer<f64>=Buffer.empty();

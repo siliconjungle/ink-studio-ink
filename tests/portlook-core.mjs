@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
+import {functions as batch} from '../build/portlook/batch.mjs';
 import {functions as I} from '../build/portlook/core.mjs';
 import {installCore as install} from '../web/portlook.mjs';
 
 const {report,near,vec}=suite('portlook-core');
 const lookup=path=>path.split('.').reduce((o,key)=>o[key],original);
 const registry=new Map(),tested=new Set(),partials=new Set();
-let comparisons=0;
-install({ink(name){assert.equal(name,'portlook_core');return I;},load:lookup,
+let comparisons=0,builds=0;
+const observed={...batch,chain(...args){builds++;return batch.chain(...args);}};
+install({ink(name){if(name==='portlook_batch')return observed;assert.equal(name,'portlook_core');return I;},load:lookup,
   provide(path,fn,{partial}){
     assert.equal(typeof lookup(path),'function',path);
     assert.equal(registry.has(path),false,path);
@@ -198,6 +200,27 @@ for(const prefix of ['SurfaceLook','KIT.surface']){
   for(const n of [[0,0,0],[1,2,3],[.1,.1,.1],new Float32Array([.2,.1,.5])]){
     check('filterNormal',n,.4);check('filterNormal',n,0,0);
   }
+  const mutable={width:16,height:16,pigment:Uint8Array.from({length:1024},(_,i)=>i),
+    normal:new Uint8ClampedArray(1024).fill(193),roughness:new Uint8Array(256).fill(83)};
+  const before=builds;
+  run('build',build=>{
+    const first=build(mutable);
+    first.levels[0].rgba.fill(0);
+    return build(mutable);
+  });
+  assert.equal(builds-before,1,'two builds reuse a single decoded chain');
+  for(const map of ['pigment','normal','roughness']){
+    mutable[map][7]^=123;
+    check('build',mutable);
+    check('build',{...mutable,[map]:new Uint8Array([0,...mutable[map]]).subarray(1)});
+  }
+  check('build',mutable,{variance:.3});
+  check('build',{...mutable,roughness:.4});
+  check('build',{...mutable,roughness:.5});
+  check('build',{...mutable,width:32,height:8});
+  const large=Uint8Array.from({length:4100*4},(_,i)=>i*17);
+  check('build',{width:100,height:41,pigment:large});
+  check('texture',{width:100,height:41,indices:large.slice(0,4100).map(v=>v%3),palette});
   check('build',input);check('build',full,config);
   check('build',{...input,normal:bytes,metalness:0,roughness:1,emission:bytes.slice(0,45)});
   invalid('build',input,config);invalid('build',{...full,scan:{...scan,sourceView:[0,0,0,0]}});
@@ -339,7 +362,7 @@ for(const prefix of ['SurfaceLook','KIT.surface']){
   const M=original.SemanticTextureMipmaps;
   const rng=suite('look-random').random;
   const bytes=n=>Uint8Array.from({length:n},()=>Math.floor(rng()*256));
-  for(const [width,height] of [[1,1],[2,1],[1,7],[6,5],[7,9],[65,3],[129,1]]){
+  for(const [width,height] of [[1,1],[2,1],[1,7],[6,5],[7,9],[16,16],[65,3],[129,1]]){
     const count=width*height,pigment=bytes(count*4);
     const input={width,height,pigment,normal:bytes(count*4),roughness:bytes(count),
       emission:bytes(count*3),metalness:bytes(count),scan:{pixels:bytes(count*4),sourceView:[1,2,3,1]}};

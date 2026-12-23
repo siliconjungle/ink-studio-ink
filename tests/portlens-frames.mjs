@@ -11,7 +11,7 @@ const api={},lookup=p=>p.split('.').reduce((v,k)=>v[k],original),pending=new Set
 installFrames({ink:key=>({frames,motion,core,scalar,targets})[key.slice(9)],original:lookup,provide(path,fn){
   assert.equal(typeof lookup(path),'function');assert(!pending.has(path));pending.add(path);api[path]=fn;
 }});
-assert.equal(pending.size,13);
+assert.equal(pending.size,15);
 function check(key,run){
   const p='KIT.'+key;
   pending.delete(p);
@@ -49,7 +49,13 @@ for(const projection of ['perspective','orthographic',null]){
     call('renderOutputs.pick',frame,...xy);
     for(const surface of [false,true])call('renderOutputs.pickUV',frame,...xy,{surface});
   }
-  for(const id of [undefined,'a','b','missing'])call('renderOutputs.mask',frame,id);
+  call('renderOutputs.image',frame);
+  call('renderOutputs.image',{...frame});
+  call('renderOutputs.layer',frame);
+  call('renderOutputs.layer',frame,{source:123,blend:'add'});
+  call('renderOutputs.layer',{...frame});
+  assert.equal(api['KIT.renderOutputs.layer'](frame).source.rgba,frame.data);
+  for(const id of [undefined,'a','b','missing','',null,0])call('renderOutputs.mask',frame,id);
   for(const name of [undefined,'color','ids','uv','depth','position','unknown']){
     for(const miss of [-3,NaN])call('renderOutputs.raster',frame,name,{miss});
   }

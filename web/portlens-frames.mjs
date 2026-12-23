@@ -110,16 +110,24 @@ export function outputs(I,is){
     return pick(frame,coordinate(u,width),coordinate(v,height));
   }
 
+  function image(frame){
+    const {width,height,data}=ready(frame);
+    const {w,h}=I.layout(width,height,'color');
+    return {w,h,rgba:data};
+  }
+  function layer(frame,settings={}){
+    return {...settings,source:image(frame)};
+  }
   function raster(frame, channel = 'color', {miss = 0} = {}) {
     const {width,height,data,depth,ids,uv,camera} = ready(frame);
-    const plane = (channels,data) => ({ width,height,channels,data });
-    if(channel==='color')return plane(4,data);
-    if(channel==='ids')return plane(1,ids);
-    const mode=['depth','uv','position'].indexOf(channel);
-    if(mode<0)throw new TypeError('Unknown render output channel: '+channel);
+    const {mode,channels,size}=I.layout(width,height,typeof channel==='string'?channel:'');
+    const plane=data=>({width,height,channels,data});
+    if(mode===3)return plane(data);
+    if(mode===4)return plane(ids);
+    if(mode===5)throw new TypeError('Unknown render output channel: '+channel);
     if(!mode)check(finite(miss),'a depth raster needs a finite value for uncovered pixels');
     if(mode===2)check(camera && finite(miss),'a position raster needs camera calibration and a finite miss value');
-    const c=calibration(camera),channels=mode?3:1,map=new Float64Array(ids.length*channels);
+    const c=calibration(camera),map=new Float64Array(size);
     for(let start=0;start<ids.length;start+=4096){
       const rows=Array.from(ids.subarray(start,start+4096),(id,i)=>({
         id,z:depth[start+i],u:uv[2*(start+i)],v:uv[2*(start+i)+1]
@@ -127,12 +135,12 @@ export function outputs(I,is){
       const values=I.raster(rows,start,width,mode,c,mode===1?0:miss).map(num);
       map.set(mode===2?checked(values):values,start*channels);
     }
-    return plane(channels,map);
+    return plane(map);
   }
 
   function mask(frame, owner) {
     const {width,height,ids,owners} = ready(frame);
-    const id = owner===undefined?0:owners.findIndex(entry => entry?.id===owner);
+    const id = owner===undefined?0:typeof owner==='string'&&owner.length?I.ownerId(owners.map(o=>o?.id??''),owner):-1;
     check(id>=0,'unknown surface owner: ' + String(owner));
     const data=new Uint8Array(ids.length);
     for(let start=0;start<ids.length;start+=4096)
@@ -140,7 +148,7 @@ export function outputs(I,is){
     return {width,height,channels:1,data};
   }
 
-  return {pick,pickUV,mask,raster};
+  return {pick,pickUV,mask,raster,image,layer};
 }
 
 export function controller(I,original,CameraLens,stage,blend){
