@@ -1,5 +1,4 @@
 const check=(ok,msg)=>{if(!ok)throw new RangeError(msg);};
-const round=x=>Number(x.toFixed(8));
 const note=e=>({midi:e.midi??-1,beat:e.beat,velocity:e.velocity??0,duration:e.duration??0});
 const event=e=>({beat:e.beat,time:+e.time,gate:+e.gate,choke:e.choke??Infinity});
 const chords=rows=>rows.map(({beat,tones})=>({beat,tones}));
@@ -8,8 +7,6 @@ const attempt=(id,fn)=>{
   try{return {id,...fn()};}
   catch(error){if(error instanceof RangeError)return {id,failure:error.message};throw error;}
 };
-const serialize=(notes,prefix)=>notes.map(({beat,duration,midi,velocity},i)=>({
-  id:prefix+i,beat:round(beat),duration:round(duration),midi,velocity}));
 const unique=(events,max)=>[...new Map(events.map(row=>[row.beat,row])).values()].slice(0,max);
 const profiles=[
   {id:'pickup',delay:-.026,gate:.87,accent:[.78,1.16,1]},
@@ -21,6 +18,9 @@ const expressive={attack:{attackFade:.10},release:{releaseLimit:.055},breath:{cu
 
 export function installMoves(I,provide,load){
   const music=key=>load('KIT.procedural.music'+key);
+  const round=x=>music('WholeForm.round')(x,8);
+  const serialize=(notes,prefix)=>notes.map(({beat,duration,midi,velocity},i)=>({
+    id:prefix+i,beat:round(beat),duration:round(duration),midi,velocity}));
   function hash(parts){
     const text=JSON.stringify(parts);
     return I.hash(Array.from({length:text.length},(_,i)=>text.charCodeAt(i))).toString(36);

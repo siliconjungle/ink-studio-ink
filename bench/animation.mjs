@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / routed stage and repaint',K=>{
+    const stage=K.stage({count:64,data:new Float32Array(64*16),pal:[0]});
+    stage.useTimeDomains(K.timeDomains.create({domains:{simulation:{step:1/120}}}));
+    stage.add({update(dt,t,s){s.repaintAll([1,2,3,4,5,6,7,8]);},
+      paint(i,c,s){c[0]=.25;c[1]=s.time%1;c[2]=i/8;}},{domain:'simulation'});
+    return i=>{stage.update(dt,dt*i);return stage.D[23]+stage.time;};
+  },128));
   add(...setup('Animation / stage ray and rest grid',K=>{
     const N=600,D=new Float32Array(16*N),stage={N,base:D.slice(),D};
     for(let i=0;i<N;i++){

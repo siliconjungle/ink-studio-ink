@@ -53,7 +53,7 @@ function inventory(value,path){
   }
 }
 for(const key of ['anim','acts','deform','bones','viewPoses','poseCorrectives','cameraImpulses','timeDomains','frameSplats','pool',
-  'motionMatching','puppet','rig','spine','ik2'])inventory(original.KIT[key],'KIT.'+key);
+  'motionMatching','puppet','rig','spine','ik2','grid','pick','stage','palIndex'])inventory(original.KIT[key],'KIT.'+key);
 inventory(original.KIT.frameSplats.capture,'KIT.frameSplats.capture');
 inventory(original.KIT.rig.fromGroups,'KIT.rig.fromGroups');
 for(const key of ['takeTime','motionDeformation'])inventory(original.KIT.procedural[key],'KIT.procedural.'+key);

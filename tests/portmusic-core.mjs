@@ -18,7 +18,7 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,202);
+assert.equal(registered.size,218);
 const expectedPartial=new Set();
 for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])
   for(const key of ['makePhrase','compose','reference','revise','locks','audition','analyze','suggest'])
@@ -31,7 +31,9 @@ for(const name of ['KIT.music.production','KIT.procedural.musicProduction'])
   for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay',
     'scoreStrip','renderCompiled','render','renderSessionSource','mapGroove','revise','suggest','analyze','audition'])
     expectedPartial.add(name+'.'+fn);
-for(const key of ['MotifRecall.history','MotifRecall.realize','Phrasing.apply','Phrasing.releases','CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
+for(const key of ['WholeForm.brief','WholeForm.round','CompositionMoves.round','ArrangementLocks.round',
+  'TimingEdits.address','TimingEdits.key','PhraseRoutes.create','PhraseRoutes.signature','PhraseRoutes.sharesGrid',
+  'PhrasePerformance.compile','PhrasePerformance.comp','MotifRecall.history','MotifRecall.realize','Phrasing.apply','Phrasing.releases','CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
   'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',
   'Ambience.open','LiveScoring.open','Timing.compile','Timing.resolveItems','TimingEdits.compile',
   'CritiqueEvidence.address','CritiqueEvidence.stats','CritiqueEvidence.measure','CritiqueEvidence.snippets',

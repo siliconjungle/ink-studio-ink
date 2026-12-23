@@ -1,3 +1,6 @@
+import {installForm} from './portmusic-form.mjs';
+import {installRoutes} from './portmusic-routes.mjs';
+import {installPerformance} from './portmusic-performance.mjs';
 import {installRecall} from './portmusic-recall.mjs';
 import {installPhrasing} from './portmusic-phrasing.mjs';
 import {installArranging} from './portmusic-arranging.mjs';
@@ -180,6 +183,9 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installForm(ink('portmusic_form'),provide,load);
+  installRoutes(ink('portmusic_routes'),provide,load);
+  installPerformance(ink('portmusic_performance'),provide,load);
   installRecall(ink('portmusic_recall'),provide,load);
   installPhrasing(ink('portmusic_phrasing'),provide,load);
   installArranging(ink('portmusic_arranging'),provide,load);

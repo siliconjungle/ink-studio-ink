@@ -130,8 +130,7 @@ export function installClock(I,provide,load){
           ![at.clip,at.voice,at.note].every(id)||at.midi!==undefined)||
         row.delay===undefined&&row.offset===undefined||!Number.isFinite(row.delay??0)||!Number.isFinite(row.offset??0)||
         !I.edited(at.beat,at.midi??0,row.delay??0,row.offset??0))throw new RangeError('Invalid addressed timing edit');
-      const beat=Number(at.beat.toFixed(9));
-      const key=JSON.stringify(at.clip?[beat,at.clip,at.voice,at.note]:[beat,at.midi]);
+      const key=load('KIT.procedural.musicTimingEdits.key')(at);
       if(lookup.has(key))throw new RangeError('Timing edits must have distinct note addresses');
       lookup.set(key,row);
     }

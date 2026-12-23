@@ -11,6 +11,7 @@ installClock(I,(path,f,opts)=>{
   assert.equal(!!opts?.partial,key!=='isPosition');
   api[key]=f;
 },path=>{
+  if(path==='KIT.procedural.musicTimingEdits.key')return read(path);
   assert.equal(path,'KIT.procedural.takeTime');
   return mediaTimecode(I,key=>{
     assert.equal(key,'KIT.procedural.takeTime.requireFrame');

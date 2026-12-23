@@ -410,4 +410,8 @@ export function workloads(add){
       return slice.faces.length+slice.points[0][1];
     };
   },{minSamples:8});
+  add('motion/trace through an editable grid',({KIT:{procedural:{motion}}})=>{
+    const grid=motion.gridDomain({width:80,height:64,cell:.2,mask:(x,z)=>x<8||x>8.3||z<3});
+    return i=>grid.trace(.1,.1,13,(i%96)/8);
+  },{minSamples:32});
 }

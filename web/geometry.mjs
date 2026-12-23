@@ -34,6 +34,7 @@ import {outlines} from './geometry-outlines.mjs';
 import {recessedProfiles} from './geometry-recess.mjs';
 import {simplifyMeshes} from './geometry-decimate.mjs';
 import {fourDimensions} from './geometry-four.mjs';
+import {gridDomains} from './geometry-domain.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -253,6 +254,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);
   const trajectories=flow(ink('geometry_flow'),data,space);
+  const domains=gridDomains(ink('geometry_domain'),data);
   const buildTree=octree(ink('geometry_octree'),samples,data,space);
   provide('KIT.procedural.geometry.octree',buildTree);
   const levels=transitions(ink('geometry_transitions'),samples,data,buildTree);
@@ -268,7 +270,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const paint=surfaceMasks(inkPaint,carriers.joinData,coordinates,data);
   for(const [path,set] of [['TexturedSurface',texture],['KIT.procedural.surface',carriers.api],
     ['KIT.procedural.masks',masks(inkMasks,data)],['KIT.procedural.surfaceMasks',paint],
-    ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',{...motion,...trajectories}],
+    ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',{...motion,...trajectories,...domains}],
     ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
     ['KIT.procedural.geometry',{...geometry,...procedures,...tetrahedra,...lattices,...clipping,...planar,...sampled}],
     ['KIT.sdf.JOIN',JOIN],

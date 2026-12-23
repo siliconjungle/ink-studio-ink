@@ -29,6 +29,7 @@ import {timeline} from './animation-timeline.mjs';
 import {retarget} from './animation-retarget.mjs';
 import {hybridCage} from './animation-cage.mjs';
 import {stageQueries} from './animation-grid.mjs';
+import {stages} from './animation-stage.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -80,6 +81,9 @@ export function install({ink,provide,load,original}){
   for(const path of ['KIT.cameraImpulses','CameraImpulses'])
     for(const [name,fn] of Object.entries(camera))provide(path+'.'+name,fn);
   const bindings={P:load('KIT.acts.PERFORMANCE'),get F(){return load('KIT.acts.FEEL');}},raised=ink('animation_raised');
+  const stage=stages(ink('animation_stage'),raised,geometry.V,queries.pick,load);
+  provide('KIT.stage',stage.stage);
+  provide('KIT.palIndex',stage.palIndex);
   const story=blocking(ink('animation_blocking'),raised,anim,load);
   provide('KIT.anim.poseShelf.create',story.shelf);
   provide('KIT.anim.poseBlocking.create',story.create);
