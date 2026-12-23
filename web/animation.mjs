@@ -24,6 +24,7 @@ import {sequences} from './animation-sequence.mjs';
 import {routes} from './animation-route.mjs';
 import {stateGraph} from './animation-states.mjs';
 import {frameSystems} from './animation-frames.mjs';
+import {motionFx} from './animation-fx.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -91,6 +92,7 @@ export function install({ink,provide,load,original}){
   provide('KIT.pool',pool);
   provide('KIT.frameSplats',frameSplats);
   provide('KIT.frameSplats.capture',frameSplats.capture);
+  provide('KIT.anim.motionFx.create',motionFx(ink('animation_fx'),E,geometry.V,deform,frameSplats,load));
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
   installLandmarks({ink,provide,load},deform);
   const contact=contactSurfaces(ink('animation_contact_surfaces'),deform,load);

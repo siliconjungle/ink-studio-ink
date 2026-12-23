@@ -2610,3 +2610,372 @@ region('      if(!canSlip){shear=0;released=false;}', '      previous=current;',
 frictionHost.push(body.trimEnd(),'  return {compile,contact};\n}');
 writeFileSync('src/portsocial_friction.ink',frictionInk.join('\n').trimEnd()+'\n');
 writeFileSync('web/portsocial-friction.mjs',frictionHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');
+
+// Shared source extraction for KIT services outside the world namespace.
+function service(name,start,end){
+  file=name+'.js';
+  const src=readFileSync('node_modules/ink-studio/src/kit/'+file,'utf8');
+  const first=src.indexOf(start),last=src.indexOf(end,first);
+  if(first<0||last<0)throw Error(file);
+  body=src.slice(first,last);
+}
+function emitService(name,source,wrapper,methods){
+  writeFileSync('src/portsocial_'+name+'.ink',source.join('\n').trimEnd()+'\n');
+  writeFileSync('web/portsocial-'+name+'.mjs',[header,"import {numberValue as num} from './numeric-values.mjs';",
+    wrapper,body.trimEnd(),'  return {'+methods+'};','}'].join('\n').replace(/[ \t]+$/gm,'').replace(/\n{3,}/g,'\n\n')+'\n');
+}
+service('p04z-physical-quantities','  const P =','  P.quantities =');
+const units=[header,'module StudioPhysicalUnits;',...ink.slice(2,4)];
+const unitRule=(name,params,code)=>rule(name,params,code,units);
+unitRule('sameScale',{a:N,b:N},'return Math.abs(a-b)<=8*Number.EPSILON*Math.max(a,b);');
+unitRule('transform',{x:N,a:'{scale:number,offset:number}',b:'{scale:number,offset:number}',same:B},
+  'return same?x:(x*a.scale+(a.offset-b.offset))/b.scale;');
+unitRule('rateLabel',{scalar:B,left:S,right:S},"return (scalar?left:left+'/'+right)+' Hz';");
+unitRule('frequency',{n:N,d:N},'return {numerator:n,denominator:d};');
+unitRule('rateOK',{value:N},'return Number.isFinite(value)&&value>0;');
+unitRule('prefixScale',{scale:N,prefix:N},'return scale*prefix;');
+unitRule('validTerm',{power:N,offset:N,count:N},'return Math.abs(power)<=12&&(offset===0||count===1&&power===1);');
+unitRule('sameRate',{comparison:N},'return comparison===0;');
+units.push(`
+record Term {scale:f64,power:f64,axes:List<f64>,}
+record Product {scale:f64,axes:List<f64>,}
+pub fn product(terms:List<Term>)->Product {
+    var dimensions:Buffer<f64>=buffer_fill(9,0f64);
+    var scale:f64=1f64;
+    for term in terms {
+        scale=scale*numeric.pow(term.scale,term.power);
+        var i:u32=0;
+        for axis in term.axes {
+            let previous=dimensions.at_or(i,0f64);
+            dimensions=dimensions.set(i,previous+axis*term.power);
+            i=i+1;
+        }
+    }
+    return Product{scale:scale,axes:dimensions.freeze()};
+}
+pub fn compatibility(left:List<f64>,right:List<f64>,scaleA:f64,scaleB:f64,sameOffset:Bool,convert:Bool,metadata:List<Bool>)->u32 {
+    var i:u32=0;
+    var code:u32=0;
+    for x in left {
+        if x!=right.at_or(i,0f64) {code=1;}
+        i=i+1;
+    }
+    if code==0&&!convert&&(!sameScale(scaleA,scaleB)||!sameOffset) {code=2;}
+    var index:u32=3;
+    for ok in metadata {
+        if code==0&&!ok {code=index;}
+        index=index+1;
+    }
+    return code;
+}
+`);
+edit('definition.scale*prefixes.get(prefix)','I.prefixScale(definition.scale,prefixes.get(prefix))');
+edit('const dimension = {};\n    let scale = 1, offset = 0;', 'const terms=[];\n    let offset=0;');
+edit('Math.abs(power) > 12 || term.offset && (parts.length !== 1 || power !== 1)','!I.validTerm(power,term.offset??0,parts.length)');
+region('      scale *= term.scale','    if (!Number.isFinite(scale)',`terms.push({scale:term.scale,power,axes:components(term.dimension)});
+      offset=term.offset??0;
+    }
+    const product=I.product(terms),scale=num(product.scale);
+    const dimension=Object.fromEntries(axes.map((axis,i)=>[axis,product.axes[i]]));`);
+edit('const dimKey = dimension => axes.map(axis => dimension[axis] ?? 0).join(\',\');','const components=dimension=>axes.map(axis=>dimension[axis]??0);');
+edit("if (!Number.isFinite(value) || value <= 0)","if (!I.rateOK(value))");
+unitRule('decimalRate',{one:B,nOverflow:B,dOverflow:B},'return one||nOverflow||dOverflow;');
+edit('d === 1n || n > BigInt(Number.MAX_SAFE_INTEGER) || d > BigInt(Number.MAX_SAFE_INTEGER)',
+  'I.decimalRate(d===1n,n>BigInt(Number.MAX_SAFE_INTEGER),d>BigInt(Number.MAX_SAFE_INTEGER))');
+edit('return {numerator:Number(n),denominator:Number(d)};', `const pair=I.frequency(Number(n),Number(d));
+    return {numerator:num(pair.numerator),denominator:num(pair.denominator)};`);
+edit("return (typeof value === 'number' ? value : value.numerator + '/' + value.denominator) + ' Hz';",
+  "return typeof value==='number'?I.rateLabel(true,''+value,''):I.rateLabel(false,''+value.numerator,''+value.denominator);");
+edit('T.compare(rate(a),rate(b)) === 0','I.sameRate(Number(T.compare(rate(a),rate(b))))');
+edit('Math.abs(a-b) <= 8*Number.EPSILON*Math.max(a,b)','I.sameScale(a,b)');
+edit('if (dimKey(a.dimension) !== dimKey(b.dimension))',`const pairs=[['kind','quantity kind'],['frame','coordinate frame'],['positive','positive direction']];
+    const code=I.compatibility(components(a.dimension),components(b.dimension),a.scale,b.scale,a.offset===b.offset,!!convert,
+      pairs.map(([key])=>target[key]===undefined||source[key]===target[key]));
+    if(code===1)`);
+edit('if (!convert && (!equalScale(a.scale,b.scale) || a.offset !== b.offset))','if(code===2)');
+region('    for (const [key, name]','    const left = source.sampleRate',`if(code>=3){
+      const [key,name]=pairs[code-3];
+      reject(name+' '+(source[key]??'(undeclared)')+' cannot supply '+target[key]);
+    }`);
+edit('const out = equalScale(a.scale,b.scale) && a.offset === b.offset ? value : (value*a.scale + (a.offset-b.offset))/b.scale;',
+  'const out=num(I.transform(typeof value==="number"?value:NaN,a,b,equalScale(a.scale,b.scale)&&a.offset===b.offset));');
+emitService('units',units,'export function quantities(I,K){','unit,normalize,assertLink,converter,rateValue,equalRate,rateText');
+
+service('p86-simulation-inputs','  const { clone','  K.simulationInputs =');
+const inputs=[header,'module StudioSimulationInputs;',...ink.slice(2,4)];
+const inputRule=(name,params,code)=>rule(name,params,code,inputs);
+inputRule('integer',{value:N,low:N,high:N},'return Number.isSafeInteger(value)&&value>=low&&value<=high;');
+inputRule('clock',{time:N,dt:N},'const ratio=time/dt;return Math.floor(ratio+4*Number.EPSILON*Math.max(1,ratio));');
+inputRule('seek',{tick:N,current:N,limit:N},'const rewind=tick<current;return {rewind,same:tick===current,allowed:tick-(rewind?0:current)<=limit};');
+inputRule('coordinate',{index:N,width:N,height:N},
+  'return {x:index%width,y:Math.floor(index/width)%height,z:Math.floor(index/(width*height))};');
+inputRule('work',{sites:N,points:N,cells:N},'return points?sites*Math.max(1,points-1):cells;');
+inputRule('blend',{previous:N,target:N,weight:N,coverage:N,add:B,limit:B,max:N},
+  `const strength=weight*coverage;
+   const result=add?previous+strength*target:(1-strength)*previous+strength*target;
+   return limit?Math.max(0,Math.min(max,result)):result;`);
+inputRule('writing',{kind:S},"return kind==='brush'||kind==='inject';");
+inputRule('mode',{kind:S},"return kind==='brush'?'replace':'add';");
+inputRule('flag',{kind:S},"return kind==='pin'?'locked':kind==='obstacle'?'blocked':'';");
+inputRule('cost',{prior:N,added:N},'const total=prior+added;return {total,allowed:total<=48000000};');
+inputs.push(stableOrder(false));
+inputs.push(`
+record Group {tick:f64,indices:List<u32>,}
+pub fn schedule(ticks:List<f64>)->List<Group> {
+    let indices=orderedKeys(ticks,[]);
+    var result:Buffer<Group>=Buffer.empty();
+    var start:u32=0;
+    var i:u32=0;
+    for index in indices {
+        let tick=ticks.at_or(index,0f64);
+        i=i+1;
+        if i==length(indices)||tick!=ticks.at_or(indices.at_or(i,0),0f64) {
+            var group:Buffer<u32>=Buffer.empty();
+            let entries=repeat_until(i-start,group,fn(v)=>false,fn(j)=>fn(v)=>v.push(indices.at_or(start+j,0)));
+            result=result.push(Group{tick:tick,indices:entries.freeze()});
+            start=i;
+        }
+    }
+    return result.freeze();
+}
+record Sample {before:List<f64>,weight:f64,coverage:f64,}
+pub fn changes(samples:List<Sample>,targets:List<f64>,add:Bool,limit:Bool,max:f64)->List<List<f64>> {
+    var results:Buffer<List<f64>>=Buffer.empty();
+    for sample in samples {
+        var channels:Buffer<f64>=Buffer.empty();
+        var i:u32=0;
+        for value in sample.before {
+            channels=channels.push(blend(value,targets.at_or(i,0f64),sample.weight,sample.coverage,add,limit,max));
+            i=i+1;
+        }
+        results=results.push(channels.freeze());
+    }
+    return results.freeze();
+}
+record Mark {key:u32,count:u32,}
+pub fn fits(rows:List<Mark>)->Bool {
+    var seen:Buffer<Bool>=buffer_fill(length(rows),false);
+    var count:u32=0;
+    var ok:Bool=true;
+    for row in rows {
+        ok=ok&&!seen.at_or(row.key,true);
+        seen=seen.set(row.key,true);
+        count=count+row.count;
+    }
+    return ok&&count<=262144;
+}
+pub fn past(ticks:List<f64>,tick:f64)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for at in ticks {
+        if at<=tick {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
+pub fn steps(current:f64,target:f64)->List<f64> {
+    var result:Buffer<f64>=Buffer.empty();
+    let count=u32_from_f64(target-current).fold(fn(n)=>n,fn(unit)=>0);
+    return repeat_until(count,result,fn(v)=>false,fn(i)=>fn(v)=>v.push(current+f64_from_u32(i)+1f64)).freeze();
+}
+record Point {x:f64,y:f64,z:f64,}
+record Segment {a:Point,delta:Point,squared:f64,}
+record Pick {index:u32,weight:f64,}
+fn segment(a:Point,b:Point)->Segment {
+    let x=b.x-a.x;
+    let y=b.y-a.y;
+    let z=b.z-a.z;
+    return Segment{a:a,delta:Point{x:x,y:y,z:z},squared:x*x+y*y+z*z};
+}
+fn distance(p:Point,line:Segment)->f64 {
+    let a=line.a;
+    let d=line.delta;
+    let dot=(p.x-a.x)*d.x+(p.y-a.y)*d.y+(p.z-a.z)*d.z;
+    let t=if line.squared>0f64 {numeric.min(1f64,numeric.max(0f64,dot/line.squared))} else {0f64};
+    return numeric.hypot_all([p.x-(a.x+d.x*t),p.y-(a.y+d.y*t),p.z-(a.z+d.z*t)]);
+}
+fn weight(p:Point,lines:List<Segment>,radius:f64,smooth:Bool)->f64 {
+    var nearest:f64=numeric.infinity();
+    for line in lines {nearest=numeric.min(nearest,distance(p,line));}
+    if nearest>radius {return 0f64;}
+    let d=nearest/radius;
+    return if smooth {(1f64-d)*(1f64-d)*(1f64+2f64*d)} else {1f64};
+}
+fn segments(points:List<Point>)->List<Segment> {
+    var lines:Buffer<Segment>=Buffer.empty();
+    var i:u32=0;
+    for point in points {
+        if i>0 {lines=lines.push(segment(points.at_or(i-1,point),point));}
+        else {if length(points)==1 {lines=lines.push(segment(point,point));}}
+        i=i+1;
+    }
+    return lines.freeze();
+}
+record Box {low:Point,high:Point,}
+fn bounds(points:List<Point>,radius:f64)->Box {
+    var lo:Point=Point{x:numeric.infinity(),y:numeric.infinity(),z:numeric.infinity()};
+    var hi:Point=Point{x:-numeric.infinity(),y:-numeric.infinity(),z:-numeric.infinity()};
+    for p in points {
+        lo=Point{x:numeric.min(lo.x,p.x-radius),y:numeric.min(lo.y,p.y-radius),z:numeric.min(lo.z,p.z-radius)};
+        hi=Point{x:numeric.max(hi.x,p.x+radius),y:numeric.max(hi.y,p.y+radius),z:numeric.max(hi.z,p.z+radius)};
+    }
+    return Box{low:lo,high:hi};
+}
+pub fn footprint(points:List<Point>,sites:List<Point>,radius:f64,smooth:Bool)->List<Pick> {
+    let box=bounds(points,radius);
+    let lines=segments(points);
+    var result:Buffer<Pick>=Buffer.empty();
+    var i:u32=0;
+    for p in sites {
+        if p.x>=box.low.x&&p.y>=box.low.y&&p.z>=box.low.z&&p.x<=box.high.x&&p.y<=box.high.y&&p.z<=box.high.z {
+            let w=weight(p,lines,radius,smooth);
+            if w>0f64 {result=result.push(Pick{index:i,weight:w});}
+        }
+        i=i+1;
+    }
+    return result.freeze();
+}
+`);
+edit(', V = K.V, finite',', finite');
+edit('Number.isSafeInteger(n) && n >= lo && n <= hi',"typeof n==='number'&&I.integer(n,lo,hi)");
+edit("kind === 'brush' || kind === 'inject'","I.writing(typeof kind==='string'?kind:'')");
+edit("(kind === 'brush' ? 'replace' : 'add')","I.mode(kind)");
+region('    check(new Set(edits.map','      \'mark IDs must',`const names=new Map();
+    check(I.fits(edits.map(mark=>{
+      if(!names.has(mark.id))names.set(mark.id,names.size);
+      return {key:names.get(mark.id),count:mark.cells?.length??mark.stroke.points.length};
+    })),`);
+edit('const times = new Map();','const operations=[];');
+edit('work += solver.markWork?.(mark) ?? 0;',`const cost=I.cost(work,solver.markWork?.(mark)??0);
+        work=num(cost.total);`);
+edit('check(work <= 48000000,','check(cost.allowed,');
+region('        if (!times.has(mark.tick))','\n    }',`operations.push(apply);
+      }
+      return new Map(I.schedule(document.marks.map(row=>row.tick)).map(group=>
+        [group.tick,group.indices.map(i=>operations[i])]));`);
+edit('for (let tick = solver.tick + 1; tick <= target; tick++)','for(const tick of I.steps(solver.tick,target))');
+edit('const current = solver.tick, rewind = tick < current;', 'const {rewind,same,allowed}=I.seek(tick,solver.tick,maxAdvance);');
+edit('if (tick === current)','if(same)');
+edit('tick - (rewind ? 0 : current) <= maxAdvance','allowed');
+region('      const ratio = time / dt;', '\n    }','return seek(num(I.clock(time,dt)));');
+edit('source.marks.filter(mark => mark.tick <= tick)','I.past(source.marks.map(mark=>mark.tick),tick).map(i=>source.marks[i])');
+region('    const ends = points.length','\n  }\n\n  function binding',`const xyz=p=>({x:p?.[0]??NaN,y:p?.[1]??NaN,z:p?.[2]??NaN});
+    return I.footprint(points.map(xyz),sites.map(site=>xyz(site.position)),radius,falloff!=='flat')
+      .map(({index,weight})=>({site:sites[index],weight}));`);
+edit('const states = sim.states, clamp = (value, max) => Math.max(0, Math.min(max, value));','const states=sim.states;');
+region('        const changes = selection.map','        if (changes.length)',`const changes=[],flag=I.flag(kind);
+        const names=channels&&value!==undefined?Object.keys(value):[];
+        const targets=channels?names.map(key=>value[key]):[value];
+        for(let start=0;start<selection.length;start+=256){
+          const batch=selection.slice(start,start+256),prior=[];
+          const rows=value===undefined?null:I.changes(batch.map(({site,weight})=>{
+            const covered=coverage&&flag!=='locked'?coverage(current,site):1;
+            const before=read(current,site);
+            prior.push(before);
+            return {weight,coverage:covered,before:channels?names.map(key=>+before[key]):[before]};
+          }),targets,mode==='add',!channels||!!coverage,channels?1:states-1);
+          batch.forEach(({site},i)=>{
+            const flags=flag?{[flag]:enabled}:{};
+            const state=!rows?undefined:channels?{...prior[i],...Object.fromEntries(names.map((key,j)=>[key,num(rows[i][j])]))}:num(rows[i][0]);
+            changes.push(write(site,flags,state));
+          });
+        }`);
+edit('mark.stroke ? sites.length * Math.max(1, mark.stroke.points.length - 1) : mark.cells.length',
+  'I.work(sites.length,mark.stroke?.points.length??0,mark.cells?.length??0)');
+edit('const x = i % width, y = Math.floor(i / width) % height, z = Math.floor(i / (width * height));','const {x,y,z}=I.coordinate(i,width,height);');
+edit('const x = i % width, y = Math.floor(i / width);','const {x,y}=I.coordinate(i,width,height);');
+emitService('inputs',inputs,'export function simulationInputs(I,K){','create:options=>session(options),open,validate,tracks,lattice,domain,continuous');
+
+service('puhp-wave-topology','  const W=','  W.waveTopology=');
+const waves=[header,'module StudioWaveTopology;',...ink.slice(2,4)];
+const waveRule=(name,params,code)=>rule(name,params,code,waves);
+waveRule('finite',{x:N},'return Number.isFinite(x);');
+waveRule('isArray',{array:B,view:B,length:B},'return array||view&&length;');
+waveRule('boundary',{kind:S,coefficient:N,impedance:N,admittance:N},
+  `const released=kind==='open'||kind==='reflect'&&coefficient===-1||kind==='impedance'&&impedance===0;
+   const outside=released?0:kind==='impedance'?1/impedance:kind==='matched'?admittance:
+     kind==='reflect'?admittance*(1-coefficient)/(1+coefficient):0;
+   return {released,outside,valid:Number.isFinite(outside)&&outside>=0&&Number.isFinite(outside+admittance)&&outside+admittance>0};`);
+waveRule('compatible',{unused:B,released:B,pressure:B,outside:N},
+  'return unused&&(!released||pressure)&&(!pressure||outside===0);');
+waveRule('distance',{absolute:B,d:N,unit:N,length:N,t:N},
+  'const value=absolute?d*unit:length*t;return {value,valid:Number.isFinite(value)&&value<=length+1e-12*Math.max(1,length)};');
+waves.push(`
+record Section {size:f64,area:f64,loss:f64,}
+record Part {at:f64,length:f64,area:f64,loss:f64,y:f64,}
+record Tube {valid:Bool,length:f64,parts:List<Part>,}
+pub fn compileTube(rows:List<Section>,unit:f64,density:f64,speed:f64)->Tube {
+    var parts:Buffer<Part>=Buffer.empty();
+    var last:Part=Part{at:0f64,length:0f64,area:0f64,loss:0f64,y:0f64};
+    var total:f64=0f64;
+    var valid:Bool=true;
+    var started:Bool=false;
+    for row in rows {
+        let size=row.size*unit;
+        let area=row.area*(unit*unit);
+        valid=valid&&is_finite(size)&&size>0f64&&is_finite(area)&&area>0f64&&is_finite(row.loss)&&row.loss>=0f64;
+        let merge=started&&last.area==area&&last.loss==row.loss;
+        if started&&!merge {parts=parts.push(last);}
+        last=Part{at:if merge {last.at} else {total},length:if merge {last.length+size} else {size},
+            area:area,loss:row.loss,y:area/(density*speed)};
+        started=true;
+        total=total+size;
+    }
+    return Tube{valid:valid,length:total,parts:parts.push(last).freeze()};
+}
+record Connection {from:u32,to:u32,y:f64,}
+pub fn admittance(count:u32,segments:List<Connection>)->List<f64> {
+    var sums:Buffer<f64>=buffer_fill(count,0f64);
+    for segment in segments {
+        let a=sums.at_or(segment.from,0f64);
+        sums=sums.set(segment.from,a+segment.y);
+        let b=sums.at_or(segment.to,0f64);
+        sums=sums.set(segment.to,b+segment.y);
+    }
+    return sums.freeze();
+}
+record Probe {index:u32,ratio:f64,}
+record Span {at:f64,length:f64,}
+pub fn probe(parts:List<Span>,distance:f64)->Probe {
+    var found:Bool=false;
+    var index:u32=0;
+    var ratio:f64=0f64;
+    var i:u32=0;
+    for part in parts {
+        if !found {
+            found=distance<part.at+part.length;
+            index=i;
+            ratio=numeric.min(1f64,numeric.max(0f64,(distance-part.at)/part.length));
+        }
+        i=i+1;
+    }
+    return Probe{index:index,ratio:ratio};
+}
+`);
+edit('finite=Number.isFinite',"finite=x=>typeof x==='number'&&I.finite(x)");
+edit("Array.isArray(v)||ArrayBuffer.isView(v)&&typeof v.length==='number'","I.isArray(Array.isArray(v),ArrayBuffer.isView(v),ArrayBuffer.isView(v)&&typeof v.length==='number')");
+region('      const parts=[];', '      check(positive(length)',`const sectionsIn=Array.from(row.sections,section=>{
+        if(!native)check(fields(section,['length','area','loss']),'Invalid wave section on '+name);
+        const lossValue=(native?undefined:section?.loss)??losses[name]??loss;
+        return {size:+(native?section?.sectionLength:section?.length),area:+section?.area,
+          loss:typeof lossValue==='number'?lossValue:NaN};
+      });
+      const tube=I.compileTube(sectionsIn,metersPerUnit,density,soundSpeed);
+      check(tube.valid,'Wave sections need finite positive length and area on '+name+'; use a sealed end at a closure');
+      const parts=tube.parts,length=num(tube.length);`);
+edit('        nodes[prev].admittance+=y;\n        nodes[next].admittance+=y;\n','');
+edit('    check(nodes.every(row=>positive(row.admittance))',`    const sums=I.admittance(nodes.length,segments);
+    nodes.forEach((row,i)=>{row.admittance=num(sums[i]);});
+    check(nodes.every(row=>positive(row.admittance))`);
+edit('const y=part.area/(density*soundSpeed);','const y=num(part.y);');
+edit('segments.push({...part,from:prev,to:next,y});','segments.push({name,at:part.at,length:part.length,area:part.area,loss:part.loss,from:prev,to:next,y});');
+region("      if(kind==='open'", "'Wave termination exceeded",`const edge=I.boundary(kind,kind==='reflect'?coefficient:0,kind==='impedance'?impedance:0,n.admittance);
+      n.released=edge.released;
+      n.outside=num(edge.outside);
+      check(edge.valid,`);
+region("n.source<0&&(!n.released", "'Wave source conflicts", "I.compatible(n.source<0,n.released,row.kind==='pressure',n.outside),");
+region("      const distance=own(row,'distance')?",'\n    });',`const distance=I.distance(own(row,'distance'),row.distance??0,metersPerUnit,tube.length,row.t??.5);
+      check(distance.valid,'Wave probe lies outside its tube: '+name);
+      const point=I.probe(tube.links.map(i=>segments[i]),distance.value);
+      return {name,section:tube.links[point.index],ratio:point.ratio};`);
+emitService('waves',waves,'export function waveTopology(I,K){','compile,finite,array');

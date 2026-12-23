@@ -30,6 +30,7 @@ import {indexedPaths} from './geometry-paths.mjs';
 import {modelParts} from './geometry-model.mjs';
 import {modelFur} from './geometry-fur.mjs';
 import {sections} from './geometry-sections.mjs';
+import {outlines} from './geometry-outlines.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -227,7 +228,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const lattices=distances(ink('geometry_distance'));
   const clipping={...planeClipping(ink('geometry_planes')),...meshClipping(ink('geometry_trim'),procedures.builder)};
   const planar={...triangulation(ink('geometry_delaunay'),data),...footprints.geometry,
-    ...sections(compiledModule('geometry_sections'),data)};
+    ...sections(compiledModule('geometry_sections'),data),
+    ...outlines(ink('geometry_monotone'),ink('geometry_exterior'),data)};
   const sampled=sampledFields(ink('geometry_sampled'),ink('geometry_sampled_trace'),ink('geometry_sampled_tiles'));
   const indexed=indexedPaths(ink('geometry_paths'),load);
   provide('KIT.procedural.geometry.topology',indexed.topology);

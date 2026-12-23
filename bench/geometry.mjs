@@ -375,4 +375,13 @@ export function workloads(add){
     const section=geometry.profileCylinderSection({outline,frame,span:[-.25,.5],cylinder});
     return i=>section.at((i%128)/128)[0]?.[1]??0;
   },{minSamples:32});
+  add('geometry/fit exterior outlines',({KIT:{procedural:{geometry}}})=>{
+    const outline=[[-1,-1],[1,-1],[1,1],[-1,1]];
+    const band=Array.from({length:16},(_,i)=>[Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8)]);
+    return i=>{
+      const required=band.map(([x,y])=>[x+.35+(i%5)/50,y+.22]);
+      const ring=geometry.fitExteriorOutline({outline,required});
+      return ring.length+ring.at(-1)[0];
+    };
+  },{minSamples:8});
 }

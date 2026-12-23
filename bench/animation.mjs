@@ -5,6 +5,17 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / pose history and ghost models',K=>{
+    const builder={P:[[0,0,0],[100,67,153]],count:()=>5,iso(){}};
+    const fx=K.anim.motionFx.create(builder,{duration:1,capacity:24,effects:[
+      {id:'after',kind:'trail',keys:[[0,1],[1,.6]],copies:4},
+      {id:'reach',kind:'stretch',keys:[[0,0],[.5,.7],[1,0]]}]});
+    const data=new Float32Array(29*16);
+    for(let j=0;j<5;j++)data.set([0,.1*j,0,.7,.1,0,0,86,.1,0,.1],16*j);
+    const world={data,count:29},actor=K.puppet(world,{parts:{body:{ids:[0,1,2,3,4]}}});
+    fx.bind(world,actor,(t,p)=>{p.pose.body={pos:[t,t*t,.05]};});
+    return i=>fx.apply((i%60+1)*dt).emitted+data[16*5];
+  }));
   add(...setup('Animation / spiral splat pages',K=>{
     const builder={P:[[0,0,0],[224,97,53]],count:()=>0,iso(){}};
     const stage={N:288,D:new Float32Array(288*16),rows:new Uint8Array(1)};

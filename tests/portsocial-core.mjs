@@ -16,11 +16,20 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,170);
-const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
+assert.equal(registered.size,194);
+const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(waveTopology\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,75);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,92);
+for(const name of ['unit','assertLink','normalize','converter','equalRate','rateText','rateValue']){
+  const entry=registered.get('KIT.quantities.'+name);
+  assert.equal(entry.fn,registered.get('KIT.procedural.quantities.'+name).fn);
+  assert.equal(entry.partial,name!=='rateText');
+}
+for(const name of ['lattice','continuous','domain','open','validate','create','tracks'])
+  assert.equal(registered.get('KIT.simulationInputs.'+name).partial,!['lattice','domain','continuous'].includes(name));
+assert.ok(!registered.has('KIT.world.waveTopology.integer'));
+assert.equal(registered.get('KIT.world.waveTopology.compile').partial,true);
 assert.equal(registered.get('KIT.world.stepDebug.firstDivergence').fn,registered.get('KIT.world.runtime.firstDivergence').fn);
 for(const key of ['query.projection','query.keyedChanges','simulationPlace','runtime.replay','storyEvents.timeline'])
   assert.equal(registered.get('KIT.world.'+key).partial,true);

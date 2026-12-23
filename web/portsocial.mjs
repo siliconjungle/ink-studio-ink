@@ -12,6 +12,9 @@ import {policies} from './portsocial-policy.mjs';
 import {exchanges} from './portsocial-exchange.mjs';
 import {sediment} from './portsocial-sediment.mjs';
 import {friction} from './portsocial-friction.mjs';
+import {quantities} from './portsocial-units.mjs';
+import {simulationInputs} from './portsocial-inputs.mjs';
+import {waveTopology} from './portsocial-waves.mjs';
 import {stories} from './portsocial-story.mjs';
 
 // These still walk dynamic story graphs or use Studio's validation,
@@ -22,6 +25,7 @@ const partialMethods={
   transferCoupling:['registerLaw','create'],
   stickSlip:['contact'],
   sediment:['create'],
+  waveTopology:['compile'],
   query:['projection','keyedChanges'],
   storyCleanup:['compile'],
   storyBudgets:['create','unrelated'],
@@ -45,6 +49,16 @@ const partialMethods={
 
 export function install({ink,provide,original}){
   const K=original('KIT');
+  // Both public quantity namespaces expose the same functions. Exact
+  // rational clocks and Studio's immutable unit cache retain host services.
+  const units=quantities(ink('portsocial_units'),K);
+  for(const [name,fn] of Object.entries(units)){
+    for(const prefix of ['KIT.quantities.','KIT.procedural.quantities.'])
+      provide(prefix+name,fn,{partial:name!=='rateText'});
+  }
+  for(const [name,fn] of Object.entries(simulationInputs(ink('portsocial_inputs'),K))){
+    provide('KIT.simulationInputs.'+name,fn,{partial:['validate','create','open','tracks'].includes(name)});
+  }
   const timingGroups=timing(ink('portsocial_core'),K);
   const numerics=ink('portsocial_numerics');
   const sparse=sparseSolver(ink('portsocial_sparse'));
@@ -57,6 +71,7 @@ export function install({ink,provide,original}){
     ...timingGroups,
     ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
     ...exchanges(ink('portsocial_exchange'),K),
+    waveTopology:waveTopology(ink('portsocial_waves'),K),
     sediment:sediment(ink('portsocial_sediment')),
     stickSlip:friction(ink('portsocial_friction'),K),
     query:{...story.query,...run.query},
