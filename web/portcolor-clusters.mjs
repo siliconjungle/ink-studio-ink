@@ -33,7 +33,6 @@ export function clusters(I,selectors) {
     return colors;
   }
 
-  const directions = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   function fields(value, keys, name) {
     if (!record(value) || Object.keys(value).some(key => !keys.includes(key))) throw new TypeError('Invalid ' + name);
@@ -65,7 +64,7 @@ export function clusters(I,selectors) {
       return { select: selectors.prepare(select), minPixels, boundaries, details, coherence: coherence(raw.coherence),
         swatches: new Set(swatches.map(hex => parseInt(hex.slice(1), 16))),
         targets: Array.from(targets, selectors.prepare),
-        weights: directions.map(([x,y])=>I.grain(angle,strength,x,y))
+        weights: I.grain_weights(angle,strength)
       };
     });
     const coherent = rules.some(rule => rule.coherence.size);

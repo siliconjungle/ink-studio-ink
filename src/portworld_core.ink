@@ -787,3 +787,407 @@ pub fn subjects(rows:List<Subject>)->List<Subject> {
     }
     return out.freeze();
 }
+
+// Agent component pages. Packed vector columns use a stride of three.
+record Slot {p:u32,i:u32,}
+record NamedSlot {id:String,p:u32,i:u32,}
+pub fn population(pages:u32,last:u32)->u32 {
+    if pages==0 {return 0;}
+    return (pages-1)*128+last;
+}
+pub fn slot(n:u32)->Slot {return Slot{p:wrapping_shr(n,7),i:n & 127};}
+pub fn column_at(i:u32)->u32 {return i*3;}
+pub fn task_index(code:f64)->f64 {return code-1f64;}
+pub fn agent_rest(goal:List<f64>,position:List<f64>,velocity:List<f64>)->Bool {
+    var matches:Bool=true;
+    var i:u32=0;
+    for x in goal {
+        matches=matches&&i<length(position)&&x==position.at_or(i,0f64)&&velocity.at_or(i,1f64)==0f64;
+        i=i+1;
+    }
+    return matches;
+}
+pub fn agent_header(serial:f64,pages:u32,capacity:f64)->Bool {
+    return nonnegative(serial)&&serial<=9007199254740991f64&&serial==floor(serial)&&f64_from_u32(pages)<=-floor(-capacity/128f64);
+}
+pub fn agent_page(n:u32,last:Bool,sizes:List<u32>)->Bool {
+    return n>0&&n<=128&&(last||n==128)&&sizes.at_or(0,0)==n&&sizes.at_or(1,0)==3*n&&
+        sizes.at_or(2,0)==3*n&&sizes.at_or(3,0)==n&&sizes.at_or(4,0)==n;
+}
+pub fn agent_identity(generation:f64,serial:f64,task:f64,tasks:f64)->Bool {
+    return generation>0f64&&generation<=serial&&generation==floor(generation)&&task>=0f64&&task<=tasks&&task==floor(task);
+}
+pub fn generation(serial:f64)->f64 {return serial+1f64;}
+pub fn next_serial(serial:f64,value:f64)->f64 {return m.max(serial,value);}
+pub fn index_page(ids:List<String>)->List<NamedSlot> {
+    return ids.map_indexed(fn(i)=>fn(name)=>NamedSlot{id:name,i:i,p:0});
+}
+pub fn lookup_page(hits:List<u32>)->Slot {
+    var p:u32=length(hits);
+    var i:u32=0;
+    var k:u32=0;
+    for hit in hits {
+        if p==length(hits)&&hit>0 {p=k;i=hit-1;}
+        k=k+1;
+    }
+    return Slot{p:p,i:i};
+}
+fn byte_at(s:String,i:u32)->u32 {return string_byte_at(s,i).fold(fn(x)=>x,fn(unit)=>0);}
+fn first_diff(a:String,b:String,i:u32)->Bool {
+    return i>=string_byte_len(a)||i>=string_byte_len(b)||byte_at(a,i)!=byte_at(b,i);
+}
+fn before_name(a:String,b:String)->Bool {
+    let start:u32=0;
+    let i=repeat_until(string_byte_len(a),start,fn(k)=>first_diff(a,b,k),fn(k)=>fn(v)=>v+1);
+    if i==string_byte_len(a) {return true;}
+    return i<string_byte_len(b)&&byte_at(a,i)<byte_at(b,i);
+}
+// Stable bottom-up merge, preserving page/slot identity on equal names.
+fn merge_pass(rows:List<NamedSlot>,span:u32)->List<NamedSlot> {
+    let n=length(rows);
+    let blank=NamedSlot{id:"",p:0,i:0};
+    var out:Buffer<NamedSlot>=Buffer.empty();
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=span;
+    var cursor:u32=0;
+    for unused in rows {
+        let a=rows.at_or(left,blank);
+        let b=rows.at_or(right,blank);
+        if left<start+span&&(right>=n||right>=start+span*2||before_name(a.id,b.id)) {
+            out=out.push(a);
+            left=left+1;
+        } else {
+            out=out.push(b);
+            right=right+1;
+        }
+        cursor=cursor+1;
+        if cursor==start+span*2 {
+            start=cursor;
+            left=start;
+            right=start+span;
+        }
+    }
+    return out.freeze();
+}
+pub fn agent_order(pages:List<List<String>>)->List<NamedSlot> {
+    var items:Buffer<NamedSlot>=Buffer.empty();
+    var p:u32=0;
+    for ids in pages {
+        var i:u32=0;
+        for id in ids {
+            items=items.push(NamedSlot{id:id,p:p,i:i});
+            i=i+1;
+        }
+        p=p+1;
+    }
+    var rows:List<NamedSlot>=items.freeze();
+    var span:u32=1;
+    for step in 0..31 {
+        if span<length(rows) {
+            rows=merge_pass(rows,span);
+            span=span*2;
+        }
+    }
+    return rows;
+}
+pub fn same_vector(a:r.Point,b:r.Point)->Bool {return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+pub fn runnable(active:Bool,paused:f64,queued:f64)->Bool {return active||paused>0f64||queued>0f64;}
+
+// Normalized JSON pointer components. Only the two RFC 6901 escapes
+// are legal and decoding is single-pass (e.g. ~01 means the text ~1).
+record Token {valid:Bool,value:String,}
+fn decode_token(parts:List<String>)->Token {
+    var value:String="";
+    var valid:Bool=true;
+    var first:Bool=true;
+    for part in parts {
+        if first {value=part;} else {
+            let code=byte_at(part,0);
+            valid=valid&&(code==48||code==49);
+            let suffix=string_slice(part,1,string_byte_len(part)).fold(fn(s)=>s,fn(unit)=>"");
+            let decoded=if code==49 {"/"} else {"~"};
+            value=string_concat(value,string_concat(decoded,suffix));
+        }
+        first=false;
+    }
+    return Token{valid:valid,value:value};
+}
+pub fn pointer(parts:List<List<String>>)->List<Token> {return parts.map(fn(row)=>decode_token(row));}
+pub fn selector_length(size:u32)->Bool {return size>0&&size<=64;}
+pub fn endpoint(parts:List<String>)->Bool {
+    return length(parts)==2&&identifier(parts.at_or(0,""))&&identifier(parts.at_or(1,""));
+}
+pub fn path_key(key:String)->Bool {return key!="__proto__"&&key!="prototype"&&key!="constructor";}
+pub fn child_path(path:String,key:String,array:Bool)->String {
+    if array {return string_concat(path,string_concat("[",string_concat(key,"]")));}
+    return string_concat(path,string_concat(".",key));
+}
+pub fn comparable(left:Bool,right:Bool,same_shape:Bool,keys:u32,other:u32)->Bool {
+    return left&&right&&same_shape&&keys==other;
+}
+
+// Causal checkpoints use canonical decimal IDs without leading zeroes.
+record Ref {tick:f64,ordinal:f64,valid:Bool,}
+fn reference(s:String)->Ref {
+    let n=string_byte_len(s);
+    var valid:Bool=n>=5&&n<=18&&byte_at(s,0)==99&&byte_at(s,1)==46;
+    var dot:u32=0;
+    var tick:f64=0f64;
+    var ordinal:f64=0f64;
+    for i in 2..18 {
+        if i<n {
+            let ch=byte_at(s,i);
+            if ch==46 {
+                valid=valid&&dot==0&&i>=3&&i<=10;
+                dot=i;
+            } else {
+                valid=valid&&ch>=48&&ch<=57;
+                let value=f64_from_u32(ch)-48f64;
+                if dot==0 {tick=tick*10f64+value;} else {ordinal=ordinal*10f64+value;}
+            }
+        }
+    }
+    let canonical=(dot==3||byte_at(s,2)!=48)&&(n==dot+2||byte_at(s,dot+1)!=48);
+    return Ref{tick:tick,ordinal:ordinal,valid:valid&&canonical&&dot>0&&n>dot+1&&n<=dot+8};
+}
+pub fn valid_reference(s:String)->Bool {return s=="omitted"||reference(s).valid;}
+pub fn saved(s:String,tick:f64)->Bool {
+    if s=="omitted" {return true;}
+    let ref=reference(s);
+    return ref.valid&&ref.tick<tick+1f64;
+}
+fn prior(s:String,b:Ref)->Bool {
+    if s=="omitted" {return true;}
+    let a=reference(s);
+    return a.valid&&(a.tick<b.tick||(a.tick==b.tick&&a.ordinal<b.ordinal));
+}
+pub fn valid_node(key:String,tick:f64,now:f64,previous:String,parents:List<String>)->Bool {
+    let ref=reference(key);
+    var valid:Bool=ref.valid&&ref.tick==tick&&tick<now+1f64&&(previous==""||prior(previous,ref))&&length(parents)<=64;
+    for p in parents {valid=valid&&prior(p,ref);}
+    return valid;
+}
+pub fn retention_limit(n:f64)->Bool {return inside(n,1f64,20000f64)&&floor(n)==n;}
+pub fn refs(keys:List<String>)->List<String> {
+    if length(keys)<=64 {return keys;}
+    var count:u32=0;
+    var out:Buffer<String>=Buffer.empty();
+    for key in keys {
+        if key!="omitted"&&count<63 {
+            out=out.push(key);
+            count=count+1;
+        }
+    }
+    return out.push("omitted").freeze();
+}
+pub fn earlier_refs(tick:f64,ordinal:f64,parents:List<String>)->Bool {
+    let current=Ref{valid:true,tick:tick,ordinal:ordinal};
+    var valid:Bool=true;
+    for p in parents {valid=valid&&prior(p,current);}
+    return valid;
+}
+record Retention {start:u32,dropped:f64,}
+pub fn retention(limit:u32,old:u32,added:u32,dropped:f64)->Retention {
+    let start=if added>limit {rem_or(added,limit,0)} else {0};
+    let count=f64_from_u32(old+added);
+    return Retention{start:start,dropped:dropped+f64_from_u32(old)+f64_from_u32(added)-m.min(f64_from_u32(limit),count)};
+}
+pub fn ring_index(index:u32,limit:u32)->u32 {return rem_or(index,limit,0);}
+pub fn trace_limits(at:f64,tick:f64,depth:f64,budget:f64)->Bool {
+    return inside(at,0f64,tick)&&inside(depth,0f64,256f64)&&inside(budget,1f64,2000f64);
+}
+record CauseNode {present:Bool,omitted:Bool,parents:List<u32>,}
+record Visit {key:u32,depth:u32,child:u32,}
+record Edge {effect:u32,cause:u32,}
+record Gap {key:u32,reason:String,}
+record Walk {nodes:List<u32>,edges:List<Edge>,gaps:List<Gap>,}
+record Search {queue:Buffer<Visit>,size:u32,cursor:u32,seen:Buffer<Bool>,count:u32,
+    nodes:Buffer<u32>,edges:Buffer<Edge>,gaps:Buffer<Gap>,}
+fn reason(node:CauseNode,depth:u32,count:u32,maxDepth:f64,limit:f64)->String {
+    if node.omitted {return "fan-in";}
+    if !node.present {return "retention";}
+    if f64_from_u32(depth)>maxDepth {return "depth";}
+    if f64_from_u32(count)>=limit {return "node-budget";}
+    return "";
+}
+fn expand(s:Search,graph:List<CauseNode>,depth:f64,limit:f64)->Search {
+    let item=s.queue.at_or(s.cursor,Visit{key:0,depth:0,child:0});
+    let node=graph.at_or(item.key,CauseNode{present:false,omitted:false,parents:[]});
+    var edges:Buffer<Edge>=s.edges;
+    if item.child<length(graph) {edges=edges.push(Edge{effect:item.child,cause:item.key});}
+    var seen:Buffer<Bool>=s.seen;
+    var queue:Buffer<Visit>=s.queue;
+    var gaps:Buffer<Gap>=s.gaps;
+    var nodes:Buffer<u32>=s.nodes;
+    var count:u32=s.count;
+    var size:u32=s.size;
+    if !seen.at_or(item.key,false) {
+        let gap=reason(node,item.depth,count,depth,limit);
+        if gap!="" {gaps=gaps.push(Gap{key:item.key,reason:gap});} else {
+            seen=seen.set(item.key,true);
+            nodes=nodes.push(item.key);
+            count=count+1;
+            for parent in node.parents {
+                queue=queue.push(Visit{key:parent,depth:item.depth+1,child:item.key});
+                size=size+1;
+            }
+        }
+    }
+    return Search{queue:queue,size:size,cursor:s.cursor+1,seen:seen,count:count,nodes:nodes,edges:edges,gaps:gaps};
+}
+pub fn walk(graph:List<CauseNode>,roots:List<u32>,depth:f64,limit:f64)->Walk {
+    let initial=roots.map(fn(key)=>Visit{key:key,depth:0,child:length(graph)});
+    let start=Search{queue:buffer(initial),size:length(roots),cursor:0,seen:buffer_fill(length(graph),false),count:0,
+        nodes:Buffer.empty(),edges:Buffer.empty(),gaps:Buffer.empty()};
+    var bound:u32=length(roots);
+    for node in graph {bound=bound+length(node.parents);}
+    let end=repeat_until(bound,start,fn(s)=>s.cursor==s.size,fn(i)=>fn(s)=>expand(s,graph,depth,limit));
+    return Walk{nodes:end.nodes.freeze(),edges:end.edges.freeze(),gaps:end.gaps.freeze()};
+}
+
+pub fn output_basis(previous:Bool,attached:Bool,event:Bool,sum:Bool,carries:Bool,same:Bool,retained:Bool)->String {
+    if attached {return "decision";}
+    if previous&&!((event||sum)&&carries)&&same {return if retained {"reuse"} else {"held"};}
+    return "observed-inputs";
+}
+pub fn buffered(mode:String)->Bool {return mode=="events"||mode=="sum";}
+pub fn trace_match(time:f64,at:f64,system:Bool,entity:Bool,selector:Bool)->Bool {
+    return time<=at&&system&&entity&&selector;
+}
+pub fn trace_root(matches:List<Bool>)->u32 {return last_region(matches);}
+pub fn delay_refs(buffered:Bool,equal:Bool)->String {
+    if buffered {return "buffered";}
+    return if equal {"output"} else {"default"};
+}
+
+// Forecast drawing commands are emitted in track-major order. Path ends
+// reference the original sample objects, while diamonds own their vertices.
+record TrackPoint {present:Bool,at:r.Point,}
+record Ghost {line:Bool,index:u32,points:List<r.Point>,color:String,}
+record Window {last:u32,start:u32,}
+pub fn forecast_window(ticks:List<f64>,tick:f64,ghosts:u32)->Window {
+    let last=branch(ticks,tick);
+    return Window{last:last,start:if ghosts<last {last-ghosts} else {0}};
+}
+fn diamond(at:r.Point,radius:f64)->List<r.Point> {
+    return [r.point(at.x-radius,at.y,at.z),r.point(at.x,at.y,at.z+radius),
+        r.point(at.x+radius,at.y,at.z),r.point(at.x,at.y,at.z-radius)];
+}
+pub fn arrow_color(hex:String)->String {return string_concat(hex,"d6");}
+pub fn ghosts(track:List<TrackPoint>,radius:f64,color:String)->List<Ghost> {
+    var out:Buffer<Ghost>=Buffer.empty();
+    var i:u32=0;
+    var prior:TrackPoint=TrackPoint{present:false,at:r.zero()};
+    for row in track {
+        if i>0&&row.present {
+            let moved=prior.present&&magnitude(r.sub(prior.at,row.at))>0.001f64;
+            let last=i+1==length(track);
+            if moved {
+                out=out.push(Ghost{line:true,index:i,points:[],color:string_concat(color,"80")});
+            }
+            if !prior.present||moved||last {
+                let size=if last {radius*1.18f64} else {radius};
+                let alpha=if last {"ff"} else {"a6"};
+                out=out.push(Ghost{line:false,index:i,points:diamond(row.at,size),color:string_concat(color,alpha)});
+            }
+        }
+        prior=row;
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn world_marker(p:r.Point,radius:f64)->List<List<r.Point>> {
+    let size=radius*1.55f64;
+    let offset=size*0.38f64;
+    return [diamond(p,size),[r.point(p.x-offset,p.y,p.z),r.point(p.x+offset,p.y,p.z)],
+        [r.point(p.x,p.y,p.z-offset),r.point(p.x,p.y,p.z+offset)]];
+}
+pub fn pixel_marker(x:f64,y:f64)->List<List<f64>> {
+    var out:Buffer<List<f64>>=Buffer.empty();
+    for i in 0..2 {
+        for j in 0..2 {
+            let a=x+(if i==0 {-4f64} else {2f64});
+            let b=y+(if j==0 {-4f64} else {2f64});
+            out=out.push([a,b,3f64,1f64]);
+            out=out.push([a+(if i==1 {2f64} else {0f64}),y+(if j==0 {-4f64} else {0f64}),1f64,3f64]);
+        }
+    }
+    return out.freeze();
+}
+
+record Marker {animation:Bool,time:f64,}
+record MarkerResult {index:u32,at:f64,}
+pub fn markers(rows:List<Marker>,offset:f64)->List<MarkerResult> {
+    var out:Buffer<MarkerResult>=Buffer.empty();
+    var index:u32=0;
+    for row in rows {
+        if row.animation {out=out.push(MarkerResult{index:index,at:row.time+offset});}
+        index=index+1;
+    }
+    return out.freeze();
+}
+record Effect {matches:Bool,amount:f64,}
+pub fn visible(rows:List<Effect>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var index:u32=0;
+    for row in rows {
+        if row.matches&&row.amount>0f64 {out=out.push(index);}
+        index=index+1;
+    }
+    return out.freeze();
+}
+pub fn species_counts(keys:u32,slots:List<u32>)->List<f64> {
+    var counts:Buffer<f64>=buffer_fill(keys,0f64);
+    for key in slots {
+        let current=counts.at_or(key,0f64);
+        counts=counts.set(key,current+1f64);
+    }
+    return counts.freeze();
+}
+
+// The plan stores indices for arrows and trails so callers retain the
+// source point identities when the adapter materializes drawing commands.
+record BranchFrame {arrows:u32,tracks:List<List<TrackPoint>>,color:String,}
+record Draw {kind:String,branch:u32,row:u32,index:u32,points:List<r.Point>,rect:List<f64>,color:String,width:f64,}
+record First {enabled:Bool,tick:f64,located:Bool,at:r.Point,pixel:Bool,x:f64,y:f64,color:String,}
+fn append_branch(out:Buffer<Draw>,frame:BranchFrame,branch:u32,radius:f64)->Buffer<Draw> {
+    let tint=arrow_color(frame.color);
+    var plan:Buffer<Draw>=repeat_until(frame.arrows,out,fn(v)=>false,fn(i)=>fn(v)=>v.push(
+        Draw{kind:"arrow",branch:branch,row:i,index:0,points:[],rect:[],color:tint,width:1f64}));
+    var row:u32=0;
+    for track in frame.tracks {
+        for item in ghosts(track,radius,frame.color) {
+            let kind=if item.line {"trail"} else {"diamond"};
+            plan=plan.push(Draw{kind:kind,branch:branch,row:row,index:item.index,points:item.points,
+                rect:[],color:item.color,width:1f64});
+        }
+        row=row+1;
+    }
+    return plan;
+}
+pub fn commands(frames:List<BranchFrame>,first:First,tick:f64,radius:f64)->List<Draw> {
+    var out:Buffer<Draw>=Buffer.empty();
+    var branch:u32=0;
+    for frame in frames {
+        out=append_branch(out,frame,branch,radius);
+        branch=branch+1;
+    }
+    if first.enabled&&first.tick<=tick {
+        if first.located {
+            var closed:Bool=true;
+            for points in world_marker(first.at,radius) {
+                out=out.push(Draw{kind:if closed {"diamond"} else {"path"},branch:0,row:0,index:0,
+                    points:points,rect:[],color:first.color,width:if closed {1.35f64} else {1f64}});
+                closed=false;
+            }
+        } else {
+            if first.pixel {
+                for rect in pixel_marker(first.x,first.y) {
+                    out=out.push(Draw{kind:"rect",branch:0,row:0,index:0,points:[],rect:rect,color:first.color,width:1f64});
+                }
+            }
+        }
+    }
+    return out.freeze();
+}

@@ -1,3 +1,6 @@
+import {effects} from './portcolor-effects.mjs';
+import {stability} from './portcolor-stability.mjs';
+import {installArt} from './portcolor-art.mjs';
 import {tracking} from './portcolor-tracking.mjs';
 import {recipes} from './portcolor-recipes.mjs';
 import {charts,rampReview,plots} from './portcolor-charts.mjs';
@@ -36,8 +39,14 @@ export function installCore({ink,provide,original,load=original}){
     provide('PaletteFields.'+key,fn);
     if(key!=='animate')provide('KIT.palette.'+key,fn);
   }
-  const cluster=clusters(I,original('TargetSelectors'));
-  provide('ColorClusters.prepare',cluster.prepare,{partial:true});
+  // Resolve individual linked functions on use, after all installers have run.
+  const selectors={
+    prepare:value=>load('TargetSelectors.prepare')(value),
+    matches:(selector,target)=>load('TargetSelectors.matches')(selector,target),
+    index:world=>load('TargetSelectors.index')(world)
+  };
+  const cluster=clusters(I,selectors);
+  provide('ColorClusters.prepare',cluster.prepare);
   provide('ColorClusters.projector',cluster.projector);
   const {marker,...corrections}=paint(I,space);
   for(const [key,fn] of Object.entries(corrections))provide('PaintCorrections.'+key,fn);
@@ -46,17 +55,29 @@ export function installCore({ink,provide,original,load=original}){
     provide('ColorCurves.'+key,curve[key]);
     provide(materials+'colorCurves.'+key,curve[key]);
   }
-  return {I,space,perception,curve,freeze};
+  return {I,space,perception,curve,freeze,selectors};
 }
 
 export function install(studio){
   const core=installCore(studio);
   const {ink,provide}=studio;
-  const tracker=tracking(ink('portcolor_clusters'),studio.original('TargetSelectors'));
+  const tracker=tracking(ink('portcolor_clusters'),core.selectors);
   provide('ColorClusters.apply',tracker.apply,{partial:true});
   // The public history handle only retains opaque host references.
   provide('ColorClusters.history',tracker.history,{partial:true});
   installPalette(studio,core);
+  installArt(studio);
+  for(const [key,fn] of Object.entries(effects(ink('portcolor_effects')))){
+    // apply still schedules layers on the host. paletteUse combines counts
+    // across chunks in a JS Map to preserve arbitrary palette key identity.
+    provide('ArtEffects.'+key,fn,{partial:key==='apply'||key==='paletteUse'});
+  }
+  for(const [key,fn] of Object.entries(stability(ink('portcolor_stability')))){
+    // resolve still sequences palette callbacks, votes and trace capture.
+    const partial=key==='resolve';
+    provide('ArtStability.'+key,fn,{partial});
+    provide('KIT.artStability.'+key,fn,{partial});
+  }
 }
 
 export function installPalette(studio,{I,space,perception,curve,freeze}){
@@ -71,7 +92,7 @@ export function installPalette(studio,{I,space,perception,curve,freeze}){
     provide(palette+name,fn,{partial:true});
     provide(materials+(aliases[name]??name),fn,{partial:true});
   }
-  for(const [name,fn] of Object.entries(dithering(I,P,space,freeze,load))){
+  for(const [name,fn] of Object.entries(dithering(I,P,space,freeze,load,ink('portcolor_noise')))){
     provide(palette+name,fn,{partial:true});
     provide(materials+name,fn,{partial:true});
   }

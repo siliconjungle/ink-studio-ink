@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portlook/core.mjs';
-import {install} from '../web/portlook.mjs';
+import {installCore as install} from '../web/portlook.mjs';
 
 const {report,near,vec}=suite('portlook-core');
 const lookup=path=>path.split('.').reduce((o,key)=>o[key],original);
@@ -11,7 +11,9 @@ install({ink(name){assert.equal(name,'portlook_core');return I;},load:lookup,
   provide(path,fn,{partial}){
     assert.equal(typeof lookup(path),'function',path);
     assert.equal(registry.has(path),false,path);
-    assert.equal(partial,/^(SurfaceLook|KIT\.surface)\.(merge|material|prepareFacing|prepareDirection|prepareLightingRamp|lightRamps)$/.test(path));
+    assert.equal(typeof partial,'boolean',path);
+    if(/^(SurfaceLook|KIT\.surface)\.(prepare|shade|merge|preset)$/.test(path))assert.ok(partial,path);
+    if(/\.(prepareLightingRamp|scanFrame|fromSRGBByte|evaluate|tileWrapIndex)$/.test(path))assert.ok(!partial,path);
     if(partial)partials.add(path);
     registry.set(path,fn);
   }});
@@ -123,6 +125,14 @@ for(const prefix of ['SurfaceLook','KIT.surface']){
     return [-1,0,.25,1,1.9,2,2.5,4,9].map(sample);
   },false);
   invalid('prepareLightTrack',[[1,0,0,0]]);
+  run('prepareLightTrack',f=>{
+    const read=f([[0,0,1,0],[1,0,-1,0]]);
+    return [read(.5),read(Infinity),read(-Infinity)];
+  });
+  run('prepareLightTrack',f=>{
+    try{f([[0,0,1,0]])(NaN);}catch(e){return [e.name,e.message];}
+    assert.fail('NaN key time');
+  });
   const paint=group(prefix+'.shadowBandPaint');
   paint.check('stroke',stroke);paint.check('normals.stroke',normal);
   paint.invalid('stroke',{...stroke,radius:0});paint.invalid('normals.stroke',{...normal,normal:[0,0,0]});
@@ -317,8 +327,30 @@ for(const prefix of ['SurfaceLook','KIT.surface']){
   check('filterNormal',[1e-8,0,0],0);
   check('filterNormal',[1e-9,0,0],-.1,0);
 }
-assert.equal(registry.size,89);
-assert.equal(partials.size,12);
+for(const prefix of ['SurfaceLook','KIT.surface']){
+  const {check,invalid,run}=group(prefix);
+  const settings={id:'steel',layers:{sun:{type:'diffuse'},rim:false}};
+  check('withLightRamps',settings);
+  check('withLightRamps',settings,{steel:{sun:{stops:[[0,0],[1,1]]},rim:{}}});
+  invalid('prepare',{layers:{bad:{type:'bad'}}});
+  invalid('prepare',{layers:{diffuse:{type:'diffuse'}}});
+  const finish={opacity:{facing:1,grazing:.6},layers:{
+    a:{type:'tint',color:[.7,.2,.5],strength:.5,blend:'multiply'},
+    b:{type:'specular',roughness:[.22,.33],color:'#aabbcc',strength:.85},
+    c:{type:'sheen',color:'#ccddff',strength:.18}
+  }};
+  run('prepare',f=>JSON.parse(JSON.stringify(f(finish))));
+  run('shade',f=>{
+    const prepared=lookup(prefix+'.prepare')(finish);
+    const sample={position:[.2,0,.1],normal:[0,1,0],view:[.2,1,.3]};
+    return f(prepared,sample,[.2,.4,.8]);
+  });
+}
+const presets=group('KIT.surface');
+presets.invalid('preset','not-a-material');
+for(const name of original.KIT.surface.presets)presets.check('preset',name,[1,2,3],{seed:5});
+assert.equal(registry.size,96);
+assert.equal(partials.size,39);
 assert.deepEqual(tested,new Set(registry.keys()));
 console.log({paths:registry.size,partial:partials.size,comparisons});
 report();

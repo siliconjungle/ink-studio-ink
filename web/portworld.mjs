@@ -4,6 +4,10 @@ import {flowMethods} from './portworld-flow.mjs';
 import {durability} from './portworld-durability.mjs';
 import {acousticRoutes} from './portworld-acoustic.mjs';
 import {events} from './portworld-events.mjs';
+import {worldData} from './portworld-data.mjs';
+import {storage} from './portworld-storage.mjs';
+import {causality} from './portworld-causal.mjs';
+import {simulation} from './portworld-forecast.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -29,8 +33,18 @@ export function install({ink,provide,original}){
     if(!Array.isArray(keys))return names.every(k=>keys.includes(k));
     return I.allowed(names,keys.filter(k=>typeof k==='string'));
   }
-  publish('data',{vector,safeKey,id});
-  publish('committedEvents',events(I,{original,check,record,id}),['stream','context','read']);
+  const data=worldData(I,{check,safeKey,finite});
+  publish('data',{vector,safeKey,id,...data},['copy','equal']);
+  const agents=storage(I,{original,check,record,id,finite,equal:data.equal});
+  publish('agentStorage',agents,
+    ['rows','edit','get','view','legacyState']);
+  const runnable=book=>!!book&&I.runnable(!!book.active,book.active?0:book.paused.length,
+    book.active||book.paused.length?0:book.queue.length);
+  publish('agentOrders',{runnable});
+  const committed=events(I,{original,check,record,id});
+  publish('committedEvents',committed,['stream','context','read']);
+  publish('causality',causality(I,{original,check,record,id,fields,data,branchAt:committed.branchAt}),
+    ['initial','begin','trace']);
   publish('enclosedFlow',flowMethods(I),['air','exchange']);
   const unitTolerance=n=>nonnegative(n)&&I.ordered(n,1);
   const norm=v=>num(I.norm(Array.from(v,x=>+x)));
@@ -143,6 +157,11 @@ export function install({ink,provide,original}){
   publish('fields',{bounds,patchList,zone,regions});
 
   const zero=[0,0,0],bounded=(x,lo,hi)=>finite(x)&&I.inside(x,lo,hi);
+  const {commands,layer,markers,visible,population}=simulation(I,{check,id,record,bounded,count:agents.count});
+  publish('forecast',{commands,layer});
+  publish('actionWindows',{markers});
+  publish('eventVisualEffects',{visible});
+  publish('aggregatePopulation',{population});
   publish('durability',durability(I,{check,record,fields,bounded,finite,vector}),['beam']);
   const acousticPoint=p=>vector(p)&&p.every(x=>bounded(x,-1e6,1e6));
   const spectrum=(v,max)=>vector(v)&&v.every(x=>bounded(x,0,max));

@@ -1,3 +1,4 @@
+import {functions as noise} from '../build/portcolor/noise.mjs';
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as core} from '../build/portcolor/core.mjs';
@@ -7,7 +8,7 @@ import {installCore,installPalette} from '../web/portcolor.mjs';
 const {near,random,report}=suite('portcolor-palette');
 const find=path=>path.split('.').reduce((v,k)=>v[k],original);
 const entries=new Map(),partial=new Set(),covered=new Set();
-const studio={ink:name=>({portcolor_core:core,portcolor_palette:paletteModule})[name],original:find,load:find,
+const studio={ink:name=>({portcolor_core:core,portcolor_palette:paletteModule,portcolor_noise:noise})[name],original:find,load:find,
   provide(path,fn,options){
     assert(!entries.has(path),path);
     assert.equal(typeof find(path),'function',path);

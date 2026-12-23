@@ -8,29 +8,18 @@ export function tracking(T,selectors){
   }
 
   function adjacent(p, w, size, visit) {
-    const x = p % w;
-    if (x) visit(p - 1);
-    if (x < w - 1) visit(p + 1);
-    if (p >= w) visit(p - w);
-    if (p < size - w) visit(p + w);
+    for(const q of T.neighbors(p,w,size))visit(q);
   }
 
   function segment(pixels, domain, profiles, w) {
-    const labels = new Uint32Array(pixels.length), parts = [null];
-    for (let p = 0; p < pixels.length; p++) {
-      if (!domain[p] || labels[p]) continue;
-      const slot = domain[p], color = pixels[p], policy = profiles[slot].rule.coherence.get(color);
-      if (!policy) continue;
-      const label = parts.length, cells = [p];
-      labels[p] = label;
-      for (let i = 0; i < cells.length; i++) adjacent(cells[i], w, pixels.length, q => {
-        if (labels[q] || domain[q] !== slot || pixels[q] !== color) return;
-        labels[q] = label;
-        cells.push(q);
-      });
-      parts.push({ slot, color, policy, cells, area:cells.length });
+    const active=Array.from(domain,(slot,p)=>slot&&profiles[slot].rule.coherence.has(pixels[p])?slot:0);
+    const groups=T.components(active,Array.from(pixels),w),parts=[null];
+    for(let i=1;i<groups.starts.length;i++){
+      const cells=groups.cells.slice(groups.starts[i-1],groups.starts[i]),p=cells[0];
+      const slot=domain[p],color=pixels[p],policy=profiles[slot].rule.coherence.get(color);
+      parts.push({slot,color,policy,cells,area:cells.length});
     }
-    return { labels, parts };
+    return {labels:Uint32Array.from(groups.labels),parts};
   }
 
   function link(current, previous, address) {
@@ -117,9 +106,9 @@ export function tracking(T,selectors){
         bridges.add(i);
         report.deferredSplits++;
       }
-      const count = children.length ? 0 : misses + 1;
+      const [count,keep]=T.retain(children.length,misses,policy.holdFrames);
       missed.set(id, count);
-      if (count && count <= policy.holdFrames) held.add(i);
+      if(keep)held.add(i);
     }
     // Ensure a reused background swatch still belongs to the current palette domain.
     const present = new Map();
@@ -200,14 +189,14 @@ export function tracking(T,selectors){
       ancestry.children.forEach((children, before) => {
         if (!before) return;
         const from = [prior[before].id], to = children.map(i => shown.parts[i].id).sort((a,b)=>a-b);
-        if (to.length > 1) events.push({ type:'split', from, to });
-        if (!to.length) events.push({ type:'disappear', from, to });
+        const type=T.track_events(1,to.length)[1];
+        if(type)events.push({type,from,to});
       });
       ancestry.parents.forEach((parents, label) => {
         if (!label) return;
         const from = parents.map(({before}) => prior[before].id).sort((a,b)=>a-b), to = [shown.parts[label].id];
-        if (from.length > 1) events.push({ type:'merge', from, to });
-        if (!from.length) events.push({ type:'appear', from, to });
+        const type=T.track_events(from.length,1)[0];
+        if(type)events.push({type,from,to});
       });
     }
     return { clusters:clusters.sort((a,b)=>a.id-b.id), events, nextId };
@@ -225,9 +214,8 @@ export function tracking(T,selectors){
     const { w, h } = frame, size = w * h;
     if (size > 1048576) throw new RangeError('Cluster coherence exceeds its art pixel budget');
     const last = history?.previous();
-    const previous = !reset && last?.source === source && last?.w === w && last.h === h &&
-      last.key === plan.key && last.projection === projection && last.time <= time &&
-      Boolean(last.projected) === Boolean(project) ? last : null;
+    const previous=last&&T.reuse(!!reset,last.source===source,last.w===w&&last.h===h,
+      last.key===plan.key,last.projection===projection,+last.time,+time,!!last.projected,!!project)?last:null;
     const slots = new Uint32Array(size), pixels = new Uint32Array(size);
     for (let p = 0, q = 0; p < size; p++, q += 3) {
       if (locked[p] || !profiles[domain[p]]?.rule.coherence.size) continue;
@@ -342,20 +330,13 @@ export function tracking(T,selectors){
     }
     const spatial = rules.some(rule => rule.minPixels > 1);
     if (!spatial) return finish(empty);
-    const labels = new Uint32Array(count), next = new Int32Array(count).fill(-1), components = [null];
-    for (let p = 0; p < count; p++) {
-      if (!domain[p] || locked[p] || labels[p] || profiles[domain[p]].rule.minPixels === 1) continue;
-      const id = components.length, color = colorAt(p);
-      const component = { parent: id, color, start: p, end: p, size: 1, rule: profiles[domain[p]].rule };
-      labels[p] = id;
-      for (let q = p; q >= 0; q = next[q]) adjacent(q, 4, neighbor => {
-        if (labels[neighbor] || colorAt(neighbor) !== color) return;
-        labels[neighbor] = id;
-        next[component.end] = neighbor;
-        component.end = neighbor;
-        component.size++;
-      });
-      components.push(component);
+    const active=Array.from(domain,(slot,p)=>slot&&!locked[p]&&profiles[slot].rule.minPixels>1?slot:0);
+    const {labels,cells,starts}=T.components(active,Array.from({length:count},(_,p)=>colorAt(p)),w);
+    const next=new Int32Array(count).fill(-1),components=[null];
+    for(let id=1;id<starts.length;id++){
+      const first=starts[id-1],last=starts[id],p=cells[first];
+      for(let j=first+1;j<last;j++)next[cells[j-1]]=cells[j];
+      components.push({parent:id,color:colorAt(p),start:p,end:cells[last-1],size:last-first,rule:profiles[domain[p]].rule});
     }
 
     function root(id) {

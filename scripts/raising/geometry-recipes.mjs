@@ -13,6 +13,8 @@ const tables=[
   ['pu44-world-link-geometry.js','fractions','spanFractions','number[9]'],
   ['p74-hermite-surfaces.js','corners','hermiteCorners','number[3][8]'],
   ['par-geometry-raster.js','octants','rasterOctants','number[3][8]'],
+  ['p06-implicit-meshing.js','corners','implicitCorners','number[3][8]'],
+  ['p06-implicit-meshing.js','tets','implicitTets','number[4][6]'],
   ['p42-spectral-fields.js','quadrature','quadrature','number[2][128]']
 ];
 function parse(file,text){
@@ -92,7 +94,8 @@ export function generateRecipes(){
   for(const [file,key,name,result] of tables){
     const text=readFileSync(join(kit,file),'utf8');
     const value=initializer(file,parse(file,text),key);
-    assert.ok(ts.isCallExpression(value)&&value.expression.getText()==='Array.from',file+' '+key);
+    assert.ok(ts.isArrayLiteralExpression(value)||
+      ts.isCallExpression(value)&&value.expression.getText()==='Array.from',file+' '+key);
     const wrapped=text.slice(0,value.getStart())+'()=>('+value.getText()+')'+text.slice(value.end);
     const fn=initializer(file,parse(file,wrapped),key);
     assert.ok(ts.isArrowFunction(fn));

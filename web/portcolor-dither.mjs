@@ -1,8 +1,8 @@
-// Dither policies and tile resources come from Studio. Fit, measurements and
-// color conversion use the ported kernels. The two paths remain partial.
-export function dithering(I,P,ColorSpace,freeze,load) {
+// Policy validation is linked to PixelLook. Its seed-only tile callback uses
+// the specialized Ink kernel, without changing the public blueNoise API.
+export function dithering(I,P,ColorSpace,freeze,load,noise) {
+  const blueNoise=({seed})=>({width:32,height:32,ranks:Int32Array.from(noise.ranks(seed>>>0))});
   const linear = ColorSpace.prepare('srgb', 'srgb-linear');
-  const display = ColorSpace.prepare('srgb-linear', 'srgb');
   const lab = ColorSpace.toOKLab;
   const hex=rgb=>'#'+I.pack(...rgb.map(n=>I.sat(n))).toString(16).padStart(6,'0');
   const distance=P.delta;
@@ -20,7 +20,7 @@ export function dithering(I,P,ColorSpace,freeze,load) {
       throw new RangeError('Dither fit width and height must be integers in [1, 256]');
     if (!Array.isArray(policy?.dither?.pairs))
       throw new TypeError('Dither fitting needs an explicit dither.pairs list');
-    const plan = load('PixelLook.preparePalette')(policy, { palette, roles, blueNoise: load('KIT.procedural.materials.blueNoise'), prepareDitherTile: true, validateOnly: true });
+    const plan = load('PixelLook.preparePalette')(policy, { palette, roles, blueNoise, prepareDitherTile: true, validateOnly: true });
     const [w, h] = size, area = w * h, pattern = policy.dither.pattern ?? 'bayer';
     const targetHex = typeof target === 'string' ? target.toLowerCase() : hex(target);
     const targetRgb = I.unpack(parseInt(targetHex.slice(1),16));
@@ -44,45 +44,27 @@ export function dithering(I,P,ColorSpace,freeze,load) {
       if (!range || lightness >= range[0] && lightness <= range[1]) pair.matchesLightness = true;
     }
     const scale = plan.tuning?.scale ?? 1;
-    const rankAt = (x, y) => plan.ranks[P.rank_index(x,y,scale,plan.width,plan.height)];
+    const tile=P.tile(Array.from(plan.ranks),w,h,scale,plan.width,plan.height);
     const pairs = [...byPair].sort(([a], [b])=>a-b).map(([,pair])=>pair);
-    return { w,h,area,targetLab,target:targetHex,lightness,pattern,scale,locked,rankAt,pairs,seed:policy.dither.seed ?? 0,
+    return { w,h,area,targetLab,target:targetHex,lightness,pattern,scale,locked,tile,pairs,seed:policy.dither.seed ?? 0,
       swatches, rgb:plan.swatches, solid:{color:swatches[best],error:solidError} };
   }
 
-  function coverageLevels({ w,h,area,rankAt }) {
-    // All attainable two-color coverages, including partial tiles at the edges.
-    const counts = new Map();
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const rank = rankAt(x, y);
-      counts.set(rank, 1 + (counts.get(rank) ?? 0));
-    }
-    const shares = [];
-    let pixels = 0;
-    for (const [rank, count] of [...counts].sort(([a], [b]) => a - b)) {
-      pixels += count;
-      if (pixels < area) shares.push({ rank, pixels, share: P.share(pixels,area) });
-    }
-    return shares;
+  function coverageLevels({tile}){
+    const ranks=[...new Set(tile)].sort((a,b)=>a-b);
+    const ids=new Map(ranks.map((value,index)=>[value,index]));
+    return P.levels(tile.map(rank=>ids.get(rank)),ranks);
   }
 
-  function bestMix(target, colors, linearSwatches, [a,b], coverages) {
-    const start = linearSwatches[a], delta = linearSwatches[b].map((n,i)=>I.span(start[i],n));
-    let error = Infinity, mix, rgb;
-    for (const coverage of coverages) {
-      const candidate = display(start.map((n,i)=>I.scale(coverage.share,n,delta[i])));
-      const difference = distance(target,lab(candidate));
-      if (difference >= error) continue;
-      error = difference;
-      mix = coverage;
-      rgb = candidate;
-    }
-    return { colors, secondPixels:mix.pixels, share:mix.share, average:hex(rgb), error, cutoff:mix.rank };
+  function bestMix(target,colors,linearSwatches,[a,b],coverages){
+    const {error,index,rgb}=P.fit(target,linearSwatches[a],linearSwatches[b],coverages);
+    const mix=coverages[index];
+    return {colors,secondPixels:mix.pixels,share:mix.share,average:hex(rgb),error,cutoff:mix.rank};
   }
 
-  function indexed({ w,h,area,rankAt }, {colors,cutoff}, { size = [1, P.share(h,w)], wrap = false } = {}) {
+  function indexed({ w,h,tile }, {colors,cutoff}, { size = [1, P.share(h,w)], wrap = false } = {}) {
     return { width:w,height:h,palette:colors.slice(),origin:'top-left',size,wrap,
-      slots:Array.from({ length:area }, (_,i)=>Number(rankAt(i%w,Math.floor(i/w))<=cutoff)) };
+      slots:P.slots(tile,cutoff) };
   }
 
   function compare(tile, references) {
@@ -114,13 +96,8 @@ export function dithering(I,P,ColorSpace,freeze,load) {
       preview:()=>compare(indexed(plan,best),[target,solid.color])});
   }
 
-  function adjacentEdges({w,h,rankAt}, cutoff) {
-    let different=0;
-    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
-      const second=rankAt(x,y)<=cutoff;
-      if (x+1<w && second!==(rankAt(x+1,y)<=cutoff)) different++;
-      if (y+1<h && second!==(rankAt(x,y+1)<=cutoff)) different++;
-    }
+  function adjacentEdges({w,h,tile},cutoff){
+    const different=P.adjacent_edges(tile,w,cutoff);
     const total=P.edge_total(w,h);
     return {different,total,share:P.share(different,total)};
   }

@@ -12,6 +12,9 @@ const {near,random,vec,report}=suite('Raised array recipes, oriented slices and 
 const P=original.KIT.procedural,A=original.KIT.world.linkGeometry,B=linkGeometry(I);
 near(P.geometry.hermite.corners,decodeVector(R.hermiteCorners()),'cube corners',0);
 near(P.geometry.hermite.corners,decodeVector(R.rasterOctants()),'incident cells',0);
+near([0,1,3,2,4,5,7,6].map(i=>P.geometry.hermite.corners[i]),decodeVector(R.implicitCorners()),'tetrahedron corners',0);
+const ring=[5,1,2,3,7,4];
+near(ring.map((v,i)=>[0,v,ring[(i+1)%6],6]),decodeVector(R.implicitTets()),'tetrahedra around body diagonal',0);
 near(Array.from({length:9},(_,i)=>i/8),decodeVector(R.spanFractions()),'fractions',0);
 near(Array.from({length:128},(_,i)=>[2*Math.PI*i/128,Math.sin(2*Math.PI*i/128)]),
   decodeVector(R.quadrature()),'spectral nodes');

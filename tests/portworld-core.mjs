@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portworld/core.mjs';
 import {install} from '../web/portworld.mjs';
+import {checkStorage} from './portworld-storage.mjs';
+import {checkCausal} from './portworld-causal.mjs';
 
 const {near:compareValues,report,vec}=suite('portworld-core'),methods=new Map(),tested=new Set();
 const near=(expected,actual,name)=>compareValues(expected,actual,name,0);
 const lookup=path=>path.split('.').reduce((o,k)=>o[k],original);
 const partialPaths=new Set();
 install({ink:name=>{assert.equal(name,'portworld_core');return I},
-  original(path){assert.equal(path,'KIT.procedural.data.freeze');return lookup(path)},
+  original(path){assert(['KIT.procedural.data.freeze','KIT.world.agentStorage.empty'].includes(path));return lookup(path)},
   provide(path,fn,{partial=false}={}){
     assert(!methods.has(path));
     methods.set(path,fn);
@@ -282,7 +284,34 @@ event('context',{tick:0,id:'0.0'},'world',base);
 const committed=event('read',details,'world',latest);
 assert(original.KIT.procedural.data.isImmutable(committed));
 event('read',{...details,eventContext:{version:1,story:'saved'}},'world',latest);
+checkStorage({original,methods,tested,near,compare});
+checkCausal({original,methods,tested,near,compare});
+const forecast={startTick:1,endTick:5,firstObserved:{tick:2,at:[1,2,3]},firstVisible:{tick:3,pixel:[50,80],viewport:[100,120]},
+  samples:[1,2,3,4,5].map(tick=>{
+    const frame={tracks:[{at:tick===2?null:[tick,0,0]},{at:[1,1,1]}],flows:[{at:[0,0,0],to:[1,2,3]}]};
+    return {tick,baseline:frame,proposal:frame};
+  })};
+for(const key of ['forecast.commands','forecast.layer']){
+  for(const options of [undefined,{tick:1},{branches:[]},{branches:['proposal'],ghosts:0},{tick:4,colors:{first:'#ff0000'}},
+    {screenMarker:[100,120]},{ghosts:2,markers:false},{tick:6},{branches:['baseline','baseline']},{colors:{first:'bad'}}])
+    for(const viewCompared of [false,true])compare(key,{...forecast,viewCompared},options);
+}
+const drawing=methods.get('KIT.world.forecast.commands')(forecast);
+assert.equal(drawing[0].from,forecast.samples.at(-1).baseline.flows[0].at);
+assert.equal(drawing.find(item=>item.type==='path'&&!item.closed).points[0],forecast.samples[2].baseline.tracks[0].at);
+for(const offset of [0,.125,-.25,Infinity])compare('actionWindows.markers','actor',
+  [null,{type:'animation',time:1,name:'hit'},{type:'other'},{type:'animation',time:0,name:'go'}],offset);
+compare('actionWindows.markers','bad id',[]);
+const active=[{kind:'fog',amount:.3},{kind:'fog',amount:0},{kind:'light',amount:1}];
+for(const limit of [0,1,24])compare('eventVisualEffects.visible',{active},'fog',limit);
+assert.equal(compare('eventVisualEffects.visible',{active},'light')[0],active[2]);
+for(const species of [[],['red'],['red','blue','green'],['blue','blue','red']]){
+  compare('aggregatePopulation.population',{pages:[]},species);
+  compare('aggregatePopulation.population',{pages:[{ids:['a','b','c'],details:['blue','red','blue'].map(species=>({species}))}]},species);
+}
 assert.deepEqual(partialPaths,new Set(['committedEvents.stream','committedEvents.read','committedEvents.context',
+  'data.copy','data.equal','agentStorage.rows','agentStorage.edit','agentStorage.get','agentStorage.view','agentStorage.legacyState',
+  'causality.begin','causality.initial','causality.trace',
   'acousticPropagation.compile','acousticPropagation.propagation','contactSamples.sample','contactSamples.impactTrack',
   'enclosedFlow.air','enclosedFlow.exchange','durability.beam']));
 const large={keys:Array.from({length:4096},(_,time)=>({time,value:time%7}))};

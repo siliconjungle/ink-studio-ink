@@ -23,6 +23,16 @@ pub fn rasterOctants()->List<List<f64>> {
 return buffer_fill(8,0f64).freeze().map_indexed(fn(web_local_0)=>fn(web_local_1)=>rasterOctants_aux_430_number(f64_from_u32(web_local_0)));
 }
 
+// p06-implicit-meshing.js corners
+pub fn implicitCorners()->List<List<f64>> {
+return [[f64_from_bits(0),f64_from_bits(0),f64_from_bits(0)],[f64_from_bits(4607182418800017408),f64_from_bits(0),f64_from_bits(0)],[f64_from_bits(4607182418800017408),f64_from_bits(4607182418800017408),f64_from_bits(0)],[f64_from_bits(0),f64_from_bits(4607182418800017408),f64_from_bits(0)],[f64_from_bits(0),f64_from_bits(0),f64_from_bits(4607182418800017408)],[f64_from_bits(4607182418800017408),f64_from_bits(0),f64_from_bits(4607182418800017408)],[f64_from_bits(4607182418800017408),f64_from_bits(4607182418800017408),f64_from_bits(4607182418800017408)],[f64_from_bits(0),f64_from_bits(4607182418800017408),f64_from_bits(4607182418800017408)]];
+}
+
+// p06-implicit-meshing.js tets
+pub fn implicitTets()->List<List<f64>> {
+return [[f64_from_bits(0),f64_from_bits(4617315517961601024),f64_from_bits(4607182418800017408),f64_from_bits(4618441417868443648)],[f64_from_bits(0),f64_from_bits(4607182418800017408),f64_from_bits(4611686018427387904),f64_from_bits(4618441417868443648)],[f64_from_bits(0),f64_from_bits(4611686018427387904),f64_from_bits(4613937818241073152),f64_from_bits(4618441417868443648)],[f64_from_bits(0),f64_from_bits(4613937818241073152),f64_from_bits(4619567317775286272),f64_from_bits(4618441417868443648)],[f64_from_bits(0),f64_from_bits(4619567317775286272),f64_from_bits(4616189618054758400),f64_from_bits(4618441417868443648)],[f64_from_bits(0),f64_from_bits(4616189618054758400),f64_from_bits(4617315517961601024),f64_from_bits(4618441417868443648)]];
+}
+
 // p42-spectral-fields.js quadrature
 pub fn quadrature()->List<List<f64>> {
 return buffer_fill(128,0f64).freeze().map_indexed(fn(web_local_0)=>fn(web_local_1)=>[number.divide(number.multiply(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904)),f64_from_u32(web_local_0)),f64_from_bits(4638707616191610880)),numeric.sin(number.divide(number.multiply(number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904)),f64_from_u32(web_local_0)),f64_from_bits(4638707616191610880)))]);

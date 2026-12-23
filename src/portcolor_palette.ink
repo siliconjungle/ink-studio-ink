@@ -1,4 +1,5 @@
 module StudioPalette;
+import "portcolor_core.ink" as core;
 import "portcolor_raised.ink" as k;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
@@ -119,4 +120,73 @@ pub fn phase(seconds:f64,duration:f64,playback:String)->f64 {
 pub fn shade(t:f64,count:f64)->List<f64> {
     let x=t*(count-1f64);let a=floor(x);
     return [a,m.min(count-1f64,a+1f64),x-a];
+}
+
+// Scan rank counts in sorted tile order. Rank ties, including the checker
+// pattern, yield one attainable coverage. Never include the all-solid tile.
+fn as_index(value:f64)->u32 {return u32_from_f64(value).fold(fn(i)=>i,fn(unit)=>0);}
+fn rank_at(p:u32,w:u32,scale:f64,tw:f64,th:f64)->u32 {
+    let pixel=f64_from_u32(p);let width=f64_from_u32(w);
+    return as_index(rank_index(n.remainder(pixel,width),floor(pixel/width),scale,tw,th));
+}
+pub fn tile(ranks:List<f64>,w:u32,h:u32,scale:f64,tw:f64,th:f64)->List<f64> {
+    return buffer_fill(w*h,0f64).freeze().map_indexed(fn(i)=>fn(x)=>ranks.at_or(rank_at(i,w,scale,tw,th),0f64));
+}
+record Coverage {rank:f64,pixels:f64,share:f64,}
+pub fn levels(ids:List<u32>,ranks:List<f64>)->List<Coverage> {
+    var counts:Buffer<u32>=buffer_fill(length(ranks),0);
+    for i in ids {
+        let prior=counts.at_or(i,0);
+        counts=counts.set(i,prior+1);
+    }
+    let totals=counts.freeze();
+    var i:u32=0;var pixels:u32=0;
+    var out:Buffer<Coverage>=Buffer.empty();
+    for rank in ranks {
+        pixels=pixels+totals.at_or(i,0);
+        if pixels<length(ids) {
+            let amount=f64_from_u32(pixels);
+            out=out.push(Coverage{rank:rank,pixels:amount,share:amount/f64_from_u32(length(ids))});
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+fn mix_rgb(a:List<f64>,b:List<f64>,t:f64)->List<f64> {
+    let r=k.encode(k.lerp(a.at_or(0,0f64),b.at_or(0,0f64),t));
+    let g=k.encode(k.lerp(a.at_or(1,0f64),b.at_or(1,0f64),t));
+    let blue=k.encode(k.lerp(a.at_or(2,0f64),b.at_or(2,0f64),t));
+    return [r,g,blue];
+}
+fn lab_rgb(rgb:List<f64>)->List<f64> {
+    return core.lab(k.decode(rgb.at_or(0,0f64)),k.decode(rgb.at_or(1,0f64)),k.decode(rgb.at_or(2,0f64)));
+}
+record Fit {error:f64,index:u32,rgb:List<f64>,}
+pub fn fit(target:List<f64>,a:List<f64>,b:List<f64>,options:List<Coverage>)->Fit {
+    var best:f64=100f64;var index:u32=0;var i:u32=0;
+    for option in options {
+        let candidate=mix_rgb(a,b,option.share);
+        let d=k.distance(target,lab_rgb(candidate));
+        if d<best {best=d;index=i;}
+        i=i+1;
+    }
+    let chosen=options.at_or(index,Coverage{rank:0f64,pixels:0f64,share:0f64});
+    return Fit{error:best,index:index,rgb:mix_rgb(a,b,chosen.share)};
+}
+pub fn slots(tile:List<f64>,cutoff:f64)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    for rank in tile {out=out.push(if rank<=cutoff {1} else {0});}
+    return out.freeze();
+}
+pub fn adjacent_edges(tile:List<f64>,w:u32,cutoff:f64)->u32 {
+    var i:u32=0;var different:u32=0;
+    for rank in tile {
+        let second=rank<=cutoff;
+        if n.remainder(f64_from_u32(i+1),f64_from_u32(w))!=0f64&&second!=(tile.at_or(i+1,0f64)<=cutoff) {
+            different=different+1;
+        }
+        if i+w<length(tile)&&second!=(tile.at_or(i+w,0f64)<=cutoff) {different=different+1;}
+        i=i+1;
+    }
+    return different;
 }

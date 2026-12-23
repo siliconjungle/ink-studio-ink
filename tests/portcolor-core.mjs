@@ -6,7 +6,7 @@ import {installCore as install} from '../web/portcolor.mjs';
 const {near,vec,random,report}=suite('portcolor');
 const find=path=>path.split('.').reduce((value,key)=>value[key],original);
 const entries=new Map();
-install({original:find,ink:name=>{assert.equal(name,'portcolor_core');return I;},provide(path,fn){
+install({original:path=>{assert.notEqual(path,'TargetSelectors');return find(path);},load:find,ink:name=>{assert.equal(name,'portcolor_core');return I;},provide(path,fn){
   assert.equal(typeof find(path),'function');
   assert(!entries.has(path)); entries.set(path,fn);
 }});

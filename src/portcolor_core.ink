@@ -306,3 +306,12 @@ pub fn project(v:List<f64>,x:f64,y:f64,z:f64,w:f64,h:f64,tangent:f64,ortho:Bool,
     let factor=h/(2f64*tangent*(if ortho {1f64} else {depth}));
     return [w*0.5f64+factor*axis_view(v,0,x,y,z),h*0.5f64-factor*axis_view(v,1,x,y,z),factor,depth];
 }
+pub fn grain_weights(angle:f64,strength:f64)->List<f64> {
+    let theta=n.remainder(angle,180f64)*3.141592653589793f64/180f64;
+    let u=m.cos(theta);let v=m.sin(theta);
+    let x=1f64+4f64*strength*square(u);
+    let y=1f64+4f64*strength*square(v);
+    let same=(1f64+4f64*strength*square(u+v)/2f64)/1.4142135623730951f64;
+    let opposite=(1f64+4f64*strength*square(u-v)/2f64)/1.4142135623730951f64;
+    return [x,x,y,y,same,opposite,opposite,same];
+}

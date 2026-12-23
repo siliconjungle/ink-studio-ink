@@ -18,6 +18,7 @@ import {fieldViews} from './geometry-views.mjs';
 import {convolution} from './geometry-lic.mjs';
 import {fieldOutputs} from './geometry-outputs.mjs';
 import {fieldVisuals} from './geometry-visuals.mjs';
+import {implicit} from './geometry-implicit.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -205,6 +206,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   // coordinate chart dependencies are installed.
   provide('KIT.procedural.fields.compile',fields(compiledModule('geometry_fields'),load).compile,{partial:true});
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
+  const tetrahedra=implicit(ink('geometry_implicit'),data,procedures.builder);
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);
@@ -225,7 +227,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
     ['KIT.procedural.masks',masks(inkMasks,data)],['KIT.procedural.surfaceMasks',paint],
     ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',motion],
     ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
-    ['KIT.procedural.geometry',{...geometry,...procedures}],['KIT.sdf.JOIN',JOIN],
+    ['KIT.procedural.geometry',{...geometry,...procedures,...tetrahedra}],['KIT.sdf.JOIN',JOIN],
     ['KIT.procedural.spatial',space],
     ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])
     for(const [key,fn] of Object.entries(set))provide(path+'.'+key,fn);

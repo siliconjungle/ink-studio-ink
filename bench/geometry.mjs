@@ -241,4 +241,14 @@ export function workloads(add){
       return sum+report.count;
     };
   },{minSamples:8});
+  add('geometry/stream marching tetrahedra',({KIT:{procedural:{geometry}}})=>{
+    const domain=bounds([0,0,0],1);
+    return i=>{
+      let checksum=0;
+      const radius=.7+(i&31)/1024;
+      const sampling=geometry.implicitTriangles(([x,y,z])=>Math.hypot(x,y,z)-radius,domain,
+        {resolution:.25},(a,b,c,n)=>{checksum+=a[0]+b[1]+c[2]+n[0]*n[0];});
+      return sampling.cells+checksum;
+    };
+  },{minSamples:4});
 }
