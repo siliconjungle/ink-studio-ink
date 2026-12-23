@@ -5,6 +5,20 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / stage ray and rest grid',K=>{
+    const N=600,D=new Float32Array(16*N),stage={N,base:D.slice(),D};
+    for(let i=0;i<N;i++){
+      D.set([(i%20)*.12,Math.floor(i/20)*.1,1,1],i*16);
+      stage.base.set(D.subarray(i*16,i*16+4),i*16);
+    }
+    const g=K.grid(stage,.25);
+    return i=>{
+      const x=i%20*.12;
+      let value=K.pick(stage,[x,.7,0],[0,0,1])?.t??0;
+      g.near(x,.7,1,.19,(_,d)=>{value+=d;});
+      return value;
+    };
+  }));
   add(...setup('Animation / cage preview and strain',K=>{
     const mesh=K.sceneMeshes.create({id:'sheet',positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2],
       uvs:[0,0,1,0,0,1],materials:[{id:'ink',color:0x283a65}]});

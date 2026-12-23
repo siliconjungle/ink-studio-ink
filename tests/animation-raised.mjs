@@ -13,12 +13,24 @@ import {functions as raised} from '../build/animation/raised.mjs';
 import {bindParameters,bindKernel} from '../web/animation-parameters.mjs';
 import {signatures} from '../web/animation-signatures.mjs';
 import {numberValue} from '../web/numeric-values.mjs';
+import {specializeCallArgument} from '../scripts/raising/parameters.mjs';
 
 const src=new URL('../src/animation_raised.ink',import.meta.url);
 const layouts={};
 assert.equal(readFileSync(src,'utf8'),generateAnimation(original,layouts),'Regenerate via node scripts/raising/animation.mjs');
 assert.equal(readFileSync(new URL('../web/animation-signatures.mjs',import.meta.url),'utf8'),generatedSignatures(layouts));
 const {near,vec,number,random,report}=suite('Raised reaction fields, secondary foliage motion and angle wrapping');
+function projection(code){
+  const file=ts.createSourceFile('project.js','const source='+code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  assert.equal(file.parseDiagnostics.length,0);
+  const fn=file.statements[0].declarationList.declarations[0].initializer;
+  return specializeCallArgument(fn,{types:['number'],argument:{callee:'M.add'}}).node.getText();
+}
+assert.equal(projection('x=>M.add(x*4)'),'(x)=>(x*4)');
+assert.equal(projection('xs=>xs.forEach((v,i)=>M.add(v+2,i))'),'(v)=>(v+2)');
+for(const code of ['x=>M.add(other+x)','x=>M.add(h(x))','x=>M.add(x+=1)','x=>M.add?.(x)',
+  'x=>M.add(...x)','x=>{M.add(x);M.add(x);}','x=>{x+=1;M.add(x);}','x=>x&&M.add(x)'])
+  assert.throws(()=>projection(code),SyntaxError);
 const A=original.KIT.deform,B=deformation(D,math(G)),a=original.KIT.anim,b=timing(T,D);
 const acts=original.KIT.acts,bindings={P:acts.PERFORMANCE,get F(){return acts.FEEL;}},port={};
 for(const kind of [...acts.KINDS,'unknown','']){
@@ -55,6 +67,8 @@ isolated.tree.amplitude=0;
 assert.equal(Math.abs(follow(.2)),0);
 for(const key of ['stretch','stretchX','Scale','scale','scale3','rot','show','scale🌳',''])near(a.multiplies(key),b.multiplies(key),key);
 for(const a0 of [0,-0,180,-180,Infinity,-Infinity,NaN,-721,1e86,-1e121,-1e-20,.125,1e-9,Number.MAX_VALUE]){
+  near(0x9e3779b9^a0,raised.stage_seed({count:a0}),'stage seed',0);
+  near(((a0>>16)&255)+(a0&0xff00)+((a0&255)<<16),raised.palette_color(a0),'palette packing',0);
   near(a0+3*256+197*65536,numberValue(raised.frame_color([a0,3,197])),'frame RGB',0);
   near(Number.isFinite(a0)&&a0>=-.9&&a0<=4,raised.fx_range(a0,-.9,4),'motion FX bounds');
   near(Number.isFinite(a0)&&Math.abs(a0)<=1e4,raised.cage_coordinate(a0),'cage coordinates');

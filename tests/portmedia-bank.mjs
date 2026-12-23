@@ -8,6 +8,7 @@ const prefix='KIT.procedural.mediaGraph.',ports=new Map(),tested=new Set();
 install({ink:name=>{assert.equal(name,'portmedia_core');return I;},
   original:path=>assert.fail('Unexpected Studio lookup '+path),
   provide(path,fn,{partial}){
+    if(path.startsWith(prefix+'operations.music%2E'))return;
     if(!/gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples/.test(path))return;
     assert.ok(path.startsWith(prefix)&&!partial&&!ports.has(path.slice(prefix.length)));
     ports.set(path.slice(prefix.length),fn);

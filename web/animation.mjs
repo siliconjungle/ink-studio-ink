@@ -28,6 +28,7 @@ import {motionFx} from './animation-fx.mjs';
 import {timeline} from './animation-timeline.mjs';
 import {retarget} from './animation-retarget.mjs';
 import {hybridCage} from './animation-cage.mjs';
+import {stageQueries} from './animation-grid.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -46,6 +47,9 @@ export function install({ink,provide,load,original}){
   const domains=timeDomains(ink('animation_domains'),ink('animation_raised'),take,load);
   for(const [name,fn] of Object.entries(domains))provide('KIT.timeDomains.'+name,fn);
   provide('KIT.spine',spine(ink('animation_spine')));
+  const queries=stageQueries(ink('animation_grid'));
+  provide('KIT.grid',queries.grid);
+  provide('KIT.pick',queries.pick);
   const setFrames=(world,frames)=>load('SplatFootprints.setFrames')(world,frames);
   const R=ink('animation_rig'),rig=skeleton(R,setFrames);
   provide('KIT.rig',rig);

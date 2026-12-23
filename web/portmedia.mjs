@@ -275,6 +275,16 @@ export function install({ink,provide,original,load}){
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   const {midi,stepsFor}=installMusic(op,()=>ink('portmedia_music'));
+  register('timbreEvolution.analyze',(source,settings={})=>{
+    const service=load??original;
+    const pcm=audio(source);
+    const gesture=service(base+'timbreComposition.extract')(pcm,settings);
+    const {sampleRate:rate,channels,samples}=pcm;
+    const texture=I.texture({rate,channels,frames:samples.length/channels,samples:Array.from(samples)},
+      gesture.active.fromSample,gesture.active.toSample,gesture.pitchTrack);
+    if(!texture.length)fail('An evolving gesture needs at least 15 ms of active sound');
+    return service('KIT.procedural.data.freeze')({format:'ink-studio/timbre-evolution',version:1,gesture,texture});
+  },true);
   installEvaluation({ink,load:load??original,register});
   installRhythm({kernels:()=>ink('portmedia_rhythm'),load,original,register,plain,id:bank.takeId,int,range,T,midi,stepsFor,bank,events,audio});
   installSamples({kernels:()=>ink('portmedia_samples'),bank,register,plain,int,audio,original,midi,normalize});

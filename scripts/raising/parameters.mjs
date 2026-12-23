@@ -271,6 +271,43 @@ function rebind(fn,declaration,arity,fail){
   return result;
 }
 
+// Extract a pure argument of a reviewed host callback, e.g. the key in
+// palette.forEach((color,index)=>lookup.set(packedColor,index)). Only
+// the selected argument is lifted. The mutation stays on its host.
+export function specializeCallArgument(fn,{types,argument:{callee,index=0}}){
+  const fail=message=>{throw new SyntaxError(message+' at '+fn.getStart());};
+  const hits=[];
+  function visit(node){
+    if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&
+       node.expression.getText()===callee)hits.push(node);
+    ts.forEachChild(node,visit);
+  }
+  visit(fn);
+  if(hits.length!==1)fail('Expected a unique call to '+callee);
+  const call=hits[0],value=call.arguments[index];
+  if(call.questionDotToken||call.expression.questionDotToken||!Number.isSafeInteger(index)||index<0||!value||
+     call.arguments.some(ts.isSpreadElement))fail('Expected an unconditional positional argument');
+  let owner=call.parent;
+  if(ts.isExpressionStatement(owner)&&ts.isBlock(owner.parent)&&owner.parent.statements[0]===owner)owner=owner.parent.parent;
+  if(!ts.isArrowFunction(owner)||owner.modifiers?.length||owner.parameters.length<types.length||
+     owner.parameters.some(p=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken))
+    fail('Expected a direct call in an arrow function');
+  const names=owner.parameters.slice(0,types.length).map(p=>p.name.text);
+  function pure(node){
+    if(ts.isNumericLiteral(node)||ts.isIdentifier(node)&&names.includes(node.text))return;
+    if(ts.isParenthesizedExpression(node))return pure(node.expression);
+    if(ts.isPropertyAccessExpression(node)&&!node.questionDotToken&&plain(node.name.text))return pure(node.expression);
+    if(ts.isBinaryExpression(node)&&!ts.isAssignmentOperator(node.operatorToken.kind)){
+      pure(node.left);
+      return pure(node.right);
+    }
+    fail('Argument must depend only on selected inputs and numeric constants');
+  }
+  pure(value);
+  const declaration='('+names.join(',')+')=>('+value.getText()+')';
+  return {node:rebind(owner,declaration,names.length,fail),types};
+}
+
 // Separate an optional early return and fixed sequence of calls to a
 // host-owned sampler from the Ink calculation that consumes its vectors.
 // All sample times must depend on primitive arguments only. Reading a live

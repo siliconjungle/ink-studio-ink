@@ -324,3 +324,49 @@ for(const [name,args] of [['scale','tolerances,relative,state,out'],['correction
   solverFormula(name,args,expr.getText().replaceAll('[i]','').replace('finite(','Number.isFinite('));
 }
 writeFileSync(new URL('src/portagents_integratormath.ink',root),solverMath.join('\n')+'\n');
+
+// Preserve p27's left-associated comparator. Sorting a precomputed sum
+// instead can change ties and therefore the chosen owner on a shared face.
+const surfaces=ts.createSourceFile('contacts.js',read('p27-surface-contacts'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const surfaceMath=['// Generated from p27-surface-contacts by scripts/raising/portagents.mjs',
+  'module StudioContactMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function surfaceFormula(name,args,source){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+args+'){return '+source+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(source);
+  surfaceMath.push(emitScalarInk(file.statements[0],name,{types:args.split(',').map(()=>'number')}).source.trimEnd());
+}
+const sortFaces=findOne(surfaces,node=>ts.isCallExpression(node)&&node.expression.getText()==='items.sort');
+surfaceFormula('compare','alo,ahi,blo,bhi',sortFaces.arguments[0].body.getText()
+  .replace('a.bounds.min[axis]','alo').replace('a.bounds.max[axis]','ahi')
+  .replace('c.bounds.min[axis]','blo').replace('c.bounds.max[axis]','bhi'));
+const ray=findOne(surfaces,node=>ts.isFunctionDeclaration(node)&&node.name.text==='triangleRay');
+const rayResult=ray.body.statements.at(-1).expression.getText();
+surfaceFormula('fraction','along',rayResult);
+const grazing=findOne(ray,node=>ts.isCallExpression(node)&&node.expression.getText()==='Math.min'&&node.arguments.length===3);
+surfaceFormula('grazing','u,v',grazing.parent.getText());
+const keyFn=findOne(surfaces,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='pointKey');
+const roundKey=findOne(keyFn,node=>ts.isCallExpression(node)&&node.expression.getText()==='Math.round');
+const epsilon=findOne(surfaces,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='EPS');
+surfaceFormula('coord','v',roundKey.getText().replace('EPS',epsilon.initializer.getText()));
+writeFileSync(new URL('src/portagents_contactmath.ink',root),surfaceMath.join('\n')+'\n');
+
+// Raise the step-start transport law and exchange exponential independently
+// of the mutable arrays used to collect and limit simultaneous face flows.
+const phaseFile=ts.createSourceFile('phases.js',read('pu38-material-phases'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const phaseMath=['// Generated from pu38-material-phases by scripts/raising/portagents.mjs',
+  'module StudioPhaseMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function phaseFormula(name,args,expr){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+args+'){return '+expr+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(expr);
+  phaseMath.push(emitScalarInk(file.statements[0],name,{types:args.split(',').map(()=>'number')}).source.trimEnd());
+}
+const movement=findOne(phaseFile,node=>ts.isFunctionDeclaration(node)&&node.name.text==='move');
+const fieldExpr=name=>findOne(movement,node=>ts.isVariableDeclaration(node)&&node.name.getText()===name).initializer.getText();
+phaseFormula('flow','dt,leveling,a,b,drift,cell',fieldExpr('flow').replace('liquid[drift >= 0 ? a : b]','(drift >= 0 ? a : b)')
+  .replace('liquid[a]','a').replace('liquid[b]','b'));
+phaseFormula('moved','amount,donor,outgoing,liquidCapacity,receiver,incoming',fieldExpr('moved')
+  .replace('liquid[from]','donor').replace('liquid[to]','receiver').replace('outgoing[from]','outgoing').replace('incoming[to]','incoming'));
+phaseFormula('energy','moved,heat,liquid,ice',fieldExpr('energy').replaceAll('[from]',''));
+const exchange=findOne(phaseFile,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='exchangeAt').initializer;
+phaseFormula('exchange','temperature,temp,rate,dt',exchange.body.whenTrue.getText().replaceAll('zone.',''));
+writeFileSync(new URL('src/portagents_phasemath.ink',root),phaseMath.join('\n')+'\n');

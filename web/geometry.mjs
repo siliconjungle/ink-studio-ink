@@ -33,6 +33,7 @@ import {sections} from './geometry-sections.mjs';
 import {outlines} from './geometry-outlines.mjs';
 import {recessedProfiles} from './geometry-recess.mjs';
 import {simplifyMeshes} from './geometry-decimate.mjs';
+import {fourDimensions} from './geometry-four.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -227,6 +228,9 @@ export function install({ink,compiledModule,provide:register,original,load}){
   provide('KIT.procedural.fields.compile',fields(compiledModule('geometry_fields'),load).compile,{partial:true});
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
   provide('KIT.procedural.geometry.simplifyQEM',simplifyMeshes(ink('geometry_decimate'),data,procedures.builder,load));
+  const four=fourDimensions(compiledModule('geometry_four'),compiledModule('geometry_polytopes'),
+    ink('geometry_projection'),ink('geometry_slices'),data,procedures.builder);
+  for(const [key,fn] of Object.entries(four))provide('KIT.procedural.geometry.fourD.'+key,fn);
   const tetrahedra=implicit(ink('geometry_implicit'),data,procedures.builder);
   const lattices=distances(ink('geometry_distance'));
   const clipping={...planeClipping(ink('geometry_planes')),...meshClipping(ink('geometry_trim'),procedures.builder)};

@@ -94,4 +94,13 @@ for(const name of Object.keys(cases))differential(name,{source:null,options:{inv
 const motif=differential('makeMotif',{options:{length:4,seed:17}}).value;
 assert.ok(differential('motif',{source:motif,operations:[],options:{seed:-5}}));
 assert.ok(differential('makePhrase',{options:{bars:2,seed:3}}));
+const arrangement={score:{harmonies:{c:{root:60,notes:[60]}}},
+  motifs:{pulse:{length:1,events:[{id:'n',beat:0,duration:.5,degree:0,velocity:.8}]}},
+  parts:{lead:{role:'lead',material:'pulse'}},sections:[{id:'main',bars:1,harmony:'c'}]};
+assert.ok(differential('arrange',{source:arrangement}));
+assert.ok(differential('reference',{source:arrangement,part:'lead',section:'main'}));
+assert.ok(differential('revise',{source:arrangement,options:{edits:[]}}));
+const production={arrangement,patches:{glass:original.KIT.procedural.musicProduction.instrumentPresets['glass-reed']},
+  tracks:{lead:{patch:'glass'}}};
+assert.ok(differential('inspectProduction',{source:production,assets:{}}));
 report();

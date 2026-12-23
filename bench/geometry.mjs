@@ -401,4 +401,13 @@ export function workloads(add){
       return result.work.maxError+result.work.collapsed;
     };
   },{minSamples:8});
+  add('geometry/section a rotating 24-cell',({KIT:{procedural:{geometry:{fourD}}}})=>{
+    const solid=fourD.cell24({radius:1.25});
+    const frame=fourD.frame({normal:[1,.2,-.6,1],offset:.3});
+    return i=>{
+      const rotation=fourD.rotation([['xw',i*.01],['yz',i*.023]]);
+      const slice=fourD.slice(solid,{frame,rotation});
+      return slice.faces.length+slice.points[0][1];
+    };
+  },{minSamples:8});
 }

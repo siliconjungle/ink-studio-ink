@@ -5,6 +5,17 @@ import "js_number.ink" as number;
 import "js_math.ink" as numeric;
 import "js_vectors.ink" as vectors;
 
+// KIT.stage
+record Shape_stage_seed_0 {count:f64,}
+pub fn stage_seed(web_local_0:Shape_stage_seed_0)->f64 {
+return number.bit_xor(f64_from_bits(4747857162902962176),(web_local_0).count);
+}
+
+// KIT.palIndex
+pub fn palette_color(web_local_0:f64)->f64 {
+return number.add(number.add(number.bit_and(number.right(web_local_0,f64_from_bits(4625196817309499392)),f64_from_bits(4643176031446892544)),number.bit_and(web_local_0,f64_from_bits(4679204828465856512))),number.left(number.bit_and(web_local_0,f64_from_bits(4643176031446892544)),f64_from_bits(4625196817309499392)));
+}
+
 // KIT.hash
 pub fn act_hash(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 let web_local_3:f64=number.multiply(numeric.sin(number.add(number.add(number.multiply(web_local_0,f64_from_bits(4638644284321850982)),number.multiply((if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(0)}),f64_from_bits(4644191100581655347))),number.multiply((if number.truthy(web_local_2) {web_local_2} else {f64_from_bits(0)}),f64_from_bits(4634956962126941389)))),f64_from_bits(4676246942254693456));

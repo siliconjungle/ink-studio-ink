@@ -55,4 +55,27 @@ for(const [name] of specs){
   }
   assert.deepEqual(ports.get(name)(bad),expected);
 }
+// Exercise actual renders through both service families, including audio
+// omission and production stem preservation.
+const arrangement={score:{harmonies:{c:{root:60,notes:[60]}}},
+  motifs:{pulse:{length:1,events:[{id:'n',beat:0,duration:.5,degree:0,velocity:.8}]}},
+  parts:{lead:{role:'lead',material:'pulse'}},sections:[{id:'main',bars:1,harmony:'c'}]};
+const production={arrangement,patches:{glass:original.KIT.procedural.musicProduction.instrumentPresets['glass-reed']},
+  tracks:{lead:{patch:'glass'}}};
+for(const [name,source,options] of [['audition',arrangement,{audio:false}],['audition',arrangement,{audio:true}],
+  ['auditionProduction',production,{}]]){
+  const args={source,assets:{},variants:[{id:'base'}],options:{...options,sampleRate:8000,end:.1}};
+  const expected=original.KIT.procedural.mediaGraph.operations['music.'+name].run(args);
+  const actual=ports.get(name)(args);
+  near(expected,actual,name,0);
+  assert.deepEqual(actual,expected);
+}
+const brief={section:'main',goal:'Check the lead against the reference take.',strategies:[]};
+const session=original.KIT.procedural.musicProduction.planProducer(production,brief,{});
+const review={source:production,session,assets:{},options:{sampleRate:8000,end:.1}};
+const reference=original.KIT.procedural.mediaGraph.operations['music.reviewProducer'].run(review);
+const actual=ports.get('reviewProducer')(review);
+near(reference,actual,'reviewProducer',0);
+assert.deepEqual(actual,reference);
+assert.equal(actual.value,actual.report);
 report();

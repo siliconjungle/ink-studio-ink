@@ -1064,3 +1064,51 @@ pub fn describe_take(data:List<f64>,rate:f64,channels:u32,o:ProbeSettings,d:Dete
     let count=length(result.attacks);
     return Description{full:s.full,analysis:a,attacks:count,features:descriptor(s,rate,a.pitchTrack,a.noisy,f64_from_u32(count))};
 }
+
+// Shared spectral flatness along the active interval, suppressed near
+// confident pitch estimates. Accumulate channel powers before taking logs.
+record Periodicity {sample:f64,confidence:f64,}
+record Texture {sample:f64,roughness:f64,}
+fn texture_at(r:Recording,p:Plan,sample:f64,lo:u32,width:u32,track:List<Periodicity>)->Texture {
+    var powers:Buffer<f64>=buffer_fill(width,0f64);
+    for c in indices(r.channels) {
+        let data=recorded(r,sample-f64_from_u32(p.n)/2f64,p.n,c);
+        let bins=spectrum(data,p,false);
+        for i in indices(width) {
+            let b=bins.at_or(i+lo,0f64);
+            let previous=powers.at_or(i,0f64);
+            powers=powers.set(i,previous+b*b/f64_from_u32(r.channels));
+        }
+    }
+    var energy:f64=0f64;
+    var logarithm:f64=0f64;
+    for power in powers.freeze() {
+        energy=energy+power;
+        logarithm=logarithm+m.log(power+0.000000000001f64);
+    }
+    let average=energy/f64_from_u32(width);
+    let flatness=if average>0.00000000001f64 {m.exp(logarithm/f64_from_u32(width))/(average+0.000000000001f64)} else {0f64};
+    var periodicity:f64=0f64;
+    for row in track {
+        let proximity=m.max(0f64,1f64-m.abs(row.sample-sample)/(r.rate*0.043f64));
+        periodicity=m.max(periodicity,proximity*row.confidence);
+    }
+    let rough=m.min(1f64,sqrt(flatness*1.65f64)*(1f64-0.68f64*periodicity));
+    return Texture{sample:sample,roughness:decimal(rough,1000000f64)};
+}
+pub fn texture(r:Recording,start:f64,end:f64,track:List<Periodicity>)->List<Texture> {
+    let span=end-start;
+    if span<r.rate*0.015f64 {return [];}
+    let size=m.pow(2f64,num.round(m.log2(r.rate*0.034f64)));
+    let p=plan(idx(size),"hann");
+    let step=r.rate/size;
+    let lo=ceil(330f64/step);
+    let hi=m.min(size/2f64,floor(10500f64/step));
+    let count=m.max(2f64,m.min(65f64,m.min(span,1f64+ceil(span/(r.rate*0.018f64)))));
+    var rows:Buffer<Texture>=Buffer.empty();
+    for i in indices(idx(count)) {
+        let sample=start+num.round(f64_from_u32(i)*(span-1f64)/(count-1f64));
+        rows=rows.push(texture_at(r,p,sample,idx(lo),idx(hi-lo+1f64),track));
+    }
+    return rows.freeze();
+}

@@ -5,13 +5,15 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join,resolve} from 'node:path';
 import ts from 'typescript';
 import {emitScalarInk} from './scalar.mjs';
-import {specializeParameters,specializeSamples,specializeMarker,specializeBatch} from './parameters.mjs';
+import {specializeParameters,specializeSamples,specializeMarker,specializeBatch,specializeCallArgument} from './parameters.mjs';
 import {bindingAt} from './bindings.mjs';
 
 const require=createRequire(import.meta.url);
 const kit=join(dirname(require.resolve('ink-studio')),'src','kit');
 const N='number',S='string';
 const kernels=[
+  ['k1-stage.js','stage','stage_seed',['{count:number}'],null,{argument:{callee:'K.seed'}}],
+  ['k1-stage.js','palIndex','palette_color',[N],null,{argument:{callee:'m.set'}}],
   ['k0-math.js','hash','act_hash',[N,N,N]],
   ['kh-animate.js','anim.multiplies','multiplies',[S]],
   ['kh-animate.js','anim.shortAngle','short_angle',[N,N]],
@@ -173,7 +175,9 @@ export function generateAnimation(api,layouts={}){
     assert.ok(node,'Unknown or ambiguous source for KIT.'+path);
     const options={types,captures,...shape},metadata={};
     let config;
-    if(shape.callback!==undefined){
+    if(shape.argument){
+      config=specializeCallArgument(node,options);
+    }else if(shape.callback!==undefined){
       const {sampler,result,callback,arity,width}=specializeSamples(node,options);
       const name=id+'_points';
       lines.push('// KIT.'+path+' callback times',emitScalarInk(sampler.node,name,{types:sampler.types,link:true}).source,'');

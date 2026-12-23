@@ -615,35 +615,58 @@ const evaluationNames=('motif makeMotif makePhrase analyzeArrangement suggest ar
   'applyGroove cueMap voiceLead searchLockedArrangement composeWholePiece searchComposition loadInstrumentPack planPocket '+
   'keepProducer blindCritique keepCritique planForegroundMix auditionForegroundMix packListenerCalibration applyCritiqueEdit '+
   'tagListeningReference planPerformances developThemes rehearseTransitions regressAdaptiveScore reviseTransitions').split(' ');
+// Only include operations with a projection, a reordered request, record
+// construction or a service chain. Direct pass-through calls stay in Studio.
+const audioPrograms=['auditionInstrumentFit','inspectEditorial'];
+const musicPrograms=('analyzeProduction archiveListeningBallot arrangePerformance atmosphereReference auditionPhraseTakes '+
+  'auditionSampleMotif auditionSoundSources buildPlayableSound captureScoreTrace composeInSession diagnoseCritiqueAudio '+
+  'editSession evaluateListenerCalibration experimentEditSession extractTimbreGesture findListeningReferences handoffEditSession '+
+  'inspectEditSession inspectInstrumentGraph keepLockedArrangement keepPlayableSound keepSessionExperiment listeningEvidence '+
+  'matchTimbreGesture measureTimbreEvolution noteClip performanceBallot planAtmosphere planCritique planProducer planSampleMotif '+
+  'projectTimbreGesture recallListeningPreferences recordListeningRound recordPerformanceBallot rememberListeningPreference '+
+  'renderSampleMotif resolve reviseProduction runListeningRound scoreAudio traceEditSession').split(' ');
 const evaluationInk=[header,'module StudioMediaEvaluation;',
   'record Field {key:String,slot:u32,}',
   'record Port {key:String,slot:u32,fields:List<Field>,service:String,}',
-  'record Call {service:String,args:List<Port>,}',
+  'record Call {service:String,args:List<Port>,method:String,params:List<Port>,}',
   'fn read(values:List<u32>,i:u32)->u32 {return values.at_or(i,0);}',
   'fn fallback(x:u32,y:u32)->u32 {return if x<=1 {y} else {x};}'];
 const evaluationABI=[header,'export const evaluators={'];
 function serviceName(node){
   const text=node.getText();
-  if(!/^P\.music(?:Composer|Production)(?:\.[a-zA-Z]+)+$/.test(text))throw Error('Unreviewed music service '+text);
+  if(/^A(?:\.[a-zA-Z]+)+$/.test(text))return JSON.stringify('KIT.procedural.mediaGraph.'+text.slice(2));
+  if(!/^P\.music(?:Composer|Production|Score|Timing|NoteClips)(?:\.[a-zA-Z]+)+$/.test(text))throw Error('Unreviewed music service '+text);
   return JSON.stringify('KIT.procedural.'+text.slice(2));
 }
-for(const name of evaluationNames){
-  const run=get(get(ops,'music.'+name).initializer,'run');
-  const [begin,end]=run.body.statements;
-  if(run.parameters.length!==1||!ts.isObjectBindingPattern(run.parameters[0].name)||run.body.statements.length!==2||
-    !ts.isVariableStatement(begin)||begin.declarationList.declarations.length!==1||!ts.isReturnStatement(end)||
-    !ts.isObjectLiteralExpression(end.expression))throw Error('Changed graph program '+name);
-  const def=begin.declarationList.declarations[0],call=def.initializer;
-  const inputs=run.parameters[0].name.elements.map(x=>x.getText());
-  if(!inputs.every(x=>/^\w+$/.test(x)))throw Error('Changed inputs '+name);
-  const resultNames=ts.isObjectBindingPattern(def.name)?def.name.elements.map(x=>x.getText()):[def.name.getText()];
+for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
+  const family=audioPrograms.includes(name)?'audio':'music';
+  const run=get(get(ops,family+'.'+name).initializer,'run');
+  const statements=run.body.statements,end=statements.at(-1),begin=statements[0];
+  const fail=()=>{throw Error('Changed graph program '+name);};
+  if(![1,2].includes(run.parameters.length)||!run.parameters.every(p=>ts.isObjectBindingPattern(p.name)&&!p.initializer)||
+    ![1,2].includes(statements.length)||!ts.isReturnStatement(end))fail();
+  const inputs=run.parameters.flatMap(p=>p.name.elements.map(x=>x.getText()));
+  if(!inputs.every(x=>/^\w+$/.test(x)))fail();
+  const direct=statements.length===1;
+  const raw=ts.isCallExpression(end.expression);
+  if(!raw&&!ts.isObjectLiteralExpression(end.expression))fail();
+  if(!direct&&(raw||!ts.isVariableStatement(begin)||begin.declarationList.declarations.length!==1))fail();
+  if(direct&&!raw&&(end.expression.properties.length!==1||get(end.expression,'value')===undefined))fail();
+  const def=direct?null:begin.declarationList.declarations[0];
+  const outer=direct?(raw?end.expression:get(end.expression,'value').initializer):def.initializer;
+  if(!ts.isCallExpression(outer))fail();
+  const chain=ts.isPropertyAccessExpression(outer.expression)&&ts.isCallExpression(outer.expression.expression);
+  const call=chain?outer.expression.expression:outer;
+  const resultNames=direct?['value']:ts.isObjectBindingPattern(def.name)?def.name.elements.map(x=>x.getText()):[def.name.getText()];
   if(!resultNames.every(x=>/^\w+$/.test(x)))throw Error('Changed result ABI '+name);
   function stage(values,known){
     function scalar(node){
       if(ts.isBinaryExpression(node)&&node.operatorToken.kind===ts.SyntaxKind.QuestionQuestionToken)
         return 'fallback('+scalar(node.left)+','+scalar(node.right)+')';
       const path=node.getText();
-      if(!/^\w+(?:\.\w+)*$/.test(path)||!known.includes(path.split('.')[0]))throw Error('Unsupported operand '+path);
+      if(path==='{}')return '2';
+      if(path==="''")return '3';
+      if(!/^\w+(?:\??\.\w+)*$/.test(path)||!known.includes(path.split(/[?.]/)[0]))throw Error('Unsupported operand '+path);
       if(!values.includes(path))values.push(path);
       return 'read(values,'+values.indexOf(path)+')';
     }
@@ -671,12 +694,15 @@ for(const name of evaluationNames){
   }
   const operands=[...inputs],result=[...resultNames];
   const args=stage(operands,inputs),ports=stage(result,resultNames);
-  const argsInk=call.arguments.map(x=>args.port('',x)),outputs=ports.fields(end.expression,ports.port);
+  const argsInk=call.arguments.map(x=>args.port('',x));
+  const params=chain?outer.arguments.map(x=>args.port('',x)):[];
+  const method=JSON.stringify(chain?outer.expression.name.text:'');
+  const outputs=direct?(raw?[]:['Port{key:"value",slot:read(values,0),fields:[],service:""}']):ports.fields(end.expression,ports.port);
   evaluationInk.push('pub fn request_'+name+'(values:List<u32>)->Call {',
-    '    return Call{service:'+serviceName(call.expression)+',args:[','        '+argsInk.join(',\n        '), '    ]};','}',
-    'pub fn output_'+name+'(values:List<u32>)->List<Port> {','    return [','        '+outputs.join(',\n        '),'    ];','}');
-  evaluationABI.push('  '+name+':{inputs:('+run.parameters[0].getText()+')=>['+operands.join(',')+'],',
-    '    result:('+def.name.getText()+')=>['+result.join(',')+']},');
+    '    return Call{service:'+serviceName(call.expression)+',args:[','        '+argsInk.join(',\n        '), '    ],method:'+method+',params:['+params.join(',')+']};','}',
+    'pub fn output_'+name+'(values:List<u32>)->List<Port> {',outputs.length?'    return [\n        '+outputs.join(',\n        ')+'\n    ];':'    return [];','}');
+  evaluationABI.push('  '+name+':{family:'+JSON.stringify(family)+',inputs:('+run.parameters.map(p=>p.getText()).join(',')+')=>['+operands.join(',')+'],',
+    '    result:('+(direct?'value':def.name.getText())+')=>['+result.join(',')+']},');
 }
 evaluationABI.push('};');
 writeFileSync(new URL('src/portmedia_evaluation.ink',root),evaluationInk.join('\n')+'\n');

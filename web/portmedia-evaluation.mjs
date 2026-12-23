@@ -1,14 +1,16 @@
 import {evaluators} from './portmedia-evaluators.mjs';
 
 const collections=['audition','auditionProduction','reviewProducer'];
-export const evaluationPaths=[...Object.keys(evaluators),...collections].map(name=>'operations.music%2E'+name+'.run');
+const pathFor=name=>'operations.'+(evaluators[name]?.family??'music')+'%2E'+name+'.run';
+export const evaluationPaths=[...Object.keys(evaluators),...collections].map(pathFor);
 
 // Undefined and null have distinguished slots so Ink can select defaults
 // without inspecting arbitrary Studio records or copying their payloads.
 function table(){
-  const values=[undefined,null];
+  // Slots 2 and 3 are literal defaults. Each empty record must be fresh.
+  const values=[undefined,null,undefined,''];
   const slot=v=>v===undefined?0:v===null?1:values.push(v)-1;
-  const read=i=>values[i];
+  const read=i=>i===2?{}:values[i];
   const entries=rows=>Object.fromEntries(rows.map(x=>[read(x.key),read(x.value)]));
   return {slot,read,entries};
 }
@@ -24,19 +26,21 @@ function record(fields,read){
   return value;
 }
 export function installEvaluation({ink,load,register}){
-  const bind=(name,fn)=>register('operations.music%2E'+name+'.run',fn,true);
+  const bind=(name,fn)=>register(pathFor(name),fn,true);
   for(const [name,abi] of Object.entries(evaluators)){
-    bind(name,input=>{
+    function evaluate(input,context){
       const kernel=ink('portmedia_evaluation'),{slot,read}=table();
       function unpack(port){
         const x=port.fields.length?record(port.fields,f=>read(f.slot)):read(port.slot);
         return port.service?load(port.service)(x):x;
       }
-      const request=kernel['request_'+name](abi.inputs(input).map(slot));
-      const result=load(request.service)(...request.args.map(unpack));
+      const request=kernel['request_'+name](abi.inputs(input,context).map(slot));
+      const receiver=load(request.service)(...request.args.map(unpack));
+      const result=request.method?receiver[request.method](...request.params.map(unpack)):receiver;
       const ports=kernel['output_'+name](abi.result(result).map(slot));
-      return record(ports,unpack);
-    });
+      return ports.length?record(ports,unpack):result;
+    }
+    bind(name,abi.inputs.length===2?evaluate:input=>evaluate(input));
   }
   function collect(takes,production,review){
     const {slot,read,entries}=table();

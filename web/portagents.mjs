@@ -1,3 +1,7 @@
+import {phases} from './portagents-phases.mjs';
+import {signals} from './portagents-signals.mjs';
+import {meshContacts} from './portagents-mesh.mjs';
+import {volumes} from './portagents-volumes.mjs';
 import {observations} from './portagents-observations.mjs';
 import {integrator} from './portagents-integrator.mjs';
 import {gesture} from './portagents-score.mjs';
@@ -161,7 +165,35 @@ export function installObservations({ink,original,provide}){
       provide('KIT.world.'+group+'.'+key,fn,{partial:!['schedule','sampleId','measurements'].includes(key)});
 }
 
+export function installVolumes({ink,load,provide}){
+  const api=volumes(ink('portagents_volumes'),{freeze:value=>load('KIT.procedural.data.freeze')(value)});
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.procedural.contacts.'+key,fn,{partial:false});
+}
+
+export function installMeshContacts({compiledModule,load,provide}){
+  const api=meshContacts(compiledModule('portagents_mesh'),value=>load('KIT.procedural.data.freeze')(value));
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.procedural.contacts.'+key,fn,{partial:key!=='clipCurve'});
+}
+
+export function installSignals({ink,original,provide,load}){
+  const api=signals(functions(ink('portagents_signals')),original('KIT'),load);
+  for(const [group,methods] of Object.entries(api))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:key!=='pcm'});
+}
+
+export function installPhases({ink,load,provide}){
+  provide('KIT.world.materialPhases.prepare',phases(functions(ink('portagents_phases')),
+    value=>load('KIT.procedural.data.freeze')(value)),{partial:false});
+}
+
 export function install(studio){
+  installPhases(studio);
+  installSignals(studio);
+  installMeshContacts(studio);
+  installVolumes(studio);
   installObservations(studio);
   installIntegrator(studio);
   installScore(studio);
