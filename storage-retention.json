@@ -6524,6 +6524,14 @@
     {
       "path": "web/portpixel-world.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "scripts/raising/closures.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/raising-closures.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

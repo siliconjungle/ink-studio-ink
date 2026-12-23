@@ -16,6 +16,7 @@
     "compare:linked": "node scripts/raising/compare.mjs --linked && node scripts/raising/compare.mjs --vectors --linked",
     "audit:priorities": "node scripts/raising/priorities.mjs",
     "compare:scalars": "node scripts/raising/compare.mjs",
+    "compare:closures": "node scripts/raising/compare.mjs --closures",
     "compare:records": "node scripts/raising/compare.mjs --linked --records",
     "compare:vectors": "node scripts/raising/compare.mjs --vectors",
     "compare:strings": "node scripts/raising/compare.mjs --linked --strings && node scripts/raising/compare.mjs --linked --strings --vectors"

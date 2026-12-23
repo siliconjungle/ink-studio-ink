@@ -74,3 +74,27 @@ export function resolvedFunction(node){
   const fn=item.expr;
   if(ts.isFunctionDeclaration(fn)||ts.isFunctionExpression(fn)||ts.isArrowFunction(fn))return fn;
 }
+
+// Return a direct enclosing parameter or lexical data binding. A declaration
+// local to the kernel, imports, globals and functions are not extra inputs.
+export function outerData(node,fn){
+  if(!ts.isIdentifier(node))return;
+  let outside=false;
+  for(let parent=node.parent;parent;parent=parent.parent){
+    if(scope(parent).has(node.text)){
+      if(!outside)return;
+      const named=d=>ts.isIdentifier(d.name)&&d.name.text===node.text;
+      if(ts.isFunctionLike(parent))return parent.parameters.find(named);
+      if(ts.isBlock(parent)||ts.isSourceFile(parent)){
+        for(const statement of parent.statements){
+          if(!ts.isVariableStatement(statement))continue;
+          if(!(statement.declarationList.flags&(ts.NodeFlags.Let|ts.NodeFlags.Const)))continue;
+          const d=statement.declarationList.declarations.find(named);
+          if(d&&!(d.initializer&&ts.isFunctionLike(d.initializer)))return d;
+        }
+      }
+      return;
+    }
+    if(parent===fn)outside=true;
+  }
+}

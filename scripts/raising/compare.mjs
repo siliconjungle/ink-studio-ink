@@ -12,12 +12,14 @@ import {relative,resolve,dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {emitScalarInk} from './scalar.mjs';
+import {emitClosureInk,inferClosure} from './closures.mjs';
 const require=createRequire(import.meta.url);
-const records=process.argv.includes('--records');
+const closures=process.argv.includes('--closures');
+const records=process.argv.includes('--records')||closures;
 const stride=Number(process.argv.find(a=>a.startsWith('--stride='))?.slice(9)??1);
 if(!Number.isSafeInteger(stride)||stride<1)throw Error('Expected --stride=positive-integer');
 const strings=process.argv.includes('--strings');
-const vectors=process.argv.includes('--vectors'),link=process.argv.includes('--linked');
+const vectors=process.argv.includes('--vectors'),link=process.argv.includes('--linked')||closures;
 const parent=vectors?'build/geometry':'build/raising';
 mkdirSync(parent,{recursive:true});
 const folder=mkdtempSync(join(parent,'corpus-'));
@@ -25,7 +27,7 @@ const input=process.argv.slice(2).find(v=>!v.startsWith('--'))||join(dirname(req
 let all=0,files=0;
 const seen=new Map(),candidates=[];
 function visit(node){
-  if((ts.isFunctionDeclaration(node)||ts.isFunctionExpression(node)||ts.isMethodDeclaration(node)||ts.isArrowFunction(node))&&node.body&&(vectors||node.parameters.length)){
+  if((ts.isFunctionDeclaration(node)||ts.isFunctionExpression(node)||ts.isMethodDeclaration(node)||ts.isArrowFunction(node))&&node.body&&(closures||vectors||node.parameters.length)){
     all++;
     if(node.end-node.pos<(strings?5000:1800)){
       const params=node.parameters.map(v=>v.getText());
@@ -43,20 +45,27 @@ function visit(node){
               return ts.forEachChild(node,visit);
             }catch(error){if(!(error instanceof SyntaxError))throw error;}
             types=inferRecordTypes(node,types);
-            if(!types.some(recordShape))return ts.forEachChild(node,visit);
+            if(closures){
+              try{
+                emitScalarInk(node,id,{types,link});
+                return ts.forEachChild(node,visit);
+              }catch(error){if(!(error instanceof SyntaxError))throw error;}
+            }else if(!types.some(recordShape))return ts.forEachChild(node,visit);
           }
-          const program=emitScalarInk(node,id,{types,link});
+          const scope=closures?inferClosure(node):undefined;
+          const emit=math=>closures?emitClosureInk(node,id,{...scope,math}):emitScalarInk(node,id,{types,link,math});
+          const program=emit(true);
           if(!records&&strings!==Boolean(program.types.some(t=>t.startsWith('string'))||program.result.startsWith('string')))return ts.forEachChild(node,visit);
-          const fingerprint=program.captures+'\n'+key;
+          const fingerprint=(closures?JSON.stringify(scope):'')+program.captures+'\n'+key;
           if(seen.has(fingerprint))return ts.forEachChild(node,visit);
           seen.set(fingerprint,true);
           if(!records&&!vectors&&vectorShape(program.result))return ts.forEachChild(node,visit);
           if(vectors&&!vectorShape(program.result)&&!types.some(vectorShape))return ts.forEachChild(node,visit);
           let math=false;
-          try{emitScalarInk(node,id,{types,link,math:false});}catch{math=true;}
+          try{emit(false);}catch{math=true;}
           const file=node.getSourceFile();
           const line=file.getLineAndCharacterOfPosition(node.getStart()).line+1;
-          candidates.push({id,key,samples:strings||records?stringSamples(node):[],captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
+          candidates.push({id,key,inputs:program.inputs??[],samples:strings||records?stringSamples(node):[],captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
         }catch(error){if(!(error instanceof SyntaxError))throw error;}
       }
     }
@@ -92,10 +101,11 @@ for(let i=0;i<candidates.length;i+=140){
   writeFileSync(file+'.ink','module ScalarReplay;\nimport "' + root + '/js_number.ink" as number;\nimport "' + root + '/js_math.ink" as numeric;\nimport "' + root + '/js_vectors.ink" as vectors;\n'+rows.map(row=>row.source).join('\n')+'\n');
   execFileSync(process.env.INK||'ink',['build',file+'.ink','--target','javascript','-o',file+'.mjs'],{stdio:['ignore','ignore','inherit']});
   const {functions}=await import(pathToFileURL(resolve(file+'.mjs')));
-  for(const {id,key,captures,location,math,types,result,samples} of rows){
+  for(const {id,key,captures,location,math,types,result,samples,inputs} of rows){
     // Only execute the pinned reference expression after the closed, pure
     // AST checker accepted it. The game player never evaluates source.
-    const fn=Function('"use strict";\n'+captures+'\nreturn ('+key+')')();
+    const reference=Function(...inputs,'"use strict";\n'+captures+'\nreturn ('+key+')');
+    const fn=inputs.length?(...args)=>reference(...args.slice(-inputs.length))(...args.slice(0,-inputs.length)):reference();
     const impl=functions[id];
     let ok=true;
     for(let j=0;j<(vectors?128:96);j++){

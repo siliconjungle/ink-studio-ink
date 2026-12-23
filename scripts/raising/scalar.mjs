@@ -13,7 +13,7 @@ const bits = value => {
   return view.getBigUint64(0, true).toString();
 };
 
-export function emitScalarInk(fn, name, {types,math=true,link=false,components=false}={}) {
+export function emitScalarInk(fn, name, {types,math=true,link=false,components=false,environment}={}) {
   if(!/^[A-Za-z][a-zA-Z0-9_]*$/.test(name))throw Error('Invalid Ink name');
   const file=fn.getSourceFile();
   const fail=(node,message)=>{throw new SyntaxError(message+' in '+file.fileName+' at '+(node?.getStart(file)??0));};
@@ -72,6 +72,14 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
       bindPattern(parameter.name,value,local,fail,inkType);
       return `${value.code}:${inkType(value.type)}`;
     }).filter(p=>p!==null);
+    if(entry&&environment){
+      for(const [key,type] of Object.entries(environment)){
+        if(local.has(key)||!inkType(type))fail(fn,'Invalid closure input '+key);
+        const code=binding();
+        local.set(key,{code,type});
+        params.push(code+':'+inkType(type));
+      }
+    }
     const id = name;
     // Reserve an identity before nested specialisations.
     const pending = {id, type: null};
@@ -316,6 +324,9 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
     fail(null, 'Implicit undefined return needs the pending JsValue representation');
   }
   const root=specialize(name,types);
+  if(environment)for(const key of Object.keys(environment)){
+    if(dependencyText.has(key))fail(fn,'A linked helper also captures '+key);
+  }
   const captures=[...dependencyText].map(([id,body])=>'const '+id+'=('+body+');').join('\n');
-  return {source:[...records.declarations,...generated].join('\n'),result:root.type,types,captures};
+  return {source:[...records.declarations,...generated].join('\n'),result:root.type,types:environment?[...types,...Object.values(environment)]:types,captures};
 }
