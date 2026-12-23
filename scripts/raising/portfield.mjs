@@ -56,3 +56,25 @@ for(const file of ['par-generate-base','par-generate-flow-shapes']){
   ts.forEachChild(src,visit);
 }
 writeFileSync('src/portfield_generator_math.ink',helpers.join('\n')+'\n');
+
+// Read the complex and planar arithmetic from both tiling families.
+const plane=['module StudioPortfieldPlane;', 'import "js_vectors.ink" as vectors;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
+const xy='number[2]';
+for(const [file,signatures] of [
+  ['hyperbolic',{add:[xy,xy],mul:[xy,xy],scale:[xy,'number'],conjugate:[xy],unit:['number'],divide:[xy,xy],denominator:[xy,xy]}],
+  ['quasiperiodic',{sub:[xy,xy],cross:[xy,xy],mix:[xy,xy,'number']}]
+]){
+  const path=root+'kit/p39-'+file+'-tiling.js';
+  const src=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true);
+  const statements=src.statements[0].expression.expression.expression.body.statements;
+  for(const node of statements){
+    const list=ts.isVariableStatement(node)?node.declarationList.declarations:[node];
+    for(const declaration of list){
+      const name=declaration.name?.getText();
+      if(!Object.hasOwn(signatures,name))continue;
+      const fn=declaration.initializer??declaration;
+      plane.push(emitScalarInk(fn,name,{types:signatures[name],link:true}).source);
+    }
+  }
+}
+writeFileSync('src/portfield_plane.ink',plane.join('\n')+'\n');

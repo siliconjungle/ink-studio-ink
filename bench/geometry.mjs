@@ -359,4 +359,13 @@ export function workloads(add){
       return skin[27][0][1]+skin[28][1][1];
     };
   },{minSamples:8});
+  add('geometry/groom fur cards and locks',({KIT:{procedural:{geometry}}})=>{
+    const mesh={points:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],faces:[[0,1,2],[2,3,0]]};
+    const material={fur:{len:.3},r:[[.1,.2,.3],[1,1,1]]};
+    const surface={surfaceAt:()=>({material,tag:'coat'})};
+    return i=>{
+      const coat=geometry.modelFur(mesh,surface,(x,y,z)=>Math.sin(x+y-z),v=>v,{maxLocks:12+i%4});
+      return coat.at(-1).points.length+coat[0].points[0][0];
+    };
+  },{minSamples:8});
 }

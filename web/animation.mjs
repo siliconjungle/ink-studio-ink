@@ -23,6 +23,7 @@ import {motionReview} from './animation-review.mjs';
 import {sequences} from './animation-sequence.mjs';
 import {routes} from './animation-route.mjs';
 import {stateGraph} from './animation-states.mjs';
+import {frameSystems} from './animation-frames.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -86,6 +87,10 @@ export function install({ink,provide,load,original}){
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   deform.inspectPoses=inspectPoses;
+  const {pool,frameSplats}=frameSystems(ink('animation_frames'),deform);
+  provide('KIT.pool',pool);
+  provide('KIT.frameSplats',frameSplats);
+  provide('KIT.frameSplats.capture',frameSplats.capture);
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
   installLandmarks({ink,provide,load},deform);
   const contact=contactSurfaces(ink('animation_contact_surfaces'),deform,load);

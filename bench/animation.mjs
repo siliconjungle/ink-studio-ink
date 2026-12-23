@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / spiral splat pages',K=>{
+    const builder={P:[[0,0,0],[224,97,53]],count:()=>0,iso(){}};
+    const stage={N:288,D:new Float32Array(288*16),rows:new Uint8Array(1)};
+    const fx=K.frameSplats(builder,stage.N,(draw,dt,time)=>draw.vortex(zeros,{segments:96,phase:time}));
+    fx.bind(stage);
+    return i=>{fx.update(dt,i*dt,stage);return stage.D[0]+stage.D[287*16+4];};
+  }));
   add(...setup('Animation / interrupted state fades',K=>{
     const state=x=>({schema:{lift:'positive',yaw:'radians',pos:'vector'},loop:true,keys:[
       {time:0,value:{lift:x,yaw:2.9,pos:zeros}},{time:.8,value:{lift:1,yaw:-2.9,pos:axis}}]});

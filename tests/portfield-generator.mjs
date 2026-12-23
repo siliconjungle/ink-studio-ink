@@ -6,6 +6,10 @@ import {functions as sample} from '../build/portfield/sample.mjs';
 import {functions as plasma} from '../build/portfield/plasma.mjs';
 import {functions as assets} from '../build/portgraph/assets.mjs';
 import {installAssets} from '../web/portgraph-assets.mjs';
+import {functions as effects} from '../build/portfield/effects.mjs';
+import {functions as sprite} from '../build/portfield/sprite.mjs';
+import {functions as objects} from '../build/portfield/objects.mjs';
+import {functions as plume} from '../build/portfield/plume.mjs';
 import {installGenerator} from '../web/portfield-generator.mjs';
 
 const {near,report}=suite('portfield-generator');
@@ -13,7 +17,7 @@ const ref=original.KIT.procedural.generator,api={},ops={};
 const linked=new Map();
 const load=path=>linked.get(path)??path.split('.').reduce((o,key)=>o[decodeURIComponent(key)],original);
 installAssets({ink:()=>assets,load,provide:(path,fn)=>linked.set(path,fn)});
-const modules={portfield_plasma:plasma,portfield_generator:generator,portfield_weather:weather,portfield_sample:sample};
+const modules={portfield_plume:plume,portfield_objects:objects,portfield_effects:effects,portfield_sprite:sprite,portfield_plasma:plasma,portfield_generator:generator,portfield_weather:weather,portfield_sample:sample};
 installGenerator({ink:key=>modules[key],load,
   provide(path,fn){
     if(path.endsWith('.run'))ops[decodeURIComponent(path.split('.').at(-2))]=fn;
@@ -82,8 +86,70 @@ for(const key of ['pattern','sample','path','repeat','tileImage','tvStatic','smp
   assert.ok(error,key);
   assert.throws(()=>api[key]({width:0,kind:'bad'}),{name:error.name,message:error.message});
 }
-assert.equal(Object.keys(api).length,16);
-assert.equal(Object.keys(ops).length,9);
+for(const options of [{detail:4,branches:3},{detail:8,branches:0,haloRadius:0,seed:-9,time:-2},
+  {points:[[1,1],[5,8],[18,8]],branchReach:0},{detail:0}])check('discharge',{...size,...options});
+for(const options of [{layers:4,segments:8},{layers:5,segments:12,seed:123,time:-.3,turns:-2},{breakup:1},{segments:1}])
+  check('vortex',{...size,...options});
+const bounds={min:[-1,-1,-1],max:[1,1,1]};
+const field={bounds,sample:(x,y,z)=>Math.hypot(x,y,z)-.83};
+const params={...size,steps:32,orbit:[.5,.2],roll:.3,bands:3};
+const surface=ref.fieldSprite(field,params).surface;
+const frame={...bounds,span:[2,2,2],center:[0,0,0]};
+for(const projection of ['xy','xz','yz','cylinder-y','triplanar']){
+  const input={texture:source,projection,filter:'linear',maskTexture:source,scale:[1.1,.9],offset:[.1,.2],
+    mask:(x,y,z)=>x-y,maskFeather:.3,ramp:['#336699','#ff6600']};
+  const compare=(a,b)=>{
+    assert.equal(a.format,b.format);
+    for(const pos of [[.3,.2,.1],[-.8,.4,.6],[.7,-.2,0]])for(const normal of [[0,0,0],[1,0,0],[.5,-.3,.8]]){
+      const left=[0,0,0],right=[0,0,0],args=[pos,normal,frame,.6,0];
+      near(a.sample(...args,left),b.sample(...args,right));near(left,right);
+    }
+  };
+  compare(ref.fieldMaterial(input),api.fieldMaterial(input));
+  const {texture,maskTexture,ramp,mask,...options}=input;
+  const row={options,texture,maskTexture,ramp,mask};
+  compare(ref.operations['proc.fieldMaterial'].run(row).value,ops['proc.fieldMaterial'](row).value);
+}
+for(const options of [params,{...size,scale:5,bands:1,paint:(p,n,t)=>[128,10,t*100]}]){
+  const a=[ref.fieldMaterial({texture:source})],b=[api.fieldMaterial({texture:source})];
+  near(ref.fieldSprite(field,{...options,materials:a}),api.fieldSprite(field,{...options,materials:b}));
+  near(ref.shadeFieldSprite(surface,a),api.shadeFieldSprite(surface,b));
+  for(const key of ['proc.fieldSprite','proc.fieldSpriteShade']){
+    const p={source:field,surface,options};
+    near(ref.operations[key].run({...p,materials:a},context),ops[key]({...p,materials:b},context));
+  }
+}
+near(ref.shadeFieldSprite(surface),api.shadeFieldSprite(surface));
+near(ref.fieldSprite(()=>0,{...size,bounds}),api.fieldSprite(()=>0,{...size,bounds}));
+assert.throws(()=>api.fieldSprite(null),RangeError);
+assert.throws(()=>api.fieldMaterial({projection:'bad'}),RangeError);
+assert.throws(()=>api.shadeFieldSprite({}),TypeError);
+for(const species of ['pine','broadleaf','bare','other'])
+  for(const levels of [1,4,6])check('tree',{...size,species,levels,pixelsPerUnit:6,seed:-23});
+check('tree',{...size,species:'bare',foliage:'#445566',root:[.2,.3,.4]});
+for(const end of [[1,1,0],[0,2,0],[-1,1,3]])for(const sag of [0,.01,.5]){
+  const start=[0,0,0],options={...size,sag,segments:10,pixelsPerUnit:5};
+  near(ref.cable(start,end,options),api.cable(start,end,options));
+  const args={start,end,options};
+  near(ref.operations['proc.cable'].run(args),ops['proc.cable'](args));
+}
+for(const mask of [undefined,source,{...source,width:1}])
+  check('reaction',{width:3,height:2,steps:4,mask,spots:[1,3],threshold:100});
+for(const representation of ['volume','splat','other'])
+  for(const time of [0,1.75])check('plume',{...size,representation,time,pixelsPerUnit:6,slices:5});
+check('plume',{...size,slices:1});
+const band={id:'ridge',source,radius:10,height:[-2,4]};
+for(const bands of [[band],[band,{...band,id:'b',gain:'sun',repeat:3}],[band,band],[],[{...band,tint:''}]]){
+  const options={camera:{yaw:[0,180],pitch:[-80,0],fade:{yaw:90}}};
+  for(const [before,after,args] of [[ref.horizon,api.horizon,[bands,options]],
+    [ref.operations['proc.horizon'].run,ops['proc.horizon'],[{bands,options}]]]){
+    let expected;
+    try{expected=before(...args);}catch(e){assert.throws(()=>after(...args),{name:e.name,message:e.message});continue;}
+    near(expected,after(...args));
+  }
+}
+assert.equal(Object.keys(api).length,26);
+assert.equal(Object.keys(ops).length,19);
 for(const key of ['sample','tvStatic']){
   const args=key==='sample'?[()=>1,null]:[null];
   assert.throws(()=>ref[key](...args),TypeError);

@@ -1,3 +1,6 @@
+import {observations} from './portagents-observations.mjs';
+import {integrator} from './portagents-integrator.mjs';
+import {gesture} from './portagents-score.mjs';
 import {movement} from './portagents-movement.mjs';
 import {motion} from './portagents-motion.mjs';
 import {stream} from './portagents-stream.mjs';
@@ -140,7 +143,28 @@ export function installMovement({ink,original,provide}){
       provide('KIT.world.'+group+'.'+key,fn,{partial:group==='movement'||key==='compile'});
 }
 
+export function installScore({ink,original,provide}){
+  const groups=gesture(functions(ink('portagents_score')),original('KIT'));
+  for(const [group,methods] of Object.entries(groups))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:['compile','prepare'].includes(key)});
+}
+
+export function installIntegrator({ink,original,provide}){
+  provide('KIT.world.integrators.create',integrator(functions(ink('portagents_integrator')),original('KIT')),{partial:true});
+}
+
+export function installObservations({ink,original,provide}){
+  const api=observations(functions(ink('portagents_observations')),original('KIT'));
+  for(const [group,methods] of Object.entries(api))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:!['schedule','sampleId','measurements'].includes(key)});
+}
+
 export function install(studio){
+  installObservations(studio);
+  installIntegrator(studio);
+  installScore(studio);
   installMovement(studio);
   installMotion(studio);
   installStream(studio);

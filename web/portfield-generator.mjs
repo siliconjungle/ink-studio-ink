@@ -1,4 +1,5 @@
-import {hash,xyz} from './portfield-sample.mjs';
+import {spriteGenerator} from './portfield-sprite.mjs';
+import {hash,xyz,array} from './portfield-sample.mjs';
 import {all,list,fields} from './portgraph-abi.mjs';
 const uv=([x,y])=>({x,y});
 const alpha=(fill,value)=>fill+value.toString(16).padStart(2,'0');
@@ -26,6 +27,56 @@ function color(value) {
   if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))
     throw new TypeError('Recipe colors need #rrggbb');
   return value;
+}
+
+// The generator only retains the recipe. Validate its public camera and band
+// arguments without constructing a renderer or duplicating the image buffers.
+function validateBands({origin,camera,bands}){
+  const rad=Math.PI/180;
+  const record = (value, name) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(name + ' needs an object');
+    return value;
+  };
+  function number(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(name + ' is out of range');
+    return value;
+  }
+  function vector(value, size, name) {
+    if (!Array.isArray(value) || value.length !== size || Array.from(value).some(n => !Number.isFinite(n) || Math.abs(n) > 1e7))
+      throw new TypeError(name + ' needs ' + size + ' finite numbers within world bounds');
+    return value.slice();
+  }
+  function range(value, min, max, length, name) {
+    const [start, end] = vector(value, 2, name);
+    if (start < min || end > max || end <= start || end - start > length)
+      throw new RangeError(name + ' needs increasing bounds within ' + min + ' to ' + max + ' and a span of at most ' + length);
+    return [start, end - start];
+  }
+  function channel(value, name) {
+    if (value !== undefined && (typeof value !== 'string' || !value.trim())) throw new TypeError(name + ' needs a channel name');
+    return value;
+  }
+  vector(origin,3,'Horizon origin');
+  const {yaw,pitch,distance,fade={}}=record(camera,'Horizon camera');
+  const yawSpan=range(yaw,-360,720,360,'Camera yaw')[1]*rad;
+  const pitchSpan=range(pitch,-90,90,180,'Camera pitch')[1]*rad;
+  const distSpan=distance===undefined?0:range(distance,0,1e7,1e7,'Camera distance')[1];
+  record(fade,'Horizon camera fade');
+  number(fade.yaw??0,0,yawSpan/(2*rad),'Camera yaw fade');
+  number(fade.pitch??0,0,pitchSpan/(2*rad),'Camera pitch fade');
+  number(fade.distance??0,0,distSpan/2,'Camera distance fade');
+  const ids=new Set();
+  for(const {id,radius,height,azimuth=[0,360],repeat=1,opacity=1,gain,tint} of bands){
+    if(typeof id!=='string'||!id.trim()||ids.has(id))throw new TypeError('Horizon bands need unique names');
+    ids.add(id);
+    range(height,-1e7,1e7,2e7,id+' height');
+    range(azimuth,-360,720,360,id+' azimuth');
+    if(!integer(repeat,1,128))throw new RangeError(id+' repeat needs 1 to 128 tiles');
+    number(radius,.001,1e7,id+' radius');
+    number(opacity,0,1,id+' opacity');
+    channel(gain,id+' gain');
+    channel(tint,id+' tint');
+  }
 }
 
 export function installGenerator({ink,provide,load}){
@@ -263,9 +314,186 @@ export function installGenerator({ink,provide,load}){
       reseed:reseed===undefined?(mask===undefined?0:32):reseed});
     return {value:samples.map(row=>row.point),samples:samples.map((row,id)=>({id,...row})),report};
   }
+  const E=ink('portfield_effects');
+  function discharge({ points, width = 128, height = 96, time = 0, period = 2,
+    seed = 0, detail = 6, roughness = .62, amplitude = 12, branches = 3, branchReach = 18,
+    core = '#f5ffff', edge = '#6be6ff', halo = '#443dff', coreWidth = 1,
+    edgeWidth = 2.5, haloRadius = 5, intensity = 1 } = {}) {
+    const size = dimensions({ width, height });
+    points ??= [[width*.18, height*.68], [width*.83, height*.24]];
+    clock(time, seed);
+    if (!Array.isArray(points) || !integer(points.length, 2, 16) || !points.every(p => vector(p, 2)) ||
+        !integer(detail, 1, 8) || !integer(branches, 0, 32) || !range(roughness, 0, 1) ||
+        !range(amplitude, 0, 192) || !range(branchReach, 0, 192) || !range(period, .02, 120) ||
+        !range(coreWidth, .25, 8) || !range(edgeWidth, coreWidth, 16) ||
+        !integer(haloRadius, 0, 16) || !range(intensity, 0, 4))
+      throw new RangeError('Invalid discharge path, timing or style');
+    [core, edge, halo].forEach(color);
+    for (let i = 1; i < points.length; i++)
+      if (Math.hypot(points[i][0] - points[i-1][0], points[i][1] - points[i-1][1]) < .001)
+        throw new RangeError('A discharge path needs distinct consecutive points');
+
+    const rows=E.discharge(points.map(uv),{key:hash(S,'discharge',seed),time,period,detail,roughness,amplitude,
+      branches,reach:branchReach,core:coreWidth,edge:edgeWidth});
+    const paths=rows.map(({points,width},i)=>({id:i?'fork-'+(i-1):'trunk',points:points.map(({x,y})=>[x,y]),width}));
+    const lines=(color,border)=>draw(size,paths.map(({points,width},i)=>({type:'path',points,color,width:border?rows[i].outer:width})));
+    const filament=lines(core,false),fringe=lines(edge,true);
+    const bloom=haloRadius?load('KIT.procedural.pixelEffects.glow')(fringe,{color:halo,radius:haloRadius,strength:intensity}).glow:
+      load('KIT.procedural.raster.canvas')(size);
+    const value=load('KIT.procedural.raster.stack')({...size,layers:[{source:bloom},{source:fringe},{source:filament}]}).value;
+    return {value,filament,fringe,halo:bloom,paths};
+  }
+  function vortex({base,tip,radii=[7,16,33,58],layers=26,segments=18,tilt=.18,twist=.52,lean=15,
+    breakup=.23,thickness=4,turns=2,period=2,time=0,seed=0,
+    palette=['#572842','#99404b','#de6a51','#ffad68','#ffe4ac'], ...options}={}) {
+    const size=dimensions(options),{width,height}=size;
+    base??=[width*.5,height*.87]; tip??=[width*.5,height*.15];
+    clock(time,seed);
+    if(!vector(base,2)||!vector(tip,2)||!Array.isArray(radii)||!integer(radii.length,2,32)||
+        !radii.every(r=>range(r,.5,1024))||!integer(layers,2,64)||!integer(segments,4,32)||
+        !range(tilt,-1,1)||!range(twist,-8,8)||!range(lean,-1024,1024)||!range(breakup,0,1)||
+        !range(thickness,.25,24)||!integer(turns,-16,16)||!range(period,.02,120)||
+        !Array.isArray(palette)||!integer(palette.length,2,32))
+      throw new RangeError('Invalid vortex profile, geometry, motion or palette');
+    palette.forEach(color);
+    const dx=tip[0]-base[0],dy=tip[1]-base[1],length=Math.hypot(dx,dy);
+    if(!range(length,.001,2048))throw new RangeError('Vortex needs distinct bounded endpoints');
+    const out=E.vortex({base:uv(base),tip:uv(tip),radii,layers,segments,tilt,twist,lean,breakup,thickness,turns,period,time,
+      key:hash(S,'vortex contours',seed),colors:palette.length});
+    const paths=out.paths.map(({row,col,points,depth,heat})=>({id:row+'/'+col,points:points.map(({x,y})=>[x,y]),depth,heat}));
+    const commands=ids=>ids.map(i=>({type:'ribbon',points:paths[i].points,width:out.paths[i].width,
+      fill:alpha(palette[out.paths[i].ink],out.paths[i].alpha)}));
+    const back=draw(size,commands(out.back)),front=draw(size,commands(out.front));
+    const value=load('KIT.procedural.raster.stack')({...size,layers:[{source:back},{source:front}]}).value;
+    return {value,back,front,paths};
+  }
+  const {fieldMaterial,fieldSprite,shadeFieldSprite}=spriteGenerator({I:ink('portfield_sprite'),load,raster,
+    range,integer,vector,dimensions,sampleField,color,validRaster,validPalette});
   const root='KIT.procedural.generator.';
-  const api={plasma,parallax,scatter,cellEdges,flowPlume,sphereMap,projectSphere,rain,sparks};
+  const O=ink('portfield_objects');
+  function projection(size, { origin = [size.width * .5, size.height * .88], pixelsPerUnit = 20 } = {}) {
+    if (!vector(origin, 2) || !range(pixelsPerUnit, .0001, 1e6))
+      throw new RangeError('Recipe projection needs a pixel origin and positive scale');
+    return {x:origin[0],y:origin[1],scale:pixelsPerUnit};
+  }
+  const forms = {
+    pine: { split: 2, spread: .85, taper: .64, leaf: '#597e71', crown: .14 },
+    broadleaf: { split: 3, spread: .63, taper: .66, leaf: '#75a37d', crown: .26 },
+    bare: { split: 2, spread: .52, taper: .65, leaf: null, crown: 0 }
+  };
+
+  function tree({ species = 'pine', seed = 0, root = [0, 0, 0], levels = 4, trunk = 1.05, radius = .075,
+    bark = '#63504f', foliage, ...options } = {}) {
+    const size = dimensions(options), view = projection(size, options);
+    clock(0, seed);
+    if (!Object.hasOwn(forms, species) || !vector(root, 3) || !integer(levels, 1, 6) ||
+        !range(trunk, .001, 100) || !range(radius, .0001, 10))
+      throw new RangeError('Invalid tree species, origin, levels or dimensions');
+    const { split, spread, taper, leaf, crown } = forms[species];
+    foliage ??= leaf;
+    color(bark);
+    if (foliage !== null) color(foliage);
+    if(root.some(x=>Math.abs(x)>1e6))throw new Error('Growth turtle needs a nondegenerate frame, distances and a stack budget');
+    const out=O.tree({split,spread,taper,crown,pine:species==='pine',leaves:foliage!==null,levels,
+      key:hash(S,'tree:'+species,seed),trunk,radius,root:xyz(root),view});
+    if(out.error)throw new Error('Growth turtle exceeds its coordinate budget');
+    const commands=out.branches.map(({from,to,width})=>line(from,to,bark,width));
+    for(const rect of out.rects)commands.push({type:'ellipse',rect,fill:foliage});
+    const branches=Object.freeze(out.branches.map(({id,a,b,r0,r1,depth})=>Object.freeze({
+      id:'tape/'+id,pts:Object.freeze([Object.freeze(array(a)),Object.freeze(array(b))]),r0,r1,depth})));
+    return {value:draw(size,commands),branches,leaves:out.leaves.map(p=>Object.freeze(array(p)))};
+  }
+
+  function cable(start, end, { sag = .4, gravity, segments = 48, stroke = '#405363', weight = 1, ...options } = {}) {
+    const size = dimensions(options), view = projection(size, options);
+    if (!integer(segments, 2, 1024) || !range(weight, .1, 128)) throw new RangeError('Invalid cable segments or stroke');
+    color(stroke);
+    gravity ||= [0,-1,0];
+    const errors=['','Flexible spans need distinct finite endpoints','Flexible spans need nonnegative sag and a finite gravity direction','Flexible span sag exceeds twice its chord'];
+    if(!vector(start,3)||!vector(end,3))throw new Error(errors[1]);
+    const out=O.cable(xyz(start),xyz(end),xyz(vector(gravity,3)?gravity:[0,0,0]),Number.isFinite(sag??0)?sag??0:-1,segments,view);
+    if(out.error)throw new Error(errors[out.error]);
+    return {value:draw(size,[{type:'path',color:stroke,width:weight,points:out.points}]),path:out.path.map(array),length:out.length};
+  }
+
+  function maskReader(source, channel) {
+    if (!validRaster(source)) throw new TypeError('Generator mask needs a typed raster');
+    const { width, height, data } = source, channels = source.channels ?? data.length / (width * height);
+    const index = channel ?? (channels === 4 ? 3 : 0);
+    if (!integer(index, 0, channels - 1)) throw new RangeError('Mask channel is outside the raster');
+    return (x, y) => data[O.maskPixel(x,y,width,channels,index)];
+  }
+
+  function reaction({ width = 64, height = 48, steps = 400, spots, seed = 0, mask, maskChannel, threshold = 0, ...options } = {}) {
+    dimensions({ width, height });
+    clock(0, seed);
+    if (!Number.isFinite(threshold) ||
+        (spots !== undefined && (!Array.isArray(spots) || spots.length > width * height ||
+          !Array.from(spots).every(i => integer(i, 0, width * height - 1)))))
+      throw new RangeError('Reaction needs valid row-major spot indices and mask threshold');
+    let gate;
+    if (mask !== undefined) {
+      const read = maskReader(mask, maskChannel);
+      if (mask.width !== width || mask.height !== height) throw new RangeError('Reaction mask must match the grid');
+      gate = (x, y) => M.gate(read(x,y),threshold);
+    }
+    const { u, v, work } = load('KIT.procedural.growth.grayScottGrid')({ ...options, width, height, steps, spots, seed, mask: gate });
+    return { value: raster(width, height, v), u: raster(width, height, u), report: work };
+  }
+
+  const V=ink('portfield_plume');
+  function plume({ preset = 'smoke', id = preset, socket = { p: [0, 0, 0], dir: [0, 1, 0] },
+    representation, motion = {}, life = {}, style = {}, time = 0, seed = 0, slices = 10, ...options } = {}) {
+    const size = dimensions(options), { width, height } = size, view = projection(size, options);
+    clock(time, seed);
+    if (!integer(slices, 2, 64)) throw new RangeError('Plume preview needs 2 to 64 depth samples');
+    const recipe = { sockets: { source: socket }, emitters: [
+      { id, preset, socket: 'source', ...(representation !== undefined && { representation }), motion, life, style, seed }
+    ] };
+    const frame = load('KIT.atmosphere.emitters.compile')(recipe).frame(time);
+    if (frame.count) {
+      const rows=frame.write(new Float32Array(frame.count*16));
+      const commands=V.splats(Array.from(rows),frame.count,view).map(({rect,rgba})=>({
+        type:'ellipse',rect,fill:'#'+rgba.map(v=>v.toString(16).padStart(2,'0')).join('')
+      }));
+      return {value:draw(size,commands),recipe};
+    }
+    const data=new Uint8Array(width*height*4),volume=frame.volumes[0];
+    if(volume){
+      const {min,max,field,density,color:fill}=volume;
+      const scan=V.scan(width,height,slices,xyz(min),xyz(max),view);
+      if(scan.error)throw new RangeError('Plume preview exceeds one million density samples');
+      const rgb=parseInt(fill.slice(1),16);
+      let offset=scan.start;
+      for(const y of scan.ys){
+        const samples=scan.xs.map(x=>scan.zs.map(z=>field.sample(x,y,z)));
+        data.set(V.integrate(samples,scan.dz,density,rgb),offset);
+        offset+=scan.stride;
+      }
+    }
+    return {value:raster(width,height,data,4),recipe};
+  }
+  function horizon(bands, { origin = [0, 0, 0], camera = { yaw: [0, 360], pitch: [-90, 90] } } = {}) {
+    if (!Array.isArray(bands) || !integer(bands.length, 1, 16)) throw new RangeError('Horizon needs 1 to 16 bands');
+    let pixels = 0;
+    const recipe = { origin, camera, bands: Array.from(bands, ({ source, ...band }) => {
+      if (!validRaster(source) || source.width * source.height > 4194304 ||
+          (pixels += source.width * source.height) > 8388608) throw new RangeError('Horizon art exceeds its pixel budget');
+      const { width, height, data } = load('KIT.procedural.raster.rgba')(source);
+      return { ...band, image: { width, height, pixels: Array.from(data) } };
+    }) };
+    validateBands(recipe);
+    return recipe;
+  }
+  const api={plume,horizon,tree,cable,reaction,fieldMaterial,fieldSprite,shadeFieldSprite,vortex,discharge,plasma,parallax,scatter,cellEdges,flowPlume,sphereMap,projectSphere,rain,sparks};
   const ops={
+    horizon:({bands,options})=>({value:horizon(bands,options)}),
+    tree:({options},{seed})=>tree({seed,...options}),
+    cable:({start,end,options})=>cable(start,end,options),
+    reaction:({steps,options},{seed})=>reaction({seed,...options,steps}),
+    fieldMaterial:({texture,mask,maskTexture,ramp,options})=>({value:fieldMaterial({...options,texture,mask,maskTexture,ramp})}),
+    fieldSprite:({source,materials,options},{time})=>fieldSprite(source,{time,...options,materials}),
+    fieldSpriteShade:({surface,materials,options},{time})=>shadeFieldSprite(surface,materials,{time,...options}),
     plasma:({geometry,motion,palette,options},{time})=>plasma({time,...options,geometry,motion,palette}),
     parallax:({layers,options},{time})=>({value:parallax(layers,{time,...options})}),
     scatter:({options},{time,seed})=>scatter({time,seed,...options}),
@@ -273,7 +501,7 @@ export function installGenerator({ink,provide,load}){
     sphereMap:({options})=>sphereMap(options),
     projectSphere:({source,options})=>projectSphere(source,options)
   };
-  for(const [key,fn] of Object.entries({flowPlume,rain,sparks}))
+  for(const [key,fn] of Object.entries({flowPlume,rain,sparks,vortex,discharge,plume}))
     ops[key]=({options},{time,seed})=>fn({time,seed,...options});
   // These graph operations already run the shared portgraph_assets Ink kernels.
   // Adapt only the public positional arguments and result envelopes.

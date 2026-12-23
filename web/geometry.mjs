@@ -28,6 +28,7 @@ import {plans} from './geometry-plans.mjs';
 import {sampledFields} from './geometry-sampled.mjs';
 import {indexedPaths} from './geometry-paths.mjs';
 import {modelParts} from './geometry-model.mjs';
+import {modelFur} from './geometry-fur.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -234,6 +235,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   for(const [name,fn] of Object.entries(details.modelSkin))provide('KIT.procedural.geometry.modelSkin.'+name,fn);
   provide('KIT.procedural.geometry.guideModelTopology',details.guideModelTopology);
   provide('KIT.procedural.geometry.analyticModelPart',details.analyticModelPart);
+  provide('KIT.procedural.geometry.modelFur',modelFur(ink('geometry_fur')));
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);

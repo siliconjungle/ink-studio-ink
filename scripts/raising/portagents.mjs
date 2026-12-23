@@ -277,3 +277,50 @@ writeFileSync(new URL('src/portagents_vehicle.ink',root),[
   '// Generated from pu88-character-controllers by scripts/raising/portagents.mjs',
   'module StudioVehicle;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;',
   dynamicsInk.source.trimEnd()].join('\n')+'\n');
+
+// Keep gesture envelopes, motion limits and clock rejoining tied to the
+// source formulas. Mix has endpoint guards that matter for extreme values.
+const scoreFile=ts.createSourceFile('score.js',read('pui5-gesture-score'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const playerFile=ts.createSourceFile('player.js',read('pui6-gesture-player'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const gesture=['// Generated from pui5-gesture-score and pui6-gesture-player by scripts/raising/portagents.mjs',
+  'module StudioGestureMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function gestureFormula(name,params,expr){
+  const source=ts.createSourceFile(name+'.js','function '+name+'('+params+'){return '+expr+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(source.parseDiagnostics.length)throw Error(expr);
+  gesture.push(emitScalarInk(source.statements[0],name,{types:params.split(',').map(()=>'number')}).source.trimEnd());
+}
+for(const [file,names] of [[scoreFile,['mix','clamp','smooth']],[playerFile,['slew','same']]]){
+  for(const name of names){
+    const node=findOne(file,node=>ts.isVariableDeclaration(node)&&node.name.getText()===name);
+    gestureFormula(name,node.initializer.parameters.map(p=>p.getText()).join(','),node.initializer.body.getText());
+  }
+}
+const tickFn=findOne(playerFile,node=>ts.isFunctionDeclaration(node)&&node.name.text==='tickAt');
+const rejoin=findOne(tickFn,node=>ts.isConditionalExpression(node)&&node.getText().includes('Number.EPSILON'));
+gestureFormula('rejoin','at,rounded',rejoin.getText());
+writeFileSync(new URL('src/portagents_gesturemath.ink',root),gesture.join('\n')+'\n');
+
+// Extract component updates directly from the solver loops. The callback
+// buffers are exposed in JS, but all vector traversal runs inside Ink.
+const solver=ts.createSourceFile('integrator.js',read('puhi-state-integrators'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const solverMath=['// Generated from puhi-state-integrators by scripts/raising/portagents.mjs',
+  'module StudioIntegratorMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function solverFormula(name,args,source){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+args+'){return '+source+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(source);
+  solverMath.push(emitScalarInk(file.statements[0],name,{types:args.split(',').map(()=>'number')}).source.trimEnd());
+}
+function assignment(method,lhs){
+  const fn=findOne(solver,node=>ts.isFunctionDeclaration(node)&&node.name.text===method);
+  return findOne(fn,node=>ts.isBinaryExpression(node)&&node.left.getText()===lhs).right.getText();
+}
+solverFormula('stage','state,dt,weight,slope',assignment('rk4','work[i]').replace('slopes[stage-1][i]','slope').replace('[i]',''));
+solverFormula('combine','state,dt,a,b,c,d',assignment('rk4','out[i]').replaceAll('[i]',''));
+solverFormula('velocity','speed,dt,force',assignment('symplectic','out[i+n]').replace('state[i+n]','speed').replace('[i]',''));
+solverFormula('position','state,dt,speed',assignment('symplectic','out[i]').replace('out[i+n]','speed').replace('[i]',''));
+for(const [name,args] of [['scale','tolerances,relative,state,out'],['correction','difference,out,coarse'],
+  ['roundoff','time,target,span']]){
+  const expr=findOne(solver,node=>ts.isVariableDeclaration(node)&&node.name.getText()===name).initializer;
+  solverFormula(name,args,expr.getText().replaceAll('[i]','').replace('finite(','Number.isFinite('));
+}
+writeFileSync(new URL('src/portagents_integratormath.ink',root),solverMath.join('\n')+'\n');
