@@ -10,7 +10,7 @@ const V='VolumeLight.',S='SceneOptics.',R='KIT.reflection.';
 installFields({ink:name=>({portlens_fields:I,portlens_media:M})[name],original:read,
   provide(path,fn,{partial=false}={}){
     assert.equal(typeof read(path),'function');
-    assert.equal(partial,path!==V+'spotWeight');
+    assert.equal(partial,![V+'spotWeight',V+'addLocal',V+'history',V+'occluder'].includes(path));
     assert(!pending.has(path));
     api[path]=fn;pending.add(path);
   }},original.LightCookies,original.AreaLights);
@@ -101,6 +101,16 @@ compare(V+'history',fn=>{
   return value;
 });
 invalid(V+'history',{weight:1});
+compare(V+'history',fn=>{
+  const history=fn(),stats={historyFrames:0,historyPixels:0},frames=4;
+  const depth=new Float32Array(515).fill(1);
+  const colors=new Float32Array(515*4).fill(.4);
+  history.filter(colors,depth,0,1,{stats,frames});
+  colors[2048]=1;
+  colors[0]=.2;
+  history.filter(colors,depth,.1,1,{stats,frames});
+  return [stats,colors];
+});
 compare(V+'addLocal',fn=>{
   const out=[1,2,3];
   const result=fn({point:{at:[0,0,2],intensity:2,radius:4,rgb:[1,.4,.2]}},0,0,0,out,[0,0,1],.15);

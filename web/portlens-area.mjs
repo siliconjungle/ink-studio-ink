@@ -2,9 +2,7 @@
 import {point as p,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 function write(out,v){out[0]=v.x;out[1]=v.y;out[2]=v.z;}
-export function areas(I,P,cookies,colorSpace){
-  const linear = colorSpace.prepare('srgb', 'srgb-linear');
-  const dot=(a,b)=>I.dot(p(a),p(b));
+export function areas(I,cookies){
   const record = value => value && Object.getPrototypeOf(value) === Object.prototype;
   const fields = [
     'id',
@@ -27,7 +25,6 @@ export function areas(I,P,cookies,colorSpace){
     'volumeIntensity'
   ];
   const vector = a => Array.isArray(a) && a.length === 3 && Array.from(a).every(Number.isFinite);
-  const cross=(a,b)=>xyz(I.cross(p(a),p(b)));
   const unit = (vector, label) => {
     const length = numberValue(I.magnitude(p(vector)));
     if (!Number.isFinite(length) || length < 1e-8) throw new RangeError(label + ' needs a nonzero direction');
@@ -94,11 +91,12 @@ export function areas(I,P,cookies,colorSpace){
       if (shape === 'line' && size[0] < size[1])
         throw new RangeError('Line light length must be at least its diameter');
       const normal = unit(facing, 'Area light normal');
-      const u = unit(cross(up ?? (Math.abs(normal[1]) > 0.95 ? [0, 0, 1] : [0, 1, 0]), normal), 'Area light up');
-      const v = cross(normal, u),
-        half = size.map(n => n * 0.5),
-        points=I.grid(p(at),p(u),p(v),half[0],half[1],sampleGrid,shape==='line',shape==='disk').map(xyz);
-      const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
+      const prepared=I.emitter(p(at),p(normal),p(up??[0,0,0]),up!==undefined,size[0],size[1],
+        sampleGrid,shape,parseInt(color.slice(1),16));
+      if(!Number.isFinite(numberValue(prepared.upLength))||prepared.upLength<1e-8)
+        throw new RangeError('Area light up needs a nonzero direction');
+      const {half}=prepared,u=xyz(prepared.basis.y),v=xyz(prepared.basis.z);
+      const points=prepared.points.map(xyz),rgb=xyz(prepared.rgb);
       return {
         id,
         at: at.slice(),
@@ -108,7 +106,7 @@ export function areas(I,P,cookies,colorSpace){
         half,
         shape,
         rgb,
-        linearRGB: linear(rgb),
+        linearRGB: xyz(prepared.linear),
         intensity,
         radius,
         points,
@@ -143,44 +141,46 @@ export function areas(I,P,cookies,colorSpace){
       incidence, visibility:transferVisibility, contribution, specular } = {}
   ) {
     out.fill(0);
-    const gloss=specular && 1-specular.roughness;
-    const shiny=gloss>0 && specular.strength>0 && dot(normal,specular.view)>0;
+    const zero={x:0,y:0,z:0};
+    const gloss=specular?I.gloss(+specular.roughness,+specular.strength,p(normal),specular.view?p(specular.view):zero):0;
     if(specular)specular.out.fill(0);
     const transmissionRGB = [1, 1, 1];
     for (const light of lights) {
-      const intensity = (volume ? light.volumeIntensity : light.intensity) * (contribution?.(light,point) ?? 1);
-      if (!intensity) continue;
-      if (I.outside(p(light.at),p(point),light.radius,...light.half)) continue;
-      transmission(light, point, transmissionRGB);
-      if (!transmissionRGB.some(Boolean)) continue;
+      const power=volume?light.volumeIntensity:light.intensity;
+      const scale=contribution?.(light,point)??1;
+      if(!power||!scale)continue;
+      const intensity=I.strength(p(light.at),p(point),light.radius,...light.half,power,scale);
+      if(!intensity)continue;
+      transmission(light,point,transmissionRGB);
+      if(!transmissionRGB.some(Boolean))continue;
       const biased=volume?null:xyz(I.position(p(point),p(biasNormal),light.bias));
-      const origin = volume?point.slice():point.map((_,i)=>biased[i]);
-      let total = 0,
-        lit = 0, shine=0;
-      for (const sample of light.points) {
-        const ray=I.ray(p(sample),p(point));
-        const distance=ray.dist;
-        if(distance<=light.bias || distance>=light.radius)continue;
-        const toLight=xyz(ray.direction);
-        const cosine=dot(normal,toLight);
-        const receive=volume?1:incidence?.(light,cosine)??cosine;
-        const phase=volume&&anisotropy?P.phase(anisotropy,dot(direction,toLight)):1;
-        const amount=I.amount(p(toLight),p(light.normal),receive,distance,light.radius,light.shape==='line',!!light.twoSided,phase);
-        if (!amount) continue;
-        total += amount;
-        if (light.shadows && shadow) {
+      const origin=volume?point.slice():point.map((_,i)=>biased[i]);
+      let state={total:0,lit:0,shine:0};
+      for(const sample of light.points){
+        const lamp={normal:p(light.normal),radius:light.radius,bias:light.bias,
+          lineLight:light.shape==='line',two:!!light.twoSided};
+        const q=I.incident(p(sample),p(point),p(normal),lamp);
+        if(!q.active)continue;
+        const receive=volume?1:incidence?.(light,q.cosine)??q.cosine;
+        lamp.normal=p(light.normal);
+        lamp.radius=light.radius;
+        const value=I.energy(q,lamp,receive,!!volume,anisotropy,volume&&anisotropy?p(direction):zero);
+        if(!value)continue;
+        let blocked=false;
+        if(light.shadows&&shadow){
           const query=I.ray(p(sample),p(origin));
-          if(shadow(origin,xyz(query.direction),query.dist-light.bias,light))continue;
+          blocked=!!shadow(origin,xyz(query.direction),query.dist-light.bias,light);
         }
-        lit += amount;
-        if(shiny)shine+=I.specular(p(toLight),p(specular.view),p(normal),amount,specular.strength,gloss);
+        state=I.accumulate(state,value,blocked,q.direction,p(normal),
+          gloss?p(specular.view):zero,gloss?specular.strength:0,gloss);
       }
-      if (!total) continue;
-      const measured=I.visibility(lit,total,light.shadowSteps?light.shadowSteps-1:0);
+      if(!state.total)continue;
+      const measured=I.visibility(state.lit,state.total,light.shadowSteps?light.shadowSteps-1:0);
       const visibility=transferVisibility?.(measured)??measured;
-      const level=I.level(total,visibility,intensity,light.points.length);
-      if(shiny&&lit>0)write(specular.out,I.highlight(p(specular.out),p(light.linearRGB),p(transmissionRGB),shine,level,lit));
-      write(out,I.diffuse(p(out),p(volume?light.rgb:light.linearRGB),p(transmissionRGB),level));
+      const result=I.finish(state,visibility,intensity,light.points.length,p(out),!!gloss,
+        gloss?p(specular.out):zero,gloss?p(light.linearRGB):zero,p(volume?light.rgb:light.linearRGB),p(transmissionRGB));
+      if(result.shiny)write(specular.out,result.highlight);
+      write(out,result.diffuse);
     }
     return out;
   }
@@ -197,12 +197,14 @@ export function areas(I,P,cookies,colorSpace){
       for (const ranges of source.rows.values())
         for (const [start, end, points] of ranges) {
           if (end > world.count) current = false;
-          for (let i = start; i < end && current; i++) {
-            const q = i * 16,
-              k = (i - start) * 3;
-            current=I.current({x:data[q],y:data[q+1],z:data[q+2]},
-              {x:points[k],y:points[k+1],z:points[k+2]},alpha?.[i]??data[q+3],data[q+11],
-              !!(owned?.[i]||backdrop.has(i)||boned.has(i)||world.anim?.rig?.bid?.[i]));
+          for(let first=start;first<end&&current;first+=512){
+            const rows=[];
+            for(let i=first;i<Math.min(end,first+512);i++){
+              const q=i*16,k=(i-start)*3;
+              rows.push({actual:{x:data[q],y:data[q+1],z:data[q+2]},expected:{x:points[k],y:points[k+1],z:points[k+2]},
+                alpha:alpha?.[i]??data[q+3],flags:data[q+11],excluded:!!(owned?.[i]||backdrop.has(i)||boned.has(i)||world.anim?.rig?.bid?.[i])});
+            }
+            current=I.retained(rows);
           }
         }
       if (current) {
@@ -215,16 +217,14 @@ export function areas(I,P,cookies,colorSpace){
   function occludes(sources, origin, direction, stop) {
     for (const source of sources) {
       const { min, max } = source.bounds;
-      const {lo:low,hi:high,hit}=I.intersection(p(origin),p(direction),p(min),p(max),stop);
-      if (!hit || high <= low) continue;
-      let depth = low;
-      for (let i = 0; i < 96 && depth < high; i++) {
-        const pos=xyz(I.position(p(origin),p(direction),depth)),
-          q=origin.map((_,i)=>pos[i]),
-          d = source.distance(...q);
-        if (!Number.isFinite(d)) break;
-        if (d < 0.0015 && (!source.accepts || source.accepts(...q))) return true;
-        depth=I.march(depth,d);
+      const span=I.intersection(p(origin),p(direction),p(min),p(max),stop);
+      let state=I.begin(p(origin),p(direction),span);
+      for(let i=1;state.active;i++){
+        const pos=xyz(state.point),q=origin.map((_,k)=>pos[k]);
+        const distance=source.distance(...q);
+        if(!Number.isFinite(distance))break;
+        state=I.advance(p(origin),p(direction),state.depth,span.hi,i,distance);
+        if(state.close&&(!source.accepts||source.accepts(...q)))return true;
       }
     }
     return false;
@@ -237,17 +237,17 @@ export function areas(I,P,cookies,colorSpace){
     const step=numberValue(field.step);
     if(!(step>0))return null;
     const min=xyz(field.min),size=xyz(field.size),data=new Float32Array(size[0]*size[1]*size[2]);
-    for (let z = 0, i = 0; z < size[2]; z++)
-      for (let y = 0; y < size[1]; y++)
-        for (let x = 0; x < size[0]; x++, i++) {
-          const pos=xyz(I.position(field.min,{x,y,z},step));
-          let d = 1e3;
-          for (const s of sources) {
-            const q = s.distance(...pos);
-            if (Number.isFinite(q) && (!s.accepts || s.accepts(...pos))) d = Math.min(d, q);
-          }
-          data[i] = d;
+    for(let z=0;z<size[2];z++)for(let y=0;y<size[1];y++){
+      const queries=I.shadowRow(field,y,z).map(v=>{
+        const pos=xyz(v),distances=[];
+        for(const source of sources){
+          const d=source.distance(...pos);
+          if(Number.isFinite(d)&&(!source.accepts||source.accepts(...pos)))distances.push(d);
         }
+        return distances;
+      });
+      data.set(I.minimumDistances(queries),(z*size[1]+y)*size[0]);
+    }
     return { min, size, step, data };
   }
   return {prepare,transmission,evaluate,staticSources,occludes,shadowField};
@@ -282,7 +282,7 @@ export function emitters(I,A){
       at: xyz(line.at),
       normal: facing,
       up,
-      size: [length + width, width]
+      size:I.lineSize(length,width)
     });
   }
   function follow(graph, node, source) {
@@ -307,7 +307,7 @@ export function emitters(I,A){
       shape: l.shape,
       at: l.at,
       normal: l.normal,
-      size: l.half.map(n => n * 2),
+      size:I.dimensions(...l.half),
       intensity: l.intensity,
       volumeIntensity: l.volumeIntensity,
       samples: l.points.length,

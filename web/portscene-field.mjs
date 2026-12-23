@@ -5,7 +5,7 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
   const P=K.procedural, V=K.V;
   // Keep native fields and their WeakMap-backed sampling, interval and tag plans.
   const {sdfSampler:sampler,sdfTags:tagSampler,sdfTagCatalog:tagCatalog,transformSDF,tagSDF:tag,
-    combineSDF}=P.sceneGraph;
+    combineSDF}=A;
   function rasterFrame({w,h,rgb,alpha}){
     const size=w*h,data=new Uint8Array(size*4);
     for(let base=0;base<size;base+=2048){

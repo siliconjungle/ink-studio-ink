@@ -1,8 +1,12 @@
 module StudioLensOptics;
 import "rig.ink" as r;
+import "portcolor_raised.ink" as transfer;
+
 import "js_math.ink" as m;
 import "geometry_math.ink" as g;
 
+pub fn linearRGB(v:r.Point)->r.Point {return r.point(transfer.decode(v.x),transfer.decode(v.y),transfer.decode(v.z));}
+pub fn encodedRGB(v:r.Point)->r.Point {return r.point(transfer.encode(v.x),transfer.encode(v.y),transfer.encode(v.z));}
 pub fn normal(p:r.Point)->r.Point {return g.divide(p,m.hypot_all([p.x,p.y,p.z]));}
 pub fn dot(a:r.Point,b:r.Point)->f64 {return r.dot(a,b);}
 pub fn cross(a:r.Point,b:r.Point)->r.Point {return r.cross(a,b);}
@@ -87,6 +91,33 @@ pub fn radiance(v:f64,trans:f64,alpha:f64,color:f64,density:f64)->f64 {
 }
 pub fn transmit(trans:f64,alpha:f64)->f64 {return trans*(1f64-alpha);}
 pub fn medium(sum:f64,color:f64,density:f64,sign:f64)->f64 {return sum+color*density*sign;}
+
+// Keep interval order stable at coincident boundaries. In a Float32Array
+// each accumulation rounds before the next interval is evaluated.
+record Event {t:f64,density:f64,rgb:r.Point,sign:f64,}
+record Integral {color:r.Point,trans:f64,count:f64,}
+record MediumState {last:f64,density:f64,rgb:r.Point,}
+fn precision(x:f64,single:Bool)->f64 {return if single {m.fround(x)} else {x};}
+fn segment(state:Integral,prior:MediumState,t:f64,scale:f64,only:Bool,single:Bool)->Integral {
+    if !(prior.density>1e-10f64 && t>prior.last) {return state;}
+    let a=opacity(prior.density,t,prior.last,scale);
+    let q=state.color;
+    let rgb=if only {q} else {r.point(
+        precision(radiance(q.x,state.trans,a,prior.rgb.x,prior.density),single),
+        precision(radiance(q.y,state.trans,a,prior.rgb.y,prior.density),single),
+        precision(radiance(q.z,state.trans,a,prior.rgb.z,prior.density),single))};
+    return Integral{color:rgb,trans:precision(transmit(state.trans,a),single),count:state.count+1f64};
+}
+pub fn analytic(events:List<Event>,scale:f64,only:Bool,single:Bool)->Integral {
+    var state:Integral=Integral{color:r.zero(),trans:1f64,count:0f64};
+    var prior:MediumState=MediumState{last:0f64,density:0f64,rgb:r.zero()};
+    for event in events {
+        state=segment(state,prior,event.t,scale,only,single);
+        let next=r.add(prior.rgb,r.scale(r.scale(event.rgb,event.density),event.sign));
+        prior=MediumState{last:event.t,density:prior.density+event.density*event.sign,rgb:next};
+    }
+    return state;
+}
 
 // Cube map texel centers. Project out-of-face bilinear taps back to the
 // neighboring face using the same major-axis tie break as direct lookups.

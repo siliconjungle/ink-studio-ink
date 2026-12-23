@@ -98,6 +98,16 @@ export function volumes(I,volumeLight){
       return volumeLight.integrate(hits, origin, direction, stop, result, options);
     result[0] = result[1] = result[2] = 0;
     result[3] = 1;
+    if(Array.isArray(result)||result instanceof Float32Array||result instanceof Float64Array){
+      const only=!!options?.extinctionOnly;
+      const events=hits.map(([t,v,sign])=>({t,density:v.density,sign,rgb:only?{x:0,y:0,z:0}:point(v.rgb)}));
+      const value=I.analytic(events,scale,only,result instanceof Float32Array);
+      if(counters&&value.count)counters.analyticSegments+=value.count;
+      [result[0],result[1],result[2]]=unpack(value.color);
+      result[3]=numberValue(value.trans);
+      return result;
+    }
+    // Unusual output buffers can coerce each assignment differently.
     const rgb = [0, 0, 0];
     let density = 0,
       last = 0;

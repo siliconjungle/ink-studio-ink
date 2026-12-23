@@ -3,6 +3,8 @@ import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "geometry_math.ink" as g;
 import "rig.ink" as r;
+import "portlens_project.ink" as projection;
+import "portcolor_raised.ink" as transfer;
 pub fn sub(a:r.Point,b:r.Point)->r.Point {return r.sub(a,b);}
 pub fn cross(a:r.Point,b:r.Point)->r.Point {return r.cross(a,b);}
 pub fn dot(a:r.Point,b:r.Point)->f64 {return r.dot(a,b);}
@@ -68,6 +70,29 @@ pub fn transmit(at:r.Point,p:r.Point,axis:r.Point)->Ray {
     return Ray{direction:g.divide(d,scale),dist:-r.dot(d,axis)/scale};
 }
 pub fn position(at:r.Point,d:r.Point,t:f64)->r.Point {return r.add(at,r.scale(d,t));}
+record Emitter {basis:r.Matrix,half:List<f64>,points:List<r.Point>,rgb:r.Point,linear:r.Point,upLength:f64,}
+pub fn emitter(at:r.Point,normal:r.Point,up:r.Point,custom:Bool,w:f64,h:f64,size:f64,shape:String,hex:f64)->Emitter {
+    let fallback=if g.abs(normal.y)>0.95f64 {r.point(0f64,0f64,1f64)} else {r.point(0f64,1f64,0f64)};
+    let right=r.cross(if custom {up} else {fallback},normal);
+    let len=magnitude(right);
+    let u=if len<1e-8f64 {r.zero()} else {g.divide(right,len)};
+    let v=r.cross(normal,u);
+    let bits=n.uint32(hex);
+    let rgb=g.divide(r.point(f64_from_u32(wrapping_shr(bits,16)),f64_from_u32(wrapping_shr(bits,8)&255),f64_from_u32(bits&255)),255f64);
+    let linear=r.point(transfer.decode(rgb.x),transfer.decode(rgb.y),transfer.decode(rgb.z));
+    let points=grid(at,u,v,w*0.5f64,h*0.5f64,size,shape=="line",shape=="disk");
+    return Emitter{basis:r.axes(normal,u,v),half:[w*0.5f64,h*0.5f64],points:points,rgb:rgb,linear:linear,upLength:len};
+}
+pub fn dimensions(w:f64,h:f64)->List<f64> {return [w*2f64,h*2f64];}
+pub fn lineSize(len:f64,width:f64)->List<f64> {return [len+width,width];}
+record Step {active:Bool,close:Bool,depth:f64,point:r.Point,}
+fn query(at:r.Point,d:r.Point,t:f64,limit:f64,i:f64,hit:Bool,close:Bool)->Step {
+    return Step{active:hit && i<96f64 && t<limit,close:close,depth:t,point:position(at,d,t)};
+}
+pub fn begin(at:r.Point,d:r.Point,s:Span)->Step {return query(at,d,s.lo,s.hi,0f64,s.hit,false);}
+pub fn advance(at:r.Point,d:r.Point,t:f64,limit:f64,i:f64,distance:f64)->Step {
+    return query(at,d,march(t,distance),limit,i,is_finite(distance),is_finite(distance) && distance<0.0015f64);
+}
 pub fn outside(at:r.Point,p:r.Point,radius:f64,x:f64,y:f64)->Bool {
     return magnitude(r.sub(p,at))>=radius+m.hypot_all([x,y]);
 }
@@ -98,6 +123,64 @@ pub fn highlight(base:r.Point,c:r.Point,t:r.Point,shine:f64,level:f64,lit:f64)->
 }
 pub fn current(a:r.Point,b:r.Point,alpha:f64,flags:f64,excluded:Bool)->Bool {
     return !excluded && a.x==b.x && a.y==b.y && a.z==b.z && alpha>=1f64 && (n.uint32(n.round(flags)) & 33295)==0;
+}
+record Lamp {normal:r.Point,radius:f64,bias:f64,lineLight:Bool,two:Bool,}
+record LightRay {direction:r.Point,distance:f64,cosine:f64,active:Bool,}
+record Totals {total:f64,lit:f64,shine:f64,}
+record Finish {diffuse:r.Point,highlight:r.Point,shiny:Bool,}
+pub fn gloss(roughness:f64,strength:f64,normal:r.Point,eye:r.Point)->f64 {
+    let value=1f64-roughness;
+    if value>0f64 && strength>0f64 && r.dot(normal,eye)>0f64 {return value;}
+    return 0f64;
+}
+pub fn strength(at:r.Point,p:r.Point,radius:f64,x:f64,y:f64,intensity:f64,contribution:f64)->f64 {
+    if outside(at,p,radius,x,y) {return 0f64;}
+    return intensity*contribution;
+}
+pub fn incident(sample:r.Point,p:r.Point,normal:r.Point,lamp:Lamp)->LightRay {
+    let q=ray(sample,p);
+    return LightRay{direction:q.direction,distance:q.dist,cosine:r.dot(normal,q.direction),active:q.dist>lamp.bias && q.dist<lamp.radius};
+}
+pub fn energy(q:LightRay,lamp:Lamp,receive:f64,volume:Bool,anisotropy:f64,direction:r.Point)->f64 {
+    let phase=if volume && anisotropy!=0f64 {projection.phase(anisotropy,r.dot(direction,q.direction))} else {1f64};
+    return amount(q.direction,lamp.normal,if volume {1f64} else {receive},q.distance,lamp.radius,lamp.lineLight,lamp.two,phase);
+}
+pub fn accumulate(state:Totals,value:f64,blocked:Bool,dir:r.Point,normal:r.Point,eye:r.Point,power:f64,gloss:f64)->Totals {
+    let total=state.total+value;
+    if blocked {return Totals{total:total,lit:state.lit,shine:state.shine};}
+    let added=if gloss>0f64 {specular(dir,eye,normal,value,power,gloss)} else {0f64};
+    return Totals{total:total,lit:state.lit+value,shine:state.shine+added};
+}
+pub fn finish(state:Totals,visible:f64,power:f64,count:f64,base:r.Point,shiny:Bool,prior:r.Point,linear:r.Point,color:r.Point,trans:r.Point)->Finish {
+    let gain=level(state.total,visible,power,count);
+    let active=shiny && state.lit>0f64;
+    let bright=if active {highlight(prior,linear,trans,state.shine,gain,state.lit)} else {prior};
+    return Finish{diffuse:diffuse(base,color,trans,gain),highlight:bright,shiny:active};
+}
+record Caster {actual:r.Point,expected:r.Point,alpha:f64,flags:f64,excluded:Bool,}
+pub fn retained(rows:List<Caster>)->Bool {
+    var valid:Bool=true;
+    for row in rows {
+        valid=valid && current(row.actual,row.expected,row.alpha,row.flags,row.excluded);
+    }
+    return valid;
+}
+pub fn shadowRow(field:Field,y:f64,z:f64)->List<r.Point> {
+    var points:Buffer<r.Point>=Buffer.empty();
+    for i in 0..128 {
+        let x=f64_from_u32(i);
+        if x<field.size.x {points=points.push(position(field.min,r.point(x,y,z),field.step));}
+    }
+    return points.freeze();
+}
+pub fn minimumDistances(queries:List<List<f64>>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for distances in queries {
+        var closest:f64=1000f64;
+        for d in distances {closest=m.min(closest,d);}
+        out=out.push(closest);
+    }
+    return out.freeze();
 }
 record Span {lo:f64,hi:f64,hit:Bool,}
 fn clip(s:Span,p:f64,d:f64,min:f64,max:f64)->Span {

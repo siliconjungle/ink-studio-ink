@@ -192,13 +192,14 @@ export function media(I,opticalMaterials,areas,shared={}){
         !Number.isSafeInteger(steps) || steps < 1 || steps > 256 || !Number.isFinite(safety) || safety <= 0 || safety > 1)
       throw new RangeError('Invalid density occluder settings');
     function hitDistance(x, y, z, direction, stop) {
-      let distance = bias;
-      for (let i = 0; i < steps && distance < stop; i++) {
-        const d = field(...unpack(I.advance({x,y,z},p(direction),distance)));
-        if (d < 0) return distance;
-        distance = numberValue(I.march(distance,step,d,safety));
+      if(!(bias<stop))return Infinity;
+      const origin={x,y,z};
+      let state=I.query(origin,p(direction),bias,stop,steps,0,step,safety,0);
+      for(let i=1;state.active;i++){
+        const d=field(...unpack(state.pos));
+        state=I.query(origin,p(direction),state.distance,stop,steps,i,step,safety,+d);
       }
-      return Infinity;
+      return state.hit?state.distance:Infinity;
     }
     const hit = (x,y,z,direction,stop) => hitDistance(x,y,z,direction,stop) !== Infinity;
     hit.hitDistance = hitDistance;
@@ -215,25 +216,29 @@ export function media(I,opticalMaterials,areas,shared={}){
 
   function illuminateLocal(light, output, x, y, z, direction, anisotropy, shadow, mediumShadows) {
     if (!light.intensity) return;
-    const delta=I.difference(p(light.at),{x,y,z});
-    const range=numberValue(I.magnitude(delta));
-    if (range >= light.radius || range <= 1e-6) return;
-    const toLight=unpack(I.divide(delta,range));
+    const ray=I.localRay(p(light.at),{x,y,z},light.radius,light.intensity);
+    if(!ray.active)return;
+    const range=ray.distance,toLight=unpack(ray.direction);
     const weight = spotWeight(light, toLight);
     if (!weight) return;
-    if (shadow && light.castsShadow !== false && shadow(x, y, z, toLight, range)) return;
+    if (I.localShadow(!!shadow,light.castsShadow!==false,weight)&&shadow(x,y,z,toLight,range))return;
     const scatter = anisotropy ? I.scatter(anisotropy,dot(direction,toLight)) : 1;
     const medium = mediumShadows && light.mediumTransmission ? light.mediumTransmission(x, y, z) : 1;
     const amount = numberValue(I.power(light.intensity,weight,range,light.radius,scatter,medium));
     const transmission=light.cookie?.rgb?light.cookie.rgb(toLight):[1,1,1];
     const color = light.paletteField?.apply(amount, light.rgb, [0, 0, 0]) ?? light.rgb;
-    for (let i = 0; i < 3; i++) output[i]=numberValue(I.add(output[i],color[i],amount,transmission[i]));
+    [output[0],output[1],output[2]]=unpack(I.addLight(p(output),p(color),amount,p(transmission)));
   }
 
   function addLocal(media, x, y, z, output, direction, anisotropy = 0) {
     const { point, locals, localShadows, localShadow: shadow = media.shadow } = media;
     const localShadow = localShadows === false ? null : shadow;
-    if(media.areas?.length){const rgb=areas.evaluate(media.areas,[x,y,z],[0,0,0],[0,0,0],{volume:true,direction,anisotropy,shadow:localShadow?(o,d,s)=>localShadow(...o,d,s):null});for(let k=0;k<3;k++)output[k]+=rgb[k];}
+    if(media.areas?.length){
+      const rgb=areas.evaluate(media.areas,[x,y,z],[0,0,0],[0,0,0],{
+        volume:true,direction,anisotropy,shadow:localShadow?(o,d,s)=>localShadow(...o,d,s):null
+      });
+      [output[0],output[1],output[2]]=unpack(I.addLight(p(output),p(rgb),1,{x:1,y:1,z:1}));
+    }
     if (point) illuminateLocal(point, output, x, y, z, direction, anisotropy, localShadow, localShadows !== false);
     if (locals) for (const light of locals)
       illuminateLocal(light, output, x, y, z, direction, anisotropy, localShadow, localShadows !== false);
@@ -247,21 +252,30 @@ export function media(I,opticalMaterials,areas,shared={}){
     return {
       filter(color, depth, time, key, { owners, boundaries, frames, source, lighting, stats } = {}) {
         const ages = frames && new Uint8Array(depth.length).fill(1);
-        if (last && last.key === key && frames === last.frames && source === last.source && lighting === last.lighting &&
-            time > last.time && time - last.time <= maxGap && last.depth.length === depth.length) {
-          for (let p = 0; p < depth.length; p++) {
-            if (owners?.[p] !== last.owners?.[p] || boundaries?.[p] || last.boundaries?.[p]) continue;
-            const offset = p * 4;
-            if(!I.accept(depth[p],last.depth[p],color[offset+3],last.color[offset+3],depthTolerance,!!ages))continue;
-            const blend = ages ? 1 - 1 / (ages[p] = Math.min(frames, last.ages[p] + 1)) : weight;
-            if (ages && stats && (color[offset + 3] < 1 || last.color[offset + 3] < 1)) {
-              stats.historyPixels++;
-              stats.historyFrames = Math.max(stats.historyFrames, ages[p]);
+        const same=!!last&&last.key===key&&frames===last.frames&&source===last.source&&lighting===last.lighting&&last.depth.length===depth.length;
+        if(same&&I.reuse(same,+time,+last.time,maxGap)){
+          const rgba=(data,j)=>({r:data[j],g:data[j+1],b:data[j+2],a:data[j+3]});
+          for(let start=0;start<depth.length;start+=512){
+            const rows=[];
+            for(let i=start;i<Math.min(start+512,depth.length);i++)rows.push({
+              z:depth[i],last:last.depth[i],age:last.ages?.[i]??1,
+              color:rgba(color,4*i),previous:rgba(last.color,4*i),
+              blocked:owners?.[i]!==last.owners?.[i]||!!boundaries?.[i]||!!last.boundaries?.[i]
+            });
+            const output=I.filterRows(rows,!!ages,+frames||0,depthTolerance,weight);
+            if(stats&&output.count){
+              stats.historyPixels+=output.count;
+              stats.historyFrames=Math.max(stats.historyFrames,output.maxAge);
             }
-            for (let c = 0; c < (ages ? 3 : 4); c++) {
-              const i = offset + c;
-              color[i] = numberValue(I.blend(color[i],last.color[i],blend));
-            }
+            output.pixels.forEach(({changed,age,color:c},i)=>{
+              if(!changed)return;
+              const j=(start+i)*4;
+              color[j]=numberValue(c.r);
+              color[j+1]=numberValue(c.g);
+              color[j+2]=numberValue(c.b);
+              if(ages)ages[start+i]=age;
+              else color[j+3]=numberValue(c.a);
+            });
           }
         }
         last = { time, key, depth: depth.slice(), color: color.slice(), ages, frames, source, lighting,

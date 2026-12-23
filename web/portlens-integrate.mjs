@@ -61,19 +61,17 @@ export function integration(I,addLocal){
     for (const [end, volume, sign] of segments) {
       if (hasField && result[3] < .001) break;
       if (active.size && end > last) {
-        let minStep = flash ? flash.step * stepScale : Infinity;
-        for (const v of active) {
-          if (v.type === 'field'||v.lit||v.paletteField) minStep = Math.min(minStep, v.step * stepScale);
-          if (v.densityField) minStep = Math.min(minStep, v.densityField.step * stepScale);
-          if (v.depthBand?.sample) minStep = Math.min(minStep, v.depthBand.step * stepScale);
-        }
-        if (minStep === Infinity) {
-          let density = 0;
-          rgb.fill(0);
-          for (const v of active) {
-            density += v.density;
-            if(!extinctionOnly)write(rgb,I.add(p(rgb),v.density,p(v.rgb)));
-          }
+        const volumes=[...active];
+        const controls=volumes.map(v=>({
+          step:v.type==='field'||v.lit||v.paletteField?+v.step:Infinity,
+          density:v.densityField?+v.densityField.step:Infinity,
+          band:v.depthBand?.sample?+v.depthBand.step:Infinity,field:v.type==='field',skip:!!v.field?.skip
+        }));
+        const plan=I.schedule(controls,flash?flash.step*stepScale:Infinity,stepScale,rateFloor,scatteringStride,!cloudShadow&&!flash,!!skip);
+        if(plan.analytic){
+          const constant=I.constant(volumes.map(v=>({density:v.density,rgb:extinctionOnly?zero:p(v.rgb)})));
+          const density=numberValue(constant.density);
+          write(rgb,constant.rgb);
           if (counters) counters.analyticSegments++;
           if (cloudShadow) {
             // Sample the changing light along the segment while keeping analytic extinction.
@@ -84,11 +82,10 @@ export function integration(I,addLocal){
             }
           } else blend(density, effectiveLength?.(last,end) ?? end-last);
         } else {
-          const step = Math.max(minStep, rateFloor);
-          const volumes = [...active];
-          const stochastic = scatteringStride > 1 && volumes.length === 1 && volumes[0].type === 'field' && !cloudShadow && !flash;
+          const step=numberValue(plan.step),stochastic=plan.stochastic;
           let weight = 0, count = 0, pickedDepth, pickedValue, pickedColor;
-          const gaps = skip && volumes.some(v=>v.type === 'field' && v.field.skip) ? new Float64Array(volumes.length) : null;
+          const gaps=plan.gaps?new Array(volumes.length):null;
+          let mask;
           for (let t = last; t < end && (!hasField || result[3] >= .001);) {
             const {distance,depth,stop:stalled}=I.interval(t,end,step,jitter);
             if(stalled)break;
@@ -97,7 +94,6 @@ export function integration(I,addLocal){
             if (gaps) {
               // Check occupancy before evaluating lighting, exposure, or cutout samplers.
               const [x,y,z]=position(t);
-              let empty = Infinity;
               for (let i=0;i<volumes.length;i++) {
                 const v = volumes[i];
                 let gap = 0;
@@ -105,13 +101,13 @@ export function integration(I,addLocal){
                   if (counters) counters.skipTests++;
                   gap = v.field.skip(x,y,z,direction,time);
                 }
-                gaps[i] = gap >= distance ? gap : 0;
-                empty = Math.min(empty,gaps[i]);
+                gaps[i]=+gap;
               }
-              if (empty >= distance) {
-                const jump = I.jump(empty,distance,end-t,step);
-                if (counters) counters.skippedSteps += Math.ceil(jump/step-1e-9);
-                t += jump;
+              const occupancy=I.occupancy(gaps,distance,end-t,step);
+              mask=occupancy.mask;
+              if(occupancy.jump){
+                if(counters)counters.skippedSteps+=occupancy.count;
+                t+=occupancy.jump;
                 continue;
               }
             }
@@ -124,7 +120,7 @@ export function integration(I,addLocal){
             let density = 0;
             rgb.fill(0);
             for (let i=0;i<volumes.length;i++) {
-              if (gaps?.[i] >= distance) continue;
+              if(mask?.[i])continue;
               const v = volumes[i];
               if (counters && (v.densityField || v.depthBand?.sample)) counters.densitySamples++;
               const localDensity = I.local(v.density,v.densityField?.sample(x,z)??1,v.depthBand?.sample?.(x,y,z,options)??1,mist);

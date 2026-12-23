@@ -21,6 +21,45 @@ pub fn jump(empty:f64,distance:f64,left:f64,step:f64)->f64 {
     if empty<=distance {return distance;}
     return m.min(left,m.max(1f64,floor(empty/step))*step);
 }
+record Controls {step:f64,density:f64,band:f64,field:Bool,skip:Bool,}
+record Plan {analytic:Bool,step:f64,stochastic:Bool,gaps:Bool,}
+pub fn schedule(rows:List<Controls>,flash:f64,scale:f64,rate:f64,stride:f64,clear:Bool,skip:Bool)->Plan {
+    let infinity=f64_from_bits(9218868437227405312);
+    var step:f64=flash;
+    var gaps:Bool=false;
+    var hasField:Bool=false;
+    for row in rows {
+        if row.step!=infinity {step=m.min(step,row.step*scale);}
+        if row.density!=infinity {step=m.min(step,row.density*scale);}
+        if row.band!=infinity {step=m.min(step,row.band*scale);}
+        if row.field {hasField=true;}
+        if row.field && row.skip {gaps=true;}
+    }
+    return Plan{analytic:step==infinity,step:m.max(step,rate),gaps:gaps && skip,
+        stochastic:stride>1f64 && length(rows)==1 && hasField && clear};
+}
+record Constant {density:f64,rgb:r.Point,}
+pub fn constant(rows:List<Constant>)->Constant {
+    var density:f64=0f64;
+    var rgb:r.Point=r.zero();
+    for row in rows {
+        density=density+row.density;
+        rgb=add(rgb,row.density,row.rgb);
+    }
+    return Constant{density:density,rgb:rgb};
+}
+record Gaps {mask:List<Bool>,jump:f64,count:f64,}
+pub fn occupancy(values:List<f64>,distance:f64,left:f64,step:f64)->Gaps {
+    var empty:f64=f64_from_bits(9218868437227405312);
+    var mask:Buffer<Bool>=Buffer.empty();
+    for value in values {
+        let gap=value>=distance;
+        empty=m.min(empty,if gap {value} else {0f64});
+        mask=mask.push(gap);
+    }
+    let amount=if empty>=distance {jump(empty,distance,left,step)} else {0f64};
+    return Gaps{mask:mask.freeze(),jump:amount,count:ceil(amount/step-1e-9f64)};
+}
 record Step {distance:f64,depth:f64,stop:Bool,}
 pub fn interval(t:f64,end:f64,step:f64,jitter:f64)->Step {
     let distance=m.min(end-t,step);

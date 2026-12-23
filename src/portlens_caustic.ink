@@ -87,4 +87,60 @@ pub fn weights(radius:f64)->List<f64> {
     for value in output.freeze() {scaled=scaled.push(value/total);}
     return scaled.freeze();
 }
+// Work one scanline at a time so image size does not determine ABI
+// allocation size. Each line is a sequence of interleaved RGB triples.
+fn convolve(values:List<f64>,index:f64,kernel:List<f64>,radius:f64)->f64 {
+    var result:f64=0f64;
+    var offset:f64=index-radius*3f64;
+    for k in kernel {
+        if offset>=0f64 {result=result+k*values.at_or(n.uint32(offset),0f64);}
+        offset=offset+3f64;
+    }
+    return result;
+}
+pub fn blurLine(values:List<f64>,kernel:List<f64>,radius:f64)->List<f64> {
+    var result:Buffer<f64>=Buffer.empty();
+    var index:f64=0f64;
+    for value in values {
+        result=result.push(convolve(values,index,kernel,radius));
+        index=index+1f64;
+    }
+    return result.freeze();
+}
+record Interval {lo:f64,hi:f64,mid:f64,remaining:f64,}
+pub fn start(back:f64,limit:f64,flat:Bool,sag:f64)->Interval {
+    let lo=back-limit;
+    let hi=back+limit;
+    let mid=if flat {back+sag} else {(lo+hi)/2f64};
+    return Interval{lo:lo,hi:hi,mid:mid,remaining:if flat {0f64} else {13f64}};
+}
+pub fn refine(state:Interval,back:f64,sag:f64)->Interval {
+    let low=state.mid<back+sag;
+    let lo=if low {state.mid} else {state.lo};
+    let hi=if low {state.hi} else {state.mid};
+    return Interval{lo:lo,hi:hi,mid:(lo+hi)/2f64,remaining:state.remaining-1f64};
+}
+fn clamped(x:f64,size:f64)->f64 {return m.max(-size,m.min(size,x));}
+pub fn stencil(x:f64,y:f64,w:f64,h:f64)->List<r.Point> {
+    let dx=w*1e-4f64;
+    let dy=h*1e-4f64;
+    let a=clamped(x+dx,w/2f64);
+    let b=clamped(x-dx,w/2f64);
+    let c=clamped(y+dy,h/2f64);
+    let d=clamped(y-dy,h/2f64);
+    return [r.point(a,y,a-b),r.point(b,y,0f64),r.point(x,c,c-d),r.point(x,d,0f64)];
+}
+pub fn surface(a:f64,b:f64,c:f64,d:f64,dx:f64,dy:f64)->r.Point {
+    return unit((a-b)/dx,(c-d)/dy,-1f64);
+}
+pub fn incident(p:r.Point,pose:Pose,point:Bool)->r.Point {
+    if point {return unit(p.x-pose.px,p.y-pose.py,p.z);}
+    return r.point(0f64,0f64,1f64);
+}
+pub fn accumulate(rgb:r.Point,tint:r.Point,q:f64,channel:f64)->r.Point {
+    if channel<0f64 {return r.add(rgb,r.scale(tint,q));}
+    if channel==0f64 {return r.point(rgb.x+q*tint.x,rgb.y,rgb.z);}
+    if channel==1f64 {return r.point(rgb.x,rgb.y+q*tint.y,rgb.z);}
+    return r.point(rgb.x,rgb.y,rgb.z+q*tint.z);
+}
 pub fn expose(q:f64,exposure:f64)->f64 {return n.round(255f64*(-m.expm1(-q*exposure)));}

@@ -7,11 +7,12 @@ import {installCamera as install} from '../web/portlens.mjs';
 const {near:compareExact,vec,number,random,report}=suite('Camera lens and staging');
 const near=(expected,actual,label)=>compareExact(expected,actual,label,0);
 const read=path=>path.split('.').reduce((v,k)=>v[k],original);
-const modules={portlens_core:core,portlens_scalar:scalar};
+import {functions as targets} from '../build/portlens/targets.mjs';
+const modules={portlens_targets:targets,portlens_core:core,portlens_scalar:scalar};
 const api={},pending=new Set();
 install({ink:key=>modules[key],original:read,provide(path,fn,options){
   assert.equal(typeof read(path),'function');
-  assert.equal(!!options?.partial,/cameraStaging\.(prepare|inspect)$/.test(path));
+  assert.equal(!!options?.partial,false);
   assert(!pending.has(path));
   pending.add(path);
   api[path]=fn;
@@ -111,12 +112,21 @@ check(S+'orbit',{pitch:[-1,1],yaw:[0,2*Math.PI],distance:[2,10]},1);
 invalid(S+'orbit',{pitch:[-2,1]});
 invalid(S+'orbit',{distance:[1,10]},2);
 check(S+'prepare',false);
+check(S+'prepare',{depthOfField:[{depth:[1,2],radius:2},{depth:[0,1],radius:1}]});
+invalid(S+'prepare',{depthOfField:[{depth:[1,3],radius:1},{depth:[1,2],radius:1}]});
+invalid(S+'prepare',{subjects:[{id:'hero',select:{unknown:1}}]});
 invalid(S+'prepare',{depthOfField:[{depth:[1,3],radius:1},{depth:[2,4],radius:1}]});
 const profile=check(S+'prepare',{guides:{center:true},subjects:[
   {id:'a',select:{object:'a'},minPixels:5},{id:'b',select:{object:'b'}}],
   depthOfField:[{depth:[3,7],radius:2},{depth:[0,3],radius:1.5,feather:.4}]});
 const inspected=check(S+'inspect',profile,{count:1,renderMetadata:{objects:['a']}},
   {w:10,h:3,splatId:new Uint32Array([1,0,1,2])});
+const metadata={objects:['a'],targets:[{tags:['lit'],prefabs:['car']}]};
+const subjects=Array.from({length:32},(_,i)=>({id:'subject'+i,select:i===31?{tag:'lit',prefab:'car',mediumKind:'glass'}:{object:i}}));
+const world={count:1,renderMetadata:metadata,data:new Float32Array(16)};
+world.data[11]=256;
+const ids=new Uint32Array(1100);ids[1027]=1;
+check(S+'inspect',check(S+'prepare',{subjects}),world,{w:55,h:20,splatId:ids});
 check(S+'guideCommands',inspected);
 check(S+'guideCommands',inspected,5,8);
 check(S+'inspect',check(S+'prepare',true),{}, {w:4,h:4});

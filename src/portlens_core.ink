@@ -5,6 +5,25 @@ import "js_trig.ink" as t;
 import "js_number.ink" as n;
 import "js_math.ink" as numeric;
 
+record Band {near:f64,far:f64,radius:f64,feather:f64,}
+record Bands {ordered:List<Band>,overlap:Bool,}
+pub fn orderBands(bands:List<Band>)->Bands {
+    var out:Buffer<Band>=Buffer.empty();
+    var last:f64=-1f64;
+    var end:f64=-1f64;
+    var overlap:Bool=false;
+    for item in bands {
+        var best:Band=Band{near:f64_from_bits(9218868437227405312),far:0f64,radius:0f64,feather:0f64};
+        for band in bands {
+            if band.near>last && band.near<best.near {best=band;}
+        }
+        if !is_finite(best.near) || best.near<end {overlap=true;}
+        last=best.near;
+        end=best.far;
+        out=out.push(best);
+    }
+    return Bands{ordered:out.freeze(),overlap:overlap};
+}
 pub fn normalized(x:f64)->Bool {return x>=0f64 && x<=1f64;}
 pub fn interval(a:f64,b:f64,lo:f64,hi:f64)->Bool {return a>=lo && b<=hi && a<=b;}
 pub fn bound(x:f64,a:f64,b:f64)->f64 {return r.max(a,r.min(b,x));}

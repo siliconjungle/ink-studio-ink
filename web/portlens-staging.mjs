@@ -1,4 +1,5 @@
 // Profile validation and buffer ownership follow ink-studio/src/camera-staging.js.
+import * as selectors from './portlens-selectors.mjs';
 const color=(rgb,k)=>({x:rgb[k],y:rgb[k+1],z:rgb[k+2]});
 export function staging(I,S,lens,targets){
   const turn = 2 * Math.PI, halfTurn = Math.PI / 2;
@@ -44,10 +45,10 @@ export function staging(I,S,lens,targets){
     const rows = Array.from(subjects, subject => {
       check(keys(subject, ['id', 'select', 'minPixels', 'minWidth', 'minHeight']), 'invalid framing subject');
       const { id, select, minPixels = 1, minWidth = 1, minHeight = 1 } = subject;
-      check(targets.name(id) && !names.has(id) && [minPixels, minWidth, minHeight].every(n => integer(n, 1, 1e8)),
+      check(selectors.name(id) && !names.has(id) && [minPixels, minWidth, minHeight].every(n => integer(n, 1, 1e8)),
         'subject IDs must be unique and minimum pixel counts positive');
       names.add(id);
-      return { id, select: targets.prepare(select), minPixels, minWidth, minHeight };
+      return { id, select: selectors.prepare(select), minPixels, minWidth, minHeight };
     });
     check(depthOfField === false || Array.isArray(depthOfField) && depthOfField.length <= 16, 'expected up to 16 focus bands');
     const bands = Array.from(depthOfField || [], band => {
@@ -55,11 +56,12 @@ export function staging(I,S,lens,targets){
       const { depth, radius, feather = 0 } = band;
       check(interval(depth, 0, Infinity) && depth[0] < depth[1] && between(radius, 0, 8) &&
         between(feather, 0, (depth[1] - depth[0]) / 2), 'focus band needs a depth interval, radius in [0, 8] and a fitting feather');
-      return { depth: depth.slice(), radius, feather };
-    }).sort((a,b) => a.depth[0] - b.depth[0]);
-    check(bands.every((band, i) => !i || bands[i-1].depth[1] <= band.depth[0]), 'focus bands cannot overlap');
+      return {near:depth[0],far:depth[1],radius,feather};
+    });
+    const {ordered,overlap}=I.orderBands(bands);
+    check(!overlap,'focus bands cannot overlap');
     return { orbit: orbit(value.orbit), guides: { safe: safe.slice(), thirds: guides.thirds ?? true, center: guides.center ?? false },
-      subjects: rows, depthOfField: bands };
+      subjects: rows, depthOfField: ordered.map(({near,far,radius,feather})=>({depth:[near,far],radius,feather})) };
   }
 
   function inspect(settings, world, { w, h, splatId }) {
@@ -67,41 +69,28 @@ export function staging(I,S,lens,targets){
     const [sx, sy] = settings.guides.safe;
     const horizontal=I.safe(w,sx),vertical=I.safe(h,sy);
     const safe=[horizontal.x,vertical.x,horizontal.y,vertical.y];
-    const rows = settings.subjects.map(({ id }) => ({ id, pixels: 0, bounds: [w, h, 0, 0] }));
-    if (rows.length) {
-      const index = targets.index(world), matches = new Map(), groups = new Map();
-      for (let p = 0; p < w * h; p++) {
-        const owner = splatId[p];
-        if (!owner || owner > world.count) continue;
-        if (!matches.has(owner)) {
-          const target = index.row(owner - 1);
-          if (!groups.has(target)) groups.set(target, rows.filter((_, i) => targets.matches(settings.subjects[i].select, target)));
-          matches.set(owner, groups.get(target));
+    let boxes=settings.subjects.map(()=>({pixels:0,left:w,top:h,right:0,bottom:0}));
+    if(boxes.length){
+      const match=selectors.matchRows(targets,world,settings.subjects);
+      const cache=new Map();
+      for(let start=0;start<w*h;start+=1024){
+        const batch=[];
+        for(let i=start;i<Math.min(start+1024,w*h);i++){
+          const owner=splatId[i];
+          if(!owner||owner>world.count){batch.push(0);continue;}
+          if(!cache.has(owner))cache.set(owner,match(owner-1));
+          batch.push(cache.get(owner));
         }
-        const x = p % w, y = Math.floor(p / w);
-        for (const row of matches.get(owner)) {
-          row.pixels++;
-          const b = row.bounds;
-          const bx=I.include(b[0],b[2],x),by=I.include(b[1],b[3],y);
-          b[0]=bx.x; b[1]=by.x; b[2]=bx.y; b[3]=by.y;
-        }
+        boxes=targets.inspect(batch,start,w,boxes);
       }
     }
-    for (const [i, row] of rows.entries()) {
-      const [x0,y0,x1,y1] = row.bounds;
-      const { minPixels, minWidth, minHeight } = settings.subjects[i];
-      row.minimum = { pixels: minPixels, width: minWidth, height: minHeight };
-      row.issues = [];
-      if (!row.pixels) {
-        row.bounds = null;
-        row.issues.push('not-visible');
-        continue;
-      }
-      if (x0 === 0 || y0 === 0 || x1 === w || y1 === h) row.issues.push('touches-crop');
-      if (x0 < safe[0] || y0 < safe[1] || x1 > safe[2] || y1 > safe[3]) row.issues.push('outside-safe-area');
-      if (row.pixels < minPixels || x1 - x0 < minWidth || y1 - y0 < minHeight) row.issues.push('undersized');
-    }
-    return { width: w, height: h, safe, guides: settings.guides, subjects: rows, ok: rows.every(row => !row.issues.length) };
+    const subjects=settings.subjects.map(({id,minPixels,minWidth,minHeight},index)=>{
+      const b=boxes[index];
+      const issues=targets.issues(b,w,h,safe[0],safe[1],minPixels,minWidth,minHeight);
+      return {id,pixels:b.pixels,bounds:b.pixels?[b.left,b.top,b.right,b.bottom]:null,
+        minimum:{pixels:minPixels,width:minWidth,height:minHeight},issues};
+    });
+    return {width:w,height:h,safe,guides:settings.guides,subjects,ok:subjects.every(row=>!row.issues.length)};
   }
 
   function guideCommands(report, w = report.width, h = report.height) {

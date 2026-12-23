@@ -53,29 +53,13 @@ export function scene(I,{AreaLights}) {
 
   function box({ center = [0, 0, 0], half = [.5, .5, .5], color: tint = '#b7bccb' } = {}) {
     if (!vector(center, 3) || !vector(half, 3) || half.some(n => n <= 0)) throw new RangeError('Box needs a center and positive half sizes');
-    const vertices=[];
-    for(const z of [-1,1])for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,1]])
-      vertices.push(xyz(I.boxCorner(vec(center),vec(half),x,y,z)));
-    return shell(I,vertices,[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]], () => color(tint));
+    return shell(I,I.boxShell(vec(center),vec(half)),()=>color(tint));
   }
 
   function tube(start, end, { radius = .2, sides = 12, color: tint = '#b7bccb' } = {}) {
     if (!vector(start, 3) || !vector(end, 3) || length(xyz(I.delta(vec(start), vec(end)))) < 1e-7 || !range(radius, 1e-6, 1e4) || !integer(sides, 3, 32))
       throw new RangeError('Tube needs distinct endpoints, a positive radius and 3 to 32 sides');
-    const axis=vec(normalize(xyz(I.delta(vec(end),vec(start)))));
-    const x=vec(normalize(xyz(I.tangent(axis)))), y=I.perpendicular(axis,x);
-    const vertices=[],polygons=[[],[]];
-    for(const endpoint of [start,end])for(let i=0;i<sides;i++){
-      const a=I.angle(i,sides);
-      vertices.push(xyz(I.ring(vec(endpoint),x,y,radius,Math.cos(a),Math.sin(a))));
-    }
-    for(let i=0;i<sides;i++){
-      const j=(i+1)%sides;
-      polygons[0].push(i);
-      polygons[1].push(i+sides);
-      polygons.push([i,j,j+sides,i+sides]);
-    }
-    return shell(I,vertices,polygons, () => color(tint));
+    return shell(I,I.tubeShell(vec(start),vec(end),radius,sides),()=>color(tint));
   }
 
   function triangulate(rings, { z = 0, color: tint = '#b7bccb' } = {}) {

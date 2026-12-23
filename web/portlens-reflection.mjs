@@ -2,7 +2,8 @@
 import {point as p,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 const unpack=v=>xyz(v).map(numberValue);
-export function reflections(I,selectors,shadows,colors,detail){
+import * as selectors from './portlens-selectors.mjs';
+export function reflections(I,detail,S){
   const dot=(a,b)=>numberValue(I.dot(p(a),p(b)));
   const cross=(a,b)=>unpack(I.cross(p(a),p(b)));
   const point = (value, name) => {
@@ -79,7 +80,7 @@ export function reflections(I,selectors,shadows,colors,detail){
         throw new RangeError('Reflection probe bounds must enclose the capture position and have a nonnegative feather');
       region = { min:bounds.min.slice(), max:bounds.max.slice(), feather:bounds.feather ?? 0 };
     }
-    const cast = shadows.prepare({ cast:capture })?.cast;
+    const cast = selectors.mask(capture);
     return { id, at:at.slice(), size, near, ...(region && { bounds:region }), ...(cast && { capture:cast }) };
   }
 
@@ -103,24 +104,10 @@ export function reflections(I,selectors,shadows,colors,detail){
     ];
   }
 
-  const centerTap = [[0, 1]];
-  const linear = colors.prepare('srgb', 'srgb-linear');
-  const srgb = colors.prepare('srgb-linear', 'srgb');
-  const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
-  function directionFor(face, x, y, size) {
-    const { right, up, forward } = faces[face];
-    return unpack(I.direction(p(forward),p(right),p(up),x,y,size));
-  }
-
-  function coordinates(direction,size){
-    const face=I.face(p(direction));
-    const {forward,right,up}=faces[face];
-    const {x,y}=I.uv(p(direction),p(forward),p(right),p(up),size);
-    return [face,numberValue(x),numberValue(y)];
-  }
-
+  const cube=faces.map(({forward,right,up})=>({x:p(forward),y:p(right),z:p(up)}));
+  const zero={x:0,y:0,z:0};
+  const triple=(data,i)=>({x:data[i],y:data[i+1],z:data[i+2]});
   function levels(frames, size) {
-    const temp = [0,0,0], rgb = [0,0,0];
     const result = [{ size, faces:frames.map(frame=>{
       if (frame.w !== size || frame.h !== size || frame.coverage?.length !== size*size ||
           frame.rgb?.length !== size*size*3) throw new RangeError('Invalid reflection probe face');
@@ -128,9 +115,9 @@ export function reflections(I,selectors,shadows,colors,detail){
       for (let i=0;i<size*size;i++) {
         const alpha=frame.coverage[i];
         if (alpha <= 0) continue;
-        for(let c=0;c<3;c++) rgb[c]=frame.rgb[i*3+c]/alpha;
-        linear(rgb,temp);
-        for(let c=0;c<3;c++) packed[i*4+c]=temp[c]*alpha;
+        const color=unpack(S.pack(triple(frame.rgb,i*3),alpha).rgb);
+        if(!color.every(Number.isFinite))throw new RangeError('Color conversion needs finite RGB components');
+        packed.set(color,4*i);
         packed[i*4+3]=alpha;
       }
       return packed;
@@ -140,10 +127,9 @@ export function reflections(I,selectors,shadows,colors,detail){
       size /= 2;
       result.push({ size, faces:prior.map(face=>{
         const packed=new Float32Array(size*size*4);
-        for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-          const i=(y*size+x)*4, p=(y*from+x)*8;
-          for(let c=0;c<4;c++)
-            packed[i+c]=I.down(face[p+c],face[p+c+4],face[p+c+from*4],face[p+c+from*4+4]);
+        for(let y=0;y<size;y++){
+          const rows=Array.from(face.subarray(y*from*8,(y+1)*from*8));
+          packed.set(S.mip(rows,size),y*size*4);
         }
         return packed;
       }) });
@@ -151,47 +137,9 @@ export function reflections(I,selectors,shadows,colors,detail){
     return result;
   }
 
-  function bilinear(level, direction, gain, out) {
-    const { size, faces:images } = level;
-    const [face, x, y] = coordinates(direction,size), ix=Math.floor(x), iy=Math.floor(y);
-    const rx=x-ix, ry=y-iy;
-    for(let j=0;j<2;j++) for(let i=0;i<2;i++) {
-      let row=face, X=ix+i, Y=iy+j;
-      const amount=I.bilinear(gain,rx,ry,!!i,!!j);
-      if (!amount) continue;
-      if (X<0 || X>=size || Y<0 || Y>=size) {
-        [row,X,Y]=coordinates(directionFor(face,X,Y,size),size);
-        X=clamp(Math.round(X),0,size-1);
-        Y=clamp(Math.round(Y),0,size-1);
-      }
-      const offset=(Y*size+X)*4, pixels=images[row];
-      for(let c=0;c<4;c++) out[c]=I.product(out[c],pixels[offset+c],amount);
-    }
-  }
-
-  function block(level, direction, gain, out) {
-    const { size, faces } = level;
-    const [face,x,y] = coordinates(direction,size);
-    const offset = (clamp(Math.round(y),0,size-1)*size+clamp(Math.round(x),0,size-1))*4;
-    for (let c=0;c<4;c++) out[c]=I.product(out[c],faces[face][offset+c],gain);
-  }
-
-  function parallax(probe, point, ray) {
-    if (!probe.bounds) return ray;
-    const { min, max } = probe.bounds;
-    let exit=Infinity;
-    for(let i=0;i<3;i++) {
-      exit=numberValue(I.exitDistance(exit,ray[i],point[i],min[i],max[i]));
-    }
-    const q=unpack(I.parallax(p(point),p(ray),exit,p(probe.at)));
-    const result=point.map((_,i)=>q[i]);
-    return Math.hypot(...result)>1e-8 ? result : ray;
-  }
-
   function sampler(definitions, capture, cache = new Map()) {
     const byId = new Map(definitions.map(entry=>[entry.id,entry]));
-    const filtered = [0,0,0,0], rgb = [0,0,0], sample = { rgb, coverage:0 };
-    const taps = [[-1,.12],[-.5,.23],[0,.30],[.5,.23],[1,.12]];
+    const rgb = [0,0,0], sample = { rgb, coverage:0 };
     function read(id, point, ray, roughness, axis, captureDetail, sizeLimit) {
       const probe=byId.get(id);
       if (!probe) return null;
@@ -208,48 +156,26 @@ export function reflections(I,selectors,shadows,colors,detail){
         cache.set(key,levels(faces.map((_,i)=>capture(captureProbe,i)),size));
       }
       const mip=cache.get(key), [along,across]=roughness;
-      const [spread,low,fraction]=unpack(I.levels(along,across,size,mip.length-1));
-      const high=Math.min(low+1,mip.length-1);
-      filtered.fill(0);
-      const tap = (direction, weight) => {
-        const sample=parallax(probe,point,direction);
-        bilinear(mip[low],sample,weight*(1-fraction),filtered);
-        if(fraction) bilinear(mip[high],sample,weight*fraction,filtered);
-      };
-      if (captureDetail) {
-        const {settings,depth,pixelAngle,axis:grain,sharp} = captureDetail;
-        const [core,tail,far]=unpack(I.mix(settings.core,detail.weight(settings,depth)));
-        if (core) bilinear(mip[0],parallax(probe,point,sharp),core,filtered);
-        if (tail) {
-          const n=unpack(I.normal(p(ray)));
-          const normal=ray.map((_,i)=>n[i]);
-          const projected=unpack(I.tangent(p(grain),p(normal)));
-          let u=grain.map((_,i)=>projected[i]);
-          if (Math.hypot(...u)<1e-8) u = cross(normal, Math.abs(normal[1])<.8 ? [0,1,0] : [1,0,0]);
-          const unit=unpack(I.normal(p(u)));
-          u=u.map((_,i)=>unit[i]);
-          const v=cross(normal,u);
-          detail.streak(Math.hypot(spread,settings.stretch[0]*pixelAngle),settings.stretch[1]*pixelAngle,tail,
-            (a,b,gain)=>{
-              const shifted=unpack(I.offset(p(ray),p(u),p(v),a,b));
-              tap(ray.map((_,i)=>shifted[i]),gain);
-            });
+      const lod=I.levels(along,across,size,mip.length-1);
+      const region={at:p(probe.at),position:p(point),single:point instanceof Float32Array,bounded:!!probe.bounds,
+        min:probe.bounds?p(probe.bounds.min):zero,max:probe.bounds?p(probe.bounds.max):zero};
+      const {settings,depth,pixelAngle,axis:grain,sharp}=captureDetail??{};
+      const style={core:settings?.core??0,far:settings?detail.weight(settings,depth):0,angle:pixelAngle??0,
+        grain:grain?p(grain):zero,typed:grain instanceof Float32Array,sharp:sharp?p(sharp):zero,
+        cluster:settings?.cluster??1,x:settings?.stretch?.[0]??0,y:settings?.stretch?.[1]??0};
+      const plan=S.plan(region,p(ray),ray instanceof Float32Array,axis?p(axis):zero,!!axis,style,!!captureDetail,lod,size,mip.length-1);
+      let filtered={rgb:zero,alpha:0};
+      for(const tap of plan){
+        const level=mip[tap.level];
+        for(const {face,index,gain} of S.texels(tap,level.size,cube)){
+          const pixels=level.faces[face];
+          filtered=S.accumulate(filtered,triple(pixels,index),pixels[index+3],gain);
         }
-        if (far) {
-          const count=I.cluster(size,pixelAngle,settings.cluster,mip.length-1);
-          const level=Math.floor(count), blend=count-level, direction=parallax(probe,point,sharp);
-          block(mip[level],direction,far*(1-blend),filtered);
-          if (blend) block(mip[level+1],direction,far*blend,filtered);
-        }
-      } else for (const [offset,weight] of spread && axis ? taps : centerTap) {
-        const shifted=offset&&unpack(I.shift(p(ray),p(axis),offset,spread));
-        tap(offset ? ray.map((_,i)=>shifted[i]) : ray,weight);
       }
-      const alpha=filtered[3];
-      if(alpha<=1e-6) return null;
-      for(let c=0;c<3;c++) rgb[c]=filtered[c]/alpha;
-      srgb(rgb,rgb);
-      sample.coverage=clamp(alpha*influence,0,1);
+      if(filtered.alpha<=1e-6)return null;
+      const result=S.resolve(filtered,influence);
+      [rgb[0],rgb[1],rgb[2]]=unpack(result.rgb);
+      sample.coverage=result.alpha;
       return sample;
     }
     read.has=id=>byId.has(id);

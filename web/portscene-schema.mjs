@@ -52,30 +52,8 @@ export function make(pos,tri,vcol,tmat,mats){
 
 // Box and tube construction only consume the shell's triangle positions.
 // Preserve convexity and volume checks before discarding normals and UVs.
-export function shell(I,vertices,polygons,resolveColor){
-  const points=vertices.map(point),center=I.centroid(points,points.length);
-  const planes=[],corners=[];
-  const length=p=>Math.hypot(p.x,p.y,p.z);
-  for(const indices of polygons){
-    const face=indices.map(i=>points[i]),cross=I.faceCross(...face.slice(0,3));
-    const size=length(cross);
-    if(size<1e-7)throw Error('Degenerate construction face');
-    let n=I.normalize(cross,size);
-    if(!I.outward(n,face[0],center)){
-      face.reverse();
-      n={x:-n.x,y:-n.y,z:-n.z};
-    }
-    const offset=I.planeOffset(n,face[0]);
-    if(!I.enclosed(points,face,n,offset))throw Error('Construction faces must enclose a convex volume');
-    if(!planes.some(p=>length(I.delta(p.n,n))<1e-7&&Math.abs(p.offset-offset)<1e-7))planes.push({n,offset});
-    for(let i=1;i<face.length-1;i++){
-      const tri=[face[0],face[i],face[i+1]];
-      if(length(I.faceCross(...tri))<1e-8*1e-8)continue;
-      for(const p of tri)corners.push(point(xyz(p).map(Math.fround)));
-    }
-  }
-  if(planes.length<4||planes.some(p=>!I.planeInside(p.n,center,p.offset)))
-    throw Error('Construction pieces need nonzero enclosed volume');
+export function shell(I,{error,corners},resolveColor){
+  if(error)throw Error(error);
   const {positions,triangles}=I.weld(corners);
   return make(positions.flatMap(xyz),triangles,null,null,[{name:'["","default"]',rgb:resolveColor()}]);
 }

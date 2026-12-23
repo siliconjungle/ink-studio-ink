@@ -70,3 +70,40 @@ kernel('maskPixel',[rgba],`({r,g,b,a})=>{
 }`);
 kernel('phase',['number','number'],initializers('volume-light')('phase'));
 writeFileSync(new URL('src/portlens_project.ink',root),headers.join('\n')+'\n');
+
+// Convert ordered writes to a fixed-width result. Reject changed output
+// indexing so a future upstream basis change cannot silently swap channels.
+headers.splice(4);
+headers[1]='module StudioLensRaised;';
+headers.push('import "js_vectors.ink" as vectors;');
+function declaration(file,name){
+  const source=readFileSync(new URL('node_modules/ink-studio/src/'+file+'.js',root),'utf8');
+  const tree=ts.createSourceFile(file+'.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const found=[];
+  function visit(node){
+    if(ts.isFunctionDeclaration(node)&&node.name?.text===name)found.push(node);
+    ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  if(found.length!==1)throw Error('Expected a unique '+file+'.'+name);
+  return found[0];
+}
+const writes=declaration('bounce-probes','basis').body.statements;
+if(writes.length!==10||writes.at(-1).getText()!=='return out;')throw Error('Unexpected SH basis writes');
+const entries=writes.slice(0,-1).map(({expression:e},i)=>{
+  if(!ts.isBinaryExpression(e)||e.operatorToken.kind!==ts.SyntaxKind.EqualsToken||e.left.getText()!=='out['+i+']')
+    throw Error('Unexpected SH coefficient '+i);
+  return e.right.getText();
+});
+kernel('basis',['number','number','number'],'(x,y,z)=>['+entries.join(',')+']');
+const rules=initializers('contribution-rules');
+const alpha=declaration('contribution-rules','alpha').body.getText()
+  .replace(/\b(cutoff|maximum|solidLow|solidHigh|continuousLow|continuousHigh)\b/g,key=>'('+rules(key)+')')
+  .replace(/clamp\(([^;]+)\);/g,'Math.max(0,Math.min(1,$1));');
+kernel('alpha',['number','number','boolean','number','boolean'],'(power,density,solid,materialEdge,continuous)=>'+alpha);
+const glow=initializers('emissive-finishes');
+kernel('screen',['{original:number,oldAlpha:number,gain:number,tint:number}'],
+  '({original,oldAlpha,gain,tint})=>{const added='+glow('added')+',opacity='+glow('opacity')+
+  ';const screened='+glow('screened').replace('tint[c]','tint')+
+  ';return {value:Math.round((screened*oldAlpha+tint*added)/opacity*255),alpha:Math.round(opacity*255)};}');
+writeFileSync(new URL('src/portlens_raised.ink',root),headers.join('\n')+'\n');

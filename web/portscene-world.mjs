@@ -3,7 +3,7 @@ import {validPalette} from './portpixel-values.mjs';
 
 // Builder and sculpt handles stay owned by Studio. Track the shared bake
 // budget before allocating any fields and retain authoring order for ties.
-export function worlds(I,{KIT:K,load},{A,integer,range,record,vector:bounded,color}){
+export function worlds(I,{KIT:K,load},{A,integer,range,record,vector:bounded,color,facets}){
   const {object,lightOptions,camera}=A;
   const packed=rgb=>I.packed(vec(rgb));
   const length=v=>Math.hypot(v.x,v.y,v.z);
@@ -113,7 +113,7 @@ export function worlds(I,{KIT:K,load},{A,integer,range,record,vector:bounded,col
         const color=f=>{const j=Number(f.id),indices=Array.from(mesh.tri.subarray(j*3,j*3+3));
           if(mesh.vcol)return [0,1,2].map(k=>I.facetChannel(...indices.map(i=>mesh.vcol[i*3+k])));
           return (mesh.mats[mesh.tmat[j]??0]?.rgb??[.5,.5,.5]).map(x=>x*255);};
-        K.facets.draw(B,K.facets.fromMesh(mesh),{...(!row.facets.palette&&{color}),light:direction,ambient:Math.min(1,ambient),...row.facets,object:row.id,material:row.material,emissive:row.emissive});
+        facets.draw(B,mesh,{...(!row.facets.palette&&{color}),light:direction,ambient:Math.min(1,ambient),...row.facets,object:row.id,material:row.material,emissive:row.emissive});
         continue;
       }
       const field = load('KIT.mesh.field')(row.mesh, { cells: row.cells, thick: row.thickness });

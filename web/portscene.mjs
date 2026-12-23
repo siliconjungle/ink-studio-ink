@@ -4,22 +4,29 @@ import {fields} from './portscene-field.mjs';
 import {cameras} from './portscene-camera.mjs';
 import {worlds} from './portscene-world.mjs';
 import {facets} from './portscene-facets.mjs';
+import {signedFields,fieldNodes} from './portscene-sdf.mjs';
+import {voxelNodes} from './portscene-voxels.mjs';
+import {paperNodes} from './portscene-paper.mjs';
+import {textileNodes} from './portscene-textile.mjs';
 
 export function install({ink,provide,original,load}){
   const I=ink('portscene_core');
   const host={load,KIT:original('KIT'),AreaLights:original('AreaLights')};
   const adapters=scene(I,host), {A}=adapters;
+  signedFields(I,host,adapters);
   cameras(I,host,A);
+  adapters.facets=facets(I,host,adapters);
   worlds(I,host,adapters);
-  facets(I,host,adapters);
   adapters.pixels=raster(I,host,adapters);
   fields(I,{...host,CameraLens:original('CameraLens'),SceneOptics:original('SceneOptics')},adapters);
   const prefix='KIT.procedural.sceneGraph.';
-  const independent=new Set(['mesh','box','tube','triangulate','measure','transform','merge','clip',
-    'scrambleIndices','object','extrudeImage','sliceStack','bindSprite','compileSpritePose',
-    'spritePose','skinSprite','camera','sdfExtent','rasterFrame']);
-  for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!independent.has(name)});
-  provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}));
+  fieldNodes(A,host.KIT.procedural.sceneGraph.sdfOperations,prefix,provide);
+  // Independence from Studio alone is insufficient. Keep algorithms with
+  // JS control flow (e.g. clipping, winding, pose tracks and lens resolution)
+  // partial, including their graph entry points.
+  const complete=new Set(['mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame']);
+  for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!complete.has(name)});
+  provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}),{partial:true});
   provide(prefix+'operations.scene%2EcameraTrack.run',({definition,options},ctx)=>{
     const sample=A.cameraTrack(definition,{time:ctx.time,...options});
     return {value:sample.camera,sample};
@@ -30,9 +37,27 @@ export function install({ink,provide,original,load}){
   function run(name,fn){
     const [group,method]=name.split('.');
     const direct=name==='rig.pose'?'spritePose':method;
-    provide(path(name)+'run',fn,{partial:group==='sdf'||!independent.has(direct)});
+    provide(path(name)+'run',fn,{partial:!['geo','rig','scene'].includes(group)||!complete.has(direct)});
   }
   const value=(name,fn)=>run(name,(inputs,ctx)=>({value:fn(inputs,ctx)}));
+  voxelNodes(I,host,adapters,value);
+  paperNodes(I,host,adapters,value);
+  textileNodes(I,host,value);
+  value('scene.diorama',({definition,parameters},{time,seed})=>{
+    // Keep opaque objects, symbol keys and callback identity in the host.
+    // Ink applies the two different spread orders from the pinned graph.
+    const table=[['seed',seed],['time',time]];
+    function slots(raw){
+      const ids=[];
+      if(raw!=null)for(const key of Reflect.ownKeys(Object(raw))){
+        if(Object.prototype.propertyIsEnumerable.call(raw,key))ids.push(table.push([key,raw[key]])-1);
+      }
+      return ids;
+    }
+    const order=I.sceneLayers(slots(definition),slots(parameters),0,1);
+    const record=ids=>Object.fromEntries(ids.map(i=>table[i]));
+    return load('KIT.diorama.build')(record(order.source),{parameterInputs:record(order.parameters)});
+  });
   function geometry(name,keys,build){
     const {inputs}=host.KIT.procedural.sceneGraph.operations[name];
     function specialize(spec){
@@ -47,7 +72,7 @@ export function install({ink,provide,original,load}){
       }};
     }
     run(name,specialize().run);
-    provide(path(name)+'specialize',specialize);
+    provide(path(name)+'specialize',specialize,{partial:!complete.has(name.split('.')[1])});
   }
   geometry('geo.box',['center','half'],(_,settings)=>A.box(settings));
   geometry('geo.tube',['radius','sides'],({start,end},settings)=>A.tube(start,end,settings));

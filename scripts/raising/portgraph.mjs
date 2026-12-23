@@ -510,3 +510,321 @@ pub fn graph_schema(keys:List<u32>)->List<Socket> {
 }
 `);
 writeFileSync(new URL('src/portgraph_outputs.ink',root),output.join('\n').trimEnd()+'\n');
+
+// Lift operator tables with their lexical scalar helpers. Normalize explicit
+// Boolean-to-number coercion without changing the comparison expression.
+function linkedOperator(name,fn,helpers){
+  const bindings=Object.entries(helpers).map(([key,value])=>'const '+key+'='+value.getText()+';');
+  const expr=ts.isPrefixUnaryExpression(fn.body)&&fn.body.operator===ts.SyntaxKind.PlusToken?
+    '('+fn.parameters.map(p=>p.getText()).join(',')+')=>'+fn.body.operand.getText()+'?1:0':fn.getText();
+  const file=ts.createSourceFile(name+'.js',[...bindings,'const kernel='+expr+';'].join('\n'),
+    ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error('Invalid linked operator '+name);
+  const kernel=file.statements.at(-1).declarationList.declarations[0].initializer;
+  output.push(emitScalarInk(kernel,'graph_'+name,{link:true}).source);
+}
+output.splice(0,output.length,output[0],'module StudioGraphAssets;',...output.slice(2,5),
+  'import "noise.ink" as noise;', 'import "portcurve_core.ink" as curve;', 'import "rig.ink" as r;');
+const base=declarations('kit/par-generate-base.js');
+const patternTable=declarations('kit/par-generate-fields.js')('patterns').properties;
+for(const op of patternTable)linkedOperator('pattern_'+op.name.text,op.initializer,{wrap:base('wrap')});
+allows('patternKind',patternTable.map(p=>p.name.text));
+raise('unit',base('unit').getText());
+raise('wrap',base('wrap').getText());
+raise('rotation','a=>({c:Math.cos(a),s:Math.sin(a)})');
+raise('local',`(x,y,z,time,axes,{c,s},cell,offset,velocity)=>{
+  const u=(axes==='yz'?y:x)-offset[0]-time*velocity[0];
+  const v=(axes==='xy'?y:z)-offset[1]-time*velocity[1];
+  return {x:(c*u+s*v)/cell[0],y:(c*v-s*u)/cell[1]};
+}`,['number','number','number','number','string','{c:number,s:number}','number[2]','number[2]','number[2]']);
+raise('planePoint',`(x,y,w,h,o,u,v)=>{
+  const a=(x+.5)/w,b=(y+.5)/h;
+  return [o[0]+a*u[0]+b*v[0],o[1]+a*u[1]+b*v[1],o[2]+a*u[2]+b*v[2]];
+}`,[...Array(4).fill('number'),...Array(3).fill('number[3]')]);
+raise('probes','(x,y,s)=>[[x,y],[x+s,y],[x-s,y],[x,y+s],[x,y-s]]');
+raise('material',`(samples,s,strength,wet,mask)=>{
+  const du=(samples[1]-samples[2])/(2*s),dv=(samples[3]-samples[4])/(2*s);
+  const x=-du*strength,z=-dv*strength,len=Math.hypot(x,1,z);
+  return {ok:Number.isFinite(du)&&Number.isFinite(dv),normal:len>1e-9?[x/len,1/len,z/len]:[0,1,0],
+    wetness:Math.max(0,Math.min(1,wet)),ink:Math.max(0,Math.min(1,mask))};
+}`,['number[5]',...Array(4).fill('number')]);
+raise('bounds',`(min,max,cell)=>{
+  const x=Math.floor(min[0]/cell[0]),y=Math.floor(min[1]/cell[1]);
+  const width=Math.ceil(max[0]/cell[0])-x,height=Math.ceil(max[1]/cell[1])-y;
+  return {x,y,width,height,count:width*height};
+}`,Array(3).fill('number[2]'));
+raise('tile',`(x,y,u,v,gate,scale)=>({point:[x,0,y],uv:[x,y],rotation:Math.atan2(v,u),scale,mask:gate})`);
+raise('inside','(x,y,a,b,c,d)=>!(x<a||x>=c||y<b||y>=d)');
+raise('accepted','(dice,gate)=>dice<Math.max(0,Math.min(1,gate))');
+raise('dimensions','(w,h,columns,rows)=>({width:w*columns,height:h*rows})');
+raise('channels','(n,w,h)=>n/(w*h)');
+raise('barHeight',`(width,hd)=>Math.max(1,Math.round(width*(hd?9/16:3/4)))`,['number','boolean']);
+raise('staticFrame','(time,rate)=>Math.floor(time*rate)');
+raise('grainMix','(luma,value,chroma)=>Math.fround(luma+(value-luma)*chroma)');
+raise('frameTick','(time,rate)=>Math.max(0,Math.floor(time*rate+1e-8))');
+raise('clipFrame',`(position,start,end,loop)=>{
+  const n=end-start;
+  return start+(loop?((position%n)+n)%n:Math.max(0,Math.min(n-1,position)));
+}`,['number','number','number','boolean']);
+raise('last','(i,n)=>Math.min(i,n-1)');
+raise('alpha','(a,opacity)=>Math.round(a*opacity)');
+raise('add','(a,b)=>a+b');
+raise('span','(a,b)=>b-a');
+raise('maskLane',`(n,key,index)=>index>=0?index:key==='alpha'?(n===2||n===4?n-1:-1):
+  key==='luma'?(n<3?0:-2):n<3||key==='r'?0:key==='g'?1:2`,['number','string','number']);
+raise('maskLight','(r,g,b)=>.2126*r+.7152*g+.0722*b');
+raise('clipRect',`(rect,from,w,h,sw,sh)=>{
+  const dx=from[0]-rect[0],dy=from[1]-rect[1];
+  const left=Math.max(rect[0],0,-dx),right=Math.min(rect[0]+rect[2],w,sw-dx);
+  const top=Math.max(rect[1],0,-dy),bottom=Math.min(rect[1]+rect[3],h,sh-dy);
+  return {left,right,top,bottom,dx,dy,visits:right<=left||bottom<=top?0:(right-left)*(bottom-top)};
+}`,['number[4]','number[2]',...Array(4).fill('number')]);
+output.push(`
+fn ids(count:u32)->List<u32> {return buffer_fill(count,0).freeze().map_indexed(fn(i)=>fn(v)=>i);}
+fn word(x:f64)->u32 {return number.uint32(x);}
+record Transfer {start:u32,stop:u32,source:u32,}
+pub fn graph_transfers(width:u32,sw:u32,row:u32,left:u32,right:u32,dx:f64,dy:f64,mask:List<f64>,stride:u32,lane:f64,threshold:f64)->List<Transfer> {
+    let origin=row*width;
+    let source=word((f64_from_u32(row)+dy)*f64_from_u32(sw)+f64_from_u32(left)+dx);
+    if length(mask)==0 {return [Transfer{start:origin+left,stop:origin+right,source:source}];}
+    var spans:Buffer<Transfer>=Buffer.empty();
+    var first:u32=left;
+    for i in ids(right-left) {
+        let p=i*stride;
+        let signal=if lane==(-1f64) {255f64} else {if lane==(-2f64) {
+            graph_maskLight(mask.at_or(p,0f64),mask.at_or(p+1,0f64),mask.at_or(p+2,0f64))
+        } else {mask.at_or(p+word(lane),0f64)}};
+        if signal<threshold {
+            if first<left+i {spans=spans.push(Transfer{start:origin+first,stop:origin+left+i,source:source+first-left});}
+            first=left+i+1;
+        }
+    }
+    if first<right {spans=spans.push(Transfer{start:origin+first,stop:origin+right,source:source+first-left});}
+    return spans.freeze();
+}
+pub fn graph_seed(text:String,initial:u32)->u32 {
+    let hash=repeat_until(string_byte_len(text),initial,fn(h)=>false,fn(i)=>fn(h)=>
+        (h^string_byte_at(text,i).fold(fn(c)=>c,fn(unit)=>0))*16777619);
+    return if hash==0 {1} else {hash};
+}
+fn draw(seed:u32,index:u32)->f64 {return noise.fraction(noise.random_word(seed,index));}
+record Candidate {u:f64,v:f64,roll:f64,}
+pub fn graph_candidate(seed:u32,x:f64,y:f64,sx:f64,sy:f64,jitter:f64)->Candidate {
+    return Candidate{u:(x+0.5f64+(draw(seed,0)-0.5f64)*jitter)*sx,
+        v:(y+0.5f64+(draw(seed,1)-0.5f64)*jitter)*sy,roll:draw(seed,2)};
+}
+record Cell {x:f64,y:f64,}
+pub fn graph_cells(x:f64,y:f64,width:u32,start:u32,count:u32)->List<Cell> {
+    return ids(count).map(fn(k)=>Cell{x:x+f64_from_u32(rem_or(k+start,width,0)),
+        y:y+floor(f64_from_u32(k+start)/f64_from_u32(width))});
+}
+pub fn graph_repeatAxis(count:u32,extent:f64,offset:f64,scale:f64)->List<u32> {
+    return ids(count).map(fn(i)=>word(graph_wrap(floor((f64_from_u32(i)+0.5f64+offset)/scale),extent)));
+}
+pub fn graph_repeatRow(data:List<f64>,columns:List<u32>,lanes:u32)->List<f64> {
+    let channels=ids(lanes);
+    var out:Buffer<f64>=Buffer.empty();
+    for x in columns {
+        for c in channels {out=out.push(data.at_or(x*lanes+c,0f64));}
+    }
+    return out.freeze();
+}
+pub fn graph_tileRow(row:List<f64>,lanes:u32)->List<f64> {
+    let rgb=ids(3);
+    var out:Buffer<f64>=Buffer.empty();
+    var at:u32=0;
+    for unused in row {
+        if rem_or(at,lanes,0)==0 {
+            for c in rgb {
+                let v=row.at_or(at+(if lanes<3 {0} else {c}),0f64);
+                out=out.push(number.round(numeric.min(255f64,numeric.max(0f64,v))));
+            }
+            let a=if lanes==2||lanes==4 {graph_unit(row.at_or(at+lanes-1,0f64)/255f64)} else {1f64};
+            out=out.push(number.round(a*255f64));
+        }
+        at=at+1;
+    }
+    return out.freeze();
+}
+fn tileOffset(i:u32,columns:u32,w:u32,h:u32)->u32 {
+    return (rem_or(i,columns,0)*w+(i-rem_or(i,columns,0))*h*w)*4;
+}
+pub fn graph_tileOffsets(start:u32,n:u32,columns:u32,w:u32,h:u32)->List<u32> {
+    return ids(n).map(fn(i)=>tileOffset(start+i,columns,w,h));
+}
+pub fn graph_opacity(data:List<f64>,opacity:f64)->List<f64> {
+    return data.map_indexed(fn(i)=>fn(v)=>if rem_or(i,4,0)==3 {graph_alpha(v,opacity)} else {v});
+}
+fn compositeLane(old:f64,v:f64,a:f64)->f64 {return numeric.fround(v*a+old*(1f64-a));}
+pub fn graph_composite(layers:List<List<f64>>,opacity:List<f64>,pixels:u32)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for i in ids(pixels) {
+        let at=i*4;
+        var red:f64=0f64;
+        var green:f64=0f64;
+        var blue:f64=0f64;
+        var alpha:f64=0f64;
+        var j:u32=0;
+        for layer in layers {
+            let a=graph_alpha(layer.at_or(at+3,0f64),opacity.at_or(j,1f64))/255f64;
+            red=compositeLane(red,layer.at_or(at,0f64),a);
+            green=compositeLane(green,layer.at_or(at+1,0f64),a);
+            blue=compositeLane(blue,layer.at_or(at+2,0f64),a);
+            alpha=compositeLane(alpha,1f64,a);
+            j=j+1;
+        }
+        let divisor=if alpha>0f64 {alpha} else {1f64};
+        out=out.push(number.round(red/divisor)).push(number.round(green/divisor)).push(number.round(blue/divisor)).push(number.round(alpha*255f64));
+    }
+    return out.freeze();
+}`);
+const broadcast=declarations('kit/par-generate-broadcast.js');
+// Flatten nested, literal-only preset tables into typed ABI records. Reject
+// new dynamic bindings instead of evaluating vendor code during conversion.
+function literalFields(node){
+  if(!ts.isObjectLiteralExpression(node))throw Error('Expected a literal preset');
+  return Object.fromEntries(node.properties.map(p=>{
+    if(!ts.isPropertyAssignment(p)||!(ts.isIdentifier(p.name)||ts.isStringLiteral(p.name)))
+      throw Error('Expected a named preset field');
+    return [p.name.text,p.initializer];
+  }));
+}
+const presets=literalFields(broadcast('staticPresets'));
+allows('hasPreset',Object.keys(presets));
+for(const [name,node] of Object.entries(presets)){
+  const {band,...values}=literalFields(node);
+  const options={height:'.18',speed:'0',strength:'0',...Object.fromEntries(
+    Object.entries(literalFields(band)).map(([key,value])=>[key,value.getText()]))};
+  const fields=Object.entries(values).map(([key,value])=>key+':'+value.getText());
+  for(const [key,value] of Object.entries(options))fields.push(key+':'+value);
+  raise('preset_'+name.replaceAll('-','_'),'()=>({'+fields.join(',')+'})');
+}
+raise('hdX',broadcast('hdX').getText());
+raise('barLevel','(v,limited)=>limited?Math.round(16+219*v):Math.round(255*Math.max(0,Math.min(1,v)))',['number','boolean']);
+raise('staticCenter','(frame,rate,speed)=>rate?((.5+frame/rate*speed)%1+1)%1:.5');
+const tone=['distance','shape','gain','bias'].map(name=>'const '+name+'='+broadcast(name).getText()+';');
+const rowTone=ts.createSourceFile('rowTone.js',
+  'const f=(y,height,bandCenter,bandHeight,bandStrength,scanlines,noise,rowNoise)=>{'+
+  tone.join('').replace('lines()','noise')+'return {gain:gain,bias:bias};}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+linkedOperator('rowTone',rowTone.statements[0].declarationList.declarations[0].initializer,{wrap:base('wrap'),unit:base('unit')});
+raise('staticLevel','(v,contrast,bias,gain)=>Math.round(255*Math.max(0,Math.min(1,(.5+(v-.5)*contrast+bias)*gain)))');
+// Expand the source's strip cuts to ordered Ink comparisons. Each output
+// code addresses a fixed RGB swatch in the corresponding table.
+for(const name of ['sdPluge','hdPluge']){
+  const cuts=broadcast(name).arguments[1].elements;
+  raise(name,'x=>'+cuts.map((v,i)=>'x<('+v.getText()+')?'+i+':').join('')+cuts.length);
+}
+for(const name of ['eg1','rp219']){
+  const bands=broadcast(name).elements;
+  raise(name,'h=>['+bands.map(b=>'Math.ceil(h*('+b.elements[0].getText()+')-.5)').join(',')+']');
+}
+output.push(`
+fn gray(x:f64)->List<f64> {return [x,x,x];}
+fn bars(i:u32)->List<f64> {
+    let v=0.75f64;
+    return [[v,v,v],[v,v,0f64],[0f64,v,v],[0f64,v,0f64],[v,0f64,v],[v,0f64,0f64],[0f64,0f64,v]].at_or(i,gray(0.4f64));
+}
+fn sd(x:f64,band:u32)->List<f64> {
+    let i=word(floor(x*7f64));
+    if band==0 {return bars(i);}
+    if band==1 {return if rem_or(i,2,0)==0 {bars(6-i)} else {gray(0f64)};}
+    let k=word(graph_sdPluge(x*7f64));
+    return [[0f64,0.242f64,0.41f64],gray(1f64),[0.264f64,0f64,0.47f64],gray(0f64),gray(-0.04f64),gray(0f64),gray(0.04f64),gray(0f64)].at_or(k,gray(0f64));
+}
+fn hd(x:f64,band:u32)->List<f64> {
+    let u=graph_hdX(x);
+    if band==0 {return bars(word(floor(u)));}
+    if band==1 {
+        if x<0.125f64 {return [0f64,1f64,1f64];}
+        return if x>=0.875f64 {[0f64,0f64,1f64]} else {bars(0)};
+    }
+    if band==2 {
+        if u<0f64 {return [1f64,1f64,0f64];}
+        return if u>=7f64 {[1f64,0f64,0f64]} else {gray(graph_unit((u-1f64)/5f64))};
+    }
+    let k=word(graph_hdPluge(u));
+    return gray([0.15f64,0f64,1f64,0f64,-0.02f64,0f64,0.02f64,0f64,0.04f64,0f64,0.15f64].at_or(k,0f64));
+}
+pub fn graph_barRow(width:u32,band:u32,wide:Bool,limited:Bool,blue:Bool)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for i in ids(width) {
+        let x=(f64_from_u32(i)+0.5f64)/f64_from_u32(width);
+        let rgb=if wide {hd(x,band)} else {sd(x,band)};
+        for c in 0..3 {
+            out=out.push(graph_barLevel(if blue&&c<2 {0f64} else {rgb.at_or(c,0f64)},limited));
+        }
+        out=out.push(255f64);
+    }
+    return out.freeze();
+}
+record Static {seed:u32,lines:u32,width:u32,height:u32,gx:u32,gy:u32,center:f64,bh:f64,strength:f64,scan:f64,amplitude:f64,chroma:f64,density:f64,alpha:f64,contrast:f64,}
+fn grainRow(p:Static,y:u32)->List<f64> {
+    let count=word(ceil(f64_from_u32(p.width)/f64_from_u32(p.gx)));
+    let first=word(floor(f64_from_u32(y)/f64_from_u32(p.gy)))*count;
+    var row:Buffer<f64>=Buffer.empty();
+    for i in ids(count) {
+        let offset=(first+i)*5;
+        let luma=draw(p.seed,offset);
+        for c in 0..3 {row=row.push(graph_grainMix(luma,draw(p.seed,offset+1+c),p.chroma));}
+        row=row.push(if draw(p.seed,offset+4)<p.density {p.alpha} else {0f64});
+    }
+    return row.freeze();
+}
+pub fn graph_staticRow(p:Static,y:u32)->List<f64> {
+    let row=grainRow(p,y);
+    let tone=graph_rowTone(f64_from_u32(y),f64_from_u32(p.height),p.center,p.bh,p.strength,p.scan,draw(p.lines,y),p.amplitude);
+    var out:Buffer<f64>=Buffer.empty();
+    for x in ids(p.width) {
+        let at=word(floor(f64_from_u32(x)/f64_from_u32(p.gx)))*4;
+        let a=row.at_or(at+3,0f64);
+        for c in 0..3 {
+            out=out.push(if a==0f64 {0f64} else {graph_staticLevel(row.at_or(at+c,0f64),p.contrast,tone.bias,tone.gain)});
+        }
+        out=out.push(a);
+    }
+    return out.freeze();
+}
+fn vertex(points:List<r.Point>,i:u32)->r.Point {return points.at_or(i,r.point(0f64,0f64,0f64));}
+fn splinePart(points:List<r.Point>,i:u32,closed:Bool,t:f64)->r.Point {
+    let n=length(points);
+    let a=if i>0 {i-1} else {if closed {n-1} else {0}};
+    let c=rem_or(i+1,n,0);
+    let d=if closed {rem_or(i+2,n,0)} else {if i+2<n {i+2} else {n-1}};
+    return curve.spline(vertex(points,a),vertex(points,i),vertex(points,c),vertex(points,d),t);
+}
+record Path {points:List<r.Point>,distance:f64,}
+pub fn graph_curve(vertices:List<r.Point>,steps:u32,closed:Bool,spline:Bool)->Path {
+    let count=length(vertices);
+    let segments=if closed {count} else {count-1};
+    let slices=ids(if spline&&count>2 {steps} else {1});
+    var points:Buffer<r.Point>=Buffer.empty();
+    for i in ids(segments) {
+        for j in slices {
+            let t=f64_from_u32(j)/f64_from_u32(steps);
+            points=points.push(if spline&&count>2 {splinePart(vertices,i,closed,t)} else {vertex(vertices,i)});
+        }
+    }
+    let end=if closed&&spline {splinePart(vertices,0,true,0f64)} else {vertex(vertices,if closed {0} else {count-1})};
+    let result=points.push(end).freeze();
+    var distance:f64=0f64;
+    for i in ids(length(result)-1) {distance=distance+curve.distance(vertex(result,i),vertex(result,i+1));}
+    return Path{points:result,distance:distance};
+}
+record Cursor {i:u32,start:f64,size:f64,}
+fn advance(points:List<r.Point>,c:Cursor)->Cursor {
+    let i=c.i+1;
+    return Cursor{i:i,start:c.start+c.size,size:curve.distance(vertex(points,i),vertex(points,i+1))};
+}
+pub fn graph_resample(path:Path,samples:u32,closed:Bool)->List<r.Point> {
+    let n=if closed {samples} else {samples-1};
+    var out:Buffer<r.Point>=Buffer.empty();
+    let points=path.points;
+    var cursor:Cursor=Cursor{i:0,start:0f64,size:curve.distance(vertex(points,0),vertex(points,1))};
+    for next in ids(samples) {
+        let want=curve.target(f64_from_u32(next)/f64_from_u32(n),path.distance);
+        cursor=repeat_until(length(points)-2-cursor.i,cursor,fn(c)=>c.start+c.size>=want,fn(j)=>fn(c)=>advance(points,c));
+        out=out.push(curve.segment(vertex(points,cursor.i),vertex(points,cursor.i+1),want,cursor.start,cursor.size));
+    }
+    return out.freeze();
+}`);
+writeFileSync(new URL('src/portgraph_assets.ink',root),output.join('\n').trimEnd()+'\n');

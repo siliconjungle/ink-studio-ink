@@ -5,11 +5,11 @@ import {installCaustics} from '../web/portlens.mjs';
 const {near,report}=suite('Geometric caustic cookies');
 const paths=new Set();
 installCaustics({ink:key=>{assert.equal(key,'portlens_caustic');return I;},provide(path,fn,{partial}){
-  assert(partial&&!paths.has(path));
+  assert(!partial&&!paths.has(path));
   paths.add(path);
   const reference=path.split('.').reduce((v,k)=>v[k],original);
   const config={width:13,height:11,samples:[9,8],period:1,lens:{}};
-  for(const options of [config,{...config,blur:0,incident:'parallel',lens:{ior:[1.3,1.4,1.5],aperture:'rectangle',tint:[.7,.9,.1]}},
+  for(const options of [config,{...config,width:3,height:1,blur:12},{...config,blur:0,incident:'parallel',lens:{ior:[1.3,1.4,1.5],aperture:'rectangle',tint:[.7,.9,.1]}},
     {...config,lens:{rotation:t=>-.5*t,center:t=>[t*.2,0],front:(x,y)=>.03*(x*x+y*y),
       back:(x,y,t)=>.05*Math.sin(x*4+t)*Math.cos(y*3),aperture:(x,y)=>x<y?.7:.2}}]){
     function run(make){

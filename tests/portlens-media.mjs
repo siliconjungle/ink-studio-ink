@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portlens/media.mjs';
+import {functions as area} from '../build/portlens/area.mjs';
+import {areas} from '../web/portlens-area.mjs';
 import {installMedia} from '../web/portlens.mjs';
 
 const {near:compareExact,report,vec}=suite('Scene optics media');
@@ -11,10 +13,10 @@ installMedia({ink:key=>{assert.equal(key,'portlens_media');return I;},original:r
   assert.equal(typeof read(path),'function');
   const name=path.split('.')[1];
   assert(!pending.has(name));
-  assert.equal(partial,['fog','sphere','shaft','box','addLocalLight'].includes(name));
+  assert.equal(partial,['fog','sphere','shaft','box'].includes(name));
   api[name]=fn;
   pending.add(name);
-}});
+}},areas(area,original.LightCookies));
 assert.equal(pending.size,9);
 function compare(name,run){
   near(run(original.SceneOptics[name]),run(api[name]),name);
@@ -91,6 +93,12 @@ for(const localShadows of [true,false])compare('addLocalLight',fn=>{
   const result=fn(media,0,0,0,out,[0,0,1],.3);
   fn({point},0,0,0,out);
   return {calls,out,result};
+});
+compare('addLocalLight',fn=>{
+  const lights=original.AreaLights.prepare([{id:'a',at:[0,0,2],normal:[0,0,-1],size:[1,1]}]);
+  const output=[1,0,0];
+  fn({areas:lights},0,0,0,output,[0,0,1],.35);
+  return output;
 });
 assert.deepEqual([...pending],[]);
 report();

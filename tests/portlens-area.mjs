@@ -12,7 +12,7 @@ const A='AreaLights.',K='KIT.lightEmitters.';
 installArea({ink:name=>({portlens_area:I,portlens_project:P})[name],original:read,
   provide(path,fn,{partial}){
     assert.equal(typeof read(path),'function');
-    assert.equal(partial,![A+'transmission',K+'follow'].includes(path));
+    assert.equal(partial,false);
     assert(!pending.has(path));
     api[path]=fn;pending.add(path);
   }},cookies(C,P,original.LightCookies));
@@ -35,6 +35,8 @@ for(const path of [K+'prepare',A+'prepare']){
   call(path,raw,{time:.25});
   call(path,false);
   invalid(path,[base,base]);
+  invalid(path,[{...base,up:base.normal}]);
+  call(path,[{...base,color:'#010a0b',normal:[0,1,0],sampleGrid:8}]);
   invalid(path,[{...base,normal:[0,0,0]}]);
 }
 call(K+'rectangle',base);
@@ -76,6 +78,12 @@ for(const x of [0,.8,1,2])for(const stop of [1,5])call(A+'occludes',[source],[x,
 call(A+'occludes',[{...source,accepts:()=>false}],[0,0,0],[1,0,0],1);
 call(A+'shadowField',[source,{...source,distance:()=>.4,accepts:x=>x>0}],{resolution:8});
 call(A+'shadowField',[]);
+call(A+'shadowField',[{...source,distance:()=>NaN}],{resolution:8});
+const longData=new Float32Array(16*513);
+for(let i=0;i<513;i++)longData[i*16+3]=1;
+const longSource={...source,rows:new Map([[0,[[0,513,new Float32Array(513*3)]]]])};
+call(A+'staticSources',{count:513,data:longData,renderSdfs:[longSource]});
+call(A+'staticSources',{count:513,data:longData,renderSdfs:[longSource],back:[512]});
 invalid(A+'shadowField',[],{resolution:3});
 assert.deepEqual([...pending],[]);
 report();

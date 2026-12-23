@@ -91,7 +91,7 @@ export function polygon(I){
         if (crossings(...fixed[i], ...fixed[j])) throw new Error('Delaunay constraint segments cross away from a shared point');
 
     if (count < 3 || ordered.every(i => !facing(ordered[0], ordered.at(-1), i))) {
-      return { points, triangles: [] };
+      return { points, triangles: [], work };
     }
     function hullSide(sorted) {
       const side = [];
@@ -234,10 +234,10 @@ export function polygon(I){
         change = edge && alternative(edge);
       if (change && inside(...triangles[change.i], change.d) > 0) agenda.push(...flip(edge, change));
     }
-    return { points, triangles };
+    return { points, triangles, work };
   }
 
-  return function triangulatePolygon(rings) {
+  return function triangulatePolygon(rings,options={}) {
     if (!Array.isArray(rings) || !rings.length || rings.length > 1024) throw new Error('Polygon triangulation needs boundary rings');
     const points = [], constraints = [], loops = [];
     for (const ring of rings) {
@@ -251,7 +251,7 @@ export function polygon(I){
       loops.push(loop);
       for (let i = 0; i < loop.length; i++) constraints.push([start + i, start + (i + 1) % loop.length]);
     }
-    const result = delaunay(points, { constraints });
+    const result = delaunay(points, { ...options,constraints });
     function interior([x, y]) {
       let odd = false;
       for (const ring of loops) {
@@ -266,7 +266,7 @@ export function polygon(I){
       const p = tri.map(i => points[i]);
       return interior([I.mean3(p[0][0],p[1][0],p[2][0]), I.mean3(p[0][1],p[1][1],p[2][1])]);
     });
-    return { points: result.points, triangles };
+    return { points: result.points, triangles,work:result.work };
   }
 
 }

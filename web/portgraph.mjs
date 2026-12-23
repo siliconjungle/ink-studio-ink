@@ -1,3 +1,4 @@
+import {installAssets} from './portgraph-assets.mjs';
 import {vectors} from './portgraph-vectors.mjs';
 import {installGroups} from './portgraph-groups.mjs';
 import {installOutputs} from './portgraph-outputs.mjs';
@@ -205,6 +206,7 @@ export function installCore({ink,provide}){
   provide(prefix+'arrays.broadcast',(arrays,{mode,limit}={})=>broadcast(K,{arrays,mode,limit}).value);
 }
 export function install(bridge){
+  installAssets(bridge);
   installCore(bridge);
   installGroups(bridge,{literal,valid});
   installOutputs(bridge,literal);

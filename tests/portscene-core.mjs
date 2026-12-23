@@ -3,16 +3,24 @@ import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portscene/core.mjs';
 import {install} from '../web/portscene.mjs';
 import {pathFields} from '../web/bridge.mjs';
+import {testedFields} from './portscene-sdf.mjs';
 
 const {near,report,vec}=suite('scene graph');
 const lookup=path=>pathFields(path).reduce((a,k)=>a[k],original);
 const prefix='KIT.procedural.sceneGraph.';
-const entries=new Map(),tested=new Set(),full=new Set();
+const entries=new Map(),tested=new Set(testedFields),standalone=new Set();
+const full=new Set(['mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame',
+  ...['mesh','box','tube','measure','merge'].map(n=>'operations.geo%2E'+n+'.run'),
+  'operations.geo%2Ebox.specialize','operations.geo%2Etube.specialize','operations.scene%2Eobject.run',
+  'operations.sdf%2Ebounds.run','sdfOperations.sdf%2Ebounds.run']);
 // Supply just the linked raster and landmark contracts in this single-module test.
 const linked=new Set(['raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
 function load(path){
   if(['makeBuilder','makeSculpt','KIT.mesh.box','KIT.mesh.look','KIT.mesh.field','KIT.mesh.solid',
-      'TargetSelectors.prepare'].includes(path))return lookup(path);
+      'TargetSelectors.prepare','KIT.procedural.geometry.dualContour','KIT.procedural.geometry.surfaceNets',
+      'KIT.surfacePatches.triangle','KIT.voxelSurface.fromMask','KIT.voxelSurface.draw','KIT.voxelSurface.toMesh',
+      'KIT.paper.draw','KIT.paper.cut','KIT.textile.draw','KIT.procedural.interlace.weave',
+      'KIT.curve.spline','KIT.diorama.build'].includes(path))return lookup(path);
   assert.ok(linked.has(path.replace(/^KIT\.procedural\./,'')),path);
   return lookup(path);
 }
@@ -27,8 +35,8 @@ install({original:lookup,load,ink(name){assert.equal(name,'portscene_core');retu
         'extrudeImage','sliceStack','bindSprite','compileSpritePose','spritePose','camera','sdfExtent','rasterFrame',
         'operations.scene%2Ecamera.run','operations.scene%2Eobject.run','operations.rig%2EbindSprite.run',
         'operations.rig%2Epose.run','skinSprite','operations.rig%2EskinSprite.run'].includes(name);
-    assert.equal(!!opts?.partial,!independent,name);
-    if(independent)full.add(name);
+    assert.equal(!!opts?.partial,!full.has(name),name);
+    if(independent)standalone.add(name);
     entries.set(name,fn);
   }});
 // Exercise independent implementations with no Studio functions in original().
@@ -40,7 +48,7 @@ install({ink:()=>I,load:path=>{
   },original:path=>path==='KIT'?{procedural:{sceneGraph:{operations:descriptors}}}:{},
   provide(path,fn){
     const name=path.slice(prefix.length);
-    if(full.has(name))entries.set(name,fn);
+    if(standalone.has(name))entries.set(name,fn);
   }});
 const op=(key,method='run')=>'operations.'+key.replace('.','%2E')+'.'+method;
 function pair(name){
@@ -237,6 +245,46 @@ check('rasterFrame',{w:.5,h:1,rgb:[1,2,3]});
 check('rasterFrame',{w:0,h:0});
 invalid('rasterFrame',{w:1,h:1});
 const field=graph.tagSDF(graph.shape('sphere',{center:[.2,0,-.1]}),{objectId:'orb',materialId:'red',color:'#ef4680'});
+for(const kind of ['stitch','knit','weave']){
+  const {value:source}=check(op('textile.pattern'),{kind,options:{rows:2,columns:2,samples:3}});
+  if(kind==='stitch')check(op('textile.world'),{source,options:{appearance:{sides:4}}});
+}
+check(op('textile.pattern'),{kind:'stitch',options:{rows:2,columns:2,samples:5,
+  mask:(x,y)=>x-.51,direction:(x,y)=>[x,y],chart:(u,v)=>[u,v,u*v]}});
+invalid(op('textile.pattern'),{kind:'bad'});
+invalid(op('textile.pattern'),{kind:'stitch',options:{direction:[0,0]}});
+invalid(op('textile.world'),{options:{background:'bad'}});
+invalid(op('scene.diorama'),{definition:{id:'invalid name'},parameters:{}},{time:1,seed:2});
+{
+  const key=op('scene.diorama'),ctx={time:1,seed:2};
+  const input={definition:{id:'mini',seed:3,solids:[]},parameters:{time:9}};
+  const [a,b]=pair(key).map(fn=>fn(input,ctx).value);
+  assert.deepEqual(Object.keys(a),Object.keys(b));
+  for(const k of ['data','count','cam','radius','pal','look'])assert.deepEqual(b[k],a[k],k);
+  tested.add(key);
+}
+const sheet=[[0,0],[.15,0],[.15,.2],[0,.2],[0,0]];
+const paper=check(op('paper.stack'),{layers:[{profile:sheet}]}).value;
+check(op('paper.stack'),{layers:[{rings:[sheet,[[.02,.02],[.1,.02],[.1,.1],[.02,.1]]]},
+  {profile:sheet,thickness:0,position:[1,2,3],rotation:[.1,.2,.3]}]});
+check(op('paper.relief'),{source:field,options:{levels:[.2,.4],cell:.19}},{time:.2});
+check(op('paper.world'),{source:paper,options:{background:'#234567'}});
+invalid(op('paper.stack'),{layers:[{profile:[[1,1],[2,2],[3,3]]}]});
+invalid(op('paper.relief'),{source:field,options:{slice:NaN}},{time:0});
+invalid(op('paper.world'),{source:paper,options:{background:'bad'}});
+for(const mode of ['columns','relief','slabs','cubes']){
+  const options={size:[.6,.5,.4],mode,orientation:[.1,-.2,.35]};
+  const {value:source}=check(op('sdf.voxels'),{source:field,options},{time:.5});
+  check(op('voxels.mesh'),{source,options:{grouping:'normal',variation:.25}});
+  if(mode==='cubes'){
+    check(op('voxels.mesh'),{source,options:{color:(block,face)=>[42,face.block,123]}});
+    check(op('voxels.world'),{source,options:{camera:{dist:4}}});
+    invalid(op('voxels.mesh'),{source,options:{grouping:'bad'}});
+  }
+}
+invalid(op('sdf.voxels'),{source:field,options:{maxCells:1}},{time:.5});
+invalid(op('voxels.world'),{source:{},options:{background:'bad'}});
+invalid(op('voxels.mesh'),{source:{}});
 function compareField(name,options,operation=false){
   const [left,right]=pair(name).map(fn=>operation?fn({source:field,...options},{}).value:fn(field,options));
   assert.deepEqual(right.bounds,left.bounds);
@@ -268,8 +316,16 @@ for(const axis of ['x','y','z']){
   check(op('sdf.slices'),{source:field,options},{time:.2});
 }
 const meshSettings={resolution:.35,color:'#456abc'};
+// Exercise Ink field plans through downstream extraction and rendering APIs.
+const planned=entries.get('transformSDF')(entries.get('tagSDF')(
+  entries.get('shape')('box',{half:[.35,.52,.26]}),{materialId:'ink',color:'#ab3021'}),
+  {position:[.12,.2,-.13],rotation:[.2,.5,-.15],scale:1.2});
+check('sdfSlices',planned,{axis:'z',width:8,height:7,count:4,time:-.5});
+check('sdfMesh',planned,meshSettings);
+check('renderSDF',planned,{width:9,height:8,shadows:false});
 for(const method of ['surfaceNets','dualContour']){
   const options={method,size:[.35,.42,.4],orientation:[-.23,.15,.24]};
+  check('facetedSDF',planned,options);
   check('facetedSDF',field,options);
   check(op('sdf.facets'),{source:field,options},{time:.2});
 }
@@ -296,5 +352,7 @@ for(const [name,key,options] of [['sdfSlices','slices',{count:0}],['renderSDF','
 }
 assert.deepEqual([...entries.keys()].filter(k=>!tested.has(k)),[]);
 near(entries.size,tested.size,'paths');
-console.log('Strict parity across',tested.size,'scene graph paths,',full.size,'independent');
+assert.equal(standalone.size,40);
+for(const name of full)assert.ok(standalone.has(name),name);
+console.log('Strict parity across',tested.size,'scene graph paths,',standalone.size,'independent,',full.size,'fully converted');
 report();

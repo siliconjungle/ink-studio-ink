@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portlens/optics.mjs';
+import {functions as sampler} from '../build/portlens/sampler.mjs';
 import {installOptics} from '../web/portlens.mjs';
 
 const {near:compareExact,report,vec,number}=suite('Reflection, volume and exposure');
@@ -8,10 +9,10 @@ const near=(expected,actual,label)=>compareExact(expected,actual,label,0);
 const read=path=>path.split('.').reduce((v,k)=>v[k],original);
 const O='SceneOptics.',R='KIT.reflection.',P='ReflectionProbes.',D=R+'detail.',X=R+'proxy.';
 const api={},pending=new Set();
-installOptics({ink:key=>{assert.equal(key,'portlens_optics');return I;},original:read,provide(path,fn,{partial}){
+installOptics({ink:key=>({portlens_optics:I,portlens_sampler:sampler})[key],original:read,provide(path,fn,{partial}){
   assert.equal(typeof read(path),'function');
   assert(!pending.has(path));
-  assert.equal(partial,[O+'trace',P+'probe',P+'prepare',P+'sampler',R+'probe'].includes(path));
+  assert.equal(partial,[O+'trace'].includes(path));
   api[path]=fn;
   pending.add(path);
 }});
@@ -45,6 +46,9 @@ for(const prefix of [O,R]){
 const probe={id:'p',at:[0,0,0],bounds:{min:[-1,-2,-3],max:[1,2,3]}};
 for(const prefix of [P,R]){
   call(prefix+'probe',probe);
+  const captured=call(prefix+'probe',{...probe,capture:{include:[{object:'lamp'}],exclude:[{material:1}]}});
+  assert(Object.isFrozen(captured.capture.include[0]));
+  invalid(prefix+'probe',{...probe,capture:{exclude:[{medium:'glass'}]}});
   call(prefix+'probe',{id:'test',at:vec(),size:32});
   invalid(prefix+'probe',{...probe,at:[1,0,0]});
 }
@@ -63,7 +67,7 @@ compare(P+'sampler',fn=>{
   },cache);
   const samples=[read.has('free'),read.has('missing'),read('missing'),read('p',[1,1,1]),read('p',[2,0,0])];
   let previous;
-  for(const ray of [[1,1,1],[-1,.2,1],[0,1,0],[0,-1,0],[.2,.1,1],[0,0,-1]]){
+  for(const ray of [new Float32Array([.346,.617,-.91]),[1,1,1],[-1,.2,1],[0,1,0],[0,-1,0],[.2,.1,1],[0,0,-1]]){
     for(const depth of [undefined,0,2,4]){
       const detail=depth===undefined?null:{settings:{core:.35,distance:[1,3],stretch:[2,.5],cluster:3},
         depth,pixelAngle:.15,axis:ray,sharp:ray};
@@ -143,6 +147,9 @@ for(const [origin,direction] of [[[-4,0,0],[1,0,0]],[[0,-4,0],[0,1,0]],[[9,9,9],
     const counters={boundsTests:0};
     return {bounds:fn(volumes,origin,direction,10,counters),counters};
   });
+  for(const Type of [Float32Array,Uint8ClampedArray]){
+    compare(O+'trace',fn=>fn(volumes,origin,direction,8,new Type(4)));
+  }
   for(const opts of [{},{fogScale:0},{rayBounds:bounds,start:1,extinctionOnly:true},{exposure:model}]){
     compare(O+'trace',fn=>{
       const counters={traces:0,boundsCacheHits:0,boundsTests:0,analyticSegments:0};
