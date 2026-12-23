@@ -5,12 +5,18 @@ import {direct,rootSolver,sparseSolver} from './portsocial-solvers.mjs';
 import {spatialFields} from './portsocial-spatial.mjs';
 import {facts} from './portsocial-facts.mjs';
 
+import {runtimeServices} from './portsocial-runtime.mjs';
+import {simulationServices} from './portsocial-simulation.mjs';
+import {eventServices} from './portsocial-events.mjs';
 import {stories} from './portsocial-story.mjs';
 
 // These still walk dynamic story graphs or use Studio's validation,
 // equality, query registry, callback or checkpoint services.
-const partialStory={
-  query:['condition'],
+const partialMethods={
+  query:['condition','keyedChanges'],
+  simulationAggregate:['advance'],
+  simulationChunks:['compile','mergeWrites'],
+  simulationTransport:['compile'],
   storyCallbacks:['compile','inspect','checkUse'],
   storyCommitments:['checkProposal','compile','attempt','validCallbacks','valid','inspect'],
   storyHandoffs:['compile','attempt','valid','inspect'],
@@ -29,9 +35,15 @@ export function install({ink,provide,original}){
   const numerics=ink('portsocial_numerics');
   const sparse=sparseSolver(ink('portsocial_sparse'));
   provide('KIT.world.sparseSolver',sparse,{partial:false});
+  const story=stories(ink('portsocial_story'),K);
+  const run=runtimeServices(ink('portsocial_runtime'),K);
+  const {simulationPlace,...simulation}=simulationServices(ink('portsocial_simulation'),K,original);
+  provide('KIT.world.simulationPlace',simulationPlace,{partial:true});
   const groups={
     ...timingGroups,
-    ...stories(ink('portsocial_story'),K),
+    ...run,...story,...simulation,
+    query:{...story.query,...run.query},
+    storyEvents:eventServices(ink('portsocial_events'),K),
     solvers:{...direct(ink('portsocial_direct')),root:rootSolver(numerics),sparse},
     signalCrossings:{...timingGroups.signalCrossings,...crossings(numerics,K)},
     spatialFields:spatialFields(ink('portsocial_spatial'),K),
@@ -42,8 +54,9 @@ export function install({ink,provide,original}){
     for(const [name,fn] of Object.entries(entries)){
       // Remaining host work includes event queues, schedule assembly,
       // frame resolution and causal signal history.
-      const partial=['at','within','select','boundaries','schedules','policy','add','define','bind'].includes(name)||
-        (partialStory[group]?.includes(name)??false);
+      const partial=['runtime','stepDebug','runRecords','storyEvents'].includes(group)||
+        ['at','within','select','boundaries','schedules','policy','add','define','bind'].includes(name)||
+        (partialMethods[group]?.includes(name)??false);
       provide('KIT.world.'+group+'.'+name,fn,{partial});
     }
   }

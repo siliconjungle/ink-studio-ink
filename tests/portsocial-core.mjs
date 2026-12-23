@@ -16,13 +16,20 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,120);
-const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.)/.test(key));
+assert.equal(registered.size,150);
+const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,43);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,71);
+assert.equal(registered.get('KIT.world.stepDebug.firstDivergence').fn,registered.get('KIT.world.runtime.firstDivergence').fn);
+for(const key of ['query.condition','query.keyedChanges','simulationPlace','runtime.replay','storyEvents.timeline'])
+  assert.equal(registered.get('KIT.world.'+key).partial,true);
 assert.equal(registered.get('KIT.world.sparseSolver').fn,registered.get('KIT.world.solvers.sparse').fn);
 for(const path of ['spatialFields.define','signalCrossings.bind'])assert.ok(registered.get('KIT.world.'+path).partial);
+const added=[...registered].filter(([path])=>/^KIT\.world\.(runtime\.|stepDebug\.|runRecords\.|simulation|storyEvents\.|query\.keyedChanges$)/.test(path));
+assert.equal(added.length,30);
+assert.deepEqual(added.filter(([,item])=>!item.partial).map(([name])=>name).sort(),
+  ['KIT.world.simulationAggregate.isAggregate','KIT.world.simulationAggregate.modelSpec']);
 for(const path of ['solvers.root','traceMeasurements.frequency','traceMeasurements.spectrum','spatialFields.grid'])
   assert.equal(registered.get('KIT.world.'+path).partial,false);
 const seen=new Set();

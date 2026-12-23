@@ -445,3 +445,67 @@ return ((web_local_0!="world/story-callbacks")&&(web_local_0!="world/story-candi
 pub fn callbackState(web_local_0:Bool)->String {
 return choose(web_local_0,"matched","missed");
 }
+
+record CallbackRule {name:String,on:String,otherwise:String,}
+record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:Bool,}
+pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
+    var available:Bool=false;
+    for item in checks {available=available||item.name=="availability";}
+    var ok:Bool=true;
+    for rule in rules {
+        var found:Bool=false;
+        for item in checks {
+            if item.name==rule.name {
+                ok=ok&&!found&&item.same;
+                found=true;
+                if item.history=="unavailable" {
+                    ok=ok&&item.status=="defer"&&item.reason=="callback-unavailable"&&item.applied=="";
+                } else {
+                    ok=ok&&(item.history=="matched"||item.history=="missed")&&item.field;
+                    if callback(item.history,rule.on)=="apply" {
+                        ok=ok&&item.applied=="yes"&&item.when&&term(item.status,item.reason,rule.otherwise);
+                    } else {
+                        ok=ok&&item.applied=="no"&&item.status=="pass";
+                    }
+                }
+            }
+        }
+        ok=ok&&(found||!available);
+    }
+    return ok;
+}
+
+record Transfer {tick:f64,accepted:Bool,}
+record ProofStep {index:u32,prior:f64,continued:Bool,}
+pub fn chain(initial:f64,transfers:List<Transfer>)->List<ProofStep> {
+    var steps:Buffer<ProofStep>=Buffer.empty();
+    var prior:f64=initial;
+    var index:u32=0;
+    for row in transfers {
+        steps=steps.push(ProofStep{index:index,prior:prior,continued:row.accepted&&!(row.tick<=prior)});
+        prior=row.tick;
+        index=index+1;
+    }
+    return steps.push(ProofStep{index:index,prior:prior,continued:true}).freeze();
+}
+
+pub fn completedChildren(statuses:List<String>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var index:u32=0;
+    for status in statuses {
+        if terminal(status) {indices=indices.push(index);}
+        index=index+1;
+    }
+    return indices.freeze();
+}
+record RouteTarget {stage:String,hasStage:Bool,leftAt:f64,}
+record VisitPlan {visit:f64,stage:String,after:f64,linked:Bool,allowed:Bool,}
+pub fn visits(route:List<RouteTarget>,dropped:f64)->List<VisitPlan> {
+    var steps:Buffer<VisitPlan>=Buffer.empty();
+    var current:VisitPlan=VisitPlan{visit:dropped+1f64,stage:"",after:0f64,linked:false,allowed:true};
+    for target in route {
+        steps=steps.push(current);
+        current=VisitPlan{visit:current.visit+1f64,stage:target.stage,after:target.leftAt,linked:true,allowed:target.hasStage};
+    }
+    return steps.push(current).freeze();
+}

@@ -144,26 +144,18 @@ export function stories(I,K){
         tick:typeof end?.tick==='number'?end.tick:NaN})),+tick).map(i=>({story:names[i],order:entries[i].order}));
     }
 
-    function validCallbacks(consider,checks) {
-      for (const [name,rule] of Object.entries(consider??{})) {
-        if (!rule.callback) continue;
-        const matching = checks.filter(item=>item.name==='term/'+name);
-        if (!matching.length&&!checks.some(item=>item.name==='availability')) continue;
-        if (matching.length!==1) return false;
-        const {status,reason,actual} = matching[0], history = actual?.callback;
-        if (history?.callback!==rule.callback.id) return false;
-        if (history.status==='unavailable') {
-          if (status!=='defer'||reason!=='callback-unavailable'||actual.applied!==undefined) return false;
-          continue;
-        }
-        if (!['matched','missed'].includes(history.status)||typeof history.field!=='string') return false;
-        const applies = I.callback(tag(history.status),tag(rule.callback.on??'matched'))==='apply';
-        if (actual.applied!==applies) return false;
-        if (!applies) {
-          if (status!=='pass') return false;
-        } else if (!equal(actual.when,rule.when)||!I.term(tag(status),tag(reason),tag(rule.otherwise))) return false;
-      }
-      return true;
+    function validCallbacks(consider,checks){
+      const byName=new Map();
+      for(const [name,rule] of Object.entries(consider??{}))if(rule.callback)byName.set('term/'+name,rule);
+      if(!byName.size)return true;
+      const rules=Array.from(byName,([name,rule])=>({name,on:tag(rule.callback.on??'matched'),otherwise:tag(rule.otherwise)}));
+      return I.callbacks(rules,checks.filter(()=>true).map(({name,status,reason,actual})=>{
+        const rule=byName.get(name),history=actual?.callback,value=actual?.applied;
+        return {name:tag(name),status:tag(status),reason:tag(reason),same:history?.callback===rule?.callback.id,
+          history:tag(history?.status),field:typeof history?.field==='string',
+          applied:value===undefined?'':value===true?'yes':value===false?'no':'invalid',
+          when:!!rule&&value===true&&equal(actual.when,rule.when)};
+      }));
     }
 
     function valid(spec,row,tick) {
@@ -309,15 +301,17 @@ export function stories(I,K){
         return item.order===undefined&&item.release===undefined&&
           I.handoffDecision(tag(item.decision),decision(item.checks));
       }
-      let assigned = row.commitment.order, priorTick = row.commitment.tick;
-      for (const [index,item] of saved.transfers.entries()) {
-        if (!proof(item,index,assigned,priorTick)||item.decision!=='accepted'||item.tick<=priorTick) return false;
-        assigned=item.order;
-        priorTick=item.tick;
+      const steps=I.chain(+row.commitment.tick,Array.from(saved.transfers,item=>({
+        tick:typeof item?.tick==='number'?item.tick:NaN,accepted:item?.decision==='accepted'
+      })));
+      const tail=steps.pop();
+      const assigned=index=>index?saved.transfers[index-1].order:row.commitment.order;
+      for(const {index,prior,continued} of steps){
+        if(!proof(saved.transfers[index],index,assigned(index),prior)||!continued)return false;
       }
       const last = saved.last;
       return last?.decision==='accepted'?equal(last,saved.transfers.at(-1)):
-        proof(last,saved.transfers.length,assigned,priorTick)&&(!I.terminal(tag(end.to))||last.decision!=='deferred');
+        proof(last,tail.index,assigned(tail.index),tail.prior)&&(!I.terminal(tag(end.to))||last.decision!=='deferred');
     }
 
     function inspect(definitions,lifecycle,{story}) {
@@ -352,7 +346,8 @@ export function stories(I,K){
       if (!stage.children && !branch.requiresChildren) return undefined;
       const ids = watched(stage, [branch]);
       if (!ids.length) return undefined;
-      return Object.fromEntries(ids.map(id => [id, result(read(id))]).filter(([, value]) => value !== null));
+      const rows=ids.map(id=>status(read(id)));
+      return Object.fromEntries(I.completedChildren(rows.map(row=>tag(row?.status))).map(i=>[ids[i],rows[i]]));
     }
 
     function pendingWait(stage, results) {
@@ -400,7 +395,7 @@ export function stories(I,K){
       const ids = watched(stage, Object.values(stage.next)), records = {};
       if (!ids.length) return undefined;
       for (const id of ids) records[id] = status(read(id));
-      const terminalResults = Object.fromEntries(Object.entries(records).filter(([, row]) => I.terminal(tag(row?.status))));
+      const terminalResults = Object.fromEntries(I.completedChildren(ids.map(id=>tag(records[id]?.status))).map(i=>[ids[i],records[i]]));
       const pending = pendingWait(stage, terminalResults);
       return { ...stage.children, ready: !pending.length, pending, stories: records };
     }
@@ -709,7 +704,9 @@ export function stories(I,K){
     function validate(flow, definition, status, tick, firstActivation, reasonOK, message, readChild, readRequest, creditAt) {
       check(fields(flow, ['current', 'dropped', 'route']) && at(flow.dropped, 0, Number.MAX_SAFE_INTEGER - limit) &&
         Array.isArray(flow.route) && flow.route.length <= limit && (!flow.dropped || flow.route.length === limit), message);
-      function visit(row, index, deadline, nextStage, after) {
+      function visit(row, {visit:index,stage:expected,after:entered,linked}, deadline) {
+        const nextStage=index===1?definition.info.stage:linked?expected:undefined;
+        const after=index===1?firstActivation:linked?entered:undefined;
         check(isId(row.stage) && own(definition.stages, row.stage) && (nextStage === undefined || row.stage === nextStage) &&
           row.visit === index && at(row.enteredAt, 1, deadline) && (after === undefined || row.enteredAt === after) && record(row.objectives), message);
         const stage = definition.stages[row.stage];
@@ -749,22 +746,21 @@ export function stories(I,K){
         }
         return stage;
       }
-      let nextStage = flow.dropped ? undefined : definition.info.stage;
-      let after = flow.dropped ? undefined : firstActivation, last;
+      const plan=I.visits(Array.from(flow.route,row=>({stage:tag(row?.target?.stage),
+        hasStage:own(row?.target,'stage'),leftAt:typeof row?.leftAt==='number'?row.leftAt:NaN})),
+        flow.dropped);
+      const last=flow.route.at(-1);
       for (const [index, row] of flow.route.entries()) {
         check(fields(row, [...(own(row,'beat')?['beat']:[]), 'branch', ...(own(row, 'children') ? ['children'] : []), ...(own(row,'decision')?['decision']:[]),
           'enteredAt', ...(own(row,'intervention')?['intervention']:[]), 'leftAt', 'objectives',
           'reason', 'skipped', 'stage', 'target', 'visit']) &&
-          at(row.leftAt, 1, tick) && reasonOK(row.reason) && (!last || own(last.target, 'stage')), message);
-        const stage = visit(row, flow.dropped + index + 1, row.leftAt, nextStage, after);
+          at(row.leftAt, 1, tick) && reasonOK(row.reason) && plan[index].allowed, message);
+        const stage = visit(row,plan[index],row.leftAt);
         check(isId(row.branch) && own(stage.next, row.branch), message);
         const branch = stage.next[row.branch];
         check(equal(targetOf(branch), row.target) && !missing(stage, branch, row.objectives).length &&
           (!row.decision||row.decision.by==='player'||branch.auto===true)&&
           equal(omitted(stage, row.objectives), row.skipped) && storyChildren.validResults(stage, branch, row, readChild), message);
-        nextStage = row.target.stage;
-        after = row.leftAt;
-        last = row;
       }
       if (flow.current === null) {
         const ending = last?.target.outcome;
@@ -773,9 +769,9 @@ export function stories(I,K){
       } else {
         check(fields(flow.current, [...(own(flow.current,'beat')?['beat']:[]), 'enteredAt', ...(own(flow.current,'intervention')?['intervention']:[]), 'objectives',
           ...(own(flow.current, 'progress') ? ['progress'] : []), 'stage', 'visit']) &&
-          (!last || own(last.target, 'stage')) &&
+          plan.at(-1).allowed &&
           status.to !== 'completed', message);
-        visit(flow.current, flow.dropped + flow.route.length + 1, tick, nextStage, after);
+        visit(flow.current,plan.at(-1),tick);
       }
     }
     return {initial,checkAction,advance,validate,confirm,clearProgress,eligibility,targetOf};

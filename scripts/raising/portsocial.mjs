@@ -17,7 +17,7 @@ let file,body;
 function select(name,end){
   file=name+'.js';
   const src=readFileSync('node_modules/ink-studio/src/kit/'+file,'utf8');
-  const start=src.indexOf('  const W'), stop=src.indexOf(end,start);
+  const start=src.indexOf('  const W'), stop=src.indexOf(end,start)>=0?src.indexOf(end,start):src.indexOf(end.replace(" =","="),start);
   if(start<0||stop<0)throw Error(file);
   body=src.slice(start,stop);
   ink.push('// '+file);
@@ -301,13 +301,13 @@ function storySource(name,api,start){
 function region(first,until,replacement){
   edit(fragment(first,until),replacement.trimStart());
 }
-function rule(name,params,statements){
+function rule(name,params,statements,output=storyInk){
   const fn=parse(file,'function raised('+Object.keys(params).join(',')+'){'+statements+'}').statements[0];
-  storyInk.push('// '+file,emitScalarInk(fn,name,{types:Object.values(params)}).source);
+  output.push('// '+file,emitScalarInk(fn,name,{types:Object.values(params)}).source);
 }
-function group(api,keys){
+function group(api,keys,output=storyHost){
   const nested=body.trimEnd().replace(/\n{3,}/g,'\n\n').split('\n').map(line=>line?'  '+line:'').join('\n');
-  storyHost.push('  const '+api+'=(()=>{\n'+nested+'\n    return {'+keys+'};\n  })();');
+  output.push('  const '+api+'=(()=>{\n'+nested+'\n    return {'+keys+'};\n  })();');
 }
 storySource('pu234-story-commitments','storyCommitments','  const pass');
 rule('positive',{value:N},'return Number.isSafeInteger(value)&&value>0;');
@@ -360,6 +360,19 @@ edit(`report.requestedAt>report.tick||report.tick>(terminal.has(end.to)?end.tick
 edit('W.storyHandoffs.assignment(state)','assignment(state)');
 region('    if (story!==undefined)','\n  }\n\n',"return inspectRows(definitions,story,'commitment',row);");
 region('!Array.isArray(report.checks)','!validCallbacks(spec.consider','!validChecks(report.checks)||');
+region('  function validCallbacks','  function valid(spec',`function validCallbacks(consider,checks){
+    const byName=new Map();
+    for(const [name,rule] of Object.entries(consider??{}))if(rule.callback)byName.set('term/'+name,rule);
+    if(!byName.size)return true;
+    const rules=Array.from(byName,([name,rule])=>({name,on:tag(rule.callback.on??'matched'),otherwise:tag(rule.otherwise)}));
+    return I.callbacks(rules,checks.filter(()=>true).map(({name,status,reason,actual})=>{
+      const rule=byName.get(name),history=actual?.callback,value=actual?.applied;
+      return {name:tag(name),status:tag(status),reason:tag(reason),same:history?.callback===rule?.callback.id,
+        history:tag(history?.status),field:typeof history?.field==='string',
+        applied:value===undefined?'':value===true?'yes':value===false?'no':'invalid',
+        when:!!rule&&value===true&&equal(actual.when,rule.when)};
+    }));
+  }`);
 group('storyCommitments','compile,checkProposal,attempt,blocked,pass,reasons,releases,validCallbacks,valid,inspect');
 
 storySource('pu235-story-handoffs','storyHandoffs','  const owner');
@@ -419,6 +432,15 @@ region('!Array.isArray(item.checks)','!storyCommitments.validCallbacks','!validC
 edit("item.checks.every(check=>check.status==='pass')","decision(item.checks)==='accepted'");
 region("(item.decision==='deferred'",";\n    }", "I.handoffDecision(tag(item.decision),decision(item.checks))");
 rule('handoffDecision',{status:S,verdict:S},"return status==='deferred'?verdict==='deferred':(status==='refused'||status==='cancelled')&&verdict==='refused';");
+region('    let assigned = row.commitment.order','    const last = saved.last;',`const steps=I.chain(+row.commitment.tick,Array.from(saved.transfers,item=>({
+      tick:typeof item?.tick==='number'?item.tick:NaN,accepted:item?.decision==='accepted'
+    })));
+    const tail=steps.pop();
+    const assigned=index=>index?saved.transfers[index-1].order:row.commitment.order;
+    for(const {index,prior,continued} of steps){
+      if(!proof(saved.transfers[index],index,assigned(index),prior)||!continued)return false;
+    }`);
+edit('proof(last,saved.transfers.length,assigned,priorTick)','proof(last,tail.index,assigned(tail.index),tail.prior)');
 group('storyHandoffs','compile,revision,assignment,pending,request,update,attempt,cancel,creditAt,valid,inspect,blockers:reasons');
 
 storySource('pu229-story-children','storyChildren','  const waitIds');
@@ -449,6 +471,11 @@ region('      if (own(children, id))','\n    }\n    return !gate',`      const p
       if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!equal(children[id],actual))return false;`);
 region('      return parent ?','\n    });',`      return I.childOpened(!!parent,+parent?.visit,+visit.visit,first?.deadline?.clock==='world',
         first?.from===null,+first?.tick,+visit.enteredAt);`);
+edit('return Object.fromEntries(ids.map(id => [id, result(read(id))]).filter(([, value]) => value !== null));',
+  `const rows=ids.map(id=>status(read(id)));
+    return Object.fromEntries(I.completedChildren(rows.map(row=>tag(row?.status))).map(i=>[ids[i],rows[i]]));`);
+edit('Object.fromEntries(Object.entries(records).filter(([, row]) => I.terminal(tag(row?.status))))',
+  'Object.fromEntries(I.completedChildren(ids.map(id=>tag(records[id]?.status))).map(i=>[ids[i],records[i]]))');
 group('storyChildren','capture,gate,validResults,opened,inspect,result');
 
 storySource('pu225-story-triggers','storyTriggers','  const maxTick');
@@ -597,6 +624,18 @@ edit("if (rule.options || own(flow.current.objectives, id)) continue;",
 edit("if (result.change) changes[id] = credit&&result.change.result==='completed'?",`const patch=I.change(false,false,!!credit,tag(result.change?.result),!!result.progress);
       if (result.change) changes[id] = patch.credited?`);
 edit("if (result.progress) progress[id]", "if (patch.retain) progress[id]");
+region('    let nextStage = flow.dropped','    for (const [index, row] of flow.route.entries()',`const plan=I.visits(Array.from(flow.route,row=>({stage:tag(row?.target?.stage),
+      hasStage:own(row?.target,'stage'),leftAt:typeof row?.leftAt==='number'?row.leftAt:NaN})),
+      flow.dropped);
+    const last=flow.route.at(-1);`);
+edit("reasonOK(row.reason) && (!last || own(last.target, 'stage'))","reasonOK(row.reason) && plan[index].allowed");
+edit("(!last || own(last.target, 'stage'))","plan.at(-1).allowed");
+edit('function visit(row, index, deadline, nextStage, after) {',`function visit(row, {visit:index,stage:expected,after:entered,linked}, deadline) {
+      const nextStage=index===1?definition.info.stage:linked?expected:undefined;
+      const after=index===1?firstActivation:linked?entered:undefined;`);
+edit('visit(row, flow.dropped + index + 1, row.leftAt, nextStage, after)','visit(row,plan[index],row.leftAt)');
+edit('visit(flow.current, flow.dropped + flow.route.length + 1, tick, nextStage, after)','visit(flow.current,plan.at(-1),tick)');
+edit('\n      nextStage = row.target.stage;\n      after = row.leftAt;\n      last = row;', '');
 group('storyStages','initial,checkAction,advance,validate,confirm,clearProgress,eligibility,targetOf');
 
 storyInk.push(`
@@ -843,5 +882,735 @@ edit("return sample.status==='ok'?sample.value:unavailable(use.id,'callback-unav
     return typeof detail==='string'&&typeof use.id==='string'?result.receipt:unavailable(use.id,'callback-unavailable',detail);`);
 group('storyCallbacks','compile,checkUse,inspect,run');
 storyHost.push('  return {storyCallbacks,storyCommitments,storyHandoffs,storyChildren,storyBeats,storyDecisions,storyStages,storyTriggers,storyEvidence,storyDeadlines,query:queryRules};\n}');
+storyInk.push(`
+record CallbackRule {name:String,on:String,otherwise:String,}
+record CallbackCheck {name:String,status:String,reason:String,same:Bool,history:String,field:Bool,applied:String,when:Bool,}
+pub fn callbacks(rules:List<CallbackRule>,checks:List<CallbackCheck>)->Bool {
+    var available:Bool=false;
+    for item in checks {available=available||item.name=="availability";}
+    var ok:Bool=true;
+    for rule in rules {
+        var found:Bool=false;
+        for item in checks {
+            if item.name==rule.name {
+                ok=ok&&!found&&item.same;
+                found=true;
+                if item.history=="unavailable" {
+                    ok=ok&&item.status=="defer"&&item.reason=="callback-unavailable"&&item.applied=="";
+                } else {
+                    ok=ok&&(item.history=="matched"||item.history=="missed")&&item.field;
+                    if callback(item.history,rule.on)=="apply" {
+                        ok=ok&&item.applied=="yes"&&item.when&&term(item.status,item.reason,rule.otherwise);
+                    } else {
+                        ok=ok&&item.applied=="no"&&item.status=="pass";
+                    }
+                }
+            }
+        }
+        ok=ok&&(found||!available);
+    }
+    return ok;
+}
+
+record Transfer {tick:f64,accepted:Bool,}
+record ProofStep {index:u32,prior:f64,continued:Bool,}
+pub fn chain(initial:f64,transfers:List<Transfer>)->List<ProofStep> {
+    var steps:Buffer<ProofStep>=Buffer.empty();
+    var prior:f64=initial;
+    var index:u32=0;
+    for row in transfers {
+        steps=steps.push(ProofStep{index:index,prior:prior,continued:row.accepted&&!(row.tick<=prior)});
+        prior=row.tick;
+        index=index+1;
+    }
+    return steps.push(ProofStep{index:index,prior:prior,continued:true}).freeze();
+}
+
+pub fn completedChildren(statuses:List<String>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var index:u32=0;
+    for status in statuses {
+        if terminal(status) {indices=indices.push(index);}
+        index=index+1;
+    }
+    return indices.freeze();
+}
+record RouteTarget {stage:String,hasStage:Bool,leftAt:f64,}
+record VisitPlan {visit:f64,stage:String,after:f64,linked:Bool,allowed:Bool,}
+pub fn visits(route:List<RouteTarget>,dropped:f64)->List<VisitPlan> {
+    var steps:Buffer<VisitPlan>=Buffer.empty();
+    var current:VisitPlan=VisitPlan{visit:dropped+1f64,stage:"",after:0f64,linked:false,allowed:true};
+    for target in route {
+        steps=steps.push(current);
+        current=VisitPlan{visit:current.visit+1f64,stage:target.stage,after:target.leftAt,linked:true,allowed:target.hasStage};
+    }
+    return steps.push(current).freeze();
+}
+`);
 writeFileSync('src/portsocial_story.ink',storyInk.join('\n').trimEnd()+'\n');
 writeFileSync('web/portsocial-story.mjs',storyHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');
+
+// Recording/replay and frame comparisons share the same time, batching and
+// ordered-tree traversal kernels. Keep original immutable objects at the ABI.
+const runtimeInk=[header,'module StudioWorldRuntime;',...ink.slice(2,4)];
+const runtimeHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+
+export function runtimeServices(I,K){
+  const W=K.world,R=W.runtime;
+  const {copy,equal}=W.data,{freeze,hash,isImmutable}=K.procedural.data;
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const own=(x,k)=>x!=null&&Object.hasOwn(x,k);
+  const numeric=x=>typeof x==='number'?x:NaN;
+  const tag=x=>typeof x==='string'?x:'';
+  function check(ok,message){if(!ok)throw Error(message);}
+  const tickOK=tick=>I.tickOK(numeric(tick));
+  // Flatten a pair of dynamic records in preorder. Parent indices avoid
+  // allocating paths for unchanged entries and preserve numeric array keys.
+  function edits(left,right,limit,debug){
+    const nodes=[],values=[];
+    function visit(a,b,parent,key,presentA=true,presentB=true){
+      const index=nodes.length;
+      const entry={parent,end:index+1,kind:0,length:0};
+      nodes.push(entry);
+      values.push({key,a,b});
+      if(!debug&&(!presentA||!presentB)){entry.kind=presentA?2:1;return;}
+      if(a===b)return;
+      if(Array.isArray(a)&&Array.isArray(b)&&(debug||a.length===b.length)){
+        entry.kind=3;
+        entry.length=a.length;
+        if(debug&&a.length!==b.length)visit(a.length,b.length,index,'length');
+        for(let i=0;i<Math.max(a.length,b.length);i++)visit(a[i],b[i],index,i);
+      }else if(record(a)&&record(b)){
+        entry.kind=4;
+        for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort())
+          visit(a[k],b[k],index,k,own(a,k),own(b,k));
+      }else entry.kind=1;
+      entry.end=nodes.length;
+    }
+    visit(left,right,0,null);
+    return I.edits(nodes,+limit,debug).map(({index,remove,keys})=>{
+      const path=keys.map(i=>values[i].key);
+      const {a,b}=values[index];
+      if(debug)return {path,a,b};
+      return remove?{op:'remove',path}:{op:'set',path,value:copy(b)};
+    });
+  }
+  function keyedChanges(a,b,{limit=Infinity}={}){return freeze(edits(a,b,limit,false));}
+`];
+const runtimeRule=(name,params,statements)=>rule(name,params,statements,runtimeInk);
+const runtimeGroup=(name,keys)=>group(name,keys,runtimeHost);
+
+storySource('pud-simulation-run-records','runRecords','  const hex');
+runtimeRule('tickOK',{tick:N},"return Number.isSafeInteger(tick)&&tick>=0&&tick<=10000000;");
+runtimeRule('time',{tick:N,dt:N},'return tick*dt;');
+runtimeRule('range',{fromTick:N,toTick:N,dt:N},'return {dt,fromTick,toTick,fromTime:fromTick*dt,toTime:toTick*dt};');
+runtimeRule('phase',{entry:'{calls:number,seconds:number}',seconds:N},
+  'return {calls:entry.calls+1,seconds:entry.seconds+seconds};');
+runtimeRule('submission',{tick:N,count:N,lastTick:N,prior:N},
+  'const merge=tick===lastTick;return {merge,row:{tick,count:merge?prior+count:count}};');
+runtimeRule('timed',{tick:N,time:N,first:N,last:N},
+  'return Number.isSafeInteger(tick)&&tick>=first&&tick<=last&&Number.isFinite(time);');
+runtimeRule('scene',{sameId:B,sameSeed:B},'return !sameId||!sameSeed;');
+runtimeRule('mismatchLabel',{kind:S,observation:S},
+  "return kind==='checkpoint'?'':' ('+kind+(kind==='observation'?' '+observation:'')+')';");
+edit('let cursor=slots.findIndex(slot=>slot.tick>=origin.tick)', 'const windows=I.windows(slots.map(slot=>slot.tick),origin.tick); let cursor=0');
+edit('    if(cursor===-1)cursor=slots.length;','');
+edit('time=tick*dt','time=num(I.time(tick,dt))');
+region('      if(slots[cursor]?.tick===tick)', '      return {tick,time,world,changed,samples',`const batch=windows[cursor];
+      if(batch?.tick===tick){
+        const at=query();
+        for(let i=batch.start;i<batch.end;i++)samples.push(freeze(copy(read(at,slots[i],dt))));
+      }`);
+edit('cursor+=samples.length;', 'if(samples.length)cursor++;');
+region('        entry.calls++;','\n      }','steps.set(system,I.phase(entry,seconds));');
+region('        if(last?.tick===tick)','\n      },',`const next=I.submission(tick,count,last?.tick??NaN,last?.count??0);
+        if(next.merge)submissions[submissions.length-1]=next.row;
+        else submissions.push(next.row);`);
+edit('dt,fromTick:origin.tick,toTick:end.tick,fromTime:origin.tick*dt,toTime:end.tick*dt','...I.range(origin.tick,end.tick,dt)');
+edit('tickOK(row.tick)&&row.tick>=log.origin.tick&&row.tick<=log.end.tick&&Number.isFinite(row.time)',
+  'I.timed(numeric(row.tick),numeric(row.time),log.origin.tick,log.end.tick)');
+region('    const result=new Map();','    if(isImmutable(log))',`const schedule=I.schedule(log.origin.tick,log.end.tick,
+      Array.from(evidence.submissions,row=>({tick:record(row)?numeric(row.tick):NaN,count:numeric(row?.count)})),
+      Array.from(commands,command=>record(command)?numeric(command.tick):NaN));
+    if(schedule.error===1)throw Error('Invalid recorded action submission');
+    if(schedule.error===2)throw Error('Recorded action must target a tick after its submission');
+    if(schedule.error===3)throw Error('Recorded submissions do not cover the command list');
+    const result=new Map(schedule.batches.map(({tick,start,end})=>[tick,commands.slice(start,end)]));`);
+region('      for(let index=0;index<Math.max(a.length,b.length);index++){','\n    };',`const matches=Array.from({length:Math.max(a.length,b.length)},(_,i)=>equal(a[i],b[i]));
+      const index=I.firstDifference(matches);
+      if(index<0)return;
+      const left=a[index],right=b[index];
+      return {kind,index,tick:num(I.earlier(+(left?.tick??actual.timing.toTick),+(right?.tick??actual.timing.toTick))),
+        expected:left??null,actual:right??null};`);
+edit('a.id!==b.id||a.seed!==b.seed','I.scene(a.id===b.id,a.seed===b.seed)');
+edit('return [scene,rows(', 'const mismatches=[scene,rows(');
+edit('.filter(Boolean).sort((a,b)=>a.tick-b.tick)[0]??null;',`.filter(Boolean);
+    return mismatches[I.earliest(mismatches.map(item=>+item.tick))]??null;`);
+region("    const description=detail.kind===","    throw Object.assign",`const label=detail.kind==='observation'?''+(detail.expected?.observation??detail.actual?.observation):'';
+    const description=I.mismatchLabel(''+detail.kind,label);`);
+runtimeGroup('runRecords','capture,playback,difference,mismatch');
+
+storySource('pu2-world-run','runtime','  function openRecording');
+runtimeRule('startAllowed',{tick:N,first:N,last:N,sameId:B,sameSeed:B,sameDt:B},
+  'return tick>=first&&tick<=last&&sameId&&sameSeed&&sameDt;');
+runtimeRule('checkpoint',{hasStates:B,sameWorld:B},'return hasStates&&sameWorld;');
+runtimeRule('summary',{mismatch:B,fromTick:N,toTick:N,observations:N,revisions:N},
+  "return {status:mismatch?'diverged':'verified',fromTick,toTick,observations,revisions};");
+runtimeRule('diffTime',{tick:N,before:N,after:N},'return {tick,time:{before:tick*before,after:tick*after}};');
+edit('W.runRecords.', 'runRecords.',4);
+edit('return create(start.world','return R.create(start.world');
+region('start.tick>=log.origin.tick',",'Checkpoint lies outside",`I.startAllowed(start.tick,log.origin.tick,log.end.tick,
+      start.world?.id===log.origin.world.id,start.world?.seed===log.origin.world.seed,start.world?.dt===log.origin.world.dt)`);
+region('    return freeze({status:mismatch?', '      ...(mismatch&&',`const data=I.summary(!!mismatch,origin.tick,end.tick,evidence?.observations.length??0,evidence?.scene.revisions.length??0);
+    return freeze({status:data.status,scene:origin.world.id,seed:origin.world.seed,fromTick:data.fromTick,toTick:data.toTick,
+      observations:data.observations,revisions:data.revisions,actions:I.actionCount(evidence?.actions.map(row=>row.commands.length)??[]),`);
+edit('if(!record(expected?.states)||!equal(actual.world,expected.world))return false;',
+  'if(!I.checkpoint(record(expected?.states),record(expected?.states)&&equal(actual.world,expected.world)))return false;');
+edit('compile(actual.world,implementationsFor(implementations,workerPool),true)',
+  'R.prefabInterfaces(actual.world,{implementations:workerPool?.implementations?{...workerPool.implementations,...implementations}:implementations})');
+edit('checkpointFormat','R.checkpointFormat',2);
+edit('return {tick:a.tick,time:{before:a.tick*a.world.dt,after:b.tick*b.world.dt},edits:Q.keyedChanges(a,b)};',
+  'return {...I.diffTime(a.tick,a.world.dt,b.world.dt),edits:keyedChanges(a,b)};');
+runtimeGroup('runtime','openRecording,replay,replayAsync,verify,verifyAsync,checkpointsEqual,diff');
+
+storySource('pu1995-world-step-debug','stepDebug','  const format');
+runtimeRule('actionField',{system:S,key:S},
+  "return system!=='world'?'':key==='input'?'port':key==='transfer'?'from':'';");
+runtimeRule('retain',{count:N,retain:N},'return count>retain;');
+runtimeRule('earlier',{a:N,b:N},'return Math.min(a,b);');
+runtimeRule('intervalRange',{a:'{from:number,to:number,origin:number}',b:'{from:number,to:number,origin:number}',from:N,to:N},
+  'const begin=Math.max(a.from,b.from,from),end=Math.min(a.to,b.to,to);return {begin,end,common:begin===Math.max(a.origin,b.origin)};');
+runtimeRule('compareStep',{missing:B,system:B,fraction:B,substep:B,substeps:B,dt:B,inputs:B,state:B,outputs:B,events:B,invalidations:B},
+  "return missing||!system||!fraction||!substep||!substeps||!dt?'schedule':!inputs?'inputs':!state?'state':!outputs?'outputs':!events||!invalidations?'effects':'';");
+runtimeRule('preview',{array:B,object:B,string:B,size:N,bytes:N},
+  "return array&&size>12?'array':object&&size>12?'record':(array||object)&&bytes>1200?'entries':string&&size>400?'string':'';");
+edit('checkpoint.tick*checkpoint.world.dt','num(I.time(checkpoint.tick,checkpoint.world.dt))');
+edit('if(frames.length>retain)','if(I.retain(frames.length,retain))');
+edit("if(system!=='world')return system;\n    if(key==='input')return owner(action.args.port);\n    if(key==='transfer')return owner(action.args.from);\n    return 'world';",
+  "const field=I.actionField(system,key);\n    return field?owner(action.args[field]):system;");
+region('    if(Array.isArray(value)&&value.length>12','    return value;',`const array=Array.isArray(value),object=record(value),string=typeof value==='string';
+    const size=array||string?value.length:object?Object.keys(value).length:0;
+    const bytes=(array||object)&&size<=12?JSON.stringify(value).length:0;
+    const kind=I.preview(array,object,string,size,bytes);
+    if(kind==='array')return {type:kind,length:size};
+    if(kind==='record')return {type:kind,keys:size};
+    if(kind==='entries')return {type:array?'array':'record',entries:Object.keys(value).length};
+    if(kind==='string')return {type:kind,length:size,prefix:value.slice(0,400)};`);
+region('    const edits=[];','\n  }\n  function phase',`const found=edits(left,right,limit,true);
+    const changes=found.slice(0,limit).map(({path,a,b})=>({path,...(a!==undefined&&{left:preview(a)}),
+      ...(b!==undefined&&{right:preview(b)})}));
+    return {changes,truncated:found.length>limit};`);
+region('        if(!a||!b||a.system','\n      }\n    }\n    if(left.time',`const kind=I.compareStep(!a||!b,a?.system===b?.system,a?.fraction===b?.fraction,
+          a?.substep===b?.substep,a?.substeps===b?.substeps,a?.dt===b?.dt,equal(a?.inputs,b?.inputs),
+          equal(a?.state,b?.state),equal(a?.outputs,b?.outputs),equal(a?.events,b?.events),equal(a?.invalidations,b?.invalidations));
+        if(kind){
+          const system=kind==='schedule'?(a&&(!b||a.fraction<=b.fraction)?a:b).system:a.system;
+          return describe(kind,left,right,system,limit,details);
+        }`);
+edit('R.openRecording(log,config)','runtime.openRecording(log,config)');
+edit('const begin=Math.max(a.from,b.from,from??0), end=Math.min(a.to,b.to,to??10000000);',
+  `const bounds=({from,to,origin})=>({from,to,origin});
+    const {begin,end,common}=I.intervalRange(bounds(a),bounds(b),from??0,to??10000000);`);
+edit('startsAtCommonOrigin:begin===Math.max(a.origin,b.origin)','startsAtCommonOrigin:common');
+runtimeGroup('stepDebug','capture,firstDivergence,actionSystem');
+
+runtimeInk.push(`
+pub fn actionCount(items:List<f64>)->f64 {
+    var total:f64=0f64;
+    for item in items {total=total+item;}
+    return total;
+}
+pub fn firstDifference(matches:List<Bool>)->f64 {
+    var index:f64= -1f64;
+    var i:f64=0f64;
+    for same in matches {
+        if index<0f64&&!same {index=i;}
+        i=i+1f64;
+    }
+    return index;
+}
+pub fn earliest(ticks:List<f64>)->u32 {
+    var best:u32=0;
+    var i:u32=0;
+    for tick in ticks {
+        if tick<ticks.at_or(best,0f64) {best=i;}
+        i=i+1;
+    }
+    return best;
+}
+record Submission {tick:f64,count:f64,}
+record Batch {tick:f64,start:u32,end:u32,}
+pub fn windows(ticks:List<f64>,origin:f64)->List<Batch> {
+    var groups:Buffer<Batch>=Buffer.empty();
+    var i:u32=0;
+    var start:u32=0;
+    for tick in ticks {
+        i=i+1;
+        if tick!=ticks.at_or(i,-1f64) {
+            if tick>=origin {groups=groups.push(Batch{tick:tick,start:start,end:i});}
+            start=i;
+        }
+    }
+    return groups.freeze();
+}
+record Schedule {batches:List<Batch>,error:u32,}
+pub fn schedule(origin:f64,end:f64,rows:List<Submission>,ticks:List<f64>)->Schedule {
+    var batches:Buffer<Batch>=Buffer.empty();
+    var previous:f64=origin-1f64;
+    var offset:u32=0;
+    var error:u32=0;
+    for row in rows {
+        if error==0 {
+            let stop=f64_from_u32(offset)+row.count;
+            if !tickOK(row.tick)||row.tick<=previous||row.tick>end||!is_finite(row.count)||
+                row.count<=0f64||trunc(row.count)!=row.count||stop>f64_from_u32(length(ticks)) {
+                error=1;
+            } else {
+                let start=offset;
+                let next=u32_from_f64(stop).fold(fn(n)=>n,fn(unit)=>0);
+                let valid=repeat_until(next-start,true,fn(ok)=>!ok,fn(i)=>fn(ok)=>
+                    tickOK(ticks.at_or(start+i,0f64))&&ticks.at_or(start+i,0f64)>row.tick);
+                if !valid {error=2;}
+                batches=batches.push(Batch{tick:row.tick,start:start,end:next});
+                previous=row.tick;
+                offset=next;
+            }
+        }
+    }
+    if error==0&&offset!=length(ticks) {error=3;}
+    return Schedule{batches:batches.freeze(),error:error};
+}
+
+// Preorder tree: 0 equal, 1 set, 2 remove, 3 array, 4 record.
+// A reverse pass counts changed immediate children, then the forward pass
+// skips whole subtrees under a replaced array or unchanged record.
+record Node {parent:u32,end:u32,kind:u32,length:u32,}
+record Edit {index:u32,remove:Bool,keys:List<u32>,}
+fn ancestor(rows:List<Node>,i:u32,path:Buffer<u32>)->Buffer<u32> {
+    let child=path.at_or(i+1,0);
+    let parent=rows.at_or(child,Node{parent:0,end:0,kind:0,length:0}).parent;
+    return path.set(i,parent);
+}
+fn editPath(rows:List<Node>,index:u32,depth:u32)->List<u32> {
+    let keys:Buffer<u32>=buffer_fill(depth,index);
+    if depth<2 {return keys.freeze();}
+    return repeat_until(depth-1,keys,fn(v)=>false,fn(j)=>fn(v)=>ancestor(rows,depth-2-j,v)).freeze();
+}
+fn countChild(rows:List<Node>,i:u32,counts:Buffer<u32>)->Buffer<u32> {
+    let row=rows.at_or(i,Node{parent:0,end:0,kind:0,length:0});
+    let changed=row.kind==1||row.kind==2||counts.at_or(i,0)>0;
+    let prior=counts.at_or(row.parent,0);
+    if changed&&i>0 {return counts.set(row.parent,prior+1);}
+    return counts;
+}
+pub fn edits(rows:List<Node>,limit:f64,debug:Bool)->List<Edit> {
+    let n=length(rows);
+    let initial:Buffer<u32>=buffer_fill(n,0);
+    let counts=repeat_until(n,initial,fn(v)=>false,fn(j)=>fn(v)=>countChild(rows,n-1-j,v)).freeze();
+    var out:Buffer<Edit>=Buffer.empty();
+    var depths:Buffer<u32>=buffer_fill(n,0);
+    var i:u32=0;
+    var skip:u32=0;
+    var used:f64=0f64;
+    for row in rows {
+        if i>=skip&&!(used>limit) {
+            let depth=if i==0 {0} else {depths.at_or(row.parent,0)+1};
+            depths=depths.set(i,depth);
+            let count=counts.at_or(i,0);
+            let replace=row.kind==3&&!debug&&count>1&&count>wrapping_shr(row.length,2);
+            if replace||row.kind==1||row.kind==2 {
+                out=out.push(Edit{index:i,remove:row.kind==2,keys:editPath(rows,i,depth)});
+                used=used+1f64;
+                skip=row.end;
+            } else {
+                if count==0 {skip=row.end;}
+            }
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+`);
+runtimeHost.push('  return {runtime:{...runtime,firstDivergence:stepDebug.firstDivergence},runRecords,stepDebug,query:{keyedChanges}};\n}');
+writeFileSync('src/portsocial_runtime.ink',runtimeInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-runtime.mjs',runtimeHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');
+
+const simInk=[header,'module StudioWorldSimulation;',...ink.slice(2,4)];
+const simHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function simulationServices(I,K,original){
+  const W=K.world,P=K.procedural,R=W.runtime;
+  const {freeze}=P.data,{copy,id,equal,vector}=W.data;
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const own=(x,k)=>x!=null&&Object.hasOwn(x,k);
+  const numeric=x=>typeof x==='number'?x:NaN;
+  const tag=x=>typeof x==='string'?x:'';
+  function check(ok,message){if(!ok)throw Error(message);}
+`];
+const simRule=(name,params,statements)=>rule(name,params,statements,simInk);
+const simGroup=(name,keys)=>group(name,keys,simHost);
+storySource('pu195-world-aggregate','simulationAggregate','  const format');
+simRule('marked',{format:S},"return format==='ink-studio/aggregate-state';");
+simRule('supports',{step:B,aggregate:B,producer:B,receiver:B},
+  'return step&&aggregate&&(!producer||receiver);');
+simRule('tolerance',{value:N},'return Number.isFinite(value)&&value>=0&&value<=.01;');
+simRule('representation',{same:B,active:B,levelChanged:B},
+  "return same?(active&&levelChanged?'relabel':'retain'):active?'reduce':'expand';");
+simRule('validState',{sleeping:B,same:B,aggregate:B,level:B},'return sleeping||(same&&(!aggregate||level));');
+simRule('mode',{aggregate:B},"return aggregate?'aggregate':'detail';");
+simRule('writeState',{unchanged:B,immutable:B},"return unchanged?'keep':immutable?'wrap':'copy';");
+edit(", rawStates=Symbol('aggregate simulation state')",'');
+edit('value?.format===format','I.marked(tag(value?.format))');
+edit(`typeof provider.step==='function'&&
+      typeof provider.simulationAggregate==='function'&&(!provider.requestTransfers||provider.receiveTransfers)`,
+  "I.supports(typeof provider.step==='function',typeof provider.simulationAggregate==='function',!!provider.requestTransfers,!!provider.receiveTransfers)");
+edit('Number.isFinite(row.tolerance)&&row.tolerance>=0&&row.tolerance<=.01','I.tolerance(numeric(row.tolerance))');
+edit('return state.data===data?state:freeze({...state,data:rooted(data)});',`const write=I.writeState(state.data===data,P.data.isImmutable(data));
+    if(write==='keep')return state;
+    return freeze({...state,data:write==='wrap'?data:freeze(copy(data))});`);
+region('left.every((value,i)=>{',",'Simulation representation changed",`I.conserved(Array.from(left,numeric),Array.from(right,numeric),!!spec.exact,spec.tolerance??1e-9)`);
+edit("representation:adapter?'aggregate':'detail'","representation:I.mode(!!adapter)");
+edit('if(before===after){\n          if(after&&state.level!==entry.level){',`const change=I.representation(before===after,!!after,state?.level!==entry.level);
+        if(change==='retain'||change==='relabel'){
+          if(change==='relabel'){`);
+edit('        if(after){\n          const data=',"        if(change==='reduce'){\n          const data=");
+edit("entry.sleeping||(models.get(entry.level)===(adapter??undefined)&&(!adapter||states[name].level===entry.level))",
+  'I.validState(!!entry.sleeping,models.get(entry.level)===(adapter??undefined),!!adapter,states[name]?.level===entry.level)');
+simGroup('simulationAggregate','define,bind,advance,modelSpec,isAggregate:marked');
+
+storySource('pu19-world-chunks','simulationChunks','  const order');
+simRule('integer',{value:N,min:N,max:N},'return Number.isSafeInteger(value)&&value>=min&&value<=max;');
+simRule('cadence',{every:N,substeps:N},'return {every,substeps,valid:every===1||substeps===1};');
+simRule('until',{tick:N,ticks:N},'return tick+ticks-1;');
+simRule('overrideActive',{tick:N,end:N,permanent:B},'return permanent||end>=tick;');
+simRule('wake',{tick:N,prior:N,hold:N,reason:S,previous:S},
+  `const fresh=reason!=='';
+   const until=fresh?tick+hold-1:tick>prior?0:prior;
+   return {until,reason:fresh?reason:tick>prior?'':previous};`);
+simRule('tier',{forced:N,nearest:N,wake:N,tick:N,until:N,cause:S,finite:B},
+  `const woken=tick>0&&until>=tick&&nearest>wake;
+   return {index:forced>=0?forced:woken?wake:nearest,reason:forced>=0?'override':woken?cause:finite?'distance':'no-focus'};`);
+simRule('stepClock',{prev:'{pending:number,activeTicks:number,calls:number,lastTick:number,lastStepTicks:number}',tick:N,every:N,substeps:N},
+  `const elapsed=prev.pending+1,activeTicks=prev.activeTicks+1,due=elapsed>=every;
+   return {elapsed,due,clock:{pending:due?0:elapsed,activeTicks,calls:due?prev.calls+substeps:prev.calls,
+     lastTick:due?tick:prev.lastTick,lastStepTicks:due?elapsed:prev.lastStepTicks}};`);
+simRule('sameLevel',{level:B,distance:B,wakeUntil:B,wakeReason:B,reason:B},
+  'return level&&distance&&wakeUntil&&wakeReason&&reason;');
+simRule('validClock',{clock:'{pending:number,activeTicks:number,calls:number,lastTick:number,lastStepTicks:number}',maxEvery:N,tick:N},
+  `const {pending,activeTicks,calls,lastTick,lastStepTicks}=clock;
+   return Number.isSafeInteger(activeTicks)&&activeTicks>=0&&activeTicks<=tick&&
+   Number.isSafeInteger(pending)&&pending>=0&&pending<=Math.min(maxEvery-1,activeTicks)&&
+   Number.isSafeInteger(calls)&&calls>=0&&calls<=64*activeTicks&&
+   Number.isSafeInteger(lastTick)&&lastTick>=0&&lastTick<=tick&&
+   Number.isSafeInteger(lastStepTicks)&&lastStepTicks>=0&&lastStepTicks<=Math.min(maxEvery,activeTicks)&&
+   (calls>0?lastTick>0&&lastStepTicks>0:lastTick===0&&lastStepTicks===0);`);
+edit('Number.isSafeInteger(value)&&value>=min&&value<=max','I.integer(numeric(value),min,max)');
+edit('check(integer(every,1,3600)&&integer(substeps,1,64)&&(every===1||substeps===1),',
+  `const clock=I.cadence(numeric(every),numeric(substeps));
+    check(integer(every,1,3600)&&integer(substeps,1,64)&&clock.valid,`);
+edit('return {every,substeps};','return {every:clock.every,substeps:clock.substeps};');
+edit('W.simulationAggregate.define','simulationAggregate.define');
+edit('tick+args.ticks-1','I.until(tick,args.ticks)');
+edit('override.until===null||override.until>=tick','I.overrideActive(tick,+override.until,override.until===null)');
+region('        let distance=Infinity;', '        const cause=',`const last=byLevel.get(prior?.distanceLevel);
+        const choice=I.nearest(observers.get(place)??[],bounds.min,bounds.max,
+          detail.slice(0,-1).map(level=>level.within),last?.index??-1,hysteresis);
+        const nearest=detail[choice.index];`);
+region('        if(cause){wakeUntil=', '        const entry=same?',`const wakeState=I.wake(tick,prior?.wakeUntil??0,wake.holdTicks,tag(cause),tag(prior?.wakeReason));
+        const wakeUntil=wakeState.until,wakeReason=wakeState.reason||null;
+        const selected=I.tier(forced?.index??-1,nearest.index,wake.level.index,tick,wakeUntil,wakeState.reason,choice.finite);
+        const level=detail[selected.index],reason=selected.reason||null;
+        const same=prior&&I.sameLevel(prior.level===level.id,prior.distanceLevel===nearest.id,prior.wakeUntil===wakeUntil,
+          prior.wakeReason===wakeReason,prior.reason===reason);`);
+region('          const clock=member.rates[level.index]', '          changed=true;',`const {every,substeps,tuning}=member.rates[level.index];
+          const step=I.stepClock(prev,tick,every,substeps);
+          if(step.due)due.set(system,{every,substeps,elapsed:step.elapsed,chunk:name,level:level.id,tuning,activeTicks:step.clock.activeTicks});
+          clocks[system]=step.clock;`);
+region('integer(row.activeTicks,0,tick)',",\\n          'Invalid saved simulation clock".replace('\\n','\n'),`I.validClock({
+          pending:numeric(row.pending),activeTicks:numeric(row.activeTicks),calls:numeric(row.calls),
+          lastTick:numeric(row.lastTick),lastStepTicks:numeric(row.lastStepTicks)},maxEvery,tick)`);
+edit("a.min.map((n,i)=>Math.min(n,b.min[i]))","I.union(a.min,b.min,true).map(num)");
+edit("a.max.map((n,i)=>Math.max(n,b.max[i]))","I.union(a.max,b.max,false).map(num)");
+simGroup('simulationChunks','compile,mergeWrites');
+
+storySource('puh7-simulation-transport','simulationTransport','  const fields');
+simRule('nextFrame',{frame:N,iteration:N,loop:B,from:N,to:N},
+  'const reset=loop&&frame===to-1;return {reset,frame:reset?from:frame+1,iteration:reset?iteration+1:iteration};');
+simRule('insideLoop',{iteration:N,frame:N,loop:B,from:N,to:N},
+  'return iteration===0||(loop&&frame>=from&&frame<to);');
+edit('Number.isSafeInteger(n)&&n>=0&&n<=max','I.integer(numeric(n),0,max)');
+edit('let firstTick,lastTick,interior=[],cycleTicks;', 'let firstTick=0,lastTick=0;');
+region('      cycleTicks=lastTick-firstTick;', '\n    }','');
+edit('lastTick=clock.at(loop.to).tick;\n      \n','lastTick=clock.at(loop.to).tick;\n');
+edit('    function locate(frame,iteration=0) {',`    const schedule=origins.map(({frame,tick,warmup})=>({frame,tick,warmup}));
+    function locate(frame,iteration=0) {`);
+edit('(!iteration||loop&&frame.frame>=loop.from&&frame.frame<loop.to)',
+  'I.insideLoop(iteration,+frame.frame,!!loop,loop?.from??0,loop?.to??0)');
+region('      let origin=origins.findLast','      check(integer(local,max)',`const target=I.locate(schedule,+frame.frame,+frame.tick,iteration,loop?.state==='carry',
+        loop?.from??0,loop?.to??0,firstTick,lastTick);
+      const origin=origins[target.index],local=num(target.tick);`);
+edit('preRoll:local===origin.warmup','preRoll:target.preRoll');
+region('      if(loop&&frame===loop.to-1)', '\n    }',`const next=I.nextFrame(+frame,+iteration,!!loop,loop?.from??0,loop?.to??0);
+      return {frame:num(next.frame),iteration:next.reset?num(next.iteration):iteration};`);
+simGroup('simulationTransport','compile');
+
+storySource('pu87-simulation-place','simulationPlace','  const format');
+simRule('placeTick',{time:N,clock:'{time:number,tick:number}',dt:N},
+  fragment('const ticks=(time-clock.time)','check(tickOK(target)').replace('Number.EPSILON','2.220446049250313e-16')+'return target;');
+simRule('timeOK',{time:N},'return Number.isFinite(time)&&time>=0;');
+edit('Number.isFinite(time)&&time>=0','I.timeOK(numeric(time))');
+edit('Number.isSafeInteger(tick)&&tick>=0&&tick<=R.maxTick','I.integer(numeric(tick),0,R.maxTick)');
+edit('W.visual({makeBuilder,makeSculpt}',"W.visual({makeBuilder:original('makeBuilder'),makeSculpt:original('makeSculpt')}");
+region('          const ticks=(time-clock.time)','          check(tickOK(target)','const target=num(I.placeTick(time,clock,dt));');
+simGroup('places','simulationPlace');
+simInk.push(`
+pub fn conserved(a:List<f64>,b:List<f64>,exact:Bool,tolerance:f64)->Bool {
+    if length(a)!=length(b)||length(a)>512 {return false;}
+    var ok:Bool=true;
+    var i:u32=0;
+    for x in a {
+        let y=b.at_or(i,0f64);
+        let scale=numeric.max(1f64,numeric.max(numeric.abs(x),numeric.abs(y)));
+        ok=ok&&is_finite(x)&&is_finite(y)&&(if exact {x==y} else {numeric.abs(x-y)<=tolerance*scale});
+        i=i+1;
+    }
+    return ok;
+}
+pub fn union(a:List<f64>,b:List<f64>,minimum:Bool)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for x in a {
+        let y=b.at_or(i,numeric.nan());
+        out=out.push(if minimum {numeric.min(x,y)} else {numeric.max(x,y)});
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Choice {index:u32,finite:Bool,}
+pub fn nearest(points:List<List<f64>>,lo:List<f64>,hi:List<f64>,radii:List<f64>,prior:f64,hysteresis:f64)->Choice {
+    var distance:f64=numeric.infinity();
+    for p in points {
+        var squared:f64=0f64;
+        var axis:u32=0;
+        for lower in lo {
+            let x=p.at_or(axis,numeric.nan());
+            let d=numeric.max(0f64,numeric.max(lower-x,x-hi.at_or(axis,0f64)));
+            squared=squared+d*d;
+            axis=axis+1;
+        }
+        distance=numeric.min(distance,sqrt(squared));
+    }
+    var level:u32=length(radii);
+    var i:u32=0;
+    for radius in radii {
+        if i<level&&(distance<=radius||(prior==f64_from_u32(i)&&distance<=radius+hysteresis)) {level=i;}
+        i=i+1;
+    }
+    return Choice{index:level,finite:is_finite(distance)};
+}
+record Origin {frame:f64,tick:f64,warmup:f64,}
+record Location {index:u32,tick:f64,preRoll:Bool,}
+pub fn locate(origins:List<Origin>,frame:f64,tick:f64,iteration:f64,carry:Bool,from:f64,to:f64,first:f64,last:f64)->Location {
+    var current:u32=0;
+    var interior:u32=0;
+    var before:Bool=true;
+    var i:u32=0;
+    for item in origins {
+        if item.frame<=frame {current=i;}
+        if item.frame>from&&item.frame<to {
+            interior=i;
+            before=before&&frame<item.frame;
+        }
+        i=i+1;
+    }
+    let loop=iteration!=0f64&&carry;
+    let wrapped=loop&&interior>0&&before;
+    let index=if wrapped {interior} else {current};
+    let origin=origins.at_or(index,Origin{frame:0f64,tick:0f64,warmup:0f64});
+    let local=origin.warmup+tick-origin.tick;
+    let target=if wrapped {origin.warmup+last-origin.tick+tick-first} else {
+        if loop&&interior==0 {local+iteration*(last-first)} else {local}
+    };
+    return Location{index:index,tick:target,preRoll:target==origin.warmup};
+}
+`);
+simHost.push('  return {simulationAggregate,simulationChunks,simulationTransport,...places};\n}');
+writeFileSync('src/portsocial_simulation.ink',simInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-simulation.mjs',simHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');
+
+const eventsInk=[header,'module StudioWorldEvents;',...ink.slice(2,4)];
+storySource('pu23a-story-events','storyEvents','  const format');
+const eventsHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function eventServices(I,K){
+  const W=K.world,{check,copy,equal,id,record}=W.data,{freeze}=K.procedural.data;
+  // Intern only the distinct dynamic identifiers used by this recording.
+  function slot(map,key){
+    if(!map.has(key))map.set(key,map.size);
+    return map.get(key);
+  }
+  function checkRows(input,from,to,committed,orderError){
+    const ids=new Map(),events=[],failures=[];
+    const rows=Array.from(input,(raw,index)=>{
+      let event;
+      try{
+        event=committed?raw:copy(raw);
+        events.push(event);
+        const valid=record(event)&&typeof event.tick==='number'&&I.validTick(event.tick)&&(committed?
+          event.version===1&&event.world===committed&&[event.id,event.kind,event.system,event.branch].every(id)&&
+          (event.story===null||typeof event.story==='string'&&event.story.split('/').length===2&&event.story.split('/').every(id))&&
+          (event.stage===null||id(event.stage))&&record(event.payload)&&Array.isArray(event.subjects)&&Array.isArray(event.causes):
+          id(event.id)&&id(event.kind)&&id(event.system));
+        if(!valid)return {valid:false,tick:0,key:0,size:0};
+        const key=slot(ids,(committed?event.branch:event.eventContext?.branch??'main')+'/'+event.id);
+        try{
+          if(committed)W.inspectionLinks.identify(event);
+          W.timedEvents.timeOf(committed?event.payload:event);
+          return {valid:true,tick:event.tick,key,size:JSON.stringify(event).length};
+        }catch(error){
+          failures[index]=error;
+          return {valid:true,tick:event.tick,key,size:-1};
+        }
+      }catch(error){
+        failures[index]=error;
+        return {valid:false,tick:0,key:0,size:0};
+      }
+    });
+    const {code,index}=I.validateRows(rows,ids.size,from,to);
+    if(code===1&&failures[index])throw failures[index];
+    if(code===1||code===2){
+      if(committed&&code===2)throw Error('Duplicate committed story event '+events[index].branch+'/'+events[index].id);
+      throw Error(orderError);
+    }
+    if(code===3)throw failures[index];
+    if(code===4)throw Error('Story event recording exceeds its data budget');
+    return events;
+  }
+`];
+rule('validTick',{tick:N},'return Number.isSafeInteger(tick)&&tick>=0&&tick<=10000000;',eventsInk);
+rule('validDt',{dt:N},'return Number.isFinite(dt)&&dt>0&&dt<=1;',eventsInk);
+rule('eventTime',{tick:N,dt:N},'return tick*dt;',eventsInk);
+rule('label',{title:S,detail:S,by:S},
+  "return title+(detail!==''?' · '+detail:'')+(by!==''?' ('+by+')':'');",eventsInk);
+rule('eventOrder',{tickA:N,tickB:N,a:N,b:N},'return tickA===tickB?a-b:tickA-tickB;',eventsInk);
+rule('cue',{index:S,tick:N,dt:N},"return {id:'story-cue-'+index,time:tick*dt};",eventsInk);
+edit('Number.isSafeInteger(tick)&&tick>=0&&tick<=W.runtime.maxTick',"typeof tick==='number'&&I.validTick(tick)");
+edit('Number.isFinite(dt)&&dt>0&&dt<=1',"typeof dt==='number'&&I.validDt(dt)");
+edit('a.tick-b.tick||sequence(a)-sequence(b)','I.eventOrder(a.tick,b.tick,sequence(a),sequence(b))');
+region('    const events = [], seen = new Set();','    return freeze({...source,events});',
+  `const events=checkRows(source.events,source.from,source.to,false,'Story event IDs must be unique and events must be in tick order');`);
+region('    const seen=new Set();','    return freeze(copy(source));',
+  "checkRows(source.events,source.from,source.to,source.world,'Invalid committed story event');");
+edit("return title+(detail?' · '+detail:'')+(by?' ('+by+')':'');","return I.label(title,detail||'',by||'');");
+region('    const links = new Set();','\n  }\n\n',`const ids=new Map();
+    const rows=recording.events.map(event=>{
+      const match=storyOf(event)===story,links=[];
+      if(match&&storyKinds.has(event.kind)){
+        if(id(event.receipt?.event?.id))links.push(slot(ids,event.receipt.event.id));
+        const proof=event.evidence??event.source?.evidence;
+        if(Array.isArray(proof?.events))for(const ref of proof.events)if(id(ref))links.push(slot(ids,ref));
+      }
+      return {match,links,key:slot(ids,event.id)};
+    });
+    return I.selectEvents(rows,ids.size).map(i=>recording.events[i]);`);
+region('    const kinds = new Map(), stories','      const receipt = event.receipt',`const kinds=new Map(),stories=new Map(),hostReceipts=new Map();
+    const data=events.map(event=>{
+      const key=storyOf(event);
+      return {kind:slot(kinds,event.kind),story:key&&storyKinds.has(event.kind)?slot(stories,key)+1:0,
+        type:event.kind,status:id(event.to)?event.to:'',outcome:id(event.outcome)?event.outcome:'',tick:event.tick};
+    });
+    const totals=I.analyze(data,kinds.size,stories.size,recording.dt);
+    const summary=Array.from(stories,([key,i])=>{
+      const {status,outcome,...counts}=totals.stories[i];
+      return [key,{status:status||null,...counts,...(outcome&&{outcome})}];
+    });
+    const timeline=events.map((event,i)=>{`);
+edit('time:event.tick*recording.dt','time:num(totals.times[i])');
+edit('counts:Object.fromEntries(kinds),stories:Object.fromEntries(stories)',
+  'counts:Object.fromEntries(Array.from(kinds,([key,i])=>[key,totals.counts[i]])),stories:Object.fromEntries(summary)');
+edit("const cueId = 'story-cue-'+index, time = event.tick*recording.dt,","const {id:cueId,time}=I.cue(''+index,event.tick,recording.dt),");
+edit('duration:recording.to*recording.dt','duration:I.eventTime(recording.to,recording.dt)');
+edit('log.events.filter(row=>row.story===story)','filterStory(log.events,story)');
+edit(`const events=rows.map(row=>W.committedEvents.read(row,world,lineage))
+      .filter(row=>story===undefined||row.story===story);`,
+  'const events=filterStory(rows.map(row=>W.committedEvents.read(row,world,lineage)),story);');
+body+=`  function filterStory(rows,story){
+    return I.matching(rows.map(row=>story===undefined||row.story===story)).map(i=>rows[i]);
+  }\n`;
+group('storyEvents','read,readEnvelopes,analyze,timeline,envelopes',eventsHost);
+eventsHost.push('  return storyEvents;\n}');
+eventsInk.push(`
+record Input {valid:Bool,tick:f64,key:u32,size:f64,}
+record ErrorAt {code:u32,index:u32,}
+pub fn validateRows(rows:List<Input>,keys:u32,first:f64,last:f64)->ErrorAt {
+    var seen:Buffer<Bool>=buffer_fill(keys,false);
+    var prior:f64=first;
+    var size:f64=0f64;
+    var code:u32=0;
+    var index:u32=0;
+    for row in rows {
+        if code==0 {
+            size=size+row.size;
+            if !row.valid||row.tick<prior||row.tick>last {code=1;}
+            else {
+                if seen.at_or(row.key,false) {code=2;}
+                else {
+                    if row.size<0f64 {code=3;}
+                    else {
+                        if size>33554432f64 {code=4;}
+                        else {seen=seen.set(row.key,true);prior=row.tick;index=index+1;}
+                    }
+                }
+            }
+        }
+    }
+    return ErrorAt{code:code,index:index};
+}
+record Selected {match:Bool,links:List<u32>,key:u32,}
+pub fn matching(matches:List<Bool>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var index:u32=0;
+    for hit in matches {
+        if hit {out=out.push(index);}
+        index=index+1;
+    }
+    return out.freeze();
+}
+pub fn selectEvents(rows:List<Selected>,keys:u32)->List<u32> {
+    var refs:Buffer<Bool>=buffer_fill(keys,false);
+    for row in rows {
+        for key in row.links {refs=refs.set(key,true);}
+    }
+    let mask=refs.freeze();
+    return matching(rows.map(fn(row)=>row.match||mask.at_or(row.key,false)));
+}
+record Event {kind:u32,story:u32,type:String,status:String,outcome:String,tick:f64,}
+record Story {status:String,transitions:u32,branches:u32,objectives:u32,windows:u32,outcome:String,}
+record Totals {counts:List<u32>,stories:List<Story>,times:List<f64>,}
+fn update(s:Story,e:Event)->Story {
+    let transition=e.type=="story-transition"&&e.status!="";
+    return Story{status:if transition {e.status} else {s.status},
+      transitions:if transition {s.transitions+1} else {s.transitions},
+      branches:if e.type=="story-branch-chosen" {s.branches+1} else {s.branches},
+      objectives:if e.type=="story-objective-resolved" {s.objectives+1} else {s.objectives},
+      windows:if e.type=="story-decision-opened" {s.windows+1} else {s.windows},
+      outcome:if transition {e.outcome} else {s.outcome}};
+}
+pub fn analyze(events:List<Event>,kinds:u32,stories:u32,dt:f64)->Totals {
+    let blank=Story{status:"",transitions:0,branches:0,objectives:0,windows:0,outcome:""};
+    var state:Buffer<Story>=buffer_fill(stories,blank);
+    var counts:Buffer<u32>=buffer_fill(kinds,0);
+    var times:Buffer<f64>=Buffer.empty();
+    for row in events {
+        times=times.push(row.tick*dt);
+        let count=counts.at_or(row.kind,0);
+        counts=counts.set(row.kind,count+1);
+        if row.story>0 {
+            let i=row.story-1;
+            let next=update(state.at_or(i,blank),row);
+            state=state.set(i,next);
+        }
+    }
+    return Totals{counts:counts.freeze(),stories:state.freeze(),times:times.freeze()};
+}
+`);
+writeFileSync('src/portsocial_events.ink',eventsInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-events.mjs',eventsHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');

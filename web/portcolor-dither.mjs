@@ -1,7 +1,27 @@
-// Policy validation is linked to PixelLook. Its seed-only tile callback uses
-// the specialized Ink kernel, without changing the public blueNoise API.
+export function noiseFactory(I){
+  const integer=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
+  return function blueNoise({width=32,height=width,sigma=1.4,density=.13,
+    attempts=I.attempts(+width,+height),seed=0,maxWork=105000000}={}){
+    if(!integer(width,4,96)||!integer(height,4,96)||!Number.isFinite(sigma)||sigma<.35||sigma>8||
+      !Number.isFinite(density)||density<=0||density>=.5||!integer(attempts,0,50000)||
+      !Number.isSafeInteger(seed)||!integer(maxWork,1,220000000))
+      throw new Error('Blue-noise ranks need a bounded periodic grid, Gaussian width and seed');
+    const tile=I.tile(width,height,sigma,density,attempts,seed>>>0,maxWork);
+    if(!tile.ranks.length)throw new Error('Blue-noise ranks exceed their work budget');
+    const ranks=Int32Array.from(tile.ranks);
+    return Object.freeze({width,height,ranks,converged:tile.converged,
+      work:Object.freeze({swaps:tile.swaps,comparisons:tile.comparisons}),
+      sample(x,y){
+        if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=Number.MAX_SAFE_INTEGER))
+          throw new Error('Blue-noise coordinates must be finite');
+        return I.threshold(ranks[I.pixel(x,y,width,height)],width,height);
+      }
+    });
+  };
+}
+
 export function dithering(I,P,ColorSpace,freeze,load,noise) {
-  const blueNoise=({seed})=>({width:32,height:32,ranks:Int32Array.from(noise.ranks(seed>>>0))});
+  const blueNoise=noiseFactory(noise);
   const linear = ColorSpace.prepare('srgb', 'srgb-linear');
   const lab = ColorSpace.toOKLab;
   const hex=rgb=>'#'+I.pack(...rgb.map(n=>I.sat(n))).toString(16).padStart(6,'0');

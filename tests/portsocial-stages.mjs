@@ -128,6 +128,13 @@ for(const saved of [flow,resolved,next,end,{...end,dropped:1},{...end,route:[]}]
   st('validate',saved,def,state,4,1,Boolean,'bad',read,()=>null);
   if(saved===end||saved===flow)port.storyStages.validate(saved,def,state,4,1,Boolean,'bad',read,()=>null);
 }
+for(const activation of [1,undefined,'1',NaN,null,0,2])
+  st('validate',end,def,status,4,activation,Boolean,'bad',read,()=>null);
+for(const patch of [{visit:1},{enteredAt:2},{enteredAt:4},{stage:'start'},{leftAt:2},{target:null}]){
+  const route=[end.route[0],{...end.route[1],...patch}];
+  st('validate',{...end,route},def,status,4,1,Boolean,'bad',read,()=>null);
+}
+st('validate',{...end,route:[...end.route,...end.route]},def,status,4,1,Boolean,'bad',read,()=>null);
 const docs=[{id:'doc',stories:{s:{stages}}}],state={'doc/s':{flow:withBeat,transitions:[{to:'active'}]}};
 for(const story of [undefined,'doc/s','unknown']){
   b('inspect',{'doc/s':beats},state,docs,{story});

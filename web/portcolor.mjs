@@ -1,3 +1,8 @@
+import {installPigment} from './portcolor-pigment.mjs';
+import {installAnchors} from './portcolor-anchors.mjs';
+import {installMasks} from './portcolor-masks.mjs';
+import {installPbr} from './portcolor-pbr.mjs';
+import {installTextures} from './portcolor-tex.mjs';
 import {installMaterial} from './portcolor-material.mjs';
 import {effects} from './portcolor-effects.mjs';
 import {stability} from './portcolor-stability.mjs';
@@ -6,7 +11,7 @@ import {tracking} from './portcolor-tracking.mjs';
 import {recipes} from './portcolor-recipes.mjs';
 import {charts,rampReview,plots} from './portcolor-charts.mjs';
 import {distributions} from './portcolor-distributions.mjs';
-import {dithering} from './portcolor-dither.mjs';
+import {dithering,noiseFactory} from './portcolor-dither.mjs';
 import {clusters} from './portcolor-clusters.mjs';
 import {fields} from './portcolor-fields.mjs';
 import {paint} from './portcolor-paint.mjs';
@@ -66,9 +71,15 @@ export function install(studio){
   provide('ColorClusters.apply',tracker.apply,{partial:true});
   // The public history handle only retains opaque host references.
   provide('ColorClusters.history',tracker.history,{partial:true});
+  provide('KIT.procedural.materials.blueNoise',noiseFactory(ink('portcolor_noise')));
   installPalette(studio,core);
   installArt(studio);
   installMaterial(studio);
+  installTextures(studio);
+  installPbr(studio);
+  installMasks(studio);
+  installAnchors(studio);
+  installPigment(studio);
   for(const [key,fn] of Object.entries(effects(ink('portcolor_effects')))){
     provide('ArtEffects.'+key,fn);
   }

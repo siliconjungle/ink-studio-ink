@@ -40,6 +40,12 @@ for(const bad of [{revision:2},{tick:1},{order:from},{checks:[]},{release:{}},{s
   const entry={...report,...bad};
   h('valid',{help:proposal},{...updated,handoffs:{last:entry,transfers:[entry]}},5,Boolean);
 }
+const back={...report,proposal:'back',revision:1,from:order,actor:prior,order:from,requestedAt:4,tick:6};
+const swaps={help:proposal,back:{commitment:{...spec,actor:prior}}};
+for(const patch of [{},{revision:0},{from},{decision:'deferred'},{tick:4},{requestedAt:3},{tick:9}]){
+  const last={...back,...patch};
+  assert.equal(h('valid',swaps,{...updated,handoffs:{transfers:[report,last],last}},8,Boolean),!Object.keys(patch).length);
+}
 const deferred=h('attempt',row,requested,{...proposal,requires:['part','test']},4,query,dispatch);
 const pending=h('update',row,deferred);
 assert.ok(h('pending',pending));
@@ -94,6 +100,14 @@ for(const status of ['matched','missed','unavailable','?']){
     c('validCallbacks',consider,[check,check]);
     c('validCallbacks',consider,[{...check,status:'defer',reason:'callback-unavailable'}]);
   }
+}
+const rules={...consider,b:{callback:{id:'other',on:'missed'},when,otherwise:'defer'},c:{}};
+const a={name:'term/a',status:'pass',actual:{callback:{status:'matched',callback:'x',field:'from'},applied:true,when}};
+const b={name:'term/b',status:'pass',actual:{callback:{status:'matched',callback:'other',field:'to'},applied:false}};
+for(const evidence of [[],[a],[b,a],[a,b,b],[b],[{...a,actual:{...a.actual,when:null}},b],
+  [a,{...b,actual:{...b.actual,applied:0}}],[a,{...b,actual:{callback:{status:'unavailable',callback:'other'}}}]]){
+  c('validCallbacks',rules,evidence);
+  c('validCallbacks',rules,[{name:'availability'},...evidence]);
 }
 const systems={fleet:{fields:{'commitment-terms':true},actions:{'issue-order':true,'cancel-order':true},checkAction(){}}};
 const docs=[{id:'doc',stories:{repair:{lifecycle:{commitment:spec,handoffs:{help:proposal}}},empty:{}}}];
