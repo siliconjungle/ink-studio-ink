@@ -157,4 +157,5 @@ export function installRecipe({kernels,register,op,plain,int,range}){
   const api={normalize,mutate,render};
   for(const [name,fn] of Object.entries(api))register('soundRecipe.'+name,fn,false);
   recipeOperations(op,api);
+  return normalize;
 }

@@ -4344,6 +4344,50 @@
     {
       "path": "web/portgraph-transforms.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "bench/portlook.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_trim.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_editmath.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmedia_samples.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-trim.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmedia-samples.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/raising-defaults.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-trim.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-catalog.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-sample-ops.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmedia-samples.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

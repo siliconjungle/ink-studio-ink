@@ -419,3 +419,89 @@ const spectralCode=[header,'module StudioMediaFormula;','import "js_number.ink" 
   'import "js_math.ink" as numeric;',...modelCode.slice(spectralStart)];
 writeFileSync(new URL('src/portmedia_formula.ink',root),spectralCode.join('\n')+'\n');
 writeFileSync(new URL('web/portmedia-spectral-ops.mjs',root),spectralABI.join('\n')+'\n');
+
+// Name the pinned literal field lists used by the editing, catalog and print
+// adapters. Dynamic lists remain explicitly bound at their respective ABI.
+const sampleSources={edit:parse('par-audio-sample-edit.js'),catalog:parse('par-audio-sample-catalog.js'),
+  print:parse('par-audio-print.js')};
+// Bind the schema to its source function and parameter, never its position
+// in the file. Edit commands share the same receiver, so use the case label.
+const sampleNames={
+  'edit.marker.row':'marker','edit.clip.row':'clip','edit.sourceInfo.row':'source',
+  'edit.document.raw':'document','edit.document.row':'join','edit.create.options':'create',
+  'edit.create.options.source??{}':'sourceRef','edit.add.op':'add','edit.move.op':'move',
+  'edit.delete.op':'remove','edit.reverse.op':'remove','edit.splitHit.op':'splitHit',
+  'edit.assemble.op':'assemble','edit.assemble.row':'slice','edit.trim.op':'trim',
+  'edit.slip.op':'slip','edit.crossfade.op':'crossfade','edit.render.options':'render',
+  'edit.audition.options':'audition','catalog.entry.license':'license','catalog.entry.source':'provenance',
+  'catalog.capture.options':'capture','catalog.capture.source':'provenance','catalog.search.options':'filters',
+  'print.prepare.settings':'prepare','print.prepare.range':'range','print.prepare.source??{}':'reference'
+};
+const sampleShapes={};
+const reviewed=new Set();
+for(const [group,tree] of Object.entries(sampleSources)){
+  function visit(node,scope){
+    if(ts.isFunctionDeclaration(node)||ts.isMethodDeclaration(node))scope=node.name.text;
+    if(ts.isCaseClause(node))scope=node.expression.text;
+    if(ts.isCallExpression(node)&&['fields','only'].includes(node.expression.getText())){
+      const fields=node.arguments[1];
+      if(ts.isArrayLiteralExpression(fields)&&fields.elements.every(ts.isStringLiteral)){
+        const key=group+'.'+scope+'.'+node.arguments[0].getText().replace(/\s/g,'');
+        const name=sampleNames[key],keys=fields.elements.map(x=>x.text);
+        if(!name||reviewed.has(key)||sampleShapes[name]&&sampleShapes[name].join()!==keys.join())
+          throw Error('Unreviewed sample schema '+key);
+        sampleShapes[name]=keys;
+        reviewed.add(key);
+      }
+    }
+    ts.forEachChild(node,n=>visit(n,scope));
+  }
+  visit(tree);
+}
+for(const key of Object.keys(sampleNames))if(!reviewed.has(key))throw Error('Missing sample schema '+key);
+const sampleABI=[header,'export const schemas={',...Object.entries(sampleShapes).map(([key,v])=>'  '+key+':'+JSON.stringify(v)+','),'};',
+  'export function sampleOperations(bind,api){'];
+for(const [name,partial,expected] of [
+  ['captureSample',true,'return A.sampleCatalog.capture(source,settings);'],
+  ['searchSamples',true,'const value=A.sampleCatalog.create(entries).search(options);return {value,items:value.items};'],
+  ['print',true,'return A.audioPrint.prepare(sources,settings,{seed,time});'],
+  ['proposeSampleSlices',true,'return {value:A.sampleEdit.create(source,{detect:{},...options})};'],
+  ['editSample',true,'return {value:A.sampleEdit.edit(source,edits)};'],
+  ['renderSampleEdit',false,'return A.sampleEdit.render(source,edit,options);'],
+  ['auditionSampleEdit',false,'const {value,report,hardCut}=A.sampleEdit.audition(source,edit,options);return {value,report,alternatives:hardCut?{hardCut}:{}};']
+]){
+  const run=get(get(ops,'audio.'+name).initializer,'run');
+  const body=run.body.statements.map(s=>s.getText()).join('');
+  if(body.replace(/\s/g,'')!==expected.replace(/\s/g,'')||
+    !run.parameters.every(p=>ts.isObjectBindingPattern(p.name)&&p.name.elements.every(e=>ts.isIdentifier(e.name)&&e.getText()===e.name.text)))
+    throw Error('Unreviewed sample operation '+name);
+  sampleABI.push("  bind('audio."+name+"',("+run.parameters.map(p=>p.getText()).join(',')+")=>{"+
+    body.replaceAll('A.','api.')+"},"+partial+");");
+}
+sampleABI.push('}');
+writeFileSync(new URL('web/portmedia-sample-ops.mjs',root),sampleABI.join('\n')+'\n');
+
+
+// Specialize the two conditional branches of a local formula. The caller
+// supplies the boolean discriminant, so neither branch needs a JS callback.
+const editStart=modelCode.length;
+function alternatives(symbol,guard,yes,no,args){
+  const expr=declaration(sampleSources.edit,symbol).body;
+  const condition=ts.isConditionalExpression(expr)?expr:expr.left.expression;
+  if(!ts.isConditionalExpression(condition)||condition.condition.getText().replace(/\s/g,'')!==guard)
+    throw Error('Changed conditional '+symbol);
+  for(const [name,value] of [[yes,condition.whenTrue],[no,condition.whenFalse]]){
+    let source=expr.getText().replace(condition.getText(),value.getText());
+    if(symbol==='sampleIndex')source=source.replaceAll('row.','');
+    else source=source.replace(/\bincoming\b/g,'direction===1');
+    modelKernel(name,numericArgs(args),'return '+source+';');
+  }
+}
+alternatives('fadeWeight',"curve==='equal-power'",'power','linear','u direction');
+alternatives('sampleIndex','row.reverse','reverse_index','forward_index','from to offset channels');
+const around=functionBody(sampleSources.edit,'around');
+modelKernel('bounds',{at:'number',before:'number',after:'number',overlap:'number',plan:'{end:number}'},
+  declarations(around,'firstSample endSample')+'return {firstSample,endSample,center:at-firstSample};');
+const constants=[header,'module StudioMediaEditMath;','import "js_number.ink" as number;',
+  'import "js_math.ink" as numeric;',...modelCode.slice(editStart)];
+writeFileSync(new URL('src/portmedia_editmath.ink',root),constants.join('\n')+'\n');

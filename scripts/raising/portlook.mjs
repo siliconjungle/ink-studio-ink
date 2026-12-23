@@ -110,6 +110,7 @@ section('    const x = dot(profile.right, view)', '  function table(world,',`   
     return color;
   }
 `);
+lowerfacing();
 finish('facing','isDirectionalLayer,prepare,shade,prepareDirection,shadeDirection,table,pose');
 
 select('shadow-band-paint','record range xyz path stroke normalStroke paths weight prepare prepareNormals level');
@@ -130,6 +131,7 @@ lift('shadowLevel','Math.max(0,Math.min(1,incidence-bias))*visibility','incidenc
 section('    if (I.outsideBrush(', '  function prepare(strokes)',`    return numberValue(I.paintWeight(min,max,radius,softness,segments,x,y,z));
   }
 `);
+lowerpaint();
 finish('paint',"stroke,prepare,level,'normals.stroke':normalStroke,'normals.prepare':prepareNormals");
 
 select('surface-look','AXES unit mix dot cross smooth prepareLightTrack WHITE basePaint hasBevel needsDistance clamp isRecord merge material color prepareLightingRamp lightRamps prepareFacing prepareDirection');
@@ -175,6 +177,7 @@ section('    return time => {\n      const first = frames[0]', '  const isRecord
 const coreSurface=body;
 const renderMethods=renderSurface();
 body=coreSurface+'\n  '+renderMethods;
+lowersurface();
 finish('surface','prepare,shade,withLightRamps,prepareLightTrack,basePaint,hasBevel,needsDistance,merge,material,prepareLightingRamp,lightRamps,prepareFacing,prepareDirection',
   "const rampLayers=new Set(['diffuse','specular','fiber','sheen','glints','bevel']);");
 
@@ -244,6 +247,8 @@ replace('c>>8&255','(c>>8)&255');
 lift('pixelRed','c>>16','c',2);
 lift('pixelGreen','(c>>8)&255','c',2);
 lift('pixelBlue','c&255','c',2);
+lowermip();
+streamMip();
 finish('mip','build,settings,texture,scanFrame,filterNormal,fromSRGBByte,levelAt,sample,shade');
 select('look-inputs','record fields text type matches clamp substitute validateDriver validate readQuery sample session resolve');
 replace("Object.keys(value).length !== 1 || typeof name !== 'string'","invalidParameter(Object.keys(value).length,typeof name)");
@@ -267,6 +272,7 @@ section('    if (input <= keys[0][0])','  function session(time',`    const key=
     return numberValue(I.interpolate(keys[key.left][1],key.weight,keys[key.right][1]));
   }
 `);
+lowerinputs();
 finish('inputs','substitute,validate,validateDriver,sample,session,resolve');
 
 select('sprite-scanline-budget','maxSprites integer prepare evaluate');
@@ -317,6 +323,7 @@ lift('pickHeight','Math.floor(R() * 2)','R()',6);
 lift('pickLength','Math.floor(R() * 3)','R()');
 replace('(band || 0)','(band||0)');
 lift('tintIndex','Math.max(0, Math.min(ramp.length - 1, (band||0) + v - 8))','ramp.length (band||0) v');
+lowerartwork();
 finish('artwork','art,show,set,tint,...Object.fromEntries(Object.entries(gen).map(([k,v])=>["gen."+k,v]))');
 select('kit/kpzz-sprite-preview','previousColor nextColor integer same check bytes dimensions onion session fromFrames');
 lift('previewRange','n >= min && n <= max','n min max');
@@ -327,6 +334,7 @@ lift('skinOpacity','source[i+3] * opacity / 255','source[i+3] opacity');
 lift('skinRemain','result[i+3] * (1 - a) / 255','result[i+3] a');
 lift('skinColor','Math.round((ink[c] * a + result[i+c] * remaining) / coverage)','ink[c] a result[i+c] remaining coverage');
 lift('skinAlpha','Math.round(coverage * 255)','coverage');
+lowerpreview();
 finish('preview','onion,fromFrames');
 
 select('atlas-sprites','vector');
@@ -345,6 +353,7 @@ lift('lightDirection','n / magnitude','n magnitude');
 lift('validLight','n >= 0 && n <= 4','n');
 lift('tileOffset','(y * width + x) * 4','y width x');
 lift('tileBudget','tileBytes + values.byteLength > tileCacheBytes','tileBytes values.byteLength tileCacheBytes');
+lowerreconstruction();
 finish('reconstruction','alpha,sprite,light,tile',vectorSource+'\n  const atlasAPI={vector};');
 select('kit/kq-surface-presets','spec fiber sheen film glints reflect waves grain matte waterSky radial crossWeave presets preset');
 replace('SurfaceLook.merge','surface.merge',2);
@@ -633,19 +642,39 @@ section('    const quantize =','    return Object.freeze({ width,height,min,max,
 finish('shells','prepare');
 
 select('palette-resampling','maxColors maxProtected fields unit color settings channels compile cuts sampler');
-replace(', scores = new Float64Array(colors.length)','');
-section('      const dx = ux','      let area = 0;',`      const fp=I.footprint(ux,vx,uy,vy);
-      if(fp.skip)return undefined;
-      u-=rect.x;
-      v-=rect.y;
-      const {count}=fp;
+section('    return Float32Array.from(colors.flatMap','  function compile(',`    return Float32Array.from(I.channels(colors));
+  }
 `);
-section('        const phase =','        cuts(left, right, xs);',`        const strip=I.strip(fp,i,u,v,width,height);
-        const {left,right,top,bottom}=strip;
-        if(right<=left||bottom<=top)continue;
-        area+=strip.area;
+replace('const found = rule.palette ? null : new Set(), data = atlas.pixels;', 'let found=rule.palette?null:[]; const data=atlas.pixels;');
+replace('[...found].sort((a, b) => a - b)','found');
+section('      const row = [0, 0, 0, 0]', '    const colors = rule.palette',`      let carry=[];
+      for(let i=0;i<width;i+=256){
+        const size=Math.min(256,width-i), bytes=size*4;
+        const p=((y+j-1)*atlas.width+x+i)*4;
+        const at=(j*columns+i+1)*4, above=at-columns*4;
+        const read=(array,offset)=>Array.from(array.subarray(offset,offset+bytes));
+        const block=I.prefix(size,read(data,p),read(totals,above),accents?read(accents,above):[],rule.protect,carry,!!found);
+        carry=block.carry;
+        totals.set(block.sums,at);
+        accents?.set(block.marks,at);
+        if(found)found=I.discoverPalette(found,block.colors);
+        if(found?.length>maxColors)throw new RangeError('A sampled region with over 32 colors needs an explicit palette');
+      }
+    }
 `);
-section('      if (!(sum[3] > 0)','    return sample;',`      const ink=I.selectColor(Array.from(sum),Array.from(marks),area,rule.protect,colors,
+section('  function cuts(', '    return sample;',`  function sampler({rect,rule,colors,swatches,totals,accents}){
+    function sample(u,v,ux,vx,uy,vy){
+      const {skip,area,taps}=I.filterPlan(rect,u,v,ux,vx,uy,vy);
+      if(skip)return undefined;
+      function gather(table){
+        if(!table)return [];
+        const corners=[];
+        for(const {a,b,c,d} of taps){
+          for(const i of [a,b,c,d])corners.push(table[i],table[i+1],table[i+2],table[i+3]);
+        }
+        return I.accumulate(taps,corners);
+      }
+      const ink=I.selectColor(gather(totals),gather(accents),area,rule.protect,colors,
         Array.from(swatches),rule.alphaCoverage,rule.protectCoverage,rule.tieTolerance);
       return ink<0?null:ink;
     }
@@ -717,6 +746,15 @@ body+=`
     return rows.length&&typeof revision==='number'&&I.complete(rows[0].revision,rows.at(-1).revision,revision,current)
       &&rows.length===current-revision;
   }`;
+section('    const points = [...new Set([0, count', '        const key = JSON.stringify([region.x',`    const tables=new Map(),ranges=[];
+    let budget=1048576;
+    const interval=({first,end})=>({first,end});
+    for(const part of I.segments(count,checked.map(interval),changes.map(interval))){
+      const {first,end}=part,recipe=checked[part.recipe],shift=changes[part.edit];
+      let filter;
+      if(recipe?.rule){
+        const region=shift?I.shifted(...shift.bounds):recipe.region;
+`);
 finish('atlas','make,setShadowShell,markDirty,markGeometryDirty,update,updatesSince,geometryUpdatesSince,forkGeometry,uvSlip,samplingPlan');
 flushAdapter('state','atlas,shells');
 
@@ -731,6 +769,17 @@ host.push(banner,"import {numberValue} from './numeric-values.mjs';",
   'const hypot=(...v)=>numberValue(I.magnitude(v));');
 select('atlas-view-reprojection','mode sample');
 lift('reprojectedIndex','(Math.floor(y)*width+Math.floor(x))*4','y width x');
+section('    if (!(x>=0 && x<width', '    return true;',`    const {valid,color,normal,emission}=I.reprojectionOffsets(width,height,x,y);
+    if(!valid)return false;
+    const read=i=>[values[i],values[i+1],values[i+2],values[i+3]];
+    const texel=I.decodeProjected(read(color),read(normal),read(emission),!!channels.depth,!!channels.emission);
+    if(!texel.visible)return false;
+    out.alpha=texel.alpha;
+    out.depth=texel.depth;
+    out.hasNormal=texel.hasNormal;
+    out.hasEmission=texel.hasEmission;
+    for(const key of ['color','normal','emission'])for(let i=0;i<3;i++)out[key][i]=texel[key][i];
+`);
 finish('reprojection','mode,sample');
 
 select('sprite-cels','playback');
@@ -876,6 +925,25 @@ section('      const facing = -dot(ray, axes.normal);','      const target = {',
 `);
 lift('within','distance > 0 && distance <= maxDistance','distance maxDistance');
 replace('const distance = plane + (placement.depth ? (depth * scale) / facing : 0);','const distance=I.distance(plane,!!placement.depth,depth??0,scale,facing);');
+section('    const magnitude = length(direction),','    const texel = { color:',`    const unit=I.unitRay(Array.from(direction));
+    const ray=direction.map((_,i)=>numberValue(unit[i])),result=[];
+`);
+section('        const distance=I.distance(', '        if (!pixel ||',`        const hit=I.projectHit(plane,!!placement.depth,depth??0,scale,facing,maxDistance,Array.from(origin),Array.from(ray));
+        if(!hit.visible)return;
+        const distance=hit.distance,point=origin.map((_,i)=>numberValue(hit.point[i])),pixel=pixelAt(point);
+`);
+section('      const mip = !reprojection && atlas.cutoutImage?.(view, row.cutoutLevel);','    }\n    return result;',`      const mip=!reprojection&&atlas.cutoutImage?.(view,row.cutoutLevel);
+      for(const source of I.hitSources(!!reprojection,!!mip)){
+        if(source===3){
+          const effect=atlas.effect(view),coverage=effect?.sample(x,y,effectColor);
+          if(coverage)add(coverage,effect.depth,effectColor,false);
+          continue;
+        }
+        const body=source===2?atlasAPI.sampleReprojected(reprojection,u,v,placement,texel):
+          source===1?atlas.cutoutSample(view,mip,u,v,placement,texel):atlas.sample(view,x,y,placement,texel);
+        if(body)add(texel.alpha,texel.depth,texel.color,true);
+      }
+`);
 finish('reconstruction','asset,bind,bindParts,labels,resolve,hits','const dot=atlasAPI.dot;');
 flushAdapter('atlas','atlas:atlasAPI.compile,placeAtlas:atlasAPI.place,preview,reconstruction');
 writeFileSync('src/portlook_atlas.ink',ink.join('\n')+'\n'+atlasKernels());
@@ -985,7 +1053,1052 @@ pub fn intersection(origin:List<f64>,ray:List<f64>,at:List<f64>,axes:Basis,pixel
     let x=hitColumn(u); let y=hitRow(v);
     return Hit{inside:x>=0f64&&x<w&&y>=0f64&&y<h,facing:facing,plane:plane,u:u,v:v,x:x,y:y};
 }
+record Offsets {valid:Bool,color:f64,normal:f64,emission:f64,}
+pub fn reprojectionOffsets(w:f64,h:f64,x:f64,y:f64)->Offsets {
+    let i=reprojectedIndex(y,w,x);
+    let lane=w*h*4f64;
+    return Offsets{valid:x>=0f64&&x<w&&y>=0f64&&y<h,color:i,normal:lane+i,emission:2f64*lane+i};
+}
+record Projected {visible:Bool,alpha:f64,depth:f64,hasNormal:Bool,hasEmission:Bool,color:List<f64>,normal:List<f64>,emission:List<f64>,}
+fn present(x:f64)->Bool {return x!=0f64&&x==x;}
+pub fn decodeProjected(rgb:List<f64>,normal:List<f64>,light:List<f64>,depth:Bool,emission:Bool)->Projected {
+    let alpha=rgb.at_or(3,0f64);
+    let lit=emission&&present(light.at_or(3,0f64));
+    let hasNormal=present(normal.at_or(0,0f64))||present(normal.at_or(1,0f64))||present(normal.at_or(2,0f64));
+    return Projected{visible:present(alpha),alpha:alpha,depth:if depth {normal.at_or(3,0f64)} else {0f64},
+        hasNormal:hasNormal,hasEmission:lit,color:rgb,normal:normal,emission:if lit {light} else {[0f64,0f64,0f64]}};
+}
+pub fn unitRay(direction:List<f64>)->List<f64> {
+    let size=magnitude(direction);
+    return direction.map(fn(x)=>number.divide(x,size));
+}
+record ProjectedHit {visible:Bool,distance:f64,point:List<f64>,}
+pub fn projectHit(plane:f64,depth:Bool,value:f64,scale:f64,facing:f64,limit:f64,origin:List<f64>,ray:List<f64>)->ProjectedHit {
+    let d=distance(plane,depth,value,scale,facing);
+    return ProjectedHit{visible:within(d,limit),distance:d,point:along(origin,ray,d)};
+}
+// Dispatch in draw order. Depth reprojection already contains its effect layer.
+pub fn hitSources(projected:Bool,cutout:Bool)->List<u32> {
+    if projected {return [2];}
+    return [if cutout {1} else {0},3];
+}
 pub fn distance(plane:f64,depth:Bool,value:f64,scale:f64,facing:f64)->f64 {
     return plane+(if depth {value*scale/facing} else {0f64});
 }
 `;}
+
+function lowerpaint(){
+  section('      const first = points[0]', '  const level =',`      return I.brushPath(points,radius,paint.softness,paint.bias??0,paint.strength??1,paint.normal??[]);
+    });
+  }
+  function prepare(strokes) {
+    const compiled=paths(strokes,stroke);
+    const read=([x,y,z])=>numberValue(I.readBias(compiled,x,y,z));
+    read.pack=rows=>{
+      const index=I.brushIndex(compiled.length,rows.length);
+      if(index){
+        rows.push(compiled.length,0,0,0);
+        for(const mark of compiled)rows.push(...I.packBrush(mark));
+      }
+      return index;
+    };
+    return read;
+  }
+  function prepareNormals(strokes){
+    const compiled=paths(strokes,normalStroke);
+    return ([x,y,z],base)=>{
+      const result=I.readNormals(compiled,x,y,z,Array.from(base));
+      return result.length?result.map(numberValue):base;
+    };
+  }
+`);
+  ink.push(`
+
+record Brush {lo:List<f64>,hi:List<f64>,radius:f64,softness:f64,bias:f64,strength:f64,normal:List<f64>,segments:List<Segment>,}
+fn axisBounds(points:List<List<f64>>,axis:u32,radius:f64,low:Bool)->f64 {
+    let first=points.at_or(0,[]).at_or(axis,0f64);
+    var limit:f64=first;
+    for p in points {
+        let value=p.at_or(axis,0f64);
+        limit=if low {minBound(limit,value)} else {maxBound(limit,value)};
+    }
+    return if low {limit-radius} else {limit+radius};
+}
+fn brushSegment(p:List<f64>,q:List<f64>)->Segment {
+    let x=p.at_or(0,0f64);let y=p.at_or(1,0f64);let z=p.at_or(2,0f64);
+    let dx=q.at_or(0,0f64)-x;let dy=q.at_or(1,0f64)-y;let dz=q.at_or(2,0f64)-z;
+    return Segment{x:x,y:y,z:z,dx:dx,dy:dy,dz:dz,inverse:inverse(dx,dy,dz)};
+}
+pub fn brushPath(points:List<List<f64>>,radius:f64,softness:f64,bias:f64,strength:f64,normal:List<f64>)->Brush {
+    let axes:List<u32>=[0,1,2];
+    let lo=axes.map(fn(i)=>axisBounds(points,i,radius,true));
+    let hi=axes.map(fn(i)=>axisBounds(points,i,radius,false));
+    let d=magnitude(normal);
+    let segments=points.map_indexed(fn(i)=>fn(p)=>brushSegment(p,points.at_or(i+1,p)));
+    return Brush{lo:lo,hi:hi,radius:radius,softness:softness,bias:bias,strength:strength,
+        normal:normal.map(fn(v)=>normalComponent(v,d)),segments:segments};
+}
+fn brushAt(mark:Brush,x:f64,y:f64,z:f64)->f64 {
+    return paintWeight(mark.lo,mark.hi,mark.radius,mark.softness,mark.segments,x,y,z);
+}
+pub fn readBias(marks:List<Brush>,x:f64,y:f64,z:f64)->f64 {
+    var value:f64=0f64;
+    for mark in marks {
+        let alpha=brushAt(mark,x,y,z);
+        if number.truthy(alpha) {value=bias(alpha,mark.bias,value);}
+    }
+    return value;
+}
+pub fn brushIndex(count:u32,size:f64)->f64 {return if count==0 {0f64} else {size/4f64+1f64};}
+pub fn packBrush(m:Brush)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for v in m.lo {out=out.push(v);}
+    out=out.push(m.radius);
+    for v in m.hi {out=out.push(v);}
+    out=out.push(m.softness).push(f64_from_u32(length(m.segments))).push(m.bias).push(0f64).push(0f64);
+    for s in m.segments {
+        out=out.push(s.x).push(s.y).push(s.z).push(s.inverse).push(s.dx).push(s.dy).push(s.dz).push(0f64);
+    }
+    return out.freeze();
+}
+pub fn readNormals(marks:List<Brush>,x:f64,y:f64,z:f64,base:List<f64>)->List<f64> {
+    var current:List<f64>=base;
+    var changed:Bool=false;
+    for mark in marks {
+        let alpha=mark.strength*brushAt(mark,x,y,z);
+        if number.truthy(alpha) {
+            let erase=length(mark.normal)==0;
+            let target=if erase {base} else {mark.normal};
+            if alpha==1f64 {current=target;changed=!erase;} else {
+                current=current.map_indexed(fn(i)=>fn(n)=>blendNormal(n,target.at_or(i,0f64),alpha));
+                changed=true;
+            }
+        }
+    }
+    if !changed {return [];}
+    return normalize(current,[]);
+}
+`);
+}
+
+function lowerfacing(){
+  // JS owns object identities and callback lifetimes. Ink assigns table rows
+  // and packs the same layout consumed by the two existing shader variants.
+  section('    const profiles = [], byDefinition', '  function signedRow(',`    const profiles=[],byDefinition=new Map();
+    const entries=world.surfaces.map(({settings,facingRamp})=>{
+      const facing=prepareSurface(settings,facingRamp),direction=prepareDirection?.(settings);
+      const key=facing||direction?JSON.stringify([facing,direction]):null;
+      if(!byDefinition.has(key))byDefinition.set(key,byDefinition.size);
+      return {profile:{facing,direction},token:byDefinition.get(key),enabled:!!(facing||direction)};
+    });
+    const definitions=I.assignProfiles(Array.from(entries,entry=>({token:entry?.token??0,enabled:!!entry?.enabled,previous:-1})),0);
+    for(const index of definitions.append)profiles.push(entries[index].profile);
+    if(!profiles.length)return null;
+    const slots=definitions.slots,normals=world.surfaceData,rig=world.anim?.rig;
+    const {rows,staging}=I.tableSize(world.count,width,profiles.length,!!rig);
+    const posed=[],bones=new Map();
+    const staged=new Float32Array(staging);
+    for(let first=0;first<world.count;first+=512){
+      const size=Math.min(512,world.count-first);
+      const cells=Array.from({length:size},(_,j)=>{
+        const index=first+j,at=index*8;
+        const base=slots[normals[at]-1]??-1;
+        return {base,bone:!!rig?.bid[index],direction:!!profiles[base]?.direction,pixel:!!world.pix?.[at],
+          x:normals[at+1],y:normals[at+2],z:normals[at+3]};
+      });
+      const block=I.tableBlock(cells,rows,first);
+      staged.set(block.values.map(numberValue),first*4);
+      if(!block.posed.length)continue;
+      const local=new Map();
+      const keys=block.posed.map(({base,index})=>base+'/'+rig.bid[index]);
+      const assignment=I.assignProfiles(block.posed.map(({direction},i)=>{
+        const key=keys[i];
+        if(!local.has(key))local.set(key,local.size);
+        return {token:local.get(key),enabled:direction,previous:bones.get(key)??-1};
+      }),profiles.length);
+      for(const i of assignment.append){
+        profiles.push(profiles[block.posed[i].base]);
+        bones.set(keys[i],assignment.slots[i]);
+      }
+      block.posed.forEach(({index,base},i)=>{
+        const slot=assignment.slots[i];
+        posed.push({index,base,slot:slot<0?undefined:slot});
+      });
+    }
+    const {height,capacity}=I.tableSize(world.count,width,profiles.length,!!rig);
+    const data=rig?new Float32Array(capacity):staged;
+    if(rig)data.set(staged);
+    const packed=new Map();
+    for(const [i,profile] of profiles.entries()){
+      if(!packed.has(profile)){
+        const {facing:f,direction:d}=profile;
+        const bands=Array.from(f?.stops??[],b=>({color:b.color??[],steps:b.steps??0,clear:b.color===null,cosine:b.cosine}));
+        packed.set(profile,I.packFacing(bands,f?.colors??[],f?.mode==='shift',!!d,d?.right??[],d?.front??[],
+          d?.width??0,d?.strength??0,d?.colors.map(c=>c??[])??[]));
+      }
+      data.set(packed.get(profile),I.profileOffset(rows,i,width));
+    }
+    return {data,height,posed,profiles,rows,count:world.count};
+  }
+  function pose(binding,world,time,frames){
+    if(!binding.posed.length)return false;
+    const sample=frames(world,time),updated=new Set(),{data,profiles,rows}=binding,rig=world.anim?.rig;
+    for(const {index,base,slot} of binding.posed){
+      const frame=I.needsFrame(world.data[index*16+11],!!rig,!!rig?.free?.[index])?sample(index):null;
+      const plan=I.posePlan(index,base,slot??-1,!!frame,rows,!!world.pix?.[index*8],updated.has(slot));
+      data.set(frame?.normal??world.surfaceData.subarray(plan.source,plan.source+3),plan.offset);
+      data[plan.offset+3]=plan.row;
+      if(plan.refresh){
+        const {right,front}=profiles[slot].direction;
+        data.set(frame.worldCovector(right),plan.start);
+        data.set(frame.worldCovector(front),plan.start+4);
+        updated.add(slot);
+      }
+    }
+    return true;
+  }
+`);
+  replace('  function signedRow(rows,index,pixel){return numberValue(I.signedRow(rows,index,pixel));}','');
+  ink.push(`
+
+record Definition {token:u32,enabled:Bool,previous:f64,}
+record ProfileAssignment {slots:List<f64>,append:List<u32>,}
+// Tokens are local identity handles. Preserve the first occurrence and
+// maintain a single monotonically increasing slot space across blocks.
+pub fn assignProfiles(entries:List<Definition>,start:f64)->ProfileAssignment {
+    var ids:Buffer<f64>=buffer_fill(length(entries),-1f64);
+    var slots:Buffer<f64>=Buffer.empty();
+    var append:Buffer<u32>=Buffer.empty();
+    var next:f64=start;
+    var index:u32=0;
+    for entry in entries {
+        var slot:f64=entry.previous;
+        if entry.enabled&&slot<0f64 {
+            slot=ids.at_or(entry.token,-1f64);
+            if slot<0f64 {
+                slot=next;
+                next=next+1f64;
+                ids=ids.set(entry.token,slot);
+                append=append.push(index);
+            }
+        }
+        slots=slots.push(slot);
+        index=index+1;
+    }
+    return ProfileAssignment{slots:slots.freeze(),append:append.freeze()};
+}
+record TableSize {rows:f64,height:f64,capacity:f64,staging:f64,}
+pub fn tableSize(count:f64,width:f64,profiles:f64,rig:Bool)->TableSize {
+    let rows=rowCount(count,width);
+    let height=rows+profiles;
+    let capacity=width*height*4f64;
+    return TableSize{rows:rows,height:height,capacity:capacity,staging:if rig {count*4f64} else {capacity}};
+}
+record Cell {base:f64,bone:Bool,direction:Bool,pixel:Bool,x:f64,y:f64,z:f64,}
+record Posed {index:u32,base:f64,direction:Bool,}
+record Block {values:List<f64>,posed:List<Posed>,}
+pub fn tableBlock(cells:List<Cell>,rows:f64,first:u32)->Block {
+    var values:Buffer<f64>=Buffer.empty();
+    var posed:Buffer<Posed>=Buffer.empty();
+    var i:u32=first;
+    for c in cells {
+        if c.base>=0f64 {
+            values=values.push(c.x).push(c.y).push(c.z).push(signedRow(rows,c.base,c.pixel));
+            if c.bone {posed=posed.push(Posed{index:i,base:c.base,direction:c.direction});}
+        } else {values=values.push(0f64).push(0f64).push(0f64).push(0f64);}
+        i=i+1;
+    }
+    return Block{values:values.freeze(),posed:posed.freeze()};
+}
+record Band {color:List<f64>,steps:f64,clear:Bool,cosine:f64,}
+fn flag(b:Bool)->f64 {return if b {1f64} else {0f64};}
+pub fn packFacing(bands:List<Band>,colors:List<List<f64>>,shift:Bool,directional:Bool,right:List<f64>,front:List<f64>,
+                  width:f64,strength:f64,views:List<List<f64>>)->List<f64> {
+    var data:Buffer<f64>=buffer_fill(316,0f64);
+    data=data.set(0,f64_from_u32(length(bands))).set(1,f64_from_u32(length(colors))).set(2,flag(shift)).set(3,flag(directional));
+    var at:u32=4;
+    for b in bands {
+        data=data.set(at,b.color.at_or(0,b.steps)).set(at+1,b.color.at_or(1,0f64));
+        data=data.set(at+2,b.color.at_or(2,if b.clear {-1f64} else {0f64})).set(at+3,b.cosine);
+        at=at+4;
+    }
+    at=36;
+    for c in colors {
+        data=data.set(at,c.at_or(0,0f64)).set(at+1,c.at_or(1,0f64)).set(at+2,c.at_or(2,0f64));
+        at=at+4;
+    }
+    if directional {
+        for i in 0..3 {data=data.set(292+i,right.at_or(i,0f64)).set(296+i,front.at_or(i,0f64));}
+        data=data.set(295,width).set(299,strength);
+        at=300;
+        for c in views {
+            if length(c)>0 {
+                data=data.set(at,c.at_or(0,0f64)).set(at+1,c.at_or(1,0f64)).set(at+2,c.at_or(2,0f64)).set(at+3,1f64);
+            }
+            at=at+4;
+        }
+    }
+    return data.freeze();
+}
+pub fn needsFrame(value:f64,rig:Bool,free:Bool)->Bool {
+    let kind=poseKind(value);
+    return rig&&!free&&kind!=5f64&&kind!=12f64&&kind!=13f64;
+}
+record PosePlan {source:f64,offset:f64,row:f64,start:f64,refresh:Bool,}
+pub fn posePlan(index:f64,base:f64,slot:f64,frame:Bool,rows:f64,pixel:Bool,updated:Bool)->PosePlan {
+    let profile=if frame&&slot>=0f64 {slot} else {base};
+    return PosePlan{source:index*8f64+1f64,offset:index*4f64,row:signedRow(rows,profile,pixel),
+        start:directionOffset(rows,profile,512f64,73f64),refresh:profile!=base&&!updated};
+}
+`);
+}
+
+function lowersurface(){
+  // Key identities are host handles (including symbol-free JS strings with
+  // lone surrogates). The duplicate suppression and merge policy live in Ink.
+  section('    return Object.fromEntries(\n      [...new Set', '  function color(value,',`    const keys=Object.keys(a).concat(Object.keys(b)),ids=new Map();
+    const inputs=keys.map(key=>{
+      if(ids.has(key))return {key};
+      ids.set(key,ids.size);
+      return {key,value:Object.hasOwn(b,key)?b[key]:a[key]};
+    });
+    const plan=I.mergeFields(inputs.map(({key,value})=>({
+      id:ids.get(key),key:tag(key),nested:!!isRecord(value),array:Array.isArray(value),
+      kind:key==='lut'||key==='stack'?tag(b.type??a.type):''
+    })));
+    return Object.fromEntries(plan.map(({index,action})=>{
+      const {key,value}=inputs[index];
+      switch(action){
+        case 1:return [key,load('ColorLUT.normalize')(value)];
+        case 2:return [key,load('ColorStack.normalize')(value)];
+        case 3:return [key,merge({},value)];
+        case 4:return [key,merge(a[key],value)];
+        case 5:return [key,value.slice()];
+        default:return [key,value];
+      }
+    }));
+  }
+`);
+  section('    const layers = Object.fromEntries(Object.entries(settings.layers', '    return { ...settings, layers };',`    const rows=Object.entries(settings.layers??{});
+    const plan=I.rampLayers(rows.map(([id,layer])=>({active:!!layer,authored:Object.hasOwn(entries,id)})));
+    const layers=Object.fromEntries(rows.map(([id,layer],i)=>[id,plan[i]?{...layer,lightingRamp:entries[id]}:layer]));
+`);
+  replace("  function mergeKind(key,value){const type=typeof value==='string'?value:'';return numberValue(I.mergeKind(key,type));}",'');
+  // Collapse the nested lighting-ramp validation into one ordered stream.
+  section('    for (const [finish, layers] of Object.entries(definition))', '    return definition;',`    for(const [finish,layers] of Object.entries(definition)){
+      if(!namedMap(layers))throw new TypeError('Surface finish '+finish+' needs a map of named layer ramps');
+      const entries=Object.entries(layers);
+      const valid=I.explicitRamps(entries.map(([,r])=>({has:Array.isArray(r?.stops),
+        indexed:Array.isArray(r?.stops)?Array.from(r.stops,s=>Number.isInteger(s?.[1])):[]})));
+      entries.forEach(([layer,ramp],i)=>{
+        const id=finish+'.'+layer;
+        if(!valid[i])throw new TypeError(id+' needs explicit hex or RGB light ramp stops');
+        prepareLightingRamp(ramp,[],{},id,'diffuse');
+      });
+    }
+`);
+  kernel('mergeAction','{nested,array},kind','nested?(kind===3?3:4):array?5:0',['{nested:boolean,array:boolean}','number']);
+  ink.push(`
+
+record MergeField {id:u32,key:String,nested:Bool,array:Bool,kind:String,}
+record MergeInstruction {index:u32,action:u32,}
+pub fn mergeFields(fields:List<MergeField>)->List<MergeInstruction> {
+    var seen:Buffer<Bool>=buffer_fill(length(fields),false);
+    var out:Buffer<MergeInstruction>=Buffer.empty();
+    var index:u32=0;
+    for f in fields {
+        if !seen.at_or(f.id,false) {
+            seen=seen.set(f.id,true);
+            let kind=mergeKind(f.key,f.kind);
+            let plain=Shape_mergeAction_0{nested:f.nested,array:f.array};
+            let action=if kind==1f64||kind==2f64 {kind} else {mergeAction(plain,kind)};
+            out=out.push(MergeInstruction{index:index,action:number.uint32(action)});
+        }
+        index=index+1;
+    }
+    return out.freeze();
+}
+record RampLayer {active:Bool,authored:Bool,}
+pub fn rampLayers(layers:List<RampLayer>)->List<Bool> {
+    return layers.map(fn(layer)=>applyRamp(layer.active,layer.authored));
+}
+record RampCheck {has:Bool,indexed:List<Bool>,}
+fn explicitRamp(r:RampCheck)->Bool {
+    var valid:Bool=r.has;
+    for indexed in r.indexed {valid=valid&&!indexed;}
+    return valid;
+}
+pub fn explicitRamps(values:List<RampCheck>)->List<Bool> {return values.map(fn(r)=>explicitRamp(r));}
+`);
+}
+
+function lowerinputs(){
+  section('    if (Array.isArray(value)) {','  function validateDriver(',`    // Marshal the user graph without serializing functions, symbols or
+    // shared object references. Ink returns the affected ancestor paths.
+    const flat=[],values=[],keys=[];
+    function visit(item,parent,key){
+      const index=flat.length,array=Array.isArray(item),object=!array&&record(item);
+      const parameter=object&&Object.hasOwn(item,'$param');
+      const name=parameter?item.$param:undefined;
+      if(parameter&&(invalidParameter(Object.keys(item).length,typeof name)||!Object.hasOwn(params,name)))
+        throw Error('Unknown or invalid look parameter: '+name);
+      const replacement=parameter?params[name]:item;
+      flat.push({parent,changed:replacement!==item,array});
+      values.push(replacement);keys.push(key);
+      if(!parameter){
+        if(array)for(let i=0;i<item.length;i++)visit(item[i],index,i);
+        else if(object)for(const [k,v] of Object.entries(item))visit(v,index,k);
+      }
+    }
+    visit(value,0,null);
+    const plan=I.copyPlan(flat);
+    for(const i of plan.arrays)values[i]=values[i].slice();
+    for(const i of plan.objects)values[i]={...values[i]};
+    for(const {parent,child} of plan.assignments)values[parent][keys[child]]=values[child];
+    return values[0];
+  }
+`);
+  section('    const stack = substitute(binding.stack, params);','    state.cache.set(binding, output);',`    const stack=substitute(binding.stack,params);
+    const layout=I.resolveLayout({stack:!!stack,palette:binding.palette!==undefined,disabled:binding.palette===false,
+      swatches:binding.swatches!==undefined,override:binding.maskOverride!==undefined});
+    const output={strength,params};
+    if(layout.stack)output.stack={...stack,amount:stackAmount(strength,stack.amount??1)};
+    if(layout.palette)output.palette={...substitute(binding.palette,params),...(layout.swatches&&{palette:binding.swatches})};
+    output.mask=layout.override?binding.maskOverride:substitute(binding.mask,params);
+`);
+  kernel('resolveLayout','{stack,palette,disabled,swatches,override}',
+    '{stack,palette:!disabled&&(palette||swatches),swatches,override}',
+    ['{stack:boolean,palette:boolean,disabled:boolean,swatches:boolean,override:boolean}']);
+  replace("const signal = typeof driver.source==='string' && I.signal(driver.source);",
+    "const signal = I.signal(tag(driver.source));");
+  // JSON.stringify and Map stay on the JS side to match cache-key semantics.
+  replace("const address = signal ? ['signal', driver.port] : ['query', driver.field, driver.target, driver.args];",
+    "const address=I.queryAddress(signal).map(key=>key==='source'?(signal?'signal':'query'):driver[key]);");
+  ink.push(`
+
+record Node {parent:u32,changed:Bool,array:Bool,}
+record Assignment {parent:u32,child:u32,}
+record CopyPlan {arrays:List<u32>,objects:List<u32>,assignments:List<Assignment>,}
+pub fn copyPlan(nodes:List<Node>)->CopyPlan {
+    var arrays:Buffer<u32>=Buffer.empty();
+    var objects:Buffer<u32>=Buffer.empty();
+    var assignments:Buffer<Assignment>=Buffer.empty();
+    var dirty:Buffer<Bool>=buffer_fill(length(nodes),false);
+    var i:u32=length(nodes);
+    for unused in nodes {
+        i=i-1;
+        let node=nodes.at_or(i,unused);
+        if dirty.at_or(i,false) {
+            if node.array {arrays=arrays.push(i);} else {objects=objects.push(i);}
+        }
+        if i>0&&(dirty.at_or(i,false)||node.changed) {dirty=dirty.set(node.parent,true);}
+    }
+    for node in nodes {
+        if i>0&&(dirty.at_or(i,false)||node.changed) {
+            assignments=assignments.push(Assignment{parent:node.parent,child:i});
+        }
+        i=i+1;
+    }
+    return CopyPlan{arrays:arrays.freeze(),objects:objects.freeze(),assignments:assignments.freeze()};
+}
+pub fn queryAddress(signal:Bool)->List<String> {
+    if signal {return ["source","port"];}
+    return ["source","field","target","args"];
+}
+`);
+}
+
+function lowerpreview(){
+  section('    function apply(source, ink)', '    return result;',`    for(let i=0;i<result.length;i+=1024){
+      const slice=bytes=>bytes?Array.from(bytes.subarray(i,i+1024)):[];
+      result.set(I.onion(slice(current),slice(previous),slice(next),opacity,changesOnly,previousColor,nextColor),i);
+    }
+`);
+  section('      for (let i=0; i<first.length; i+=4)', '    function inspect(index,',`      for(let i=0;i<first.length;i+=1024){
+        if(!I.matches(Array.from(first.subarray(i,i+1024)),Array.from(second.subarray(i,i+1024))))
+          return matchingEdges[index]=false;
+      }
+      return matchingEdges[index]=true;
+    }
+    function adjacent(index,direction,mode){
+      for(const {candidate,edge} of I.neighbors(index,direction,count,mode==='frames')){
+        if(edge<0||!matches(edge))return {index:candidate,time:time(candidate),rgba:raster(candidate)};
+      }
+      return null;
+    }
+`);
+  section('  const same = (a,b,i)', '  function check(ok, message)', '');
+  ink.push(`
+
+fn sequence(size:u32)->List<u32> {return buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(unused)=>i);}
+fn equalPixel(a:List<f64>,b:List<f64>,i:u32)->Bool {
+    if a.at_or(i+3,0f64)==0f64&&b.at_or(i+3,0f64)==0f64 {return true;}
+    return samePixel(a.at_or(i,0f64),b.at_or(i,0f64),a.at_or(i+1,0f64),b.at_or(i+1,0f64),
+        a.at_or(i+2,0f64),b.at_or(i+2,0f64),a.at_or(i+3,0f64),b.at_or(i+3,0f64));
+}
+pub fn matches(a:List<f64>,b:List<f64>)->Bool {
+    var same:Bool=true;
+    for pixel in sequence(quot_or(length(a),4,0)) {
+        if same {same=equalPixel(a,b,pixel*4);}
+    }
+    return same;
+}
+record Neighbor {candidate:f64,edge:f64,}
+pub fn neighbors(index:f64,direction:f64,count:u32,frames:Bool)->List<Neighbor> {
+    var list:Buffer<Neighbor>=Buffer.empty();
+    for i in sequence(if frames {1} else {count}) {
+        let candidate=index+direction*(f64_from_u32(i)+1f64);
+        if candidate>=0f64&&candidate<f64_from_u32(count) {
+            let edge=if frames {-1f64} else {if direction>0f64 {candidate-1f64} else {candidate}};
+            list=list.push(Neighbor{candidate:candidate,edge:edge});
+        }
+    }
+    return list.freeze();
+}
+fn overlay(current:List<f64>,prior:List<f64>,source:List<f64>,color:List<f64>,opacity:f64,changesOnly:Bool)->List<f64> {
+    if length(source)==0 {return prior;}
+    var out:Buffer<f64>=Buffer.empty();
+    for pixel in sequence(quot_or(length(current),4,0)) {
+        let i=pixel*4;
+        let a=skinOpacity(source.at_or(i+3,0f64),opacity);
+        if a==0f64||(changesOnly&&equalPixel(source,current,i)) {
+            for j in 0..4 {out=out.push(prior.at_or(i+j,0f64));}
+        } else {
+            let remaining=skinRemain(prior.at_or(i+3,0f64),a);
+            let coverage=a+remaining;
+            for j in 0..3 {
+                let value=skinColor(color.at_or(j,0f64),a,prior.at_or(i+j,0f64),remaining,coverage);
+                out=out.push(number.bit_and(value,255f64));
+            }
+            out=out.push(number.bit_and(skinAlpha(coverage),255f64));
+        }
+    }
+    return out.freeze();
+}
+pub fn onion(current:List<f64>,previous:List<f64>,next:List<f64>,opacity:f64,changesOnly:Bool,blue:List<f64>,red:List<f64>)->List<f64> {
+    let original=current.map(fn(x)=>number.bit_and(x,255f64));
+    let first=overlay(current,original,previous,blue,opacity,changesOnly);
+    return overlay(current,first,next,red,opacity,changesOnly);
+}
+`);
+}
+
+function lowerartwork(){
+  section('const rnd =','const MAXW =','');
+  section('    const ind = Math.min(...rows.map', '    return { w, h, ax:',`    const {w,h,indent,order}=I.artRows(rows.map(r=>({
+      spaces:r.match(/^ */)[0].length,width:r.length,drawn:/[^. ]/.test(r)
+    })),!!o.hang);
+    bounds(w,h);
+    const cells=I.assemble(w,order.map(i=>rows[i].slice(indent).split('').map(ch=>{
+      if(ch==='.'||ch===' ')return 0;
+      const v=key[ch];
+      if(v===undefined)throw new Error("K.sprite.art: '"+ch+"' is not in the key");
+      return typeof v==='object'?100+v.pal:numberValue(I.encodeCell(+v));
+    }))).map(numberValue);
+`);
+  section('  const grid =','  const tint =',`  function bounds(w,h){
+    if(w>MAXW||h>MAXH)throw new Error('K.sprite.art: '+w+' x '+h+' is bigger than '+MAXW+' x '+MAXH);
+  }
+  function sprite(grid,pal){
+    const {w,h,ax,sink,hang,cells}=grid;
+    bounds(w,h);
+    return {w,h,ax,sink,hang,cells:cells.map(v=>v===100?100+(pal===undefined?0:pal):v)};
+  }
+  function draw(kind,o={}){
+    o=o||{};
+    const height=kind==='strand'?o.len:o.h;
+    if(height&&height<6&&(!Number.isInteger(+height)||height<0))throw new TypeError('Invalid sprite height');
+    if(kind==='bump'&&o.w&&o.w<7&&(!Number.isInteger(+o.w)||o.w<0))throw new RangeError('Invalid array length');
+    const grid=I.draw(kind,+o.seed||0,+height||0,+o.w||0,+o.blades||0,o.lean===undefined?1:+o.lean,o.leaves===undefined ? .6 : +o.leaves);
+    if(grid.error===1)throw new RangeError('Invalid array length');
+    if(grid.error===2)throw new TypeError("Cannot set properties of undefined (setting '"+grid.ax+"')");
+    return sprite(grid,o.pal);
+  }
+  const gen=Object.fromEntries(['tuft','bump','strand','spike','flower'].map(kind=>[kind,o=>draw(kind,o)]));
+`);
+  section('  function set(name, o)', '  function glyph(v)',`  function set(name,o){
+    if(!I.isSet(String(name)))throw new Error("K.sprite.set: no set '"+name+"' (there are grass, leafy, ivy, needles, meadow)");
+    o=o||{};
+    return Array.from({length:o.n||6},(_,i)=>{
+      const p=I.setMember(String(name),i,+o.seed||0,o.pal!==undefined,Array.isArray(o.pal)?o.pal.length:0);
+      return sprite(I.draw(p.kind,p.seed,0,0,0,1,.6),Array.isArray(o.pal)?o.pal[p.index]:o.pal);
+    });
+  }
+`);
+  kernel('isSet','name',"name==='grass'||name==='leafy'||name==='ivy'||name==='needles'||name==='meadow'",['string']);
+  ink.push(`
+
+record TextRow {spaces:u32,width:u32,drawn:Bool,}
+record Layout {w:u32,h:u32,indent:u32,order:List<u32>,}
+pub fn artRows(rows:List<TextRow>,hang:Bool)->Layout {
+    let empty=TextRow{spaces:0,width:0,drawn:false};
+    var indent:u32=rows.at_or(0,empty).spaces;
+    var h:u32=1;
+    var width:u32=0;
+    var order:Buffer<u32>=Buffer.empty();
+    for j in sequence(length(rows)) {
+        let i=if hang {j} else {length(rows)-1-j};
+        let row=rows.at_or(i,empty);
+        if row.spaces<indent {indent=row.spaces;}
+        if row.drawn {h=j+1;}
+    }
+    for j in sequence(h) {
+        let i=if hang {j} else {length(rows)-1-j};
+        let row=rows.at_or(i,empty);
+        if row.width>width {width=row.width;}
+        order=order.push(i);
+    }
+    return Layout{w:width-indent,h:h,indent:indent,order:order.freeze()};
+}
+pub fn assemble(width:u32,rows:List<List<f64>>)->List<f64> {
+    var data:Buffer<f64>=Buffer.empty();
+    for row in rows {for i in sequence(width) {data=data.push(row.at_or(i,0f64));}}
+    return data.freeze();
+}
+record Member {kind:String,seed:f64,index:u32,}
+pub fn setMember(name:String,i:f64,seed:f64,palette:Bool,length:f64)->Member {
+    let slot=if length>0f64 {number.uint32(number.remainder(i,length))} else {0};
+    let start=if seed!=0f64 {seed} else {
+        if name=="grass" {11f64} else {if name=="leafy" {13f64} else {
+            if name=="ivy" {17f64} else {if name=="needles" {19f64} else {23f64}}
+        }}
+    };
+    if name=="leafy" {return Member{kind:"bump",seed:start+i*5f64,index:slot};}
+    if name=="ivy" {return Member{kind:"strand",seed:start+i*3f64,index:slot};}
+    if name=="needles" {return Member{kind:"spike",seed:start+i*3f64,index:slot};}
+    if name=="meadow"&&palette&&number.remainder(i,3f64)==2f64 {return Member{kind:"flower",seed:start+i,index:slot};}
+    return Member{kind:"tuft",seed:start+i*7f64,index:slot};
+}
+record Grid {w:u32,h:u32,ax:f64,sink:f64,hang:Bool,cells:List<f64>,error:u32,}
+fn invalidGrid(error:u32,column:f64)->Grid {
+    return Grid{w:0,h:0,ax:column,sink:0f64,hang:false,cells:[],error:error};
+}
+fn finishGrid(w:u32,values:List<f64>,sink:f64,hang:Bool)->Grid {
+    var last:u32=0;var i:u32=0;
+    for value in values {
+        if value!=0f64 {last=i;}
+        i=i+1;
+    }
+    let h=1+quot_or(last,w,0);
+    let cells=sequence(w*h).map(fn(j)=>values.at_or(j,0f64));
+    return Grid{w:w,h:h,ax:anchor(f64_from_u32(w)),sink:sink,hang:hang,cells:cells,error:0};
+}
+fn tuft(h:f64,blades:f64,fan:f64,state:f64)->Grid {
+    let width=fanWidth(7f64,blades,fan);
+    if width<1f64||is_nan(width) {return invalidGrid(1,0f64);}
+    let mid=floor(width/2f64);
+    let w=number.uint32(width);
+    var rng:f64=state;
+    var grid:Buffer<f64>=buffer_fill(w*number.uint32(h),0f64);
+    for i in sequence(number.uint32(numeric.max(0f64,ceil(blades)))) {
+        let off=bladePosition(f64_from_u32(i),blades);
+        let start=bladeRoot(mid,off);
+        rng=advance(rng);
+        let end=bladeEnd(width,mid,off,fan,randomUnit(rng));
+        rng=advance(rng);
+        let size=bladeHeight(h,off,randomUnit(rng));
+        for row in sequence(number.uint32(size)) {
+            let y=f64_from_u32(row);
+            let x=bladeColumn(start,end,y,size);
+            if x>=0f64&&x<width&&y<h {
+                grid=grid.set(row*w+number.uint32(x),if y==size-1f64 {9f64} else {8f64});
+            }
+        }
+    }
+    if h<2f64 {return invalidGrid(2,mid);}
+    return finishGrid(w,grid.freeze(),0f64,false);
+}
+fn out(x:f64,y:f64,w:f64,h:f64)->Bool {
+    let u=(x-(w-1f64)/2f64)/(w/2f64);
+    let v=y/(h+0.4f64);
+    return x<0f64||x>=w||y>h||outsideDome(u,v);
+}
+fn domeCell(x:f64,y:f64,w:f64,h:f64)->f64 {
+    if out(x,y,w,h) {return 0f64;}
+    if y>0f64 {
+        if out(x,y+1f64,w,h)||out(x-1f64,y,w,h)||out(x+1f64,y,w,h) {return 7f64;}
+        if x<(w-1f64)/2f64&&out(x,y+2f64,w,h) {return 9f64;}
+    }
+    return 8f64;
+}
+fn dome(width:f64,h:f64)->Grid {
+    let w=number.uint32(width);
+    var grid:Buffer<f64>=Buffer.empty();
+    for y in sequence(number.uint32(h)+1) {
+        for x in sequence(w) {grid=grid.push(domeCell(f64_from_u32(x),f64_from_u32(y),width,h));}
+    }
+    return finishGrid(w,grid.freeze(),1f64,false);
+}
+fn stem(kind:String,h:u32,state:f64,leaves:f64)->Grid {
+    var grid:Buffer<f64>=buffer_fill(3*h,0f64);
+    var rng:f64=state;
+    let strand=kind=="strand";
+    for y in sequence(h) {
+        let top=y+1==h;
+        if strand {
+            grid=grid.set(y*3+1,if top {8f64} else {7f64});
+            if y>0 {
+                rng=advance(rng);
+                if randomUnit(rng)<leaves {
+                    rng=advance(rng);
+                    grid=grid.set(y*3+number.uint32(leafSide(randomUnit(rng))),if top {8f64} else {9f64});
+                }
+            }
+        } else {
+            let tip=if kind=="flower" {100f64} else {9f64};
+            grid=grid.set(y*3+1,if top {tip} else {8f64});
+        }
+    }
+    if kind=="spike"&&h>2 {grid=grid.set(number.uint32(leafSide(randomUnit(advance(rng)))),8f64);}
+    if kind=="flower"&&randomUnit(advance(rng))<0.6f64 {
+        let column=leafSide(randomUnit(advance(advance(rng))));
+        if h<2 {return invalidGrid(2,column);}
+        grid=grid.set((h-2)*3+number.uint32(column),100f64);
+    }
+    return finishGrid(3,grid.freeze(),0f64,strand);
+}
+pub fn draw(kind:String,seed:f64,height:f64,width:f64,blades:f64,fan:f64,leaves:f64)->Grid {
+    let fallback=if kind=="tuft" {1f64} else {if kind=="bump" {2f64} else {
+        if kind=="strand" {3f64} else {if kind=="spike" {4f64} else {5f64}}
+    }};
+    var rng:f64=initialSeed(if seed==0f64 {fallback} else {seed});
+    var w:f64=width;
+    if kind=="bump"&&w==0f64 {rng=advance(rng);w=4f64+pickHeight(randomUnit(rng));}
+    var h:f64=numeric.min(6f64,height);
+    if height==0f64 {
+        rng=advance(rng);
+        let low=if kind=="spike"||kind=="bump" {2f64} else {3f64};
+        let roll=randomUnit(rng);
+        h=low+(if kind=="strand" {pickLength(roll)} else {pickHeight(roll)});
+    }
+    if kind=="tuft" {
+        if blades==0f64 {rng=advance(rng);return tuft(h,2f64+pickHeight(randomUnit(rng)),fan,rng);}
+        return tuft(h,blades,fan,rng);
+    }
+    if kind=="bump" {return dome(numeric.min(7f64,w),h);}
+    return stem(kind,number.uint32(h),rng,leaves);
+}
+`);
+}
+
+function lowermip(){
+  body=body.slice(0,body.indexOf('  function sample(chain,u,v,footprint=1)'))+`
+  function sample(chain,u,v,footprint=1){
+    const lod=levelAt(chain,footprint),pair=I.pair(lod);
+    const read=index=>{
+      const {width,height,rgba}=chain.levels[index];
+      const {at,stride,threshold}=I.texel(u,v,width,height);
+      const bytes=[];
+      for(let lane=0;lane<(chain.captured?4:3);lane++){
+        const start=at+stride*lane;
+        bytes.push(...rgba.subarray(start,start+4));
+      }
+      return {bytes,threshold};
+    };
+    const a=read(pair.low),b=pair.high===pair.low?a:read(pair.high);
+    const result=I.sampleMip(a,b,pair.blend,chain.emissionStrength,!!chain.captured,rank);
+    const {color,coverage,visible,normal,roughness,emission,metalness,captured}=result;
+    return {color,coverage,visible,normal,roughness,emission:emission.map(numberValue),lod,
+      ...(chain.metalness&&{metalness}),...(chain.captured&&{captured})};
+  }
+  function shade(color,normal,view,{roughness,emission,sheen,captured},rule,options){
+    const sun=options?.sun,light=sun?.direction??rule.light;
+    const scan=!!(captured?.[3]&&options?.appearance);
+    const {sourceView,angles}=scan?options.scan:{};
+    const result=I.mipLighting(Array.from(color),Array.from(normal),Array.from(view),Array.from(light),{
+      roughness,emission:Array.from(emission),sheen:sheen??rule.specular,captured:scan?Array.from(captured):[],
+      daylight:options?.daylight!==false,ambient:sun?.ambient??rule.ambient??1,custom:sun?.intensity!=null,
+      intensity:sun?.intensity??1,floatLight:light instanceof Float32Array,
+      appearance:scan?options.appearance:0,source:scan?Array.from(sourceView):[],angles:scan?Array.from(angles):[],
+      position:scan?Array.from(options.position):[],
+      irradiance:Array.from(color,(_,i)=>options?.irradiance?.[i]??0),
+      highlight:Array.from(color,(_,i)=>options?.highlight?.[i]??0)
+    });
+    return color.map((_,i)=>numberValue(result[i]));
+  }`;
+  section('        let best=-1, topVote=', '        if(chosen>=0)',`        const chosen=I.choosePigment(used.map(index=>({index,vote:votes[index],protect:protect[index]})),area,rule.protectCoverage);
+        for(const index of used)votes[index]=0;
+        used.length=0;
+        if(!area)continue;
+`);
+  ink.push(`
+
+record Candidate {index:f64,vote:f64,protect:Bool,}
+pub fn choosePigment(entries:List<Candidate>,area:f64,coverage:f64)->f64 {
+    var top:f64=-1f64;var best:f64=-1f64;
+    var marked:f64=-1f64;var priority:f64=-1f64;
+    for c in entries {
+        if winningVote(c.vote,top,c.index,best) {top=c.vote;best=c.index;}
+        if c.protect&&protectedVote(c.vote,area,coverage,marked,c.index,priority) {marked=c.vote;priority=c.index;}
+    }
+    return if priority>=0f64 {priority} else {best};
+}
+record Pair {low:f64,high:f64,blend:f64,}
+pub fn pair(level:f64)->Pair {return Pair{low:floor(level),high:ceil(level),blend:level-floor(level)};}
+record Address {at:f64,stride:f64,threshold:u32,}
+pub fn texel(u:f64,v:f64,w:f64,h:f64)->Address {
+    let x=numeric.min(w-1f64,numeric.max(0f64,texelX(u,w)));
+    let y=numeric.min(h-1f64,numeric.max(0f64,texelY(v,h)));
+    return Address{at:(y*w+x)*4f64,stride:w*h*4f64,
+        threshold:rem_or(number.uint32(y),4,0)*4+rem_or(number.uint32(x),4,0)};
+}
+record Pixel {bytes:List<f64>,threshold:u32,}
+record Sample {color:List<f64>,coverage:f64,visible:Bool,normal:List<f64>,roughness:f64,emission:List<f64>,metalness:f64,captured:List<f64>,}
+fn linearPixel(x:f64)->f64 {return numeric.fround(linear(byteScale(x)));}
+fn channel(a:List<f64>,b:List<f64>,i:u32,wa:f64,wb:f64,offset:f64)->f64 {
+    return weighted(wa+wb,a.at_or(i,0f64)-offset,wa,b.at_or(i,0f64)-offset,wb);
+}
+fn emitted(a:List<f64>,b:List<f64>,i:u32,wa:f64,wb:f64)->f64 {
+    return weighted(wa+wb,linearPixel(a.at_or(i,0f64)),wa,linearPixel(b.at_or(i,0f64)),wb);
+}
+pub fn sampleMip(a:Pixel,b:Pixel,blend:f64,strength:f64,scan:Bool,rank:List<f64>)->Sample {
+    let selected=if blend>=0.5f64 {b} else {a};
+    let p=selected.bytes;
+    let coverage=byteScale(p.at_or(3,0f64));
+    let wa=weightA(blend,a.bytes.at_or(3,0f64));let wb=weightB(blend,b.bytes.at_or(3,0f64));
+    let rgb:List<u32>=[0,1,2];
+    let normal=rgb.map(fn(c)=>channel(a.bytes,b.bytes,4+c,wa,wb,128f64));
+    let emission=rgb.map(fn(c)=>strength*emitted(a.bytes,b.bytes,8+c,wa,wb));
+    let captured:List<f64>=if scan {[linearPixel(p.at_or(12,0f64)),linearPixel(p.at_or(13,0f64)),
+        linearPixel(p.at_or(14,0f64)),byteScale(p.at_or(15,0f64))]} else {[]};
+    return Sample{color:rgb.map(fn(c)=>byteScale(p.at_or(c,0f64))),coverage:coverage,
+        visible:visible(coverage,rank.at_or(selected.threshold,0f64)),normal:normalize(normal,[0f64,0f64,1f64]),
+        roughness:byteScale(channel(a.bytes,b.bytes,7,wa,wb,0f64)),emission:emission,
+        metalness:byteScale(channel(a.bytes,b.bytes,11,wa,wb,0f64)),captured:captured};
+}
+record Material {roughness:f64,emission:List<f64>,sheen:f64,captured:List<f64>,daylight:Bool,
+    ambient:f64,custom:Bool,intensity:f64,floatLight:Bool,appearance:f64,source:List<f64>,angles:List<f64>,
+    position:List<f64>,irradiance:List<f64>,highlight:List<f64>,}
+fn scanWeight(view:List<f64>,m:Material)->f64 {
+    if length(m.captured)==0 {return 0f64;}
+    let source=m.source;
+    let delta=sequence(3).map(fn(i)=>viewDirection(source.at_or(i,0f64),source.at_or(3,0f64),m.position.at_or(i,0f64)));
+    let direction=normalize(delta,[0f64,0f64,0f64]);
+    let w=saturate(angleWeight(vectorDot(view,direction),m.angles.at_or(0,0f64),m.angles.at_or(1,0f64)));
+    return capture(m.appearance,m.captured.at_or(3,0f64),w);
+}
+fn lightResponse(n:List<f64>,v:List<f64>,l:List<f64>,m:Material)->f64 {
+    if !m.daylight||!(vectorDot(n,l)>0f64&&vectorDot(n,v)>0f64) {return 0f64;}
+    let sum=l.map_indexed(fn(i)=>fn(x)=>x+v.at_or(i,0f64));
+    let h=normalize(if m.floatLight {sum.map(fn(x)=>numeric.fround(x))} else {sum},[0f64,0f64,0f64]);
+    let half=if m.floatLight {h.map(fn(x)=>numeric.fround(x))} else {h};
+    return specular(m.intensity,m.sheen,1f64-m.roughness,vectorDot(n,half));
+}
+fn paintChannel(i:u32,x:f64,m:Material,diffuse:f64,shine:f64,blend:f64)->f64 {
+    let lit=saturate(litChannel(linear(x),diffuse,m.irradiance.at_or(i,0f64),m.emission.at_or(i,f64_from_bits(9221120237041090560)),shine,m.highlight.at_or(i,0f64)));
+    return display(if number.truthy(blend) {appearance(lit,m.captured.at_or(i,0f64),blend)} else {lit});
+}
+pub fn mipLighting(color:List<f64>,normal:List<f64>,view:List<f64>,light:List<f64>,m:Material)->List<f64> {
+    let power=if m.custom {m.intensity} else {1f64-m.ambient};
+    let diffuse=if m.daylight {diffuseLight(m.ambient,power,vectorDot(normal,light))} else {m.ambient+0f64};
+    let shine=lightResponse(normal,view,light,m);
+    let blend=scanWeight(view,m);
+    return color.map_indexed(fn(i)=>fn(x)=>paintChannel(i,x,m,diffuse,shine,blend));
+}
+`);
+}
+
+function streamMip(){
+  // Stream at most one native source row into Ink. Never unpack the full
+  // atlas, or materialize a list of every texel in the final 1x1 footprint.
+  section('    const captureStride=', '    return {width,height,levels,rule,emissionStrength',`    const levels=[],colors=palette??[],protect=colors.map(c=>rule.protect.includes(c));
+    const perPixel=emission?emission.length/count:0;
+    const descriptor={variance:rule.variance,coverage:rule.protectCoverage,palette:colors,protect,
+      normal:!!normal,scan:!!captured,rough:typeof roughness==='number'?roughness:0,
+      metal:typeof metalness==='number'?metalness:0,perPixel};
+    for(const level of I.levels(width,height,!!captured,colors.length)){
+      const rgba=new Uint8Array(level.bytes);
+      for(let y=0;y<level.h;y++){
+        for(const span of I.spans(level,y)){
+          let sums=[];
+          for(let row=span.first;row<span.end;row++){
+            const at=row*width+span.left,limit=row*width+span.right;
+            const read=(v,n)=>v?.subarray?Array.from(v.subarray(at*n,limit*n)):[];
+            sums=I.integrate(span,descriptor,row,sums,{pigment:read(pigment,4),normal:read(normal,4),
+              appearance:read(captured,4),indices:read(indices,1),roughness:read(roughness,1),
+              metal:read(metalness,1),emission:read(emission,perPixel)});
+          }
+          const lanes=I.finishSpan(span,descriptor,sums);
+          lanes.forEach((lane,i)=>rgba.set(lane,span.offset+i*level.stride));
+        }
+      }
+      levels.push({width:level.w,height:level.h,rgba});
+    }
+`);
+  ink.push(`
+// Each output integrates the original covered texels, never another level.
+// 16 float lanes and one vote per palette entry, at most 64 outputs per span.
+record MipRule {variance:f64,coverage:f64,palette:List<f64>,protect:List<Bool>,normal:Bool,scan:Bool,rough:f64,metal:f64,perPixel:u32,}
+record SourceRow {pigment:List<f64>,normal:List<f64>,appearance:List<f64>,indices:List<u32>,roughness:List<f64>,metal:List<f64>,emission:List<f64>,}
+record Level {w:u32,h:u32,bytes:u32,stride:u32,sx:f64,sy:f64,size:u32,}
+pub fn levels(width:u32,height:u32,scan:Bool,colors:u32)->List<Level> {
+    var w:u32=width;var h:u32=height;
+    var out:Buffer<Level>=Buffer.empty();
+    var done:Bool=false;
+    for i in 0..11 {
+        if !done {
+            let stride=w*h*4;
+            out=out.push(Level{w:w,h:h,bytes:stride*(if scan {4} else {3}),stride:stride,
+                sx:f64_from_u32(width)/f64_from_u32(w),sy:f64_from_u32(height)/f64_from_u32(h),size:16+colors});
+            done=w==1&&h==1;
+            if w>1 {w=quot_or(w,2,1);}
+            if h>1 {h=quot_or(h,2,1);}
+        }
+    }
+    return out.freeze();
+}
+record Span {first:u32,end:u32,left:u32,right:u32,x:u32,count:u32,top:f64,bottom:f64,sx:f64,sy:f64,offset:u32,size:u32,}
+pub fn spans(level:Level,y:u32)->List<Span> {
+    let top=f64_from_u32(y)*level.sy;
+    let bottom=f64_from_u32(y+1)*level.sy;
+    var out:Buffer<Span>=Buffer.empty();
+    for block in sequence(quot_or(level.w+63,64,0)) {
+        let x=block*64;
+        let stop=if x+64>level.w {level.w} else {x+64};
+        out=out.push(Span{first:number.uint32(floor(top)),end:number.uint32(ceil(bottom)),
+            left:number.uint32(floor(f64_from_u32(x)*level.sx)),right:number.uint32(ceil(f64_from_u32(stop)*level.sx)),
+            x:x,count:stop-x,top:top,bottom:bottom,sx:level.sx,sy:level.sy,offset:(y*level.w+x)*4,size:level.size});
+    }
+    return out.freeze();
+}
+fn sourceNormal(values:List<f64>,p:u32)->List<f64> {
+    if values.at_or(p+3,0f64)<128f64 {return [0f64,0f64,1f64];}
+    let raw=sequence(3).map(fn(c)=>decodeNormal(values.at_or(p+c,0f64)));
+    return normalize(raw,[0f64,0f64,1f64]).map(fn(v)=>numeric.fround(v));
+}
+fn sourceValues(src:SourceRow,j:u32,rule:MipRule)->List<f64> {
+    let p=j*4;
+    let n=sourceNormal(src.normal,p);
+    let rough=if length(src.roughness)>0 {roughnessByte(src.roughness.at_or(j,0f64))} else {rule.rough*rule.rough};
+    let metal=if length(src.metal)>0 {byteScale(src.metal.at_or(j,0f64))} else {rule.metal};
+    let a=src.appearance.at_or(p+3,0f64);
+    var values:Buffer<f64>=buffer_fill(16,0f64);
+    values=values.set(0,1f64).set(7,numeric.fround(rough)).set(14,numeric.fround(byteScale(a))).set(15,metal);
+    for c in 0..3 {
+        let base=linearPixel(src.pigment.at_or(p+c,0f64));
+        let emission=linearPixel(src.emission.at_or(j*rule.perPixel+c,0f64));
+        let captured=numeric.fround(premultiply(linearPixel(src.appearance.at_or(p+c,0f64)),a));
+        values=values.set(1+c,base).set(4+c,emission).set(8+c,n.at_or(c,0f64)).set(11+c,captured);
+    }
+    return values.freeze();
+}
+record Window {left:f64,right:f64,top:f64,bottom:f64,sx:u32,start:u32,count:u32,}
+fn window(span:Span,i:u32)->Window {
+    let left=f64_from_u32(span.x+i)*span.sx;
+    let right=f64_from_u32(span.x+i+1)*span.sx;
+    let start=number.uint32(floor(left));
+    return Window{left:left,right:right,top:span.top,bottom:span.bottom,sx:start,start:start-span.left,count:number.uint32(ceil(right))-start};
+}
+fn contribution(src:SourceRow,area:Window,row:f64,delta:u32)->f64 {
+    let coverage=numeric.fround(byteScale(src.pigment.at_or((area.start+delta)*4+3,0f64)));
+    return texelWeight(area.right,f64_from_u32(area.sx+delta),area.left,area.bottom,row,area.top,coverage);
+}
+fn reducePixel(area:Window,rule:MipRule,row:f64,prior:List<f64>,src:SourceRow,offset:u32,size:u32)->List<f64> {
+    var sums:Buffer<f64>=Buffer.empty();
+    for k in sequence(size) {sums=sums.push(prior.at_or(offset+k,0f64));}
+    for delta in sequence(area.count) {
+        let weight=contribution(src,area,row,delta);
+        if weight>0f64 {
+            let j=area.start+delta;
+            let values=sourceValues(src,j,rule);
+            for c in 0..16 {
+                let updated=sums.at_or(c,0f64)+values.at_or(c,0f64)*weight;
+                sums=sums.set(c,updated);
+            }
+            if length(src.indices)>0 {
+                let vote=16+src.indices.at_or(j,0);
+                let updated=sums.at_or(vote,0f64)+weight;
+                sums=sums.set(vote,updated);
+            }
+        }
+    }
+    return sums.freeze();
+}
+pub fn integrate(span:Span,rule:MipRule,row:f64,prior:List<f64>,src:SourceRow)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for i in sequence(span.count) {
+        let pixel=reducePixel(window(span,i),rule,row,prior,src,i*span.size,span.size);
+        for v in pixel {out=out.push(v);}
+    }
+    return out.freeze();
+}
+fn chooseColor(sum:List<f64>,at:u32,rule:MipRule,area:f64)->f64 {
+    var entries:Buffer<Candidate>=Buffer.empty();
+    for i in sequence(length(rule.palette)) {
+        let vote=sum.at_or(at+16+i,0f64);
+        if vote>0f64 {entries=entries.push(Candidate{vote:vote,index:f64_from_u32(i),protect:rule.protect.at_or(i,false)});}
+    }
+    let index=choosePigment(entries.freeze(),area,rule.coverage);
+    return if index<0f64 {-1f64} else {rule.palette.at_or(number.uint32(index),-1f64)};
+}
+fn outputPixel(sum:List<f64>,at:u32,span:Span,rule:MipRule)->List<f64> {
+    let area=sum.at_or(at,0f64);
+    if area==0f64 {return buffer_fill(16,0f64).freeze();}
+    let color=chooseColor(sum,at,rule,area);
+    let mean=if rule.normal {sequence(3).map(fn(i)=>sum.at_or(at+8+i,0f64)/area)} else {[0f64,0f64,1f64]};
+    let direction=normalize(mean,[0f64,0f64,1f64]);
+    let rough=toByte(roughness(sum.at_or(at+7,0f64)/area,rule.variance,magnitude(mean)));
+    let alpha=sum.at_or(at+14,0f64);
+    var bytes:Buffer<f64>=buffer_fill(16,0f64);
+    if color>=0f64 {bytes=bytes.set(0,pixelRed(color)).set(1,pixelGreen(color)).set(2,pixelBlue(color));}
+    for i in 0..3 {
+        if color<0f64 {bytes=bytes.set(i,toByte(display(sum.at_or(at+i+1,0f64)/area)));}
+        bytes=bytes.set(i+4,encodeNormal(direction.at_or(i,0f64))).set(i+8,toByte(display(sum.at_or(at+4+i,0f64)/area)));
+        if alpha>0f64 {bytes=bytes.set(i+12,toByte(display(sum.at_or(at+11+i,0f64)/alpha)));}
+    }
+    bytes=bytes.set(3,toByte(opacity(area,span.sx,span.sy))).set(7,rough).set(11,toByte(sum.at_or(at+15,0f64)/area)).set(15,toByte(alpha/area));
+    return bytes.freeze();
+}
+pub fn finishSpan(span:Span,rule:MipRule,sums:List<f64>)->List<List<f64>> {
+    let pixels=sequence(span.count).map(fn(i)=>outputPixel(sums,i*span.size,span,rule));
+    var output:Buffer<List<f64>>=Buffer.empty();
+    for layer in sequence(if rule.scan {4} else {3}) {
+        var lane:Buffer<f64>=Buffer.empty();
+        for p in pixels {for i in 0..4 {lane=lane.push(p.at_or(layer*4+i,0f64));}}
+        output=output.push(lane.freeze());
+    }
+    return output.freeze();
+}
+`);
+}
+
+function lowerreconstruction(){
+  section('        const i = numberValue(I.tileOffset','    image = { width, height',`        const hit=!!atlas.sample(view,x,y,channels,out);
+        const texel=I.tilePixel(hit,hit&&!!out.hasNormal,hit&&!!out.hasEmission,
+          hit?Array.from(out.color):[],hit&&out.hasNormal?Array.from(out.normal):[],hit&&out.hasEmission?Array.from(out.emission):[],
+          hit?out.alpha:0,hit?out.depth:0,effect?.sample(x,y,rgb)??0,rgb);
+        const offset=I.tileOffset(y,width,x);
+        for(let lane=0;lane<4;lane++)values.set(texel[lane],lane*pixels*4+offset);
+      }
+`);
+  section('    while (I.tileBudget', '    return image;',`    const sizes=I.tileBudget(tileBytes,values.byteLength,tileCacheBytes)?
+      Array.from(tiles.values(),tile=>tile.values.byteLength):[];
+    const plan=I.storeTile(tileBytes,values.byteLength,tileCacheBytes,sizes);
+    for(let i=0;i<plan.evict;i++)tiles.delete(tiles.keys().next().value);
+    tileBytes=plan.bytes;
+    tiles.set(view,image);
+`);
+  ink.push(`
+
+record CachePlan {bytes:f64,evict:u32,}
+pub fn storeTile(bytes:f64,added:f64,limit:f64,sizes:List<f64>)->CachePlan {
+    var retained:f64=bytes;
+    var count:u32=0;
+    for size in sizes {
+        if tileBudget(retained,added,limit) {retained=retained-size;count=count+1;}
+    }
+    return CachePlan{bytes:retained+added,evict:count};
+}
+fn rgba(v:List<f64>,alpha:f64)->List<f64> {
+    return [v.at_or(0,0f64),v.at_or(1,0f64),v.at_or(2,0f64),alpha];
+}
+pub fn tilePixel(hit:Bool,n:Bool,e:Bool,color:List<f64>,normal:List<f64>,emission:List<f64>,alpha:f64,depth:f64,fx:f64,rgb:List<f64>)->List<List<f64>> {
+    let empty:List<f64>=[];
+    let paint=if hit {rgba(color,alpha)} else {empty};
+    let direction=if hit {rgba(if n {normal} else {empty},depth)} else {empty};
+    let glow=if hit&&e {emission} else {empty};
+    let effect=if number.truthy(fx) {rgba(rgb,fx)} else {empty};
+    return [paint,direction,glow,effect];
+}
+`);
+}

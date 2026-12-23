@@ -1,3 +1,4 @@
+import {installSamples} from './portmedia-samples.mjs';
 import {installRecipe} from './portmedia-recipe.mjs';
 import {installSpectral} from './portmedia-spectral.mjs';
 import {installBank} from './portmedia-bank.mjs';
@@ -264,12 +265,13 @@ export function install({ink,provide,original}){
   register('pcmReader',pcmReader,false);
   register('yinPitchLag',yinPitchLag,false);
   operations(op,api,mediaTime);
-  installRecipe({kernels:()=>ink('portmedia_recipe'),register,op,plain,int,range});
+  const normalize=installRecipe({kernels:()=>ink('portmedia_recipe'),register,op,plain,int,range});
   const bank=installBank({I,register,op,plain,int,range,audio,transientSettings});
   installSpectral({kernels:()=>ink('portmedia_spectral'),bank,register,op,plain,int,range,audio,T});
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
-  installMusic(op,()=>ink('portmedia_music'));
+  const midi=installMusic(op,()=>ink('portmedia_music'));
+  installSamples({kernels:()=>ink('portmedia_samples'),bank,register,plain,int,audio,original,midi,normalize});
   installStems({I,T,register,mediaTime,plain,range,int,fail,audio,layout,setup,windowData,events});
   op('input.editRecording',({source,edits})=>{
     const value=events.editRecording(source,edits);

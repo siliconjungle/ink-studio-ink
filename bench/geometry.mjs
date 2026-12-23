@@ -290,4 +290,13 @@ export function workloads(add){
       return shell.length+shell.at(-1).points[0][0];
     };
   },{minSamples:8});
+  add('geometry/trim a surface against terrain',({KIT:{procedural:{geometry}}})=>{
+    const builder=geometry.builder();
+    builder.quad([-1,-.6,-1],[1,.75,-1],[1,.3,1],[-1,-.7,1],{surface:'slope'});
+    const mesh=builder.finish(),options={slopeBound:.3,resolution:.6};
+    return i=>{
+      const out=geometry.clipHeightMesh(mesh,(x,z)=>.2*x-.1*z+(i&7)/32,options);
+      return out.positions.length+out.positions[0];
+    };
+  },{minSamples:4});
 }

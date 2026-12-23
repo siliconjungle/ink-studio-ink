@@ -54,6 +54,11 @@ compare('paint',{layers:{
 },facingColors:{bands:[{maxAngle:90,color:1}]}});
 compare('transmission',{layers:{thin:{type:'transmission',color:'#f0a090'}}});
 compare('empty',{});
+compare('layered waves',{normal:{type:'waves',amplitude:.13},layers:{
+  coat:{type:'specular',roughness:[.2,.45],rotation:.15,color:'#fcf1da'},
+  glaze:{type:'film',strength:.28,thickness:470,variation:22},
+  rim:{type:'sheen',strength:.4,color:'#fcda99'}
+}});
 compare('mask',{normal:{type:'noise',amplitude:.35},layers:{tint:{type:'tint',mask:{type:'noise'},color:1}}});
 compare('features off',{layers:{off:{type:'diffuse'},off2:{type:'colorCurve'},off3:{type:'transmission'}}},
  {diffuseRamps:false,colorCurves:false,transmission:false});

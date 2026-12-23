@@ -8,7 +8,7 @@ const S=original.SpriteSurface,A={},used=new Set();
 const lookup=path=>path.split('.').reduce((o,k)=>o[k],original);
 installState({ink(name){assert.equal(name,'portlook_state');return I;},original:lookup,load:lookup,
   provide(path,fn,{partial}){
-    assert.equal(typeof lookup(path),'function');assert.ok(partial);
+    assert.equal(typeof lookup(path),'function');assert.equal(partial,path!=='SpriteSurface.samplingPlan');
     const key=path.split('.')[1];A[key]=(...args)=>{used.add(key);return fn(...args);};
   }});
 function check(name,f){
@@ -49,10 +49,19 @@ function plan(api,atlas){
   return rows.map(({filter,...row})=>{
     if(!filter)return row;
     const {sample,...data}=filter;
-    const values=[[0,0,0,0,0,0],[1,1,2,0,0,2],[2,.7,2,3,-2,4],[.5,1,.5,.6,-1.5,.1],[10,10,2,0,0,2]].map(args=>sample(...args));
+    const values=[[0,0,0,0,0,0],[1,1,2,0,0,2],[2,.7,2,3,-2,4],[.5,1,.5,.6,-1.5,.1],[10,10,2,0,0,2],[256.5,1,9,-.25,1,3],[127,1,260,0,0,4]].map(args=>sample(...args));
     return {...row,data,values};
   });
 }
+check('sampling across prefix blocks',a=>{
+  const width=259,height=3,pixels=new Uint8Array(width*height*4);
+  for(let p=0;p<pixels.length;p+=4)pixels.set([p%8,0,255,p%20?128:127],p);
+  const region={x:1,y:0,width:258,height};
+  const atlas={width,height,pixels,vertices:new Float32Array(60),paletteSampling:[
+    {first:0,end:3,region,rule:true},{first:6,end:12,region,rule:{protect:[255,0x0400ff]}}
+  ]};
+  return plan(a,atlas);
+});
 check('faces, shells and slips',a=>{
   const atlas=build(a),copy=a.forkGeometry(atlas);
   assert.notEqual(atlas.vertices,copy.vertices);assert.notEqual(atlas.normalPixels,copy.normalPixels);

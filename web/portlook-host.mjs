@@ -105,75 +105,80 @@ const facing=(()=>{
     if (!world.surfaceData || !world.surfaces?.some(({ settings }) => settings.facingColors ||
       (prepareDirection && Object.values(settings.layers ?? {}).some(isDirectionalLayer))))
       return null;
-    const profiles = [], byDefinition = new Map();
-    const slots = world.surfaces.map(({ settings, facingRamp }) => {
-      const facing = prepareSurface(settings, facingRamp);
-      const direction = prepareDirection?.(settings);
-      if (!facing && !direction) return -1;
-      const key = JSON.stringify([facing, direction]);
-      if (!byDefinition.has(key)) byDefinition.set(key, profiles.push({ facing, direction }) - 1);
-      return byDefinition.get(key);
+    const profiles=[],byDefinition=new Map();
+    const entries=world.surfaces.map(({settings,facingRamp})=>{
+      const facing=prepareSurface(settings,facingRamp),direction=prepareDirection?.(settings);
+      const key=facing||direction?JSON.stringify([facing,direction]):null;
+      if(!byDefinition.has(key))byDefinition.set(key,byDefinition.size);
+      return {profile:{facing,direction},token:byDefinition.get(key),enabled:!!(facing||direction)};
     });
-    if (!profiles.length) return null;
-    const rows = numberValue(I.rowCount(world.count,width)), normals = world.surfaceData;
-    const posed = [], posedSlots = new Map();
-    const rig = world.anim?.rig;
-    if (rig) for (let i = 0; i < world.count; i++) {
-      const bone = rig.bid[i], base = slots[normals[i * 8] - 1];
-      if (!bone || !(base >= 0)) continue;
-      const profile = profiles[base], key = base + '/' + bone;
-      if (profile.direction && !posedSlots.has(key)) posedSlots.set(key, profiles.push(profile) - 1);
-      posed.push({ index:i, base, slot:posedSlots.get(key) });
-    }
-    const height = rows + profiles.length;
-    const data = new Float32Array(width * height * 4);
-    for (let i = 0; i < world.count; i++) {
-      const at = i * 8, slot = slots[normals[at] - 1];
-      if (!(slot >= 0)) continue;
-      data.set(normals.subarray(at + 1, at + 4), i * 4);
-      data[i * 4 + 3] = signedRow(rows,slot,!!world.pix?.[at]);
-    }
-    for (const [i, { facing, direction }] of profiles.entries()) {
-      const at = numberValue(I.profileOffset(rows,i,width));
-      data.set([facing?.stops.length ?? 0, facing?.colors.length ?? 0, Number(facing?.mode === 'shift'), Number(Boolean(direction))], at);
-      facing?.stops.forEach((band, j) => {
-        const color = band.color ?? [band.steps ?? 0, 0, band.color === null ? -1 : 0];
-        data.set([...color, band.cosine], at + (j + 1) * 4);
+    const definitions=I.assignProfiles(Array.from(entries,entry=>({token:entry?.token??0,enabled:!!entry?.enabled,previous:-1})),0);
+    for(const index of definitions.append)profiles.push(entries[index].profile);
+    if(!profiles.length)return null;
+    const slots=definitions.slots,normals=world.surfaceData,rig=world.anim?.rig;
+    const {rows,staging}=I.tableSize(world.count,width,profiles.length,!!rig);
+    const posed=[],bones=new Map();
+    const staged=new Float32Array(staging);
+    for(let first=0;first<world.count;first+=512){
+      const size=Math.min(512,world.count-first);
+      const cells=Array.from({length:size},(_,j)=>{
+        const index=first+j,at=index*8;
+        const base=slots[normals[at]-1]??-1;
+        return {base,bone:!!rig?.bid[index],direction:!!profiles[base]?.direction,pixel:!!world.pix?.[at],
+          x:normals[at+1],y:normals[at+2],z:normals[at+3]};
       });
-      facing?.colors.forEach((color, j) => data.set(color, at + (j + 1 + bandLimit) * 4));
-      if (direction) {
-        const start = at + directionOffset * 4;
-        data.set([...direction.right, direction.width, ...direction.front, direction.strength], start);
-        direction.colors.forEach((color, j) => {
-          if (color) data.set([...color, 1], start + (j + 2) * 4);
-        });
+      const block=I.tableBlock(cells,rows,first);
+      staged.set(block.values.map(numberValue),first*4);
+      if(!block.posed.length)continue;
+      const local=new Map();
+      const keys=block.posed.map(({base,index})=>base+'/'+rig.bid[index]);
+      const assignment=I.assignProfiles(block.posed.map(({direction},i)=>{
+        const key=keys[i];
+        if(!local.has(key))local.set(key,local.size);
+        return {token:local.get(key),enabled:direction,previous:bones.get(key)??-1};
+      }),profiles.length);
+      for(const i of assignment.append){
+        profiles.push(profiles[block.posed[i].base]);
+        bones.set(keys[i],assignment.slots[i]);
       }
+      block.posed.forEach(({index,base},i)=>{
+        const slot=assignment.slots[i];
+        posed.push({index,base,slot:slot<0?undefined:slot});
+      });
     }
-    return { data, height, posed, profiles, rows, count: world.count };
+    const {height,capacity}=I.tableSize(world.count,width,profiles.length,!!rig);
+    const data=rig?new Float32Array(capacity):staged;
+    if(rig)data.set(staged);
+    const packed=new Map();
+    for(const [i,profile] of profiles.entries()){
+      if(!packed.has(profile)){
+        const {facing:f,direction:d}=profile;
+        const bands=Array.from(f?.stops??[],b=>({color:b.color??[],steps:b.steps??0,clear:b.color===null,cosine:b.cosine}));
+        packed.set(profile,I.packFacing(bands,f?.colors??[],f?.mode==='shift',!!d,d?.right??[],d?.front??[],
+          d?.width??0,d?.strength??0,d?.colors.map(c=>c??[])??[]));
+      }
+      data.set(packed.get(profile),I.profileOffset(rows,i,width));
+    }
+    return {data,height,posed,profiles,rows,count:world.count};
   }
-  function pose(binding, world, time, frames) {
-    if (!binding.posed.length) return false;
-    const sample = frames(world, time), updated = new Set();
-    const { data, profiles, rows } = binding;
-    const rig = world.anim?.rig;
-    for (const { index, base, slot } of binding.posed) {
-      const kind = numberValue(I.poseKind(world.data[index*16+11]));
-      // GPU skinning and analytic orbit apply their frames in the shader.
-      const frame = [5, 12, 13].includes(kind) || !rig || rig.free?.[index] ? null : sample(index);
-      const at = index * 8 + 1, offset = index * 4;
-      data.set(frame?.normal ?? world.surfaceData.subarray(at, at + 3), offset);
-      const profile = frame && slot !== undefined ? slot : base;
-      data[offset + 3] = signedRow(rows,profile,!!world.pix?.[at - 1]);
-      if (profile === base || updated.has(profile)) continue;
-      const { right, front } = profiles[profile].direction;
-      const start = numberValue(I.directionOffset(rows,profile,width,directionOffset));
-      data.set(frame.worldCovector(right), start);
-      data.set(frame.worldCovector(front), start + 4);
-      updated.add(profile);
+  function pose(binding,world,time,frames){
+    if(!binding.posed.length)return false;
+    const sample=frames(world,time),updated=new Set(),{data,profiles,rows}=binding,rig=world.anim?.rig;
+    for(const {index,base,slot} of binding.posed){
+      const frame=I.needsFrame(world.data[index*16+11],!!rig,!!rig?.free?.[index])?sample(index):null;
+      const plan=I.posePlan(index,base,slot??-1,!!frame,rows,!!world.pix?.[index*8],updated.has(slot));
+      data.set(frame?.normal??world.surfaceData.subarray(plan.source,plan.source+3),plan.offset);
+      data[plan.offset+3]=plan.row;
+      if(plan.refresh){
+        const {right,front}=profiles[slot].direction;
+        data.set(frame.worldCovector(right),plan.start);
+        data.set(frame.worldCovector(front),plan.start+4);
+        updated.add(slot);
+      }
     }
     return true;
   }
-  function signedRow(rows,index,pixel){return numberValue(I.signedRow(rows,index,pixel));}
+
   return {isDirectionalLayer,prepare,shade,prepareDirection,shadeDirection,table,pose};
 })();
 const paint=(()=>{
@@ -207,60 +212,27 @@ const paint=(()=>{
       throw new RangeError('Surface paint needs a list of up to 256 strokes');
     return Array.from(strokes, spec => {
       const { points, radius, ...paint } = validate(spec);
-      const first = points[0], min = first.slice(), max = first.slice();
-      for (const point of points) for (let axis = 0; axis < 3; axis++) {
-        min[axis] = numberValue(I.minBound(min[axis],point[axis]));
-        max[axis] = numberValue(I.maxBound(max[axis],point[axis]));
-      }
-      const segments = points.map(([x,y,z], i) => {
-        const end = points[i+1] ?? points[i], dx=end[0]-x, dy=end[1]-y, dz=end[2]-z;
-        return { x,y,z,dx,dy,dz,inverse:numberValue(I.inverse(dx,dy,dz)) };
-      });
-      return { min:min.map(n=>n-radius), max:max.map(n=>n+radius), radius, segments, ...paint };
+      return I.brushPath(points,radius,paint.softness,paint.bias??0,paint.strength??1,paint.normal??[]);
     });
   }
-  function weight({ min,max,radius,softness,segments }, [x,y,z]) {
-    return numberValue(I.paintWeight(min,max,radius,softness,segments,x,y,z));
-  }
   function prepare(strokes) {
-    const compiled = paths(strokes, stroke);
-    const read = position => {
-      let value = 0;
-      for (const mark of compiled) {
-        const alpha = weight(mark, position);
-        if (alpha) value = numberValue(I.bias(alpha,mark.bias,value));
-      }
-      return value;
-    };
-    read.pack = rows => {
-      if (!compiled.length) return 0;
-      const index = rows.length / 4 + 1;
-      rows.push(compiled.length,0,0,0);
-      for (const {min,max,radius,softness,segments,bias} of compiled) {
-        rows.push(...min,radius,...max,softness,segments.length,bias,0,0);
-        for (const {x,y,z,dx,dy,dz,inverse} of segments) rows.push(x,y,z,inverse,dx,dy,dz,0);
+    const compiled=paths(strokes,stroke);
+    const read=([x,y,z])=>numberValue(I.readBias(compiled,x,y,z));
+    read.pack=rows=>{
+      const index=I.brushIndex(compiled.length,rows.length);
+      if(index){
+        rows.push(compiled.length,0,0,0);
+        for(const mark of compiled)rows.push(...I.packBrush(mark));
       }
       return index;
     };
     return read;
   }
-  function prepareNormals(strokes) {
-    const compiled = paths(strokes, normalStroke);
-    for (const mark of compiled) if (mark.normal) {
-      const length = hypot(...mark.normal);
-      mark.normal = mark.normal.map(n => numberValue(I.normalComponent(n,length)));
-    }
-    return (position, base) => {
-      let normal = base;
-      for (const mark of compiled) {
-        const alpha = mark.strength * weight(mark, position);
-        if (!alpha) continue;
-        const target = mark.normal ?? base;
-        normal = alpha===1 ? target : normal.map((n,k) => numberValue(I.blendNormal(n,target[k],alpha)));
-      }
-      if (normal===base) return base;
-      const length = hypot(...normal);
-      return length > 1e-8 ? normal.map(n => numberValue(I.normalComponent(n,length))) : base;
+  function prepareNormals(strokes){
+    const compiled=paths(strokes,normalStroke);
+    return ([x,y,z],base)=>{
+      const result=I.readNormals(compiled,x,y,z,Array.from(base));
+      return result.length?result.map(numberValue):base;
     };
   }
   const level = (incidence, visibility, bias = 0) => numberValue(I.shadowLevel(incidence,bias,visibility));
@@ -364,16 +336,27 @@ const surface=(()=>{
   function merge(base, changes) {
     const a = isRecord(base) ? base : {};
     const b = isRecord(changes) ? changes : {};
-    return Object.fromEntries(
-      [...new Set([...Object.keys(a), ...Object.keys(b)])].map(key => {
-        const value = Object.hasOwn(b, key) ? b[key] : a[key];
-        const kind=mergeKind(key,key==='lut'||key==='stack'?b.type ?? a.type:undefined);
-        if (kind===1) return [key, load('ColorLUT.normalize')(value)];
-        if (kind===2) return [key, load('ColorStack.normalize')(value)];
-        if (kind===3 && isRecord(value)) return [key, merge({}, value)];
-        return [key, isRecord(value) ? merge(a[key], value) : Array.isArray(value) ? value.slice() : value];
-      })
-    );
+    const keys=Object.keys(a).concat(Object.keys(b)),ids=new Map();
+    const inputs=keys.map(key=>{
+      if(ids.has(key))return {key};
+      ids.set(key,ids.size);
+      return {key,value:Object.hasOwn(b,key)?b[key]:a[key]};
+    });
+    const plan=I.mergeFields(inputs.map(({key,value})=>({
+      id:ids.get(key),key:tag(key),nested:!!isRecord(value),array:Array.isArray(value),
+      kind:key==='lut'||key==='stack'?tag(b.type??a.type):''
+    })));
+    return Object.fromEntries(plan.map(({index,action})=>{
+      const {key,value}=inputs[index];
+      switch(action){
+        case 1:return [key,load('ColorLUT.normalize')(value)];
+        case 2:return [key,load('ColorStack.normalize')(value)];
+        case 3:return [key,merge({},value)];
+        case 4:return [key,merge(a[key],value)];
+        case 5:return [key,value.slice()];
+        default:return [key,value];
+      }
+    }));
   }
   function color(value, palette, fallback = WHITE, roles) {
     if (value === undefined) return fallback;
@@ -420,13 +403,16 @@ const surface=(()=>{
     if (definition === undefined || definition === false) return null;
     const namedMap = value => isRecord(value) && Object.keys(value).every(key => key.trim() && key.length <= 256);
     if (!namedMap(definition)) throw new TypeError('Surface light ramps need a map of named finishes');
-    for (const [finish, layers] of Object.entries(definition)) {
-      if (!namedMap(layers)) throw new TypeError('Surface finish ' + finish + ' needs a map of named layer ramps');
-      for (const [layer, ramp] of Object.entries(layers)) {
-        if (!Array.isArray(ramp?.stops) || ramp.stops.some(stop => Number.isInteger(stop?.[1])))
-          throw new TypeError(finish + '.' + layer + ' needs explicit hex or RGB light ramp stops');
-        prepareLightingRamp(ramp, [], {}, finish + '.' + layer, 'diffuse');
-      }
+    for(const [finish,layers] of Object.entries(definition)){
+      if(!namedMap(layers))throw new TypeError('Surface finish '+finish+' needs a map of named layer ramps');
+      const entries=Object.entries(layers);
+      const valid=I.explicitRamps(entries.map(([,r])=>({has:Array.isArray(r?.stops),
+        indexed:Array.isArray(r?.stops)?Array.from(r.stops,s=>Number.isInteger(s?.[1])):[]})));
+      entries.forEach(([layer,ramp],i)=>{
+        const id=finish+'.'+layer;
+        if(!valid[i])throw new TypeError(id+' needs explicit hex or RGB light ramp stops');
+        prepareLightingRamp(ramp,[],{},id,'diffuse');
+      });
     }
     return definition;
   }
@@ -446,7 +432,7 @@ const surface=(()=>{
   }
   function materialStage(stage){return I.materialStage(stage);}
   function paintType(type){return I.paintType(type);}
-  function mergeKind(key,value){const type=typeof value==='string'?value:'';return numberValue(I.mergeKind(key,type));}
+
   const TAU = Math.PI * 2;
   const specularLayers = new Set(['specular','fiber','sheen','film','diffraction','glints','reflection','planarReflection','localReflection']);
   const colorLayers = new Set(['tint','projected','colorCurve','colorLut','colorStack']);
@@ -463,8 +449,9 @@ const surface=(()=>{
   function withLightRamps(settings, ramps) {
     if (!ramps || typeof settings.id !== 'string' || !Object.hasOwn(ramps, settings.id)) return settings;
     const entries = ramps[settings.id];
-    const layers = Object.fromEntries(Object.entries(settings.layers ?? {}).map(([id, layer]) =>
-      [id, I.applyRamp(!!layer,Object.hasOwn(entries,id)) ? { ...layer, lightingRamp: entries[id] } : layer]));
+    const rows=Object.entries(settings.layers??{});
+    const plan=I.rampLayers(rows.map(([id,layer])=>({active:!!layer,authored:Object.hasOwn(entries,id)})));
+    const layers=Object.fromEntries(rows.map(([id,layer],i)=>[id,plan[i]?{...layer,lightingRamp:entries[id]}:layer]));
     return { ...settings, layers };
   }
   function maskAt(mask, p, seed, position, frame) {
@@ -1419,83 +1406,28 @@ const mip=(()=>{
       rule.protect.some(c=>!palette?.includes(c)))
       throw new RangeError('Semantic mipmaps need matching maps and protected colors from the indexed palette');
     const capture=scanCapture(scan,count), captured=scan?.pixels;
-    const captureStride=captured?4:0;
-    const protect=palette?.map(color=>rule.protect.includes(color)), levels=[];
-    const data=new Float32Array(count*8), appearance=captured&&new Float32Array(count*4), emissionStride=emission?emission.length/count:0;
-    for(let p=0;p<count;p++){
-      const i=p*4, at=p*8;
-      if(!pigment[i+3])continue;
-      for(let c=0;c<3;c++){
-        data[at+c]=linearByte[pigment[i+c]];
-        if(emission)data[at+3+c]=linearByte[emission[p*emissionStride+c]];
-        if(appearance)appearance[i+c]=numberValue(I.premultiply(linearByte[captured[i+c]],captured[i+3]));
-      }
-      if(appearance)appearance[i+3]=captured[i+3]/255;
-      data[at+6]=unit(roughness)?roughness**2:numberValue(I.roughnessByte(roughness[p]));
-      data[at+7]=pigment[i+3]/255;
-    }
-    const normals=normal && new Float32Array(count*3);
-    if(normals)for(let i=0;i<count;i++){
-      const at=i*4;
-      normals.set(normal[at+3]>=128?normalized([0,1,2].map(c=>numberValue(I.decodeNormal(normal[at+c]))),[0,0,1]):[0,0,1],i*3);
-    }
-    const votes=indices&&new Float64Array(palette.length), used=[];
-    for(let w=width,h=height;;w=Math.max(1,w>>1),h=Math.max(1,h>>1)){
-      const texels=w*h, layerBytes=texels*4, rgba=new Uint8Array(layerBytes*(3+(captured?1:0)));
-      const scaleX=width/w,scaleY=height/h;
-      const sum=new Float64Array(12+captureStride);
-      const metalIndex=sum.length-1;
-      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-        const left=x*scaleX,right=(x+1)*scaleX,top=y*scaleY,bottom=(y+1)*scaleY;
-        sum.fill(0);
-        for(let sy=Math.floor(top);sy<Math.min(height,Math.ceil(bottom));sy++)for(let sx=Math.floor(left);sx<Math.min(width,Math.ceil(right));sx++){
-          const p=sy*width+sx, at=p*8;
-          const weight=numberValue(I.texelWeight(right,sx,left,bottom,sy,top,data[at+7]));
-          if(weight<=0)continue;
-          sum[0]+=weight;
-          for(let c=0;c<7;c++)sum[c+1]+=data[at+c]*weight;
-          if(normals)for(let c=0;c<3;c++)sum[c+8]+=normals[p*3+c]*weight;
-          if(appearance)for(let c=0;c<4;c++)sum[11+c]+=appearance[p*4+c]*weight;
-          if(metalness!==undefined)sum[metalIndex]+=(typeof metalness==='number'?metalness:metalness[p]/255)*weight;
-          if(indices){
-            const index=indices[p];
-            if(votes[index]===0)used.push(index);
-            votes[index]+=weight;
+    const levels=[],colors=palette??[],protect=colors.map(c=>rule.protect.includes(c));
+    const perPixel=emission?emission.length/count:0;
+    const descriptor={variance:rule.variance,coverage:rule.protectCoverage,palette:colors,protect,
+      normal:!!normal,scan:!!captured,rough:typeof roughness==='number'?roughness:0,
+      metal:typeof metalness==='number'?metalness:0,perPixel};
+    for(const level of I.levels(width,height,!!captured,colors.length)){
+      const rgba=new Uint8Array(level.bytes);
+      for(let y=0;y<level.h;y++){
+        for(const span of I.spans(level,y)){
+          let sums=[];
+          for(let row=span.first;row<span.end;row++){
+            const at=row*width+span.left,limit=row*width+span.right;
+            const read=(v,n)=>v?.subarray?Array.from(v.subarray(at*n,limit*n)):[];
+            sums=I.integrate(span,descriptor,row,sums,{pigment:read(pigment,4),normal:read(normal,4),
+              appearance:read(captured,4),indices:read(indices,1),roughness:read(roughness,1),
+              metal:read(metalness,1),emission:read(emission,perPixel)});
           }
+          const lanes=I.finishSpan(span,descriptor,sums);
+          lanes.forEach((lane,i)=>rgba.set(lane,span.offset+i*level.stride));
         }
-        const area=sum[0], i=(y*w+x)*4;
-        let best=-1, topVote=-1, protectedVote=-1, priority=-1;
-        for(const index of used){
-          const vote=votes[index];
-          if(I.winningVote(vote,topVote,index,best)){best=index;topVote=vote;}
-          if(protect[index] && I.protectedVote(vote,area,rule.protectCoverage,protectedVote,index,priority)){priority=index;protectedVote=vote;}
-          votes[index]=0;
-        }
-        used.length=0;
-        if(!area)continue;
-        // Pigment only sees covered texels. Indexed pigment returns an authored swatch.
-        const chosen=priority>=0?priority:best;
-        if(chosen>=0) {
-          const c=palette[chosen];
-          rgba[i]=numberValue(I.pixelRed(c)); rgba[i+1]=numberValue(I.pixelGreen(c)); rgba[i+2]=numberValue(I.pixelBlue(c));
-        } else for(let c=0;c<3;c++)rgba[i+c]=toSRGBByte(sum[c+1]/area);
-        rgba[i+3]=toByte(numberValue(I.opacity(area,scaleX,scaleY)));
-        const mean=normals?[sum[8]/area,sum[9]/area,sum[10]/area]:[0,0,1];
-        const filtered=filterNormal(mean,sum[7]/area,rule.variance);
-        for(let c=0;c<3;c++){
-          rgba[layerBytes+i+c]=numberValue(I.encodeNormal(filtered.direction[c]));
-          rgba[layerBytes*2+i+c]=toSRGBByte(sum[4+c]/area);
-        }
-        if(captured){
-          const at=layerBytes*3+i;
-          if(sum[14])for(let c=0;c<3;c++)rgba[at+c]=toByte(display(sum[11+c]/sum[14]));
-          rgba[at+3]=toByte(sum[14]/area);
-        }
-        rgba[layerBytes+i+3]=filtered.roughness;
-        rgba[layerBytes*2+i+3]=toByte(sum[metalIndex]/area);
       }
-      levels.push({width:w,height:h,rgba});
-      if(w===1&&h===1)break;
+      levels.push({width:level.w,height:level.h,rgba});
     }
     return {width,height,levels,rule,emissionStrength,normal:!!normal,scan:capture,captured:!!captured,
       ...(metalness!==undefined && {metalness:true})};
@@ -1503,54 +1435,40 @@ const mip=(()=>{
   function levelAt(chain,footprint) {
     return bound(numberValue(I.lod(footprint)),0,chain.levels.length-1);
   }
-  function sample(chain,u,v,footprint=1) {
-    const lod=levelAt(chain,footprint), lo=Math.floor(lod), hi=Math.ceil(lod), blend=lod-lo;
-    function read(index){
-      const {width,height,rgba}=chain.levels[index], stride=width*height*4;
-      const x=bound(numberValue(I.texelX(u,width)),0,width-1), y=bound(numberValue(I.texelY(v,height)),0,height-1);
-      const at=(y*width+x)*4;
-      return {x,y,rgba,at,stride};
-    }
-    const a=read(lo), b=hi===lo?a:read(hi), color=blend>=.5?b:a;
-    const coverage=color.rgba[color.at+3]/255, visible=I.visible(coverage,rank[color.y%4*4+color.x%4]);
-    const weightA=numberValue(I.weightA(blend,a.rgba[a.at+3])),weightB=numberValue(I.weightB(blend,b.rgba[b.at+3])),total=weightA+weightB;
-    function mix(readA,readB){
-      return numberValue(I.weighted(total,readA,weightA,readB,weightB));
-    }
-    const normal=normalized([0,1,2].map(c=>mix(a.rgba[a.at+a.stride+c]-128,b.rgba[b.at+b.stride+c]-128)),[0,0,1]);
-    const roughness=mix(a.rgba[a.at+a.stride+3],b.rgba[b.at+b.stride+3])/255;
-    const emission=[0,1,2].map(c=>chain.emissionStrength*
-      mix(linearByte[a.rgba[a.at+a.stride*2+c]],linearByte[b.rgba[b.at+b.stride*2+c]]));
-    const captured=chain.captured && Array.from(color.rgba.subarray(color.stride*3+color.at,color.stride*3+color.at+4),
-      (n,k)=>k===3?numberValue(I.byteScale(n)):linearByte[n]);
-    return {color:Array.from(color.rgba.subarray(color.at,color.at+3),n=>numberValue(I.byteScale(n))),coverage,visible,normal,roughness,emission,lod,
-      ...(chain.metalness && {metalness:mix(a.rgba[a.at+a.stride*2+3],b.rgba[b.at+b.stride*2+3])/255}),
-      ...(captured && {captured})};
+
+  function sample(chain,u,v,footprint=1){
+    const lod=levelAt(chain,footprint),pair=I.pair(lod);
+    const read=index=>{
+      const {width,height,rgba}=chain.levels[index];
+      const {at,stride,threshold}=I.texel(u,v,width,height);
+      const bytes=[];
+      for(let lane=0;lane<(chain.captured?4:3);lane++){
+        const start=at+stride*lane;
+        bytes.push(...rgba.subarray(start,start+4));
+      }
+      return {bytes,threshold};
+    };
+    const a=read(pair.low),b=pair.high===pair.low?a:read(pair.high);
+    const result=I.sampleMip(a,b,pair.blend,chain.emissionStrength,!!chain.captured,rank);
+    const {color,coverage,visible,normal,roughness,emission,metalness,captured}=result;
+    return {color,coverage,visible,normal,roughness,emission:emission.map(numberValue),lod,
+      ...(chain.metalness&&{metalness}),...(chain.captured&&{captured})};
   }
-  function shade(color,normal,view,{roughness,emission,sheen,captured},rule, options) {
-    const sun=options?.sun, light=sun?.direction??rule.light, h=normalized(light.map((n,c)=>n+view[c]),[0,0,0]);
-    const dot=(a,b)=>numberValue(I.mipDot(a[0],b[0],a[1],b[1],a[2],b[2]));
-    const gloss=1-roughness, daylight=options?.daylight!==false;
-    const shine=daylight && dot(normal,light)>0 && dot(normal,view)>0 ?
-      specular(sun?.intensity??1,sheen??rule.specular,gloss,dot(normal,h)):0;
-    const ambient=sun?.ambient??rule.ambient??1;
-    const diffuse=daylight?diffuseLight(ambient,sun?.intensity??1-ambient,dot(normal,light)):ambient+0;
-    let blend=0;
-    if(captured?.[3] && options?.appearance){
-      const {sourceView,angles}=options.scan;
-      const direction=normalized(sourceView.slice(0,3).map((n,k)=>numberValue(I.viewDirection(n,sourceView[3],options.position[k]))),[0,0,0]);
-      const weight=bound(angleWeight(dot(view,direction),angles[0],angles[1]),0,1);
-      blend=numberValue(I.capture(options.appearance,captured[3],weight));
-    }
-    return color.map((ink,c)=>{
-      const lit=bound(litChannel(linear(ink),diffuse,options?.irradiance?.[c]??0,emission[c],shine,options?.highlight?.[c]??0),0,1);
-      return display(blend ? numberValue(I.appearance(lit,captured[c],blend)) : lit);
+  function shade(color,normal,view,{roughness,emission,sheen,captured},rule,options){
+    const sun=options?.sun,light=sun?.direction??rule.light;
+    const scan=!!(captured?.[3]&&options?.appearance);
+    const {sourceView,angles}=scan?options.scan:{};
+    const result=I.mipLighting(Array.from(color),Array.from(normal),Array.from(view),Array.from(light),{
+      roughness,emission:Array.from(emission),sheen:sheen??rule.specular,captured:scan?Array.from(captured):[],
+      daylight:options?.daylight!==false,ambient:sun?.ambient??rule.ambient??1,custom:sun?.intensity!=null,
+      intensity:sun?.intensity??1,floatLight:light instanceof Float32Array,
+      appearance:scan?options.appearance:0,source:scan?Array.from(sourceView):[],angles:scan?Array.from(angles):[],
+      position:scan?Array.from(options.position):[],
+      irradiance:Array.from(color,(_,i)=>options?.irradiance?.[i]??0),
+      highlight:Array.from(color,(_,i)=>options?.highlight?.[i]??0)
     });
+    return color.map((_,i)=>numberValue(result[i]));
   }
-  function angleWeight(cosine,a,b){return numberValue(I.angleWeight(cosine,a,b));}
-  function litChannel(ink,diffuse,irradiance,emission,shine,highlight){return numberValue(I.litChannel(ink,diffuse,irradiance,emission,shine,highlight));}
-  function diffuseLight(ambient,power,facing){return numberValue(I.diffuseLight(ambient,power,facing));}
-  function specular(power,sheen,gloss,facing){return numberValue(I.specular(power,sheen,gloss,facing));}
   return {build,settings,texture,scanFrame,filterNormal,fromSRGBByte,levelAt,sample,shade};
 })();
 const inputs=(()=>{
@@ -1563,27 +1481,29 @@ const inputs=(()=>{
     (typeof value !== 'number' || Number.isFinite(value));
   const clamp = n => numberValue(I.strength(n));
   function substitute(value, params) {
-    if (Array.isArray(value)) {
-      let output;
-      for (let i = 0; i < value.length; i++) {
-        const next = substitute(value[i], params);
-        if (next !== value[i]) (output ??= value.slice())[i] = next;
+    // Marshal the user graph without serializing functions, symbols or
+    // shared object references. Ink returns the affected ancestor paths.
+    const flat=[],values=[],keys=[];
+    function visit(item,parent,key){
+      const index=flat.length,array=Array.isArray(item),object=!array&&record(item);
+      const parameter=object&&Object.hasOwn(item,'$param');
+      const name=parameter?item.$param:undefined;
+      if(parameter&&(invalidParameter(Object.keys(item).length,typeof name)||!Object.hasOwn(params,name)))
+        throw Error('Unknown or invalid look parameter: '+name);
+      const replacement=parameter?params[name]:item;
+      flat.push({parent,changed:replacement!==item,array});
+      values.push(replacement);keys.push(key);
+      if(!parameter){
+        if(array)for(let i=0;i<item.length;i++)visit(item[i],index,i);
+        else if(object)for(const [k,v] of Object.entries(item))visit(v,index,k);
       }
-      return output ?? value;
     }
-    if (!record(value)) return value;
-    if (Object.hasOwn(value, '$param')) {
-      const name = value.$param;
-      if (invalidParameter(Object.keys(value).length,typeof name) || !Object.hasOwn(params, name))
-        throw Error('Unknown or invalid look parameter: ' + name);
-      return params[name];
-    }
-    let output;
-    for (const [key, item] of Object.entries(value)) {
-      const next = substitute(item, params);
-      if (next !== item) (output ??= { ...value })[key] = next;
-    }
-    return output ?? value;
+    visit(value,0,null);
+    const plan=I.copyPlan(flat);
+    for(const i of plan.arrays)values[i]=values[i].slice();
+    for(const i of plan.objects)values[i]={...values[i]};
+    for(const {parent,child} of plan.assignments)values[parent][keys[child]]=values[child];
+    return values[0];
   }
   function validateDriver(driver, fallback) {
     const common = ['source', 'keys', 'interpolation'];
@@ -1645,7 +1565,7 @@ const inputs=(()=>{
       return snapshot;
     }, read(driver) {
       const signal = I.signal(tag(driver.source));
-      const address = signal ? ['signal', driver.port] : ['query', driver.field, driver.target, driver.args];
+      const address=I.queryAddress(signal).map(key=>key==='source'?(signal?'signal':'query'):driver[key]);
       const key = JSON.stringify(address);
       if (!samples.has(key)) samples.set(key, readQuery(driver, this.query()));
       return samples.get(key);
@@ -1659,13 +1579,13 @@ const inputs=(()=>{
       clamp(sample(binding.inputs.strength, binding.strength, state));
     for (const [name, driver] of Object.entries(binding.inputs.params ?? {}))
       params[name] = sample(driver, params[name], state);
-    const stack = substitute(binding.stack, params);
-    const output = { strength, params,
-      ...(stack && { stack: { ...stack, amount: stackAmount(strength,stack.amount ?? 1) } }),
-      ...(binding.palette !== false && (binding.palette !== undefined || binding.swatches !== undefined) && {
-        palette: { ...substitute(binding.palette, params), ...(binding.swatches !== undefined && { palette: binding.swatches }) }
-      }),
-      mask: binding.maskOverride === undefined ? substitute(binding.mask, params) : binding.maskOverride };
+    const stack=substitute(binding.stack,params);
+    const layout=I.resolveLayout({stack:!!stack,palette:binding.palette!==undefined,disabled:binding.palette===false,
+      swatches:binding.swatches!==undefined,override:binding.maskOverride!==undefined});
+    const output={strength,params};
+    if(layout.stack)output.stack={...stack,amount:stackAmount(strength,stack.amount??1)};
+    if(layout.palette)output.palette={...substitute(binding.palette,params),...(layout.swatches&&{palette:binding.swatches})};
+    output.mask=layout.override?binding.maskOverride:substitute(binding.mask,params);
     state.cache.set(binding, output);
     return output;
   }
@@ -1723,13 +1643,6 @@ const scan=(()=>{
 })();
 const artwork=(()=>{
 
-  const rnd = s => {
-    let x = numberValue(I.initialSeed(s));
-    return () => {
-      x = I.advance(x);
-      return numberValue(I.randomUnit(x));
-    };
-  };
   const MAXW = 7;
   const MAXH = 6;
   const KEY = { '#': 0, '+': 1, '*': 2, '-': -1, '=': -2 };
@@ -1741,24 +1654,16 @@ const artwork=(()=>{
       .map(r => r.replace(/\s+$/, ''))
       .filter(r => r.trim().length);
     if (!rows.length) throw new Error('K.sprite.art: an empty sprite');
-    const ind = Math.min(...rows.map(r => r.match(/^ */)[0].length));
-    rows = rows.map(r => r.slice(ind));
-    // row 0 is the root: the last line for a sprite that stands, the first for one that hangs
-    if (!o.hang) rows.reverse();
-    while (rows.length > 1 && !/[^. ]/.test(rows[rows.length - 1])) rows.pop(); // (nothing past the outermost pixel)
-    const w = Math.max(...rows.map(r => r.length)),
-      h = rows.length;
-    if (w > MAXW || h > MAXH) throw new Error(`K.sprite.art: ${w} x ${h} is bigger than ${MAXW} x ${MAXH}`);
-    const cells = new Array(w * h).fill(0);
-    rows.forEach((r, y) => {
-      for (let x = 0; x < r.length; x++) {
-        const ch = r[x];
-        if (ch === '.' || ch === ' ') continue;
-        const v = key[ch];
-        if (v === undefined) throw new Error(`K.sprite.art: '${ch}' is not in the key`);
-        cells[y * w + x] = typeof v === 'object' ? 100 + v.pal : numberValue(I.encodeCell(v));
-      }
-    });
+    const {w,h,indent,order}=I.artRows(rows.map(r=>({
+      spaces:r.match(/^ */)[0].length,width:r.length,drawn:/[^. ]/.test(r)
+    })),!!o.hang);
+    bounds(w,h);
+    const cells=I.assemble(w,order.map(i=>rows[i].slice(indent).split('').map(ch=>{
+      if(ch==='.'||ch===' ')return 0;
+      const v=key[ch];
+      if(v===undefined)throw new Error("K.sprite.art: '"+ch+"' is not in the key");
+      return typeof v==='object'?100+v.pal:numberValue(I.encodeCell(+v));
+    }))).map(numberValue);
     return { w, h, ax: o.ax === undefined ? numberValue(I.anchor(w)) : o.ax, sink: o.sink || 0, hang: !!o.hang, cells };
   };
   const show = s => {
@@ -1774,106 +1679,25 @@ const artwork=(()=>{
     }
     return (s.hang ? rows : rows.reverse()).join('\n');
   };
-  const grid = (w, h) => Array.from({ length: h }, () => new Array(w).fill('.'));
-  const fromGrid = (g, o) => art(g.map(r => r.join('')).join('\n'), o);
-  const gen = {
-    // blades from a root: each leans a little, the tip a step lighter, the root a step darker where it meets the ground
-    tuft(o) {
-      o = o || {};
-      const R = rnd(o.seed || 1),
-        H = Math.min(MAXH, o.h || 3 + numberValue(I.pickHeight(R()))),
-        n = o.blades || 2 + numberValue(I.pickHeight(R())),
-        fan = o.lean === undefined ? 1 : o.lean,
-        W = numberValue(I.fanWidth(MAXW,n,fan)),
-        g = grid(W, H),
-        mid = Math.floor(W / 2);
-      // a fan of blades from a narrow root, each leaning out a little more than the last, the middle one the tallest
-      for (let b = 0; b < n; b++) {
-        const off = numberValue(I.bladePosition(b,n)),
-          x0 = numberValue(I.bladeRoot(mid,off)),
-          x1 = numberValue(I.bladeEnd(W,mid,off,fan,R())),
-          hb = numberValue(I.bladeHeight(H,off,R()));
-        for (let y = 0; y < hb; y++) {
-          const x = numberValue(I.bladeColumn(x0,x1,y,hb));
-          g[H - 1 - y][x] = y === hb - 1 ? '+' : '#';
-        }
-      }
-      return fromGrid(g, { ax: mid });
-    },
-    // a clump of leaves: a low dome, its outer pixels a step darker (a softer line than the thing's own), lit up and to the left
-    bump(o) {
-      o = o || {};
-      const R = rnd(o.seed || 2),
-        W = Math.min(MAXW, o.w || 4 + numberValue(I.pickHeight(R()))),
-        H = Math.min(MAXH, o.h || 2 + numberValue(I.pickHeight(R()))),
-        g = grid(W, H + 1),
-        cx = (W - 1) / 2;
-      for (let y = 0; y <= H; y++)
-        for (let x = 0; x < W; x++) {
-          const u = (x - cx) / (W / 2),
-            v = y / (H + 0.4);
-          if (I.outsideDome(u,v)) continue;
-          g[H - y][x] = '#';
-        }
-      for (let y = 0; y <= H; y++)
-        for (let x = 0; x < W; x++) {
-          if (g[H - y][x] !== '#') continue;
-          const out = (xx, yy) => xx < 0 || xx >= W || yy > H || g[H - yy][xx] === '.';
-          if (y > 0 && (out(x, y + 1) || out(x - 1, y) || out(x + 1, y))) g[H - y][x] = '-';
-          else if (y > 0 && x < cx && out(x, y + 2)) g[H - y][x] = '+';
-        }
-      // (the root row lies over the edge of the thing, so its outline does not cut the clump off from it)
-      return fromGrid(g, { sink: 1 });
-    },
-    // a strand that hangs: a stem a step darker, leaves off it to either side
-    strand(o) {
-      o = o || {};
-      const R = rnd(o.seed || 3),
-        H = Math.min(MAXH, o.len || 3 + numberValue(I.pickLength(R()))),
-        W = 3,
-        g = grid(W, H);
-      let x = 1;
-      for (let y = 0; y < H; y++) {
-        g[y][x] = '-';
-        if (y > 0 && R() < (o.leaves === undefined ? 0.6 : o.leaves)) g[y][numberValue(I.leafSide(R()))] = y === H - 1 ? '#' : '+';
-      }
-      g[H - 1][x] = '#';
-      return fromGrid(g, { hang: true, ax: 1 });
-    },
-    // a needle tip: a spike two or three pixels tall, a step lighter at the very end
-    spike(o) {
-      o = o || {};
-      const R = rnd(o.seed || 4),
-        H = Math.min(MAXH, o.h || 2 + numberValue(I.pickHeight(R()))),
-        g = grid(3, H);
-      for (let y = 0; y < H; y++) g[H - 1 - y][1] = y === H - 1 ? '+' : '#';
-      if (H > 2) g[H - 1][numberValue(I.leafSide(R()))] = '#';
-      return fromGrid(g, { ax: 1 });
-    },
-    // a stalk with a flower: the stalk the edge's colour, the head of palette colour o.pal
-    flower(o) {
-      o = o || {};
-      const R = rnd(o.seed || 5),
-        H = Math.min(MAXH, o.h || 3 + numberValue(I.pickHeight(R()))),
-        g = grid(3, H);
-      for (let y = 0; y < H - 1; y++) g[H - 1 - y][1] = '#';
-      g[0][1] = 'o';
-      if (R() < 0.6) g[1][numberValue(I.leafSide(R()))] = 'o';
-      return fromGrid(g, { ax: 1, key: { o: { pal: o.pal === undefined ? 0 : o.pal } } });
-    }
-  };
-  const sets = {
-    grass: o => Array.from({ length: o.n || 6 }, (_, i) => gen.tuft({ seed: (o.seed || 11) + i * 7 })),
-    leafy: o => Array.from({ length: o.n || 6 }, (_, i) => gen.bump({ seed: (o.seed || 13) + i * 5 })),
-    ivy: o => Array.from({ length: o.n || 6 }, (_, i) => gen.strand({ seed: (o.seed || 17) + i * 3 })),
-    needles: o => Array.from({ length: o.n || 6 }, (_, i) => gen.spike({ seed: (o.seed || 19) + i * 3 })),
-    meadow: o =>
-      Array.from({ length: o.n || 6 }, (_, i) =>
-        i % 3 === 2 && o.pal !== undefined
-          ? gen.flower({ seed: (o.seed || 23) + i, pal: Array.isArray(o.pal) ? o.pal[i % o.pal.length] : o.pal })
-          : gen.tuft({ seed: (o.seed || 23) + i * 7 })
-      )
-  };
+  function bounds(w,h){
+    if(w>MAXW||h>MAXH)throw new Error('K.sprite.art: '+w+' x '+h+' is bigger than '+MAXW+' x '+MAXH);
+  }
+  function sprite(grid,pal){
+    const {w,h,ax,sink,hang,cells}=grid;
+    bounds(w,h);
+    return {w,h,ax,sink,hang,cells:cells.map(v=>v===100?100+(pal===undefined?0:pal):v)};
+  }
+  function draw(kind,o={}){
+    o=o||{};
+    const height=kind==='strand'?o.len:o.h;
+    if(height&&height<6&&(!Number.isInteger(+height)||height<0))throw new TypeError('Invalid sprite height');
+    if(kind==='bump'&&o.w&&o.w<7&&(!Number.isInteger(+o.w)||o.w<0))throw new RangeError('Invalid array length');
+    const grid=I.draw(kind,+o.seed||0,+height||0,+o.w||0,+o.blades||0,o.lean===undefined?1:+o.lean,o.leaves===undefined ? .6 : +o.leaves);
+    if(grid.error===1)throw new RangeError('Invalid array length');
+    if(grid.error===2)throw new TypeError("Cannot set properties of undefined (setting '"+grid.ax+"')");
+    return sprite(grid,o.pal);
+  }
+  const gen=Object.fromEntries(['tuft','bump','strand','spike','flower'].map(kind=>[kind,o=>draw(kind,o)]));
   const tint = (list, ramp, band) =>
     (Array.isArray(list) ? list : [list]).map(sp =>
       Object.assign({}, sp, {
@@ -1882,10 +1706,14 @@ const artwork=(()=>{
         )
       })
     );
-  function set(name, o) {
-      if (!sets[name]) throw new Error(`K.sprite.set: no set '${name}' (there are ${Object.keys(sets).join(', ')})`);
-      return sets[name](o || {});
-    }
+  function set(name,o){
+    if(!I.isSet(String(name)))throw new Error("K.sprite.set: no set '"+name+"' (there are grass, leafy, ivy, needles, meadow)");
+    o=o||{};
+    return Array.from({length:o.n||6},(_,i)=>{
+      const p=I.setMember(String(name),i,+o.seed||0,o.pal!==undefined,Array.isArray(o.pal)?o.pal.length:0);
+      return sprite(I.draw(p.kind,p.seed,0,0,0,1,.6),Array.isArray(o.pal)?o.pal[p.index]:o.pal);
+    });
+  }
   function glyph(v){return I.glyph(v);}
   return {art,show,set,tint,...Object.fromEntries(Object.entries(gen).map(([k,v])=>["gen."+k,v]))};
 })();
@@ -1894,8 +1722,6 @@ const preview=(()=>{
   const previousColor = Object.freeze([73, 210, 233]);
   const nextColor = Object.freeze([246, 117, 183]);
   const integer = (n, min, max) => Number.isSafeInteger(n) && I.previewRange(n,min,max);
-  const same = (a,b,i) => !a[i+3] && !b[i+3] ||
-    I.samePixel(a[i],b[i],a[i+1],b[i+1],a[i+2],b[i+2],a[i+3],b[i+3]);
   function check(ok, message) {
     if (!ok) throw new RangeError('Sprite cel preview: ' + message);
   }
@@ -1912,18 +1738,10 @@ const preview=(()=>{
       Number.isFinite(opacity) && opacity >= 0 && opacity <= 1 && typeof changesOnly === 'boolean',
       'onion skins need aligned RGBA rasters and opacity in [0, 1]');
     const result = new Uint8Array(current);
-    function apply(source, ink) {
-      if (!source) return;
-      for (let i = 0; i < result.length; i += 4) {
-        const a = numberValue(I.skinOpacity(source[i+3],opacity));
-        if (!a || changesOnly && same(source,current,i)) continue;
-        const remaining = numberValue(I.skinRemain(result[i+3],a)), coverage = a + remaining;
-        for (let c = 0; c < 3; c++) result[i+c] = numberValue(I.skinColor(ink[c],a,result[i+c],remaining,coverage));
-        result[i+3] = numberValue(I.skinAlpha(coverage));
-      }
+    for(let i=0;i<result.length;i+=1024){
+      const slice=bytes=>bytes?Array.from(bytes.subarray(i,i+1024)):[];
+      result.set(I.onion(slice(current),slice(previous),slice(next),opacity,changesOnly,previousColor,nextColor),i);
     }
-    apply(previous,previousColor);
-    apply(next,nextColor);
     return result;
   }
   function session({ width, height, fps, start, count, render }) {
@@ -1938,14 +1756,15 @@ const preview=(()=>{
     function matches(index) {
       if (matchingEdges[index] !== undefined) return matchingEdges[index];
       const first = raster(index), second = raster(index+1);
-      for (let i=0; i<first.length; i+=4)
-        if (!same(first,second,i)) return matchingEdges[index] = false;
-      return matchingEdges[index] = true;
+      for(let i=0;i<first.length;i+=1024){
+        if(!I.matches(Array.from(first.subarray(i,i+1024)),Array.from(second.subarray(i,i+1024))))
+          return matchingEdges[index]=false;
+      }
+      return matchingEdges[index]=true;
     }
-    function adjacent(index, direction, mode) {
-      for (let n=index+direction; n>=0 && n<count; n+=direction) {
-        if (mode === 'frames' || !matches(direction > 0 ? n-1 : n))
-          return { index:n, time:time(n), rgba:raster(n) };
+    function adjacent(index,direction,mode){
+      for(const {candidate,edge} of I.neighbors(index,direction,count,mode==='frames')){
+        if(edge<0||!matches(edge))return {index:candidate,time:time(candidate),rgba:raster(candidate)};
       }
       return null;
     }
@@ -2025,25 +1844,20 @@ const reconstruction=(()=>{
     const effect = atlas.effect(view);
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) {
-        const i = numberValue(I.tileOffset(y,width,x));
-        if (atlas.sample(view, x, y, channels, out)) {
-          values.set([...out.color, out.alpha], i);
-          values.set(out.hasNormal ? [...out.normal, out.depth] : [0, 0, 0, out.depth], pixels * 4 + i);
-          if (out.hasEmission) values.set(out.emission, pixels * 8 + i);
-        }
-        if (effect) {
-          const a = effect.sample(x, y, rgb);
-          if (a) values.set([...rgb, a], pixels * 12 + i);
-        }
+        const hit=!!atlas.sample(view,x,y,channels,out);
+        const texel=I.tilePixel(hit,hit&&!!out.hasNormal,hit&&!!out.hasEmission,
+          hit?Array.from(out.color):[],hit&&out.hasNormal?Array.from(out.normal):[],hit&&out.hasEmission?Array.from(out.emission):[],
+          hit?out.alpha:0,hit?out.depth:0,effect?.sample(x,y,rgb)??0,rgb);
+        const offset=I.tileOffset(y,width,x);
+        for(let lane=0;lane<4;lane++)values.set(texel[lane],lane*pixels*4+offset);
       }
     image = { width, height, values, effectDepth: effect?.depth };
-    while (I.tileBudget(tileBytes,values.byteLength,tileCacheBytes) && tiles.size) {
-      const [oldest, previous] = tiles.entries().next().value;
-      tileBytes -= previous.values.byteLength;
-      tiles.delete(oldest);
-    }
-    tiles.set(view, image);
-    tileBytes += values.byteLength;
+    const sizes=I.tileBudget(tileBytes,values.byteLength,tileCacheBytes)?
+      Array.from(tiles.values(),tile=>tile.values.byteLength):[];
+    const plan=I.storeTile(tileBytes,values.byteLength,tileCacheBytes,sizes);
+    for(let i=0;i<plan.evict;i++)tiles.delete(tiles.keys().next().value);
+    tileBytes=plan.bytes;
+    tiles.set(view,image);
     return image;
   }
   return {alpha,sprite,light,tile};

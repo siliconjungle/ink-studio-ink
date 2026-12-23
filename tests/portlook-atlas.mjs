@@ -8,7 +8,7 @@ const S=original.KIT.sprite,A={celPreview:{},reconstruction:{}},registered=new M
 const lookup=p=>p.split('.').reduce((o,k)=>o[k],original);
 installAtlas({ink:n=>{assert.equal(n,'portlook_atlas');return I;},load:p=>registered.get(p)??lookup(p),original:lookup,
   provide(p,f,{partial}){
-    assert.ok(partial);assert.equal(typeof lookup(p),'function');
+    assert.equal(partial,p!=='KIT.sprite.reconstruction.hits');assert.equal(typeof lookup(p),'function');
     assert.ok(!registered.has(p));registered.set(p,f);
     const keys=p.split('.').slice(2),key=keys.pop();
     keys.reduce((o,k)=>o[k],A)[key]=(...args)=>{tested.add(p);return f(...args);};
@@ -77,6 +77,22 @@ check('additional atlas features',s=>{
 });
 const camera={eye:[0,0,5],back:[0,0,1],focal:20};
 const ray={origin:[0,0,5],direction:[0,0,-1],pixelAt:()=>[0,0]};
+check('reprojected, cutout and effect hits',s=>{
+  const view={unitsPerPixel:1,pivot:{x:.5,y:.5},rect:{width:1,height:1}};
+  const axes={normal:[0,0,1],right:[1,0,0],up:[0,1,0]};
+  const values=Float32Array.from([.25,.5,.75,1,0,1,0,-.2,1,1,1,1]);
+  const reprojection={view,image:{values,width:1,height:1}};
+  const atlas={cutoutImage:()=>true,cutoutSample(v,m,u,w,p,t){
+    t.alpha=1;t.depth=.25;t.color[0]=.75;return true;
+  },effect:()=>({depth:.3,sample(x,y,out){out[2]=1;return 1;}})};
+  const placement={atlas,objectId:3,scale:2,depth:true,emission:true};
+  const row={placement,at:[0,0,0],axes,view,phase:0,step:0};
+  const plan={rows:[{...row,reprojection},row]};
+  const hits=()=>s.reconstruction.hits(plan,{...ray,direction:new Float32Array([0,0,-4])});
+  const result=hits();assert.equal(result.length,3);
+  values[3]=0;
+  return [result,hits(),s.reconstruction.hits(plan,{...ray,pixelAt:()=>null})];
+});
 for(const projected of [true,false])check('reconstruction',s=>{
   const r=s.reconstruction,world=scene();
   const asset=r.asset({atlas:input(),...(projected?{projectedRange:[2,6]}:{range:[2,8]})});

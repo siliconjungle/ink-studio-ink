@@ -66,84 +66,44 @@ const resampling=(()=>{
     return { ...(colors && { palette: colors }), protect: protectedColors, protectCoverage, alphaCoverage, tieTolerance };
   }
   function channels(colors) {
-    return Float32Array.from(colors.flatMap(ink => [ink >>> 16, (ink >>> 8) & 255, ink & 255]), n => n / 255);
+    return Float32Array.from(I.channels(colors));
   }
   function compile(atlas, rect, rule) {
     const { x, y, width, height } = rect;
     const columns = width + 1, rows = height + 1;
     const totals = new Uint32Array(columns * rows * 4), accents = rule.protect.length ? new Uint32Array(totals.length) : null;
-    const found = rule.palette ? null : new Set(), data = atlas.pixels;
+    let found=rule.palette?null:[]; const data=atlas.pixels;
     for (let j = 1; j <= height; j++) {
-      const row = [0, 0, 0, 0], marks = [0, 0, 0, 0];
-      for (let i = 1; i <= width; i++) {
-        const p = ((y + j - 1) * atlas.width + x + i - 1) * 4;
-        if (data[p + 3] >= 128) {
-          const packed = (data[p] << 16) | (data[p + 1] << 8) | data[p + 2];
-          found?.add(packed);
-          if (found?.size > maxColors) throw new RangeError('A sampled region with over 32 colors needs an explicit palette');
-          const index = rule.protect.indexOf(packed);
-          if (index >= 0) marks[index]++;
-          row[0] += data[p];
-          row[1] += data[p + 1];
-          row[2] += data[p + 2];
-          row[3]++;
-        }
-        const at = (j * columns + i) * 4, above = at - columns * 4;
-        for (let c = 0; c < 4; c++) {
-          totals[at + c] = totals[above + c] + row[c];
-          if (accents) accents[at + c] = accents[above + c] + marks[c];
-        }
+      let carry=[];
+      for(let i=0;i<width;i+=256){
+        const size=Math.min(256,width-i), bytes=size*4;
+        const p=((y+j-1)*atlas.width+x+i)*4;
+        const at=(j*columns+i+1)*4, above=at-columns*4;
+        const read=(array,offset)=>Array.from(array.subarray(offset,offset+bytes));
+        const block=I.prefix(size,read(data,p),read(totals,above),accents?read(accents,above):[],rule.protect,carry,!!found);
+        carry=block.carry;
+        totals.set(block.sums,at);
+        accents?.set(block.marks,at);
+        if(found)found=I.discoverPalette(found,block.colors);
+        if(found?.length>maxColors)throw new RangeError('A sampled region with over 32 colors needs an explicit palette');
       }
     }
-    const colors = rule.palette ?? [...found].sort((a, b) => a - b);
+    const colors = rule.palette ?? found;
     return { rect, totals, accents, colors, swatches: channels(colors), highlights: channels(rule.protect), rule };
   }
-  function cuts(lo, hi, out) {
-    const a = Math.floor(lo), b = Math.ceil(hi);
-    out[0] = a;
-    out[1] = Math.min(a + 1, b);
-    out[2] = Math.max(out[1], Math.floor(hi));
-    out[3] = b;
-  }
-  function sampler(filter) {
-    const { rect, rule, colors, swatches, totals, accents } = filter;
-    const { width, height } = rect, columns = width + 1;
-    const sum = new Float64Array(4), marks = new Float64Array(4);
-    const xs = new Int32Array(4), ys = new Int32Array(4);
-    function sample(u, v, ux, vx, uy, vy) {
-      const fp=I.footprint(ux,vx,uy,vy);
-      if(fp.skip)return undefined;
-      u-=rect.x;
-      v-=rect.y;
-      const {count}=fp;
-      let area = 0;
-      sum.fill(0);
-      marks.fill(0);
-      for (let i = 0; i < count; i++) {
-        const strip=I.strip(fp,i,u,v,width,height);
-        const {left,right,top,bottom}=strip;
-        if(right<=left||bottom<=top)continue;
-        area+=strip.area;
-        cuts(left, right, xs);
-        cuts(top, bottom, ys);
-        for (let j = 0; j < 3; j++) {
-          const y0 = ys[j], y1 = ys[j + 1];
-          if (y0 === y1) continue;
-          const yw = (Math.min(bottom, y1) - Math.max(top, y0)) / (y1 - y0);
-          for (let k = 0; k < 3; k++) {
-            const x0 = xs[k], x1 = xs[k + 1];
-            if (x0 === x1) continue;
-            const weight = yw * (Math.min(right, x1) - Math.max(left, x0)) / (x1 - x0);
-            const a = (y0 * columns + x0) * 4, b = (y0 * columns + x1) * 4;
-            const c = (y1 * columns + x0) * 4, d = (y1 * columns + x1) * 4;
-            for (let n = 0; n < 4; n++) {
-              sum[n] += weight * (totals[d + n] - totals[c + n] - totals[b + n] + totals[a + n]);
-              if (accents) marks[n] += weight * (accents[d + n] - accents[c + n] - accents[b + n] + accents[a + n]);
-            }
-          }
+  function sampler({rect,rule,colors,swatches,totals,accents}){
+    function sample(u,v,ux,vx,uy,vy){
+      const {skip,area,taps}=I.filterPlan(rect,u,v,ux,vx,uy,vy);
+      if(skip)return undefined;
+      function gather(table){
+        if(!table)return [];
+        const corners=[];
+        for(const {a,b,c,d} of taps){
+          for(const i of [a,b,c,d])corners.push(table[i],table[i+1],table[i+2],table[i+3]);
         }
+        return I.accumulate(taps,corners);
       }
-      const ink=I.selectColor(Array.from(sum),Array.from(marks),area,rule.protect,colors,
+      const ink=I.selectColor(gather(totals),gather(accents),area,rule.protect,colors,
         Array.from(swatches),rule.alphaCoverage,rule.protectCoverage,rule.tieTolerance);
       return ink<0?null:ink;
     }
@@ -441,19 +401,14 @@ const atlas=(()=>{
       previous = end;
       return { first, end, region, rule: resampling.settings(rule) };
     });
-    const points = [...new Set([0, count, ...checked.flatMap(r => [r.first,r.end]), ...changes.flatMap(r => [r.first,r.end])])].sort((a,b) => a-b);
-    const tables = new Map(), ranges = [];
-    let recipeIndex = 0, slipIndex = 0, budget = 1048576;
-    for (let i = 0; i + 1 < points.length; i++) {
-      const first = points[i], end = points[i + 1];
-      while (checked[recipeIndex]?.end <= first) recipeIndex++;
-      while (changes[slipIndex]?.end <= first) slipIndex++;
-      const recipe = checked[recipeIndex], edit = changes[slipIndex];
-      const shift = edit?.first <= first ? edit : undefined;
+    const tables=new Map(),ranges=[];
+    let budget=1048576;
+    const interval=({first,end})=>({first,end});
+    for(const part of I.segments(count,checked.map(interval),changes.map(interval))){
+      const {first,end}=part,recipe=checked[part.recipe],shift=changes[part.edit];
       let filter;
-      if (recipe?.first <= first && recipe.rule) {
-        const [x, y, right, bottom] = shift?.bounds ?? [];
-        const region = shift ? { x, y, width:right - x + 1, height:bottom - y + 1 } : recipe.region;
+      if(recipe?.rule){
+        const region=shift?I.shifted(...shift.bounds):recipe.region;
         const key = JSON.stringify([region.x, region.y, region.width, region.height, recipe.rule]);
         if (!tables.has(key)) {
           budget=I.budget(budget,region.width,region.height);

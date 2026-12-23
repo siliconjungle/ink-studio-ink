@@ -134,3 +134,148 @@ pub fn selectColor(sum:List<f64>,marks:List<f64>,area:f64,protectedColors:List<f
     }
     return winner;
 }
+
+record Interval {first:f64,end:f64,}
+record Segment {first:f64,end:f64,recipe:u32,edit:u32,}
+pub fn segments(limit:f64,rules:List<Interval>,changes:List<Interval>)->List<Segment> {
+    let none=Interval{first:limit,end:limit};
+    var ri:u32=0; var ci:u32=0; var start:f64=0f64;
+    var out:Buffer<Segment>=Buffer.empty();
+    for step in indices(1+2*(length(rules)+length(changes))) {
+        if start<limit {
+            let r=rules.at_or(ri,none); let c=changes.at_or(ci,none);
+            let stop=m.min(if r.first<=start {r.end} else {r.first},if c.first<=start {c.end} else {c.first});
+            let recipe=if r.first<=start {ri} else {length(rules)};
+            let edit=if c.first<=start {ci} else {length(changes)};
+            out=out.push(Segment{first:start,end:stop,recipe:recipe,edit:edit});
+            if stop==r.end {ri=ri+1;}
+            if stop==c.end {ci=ci+1;}
+            start=stop;
+        }
+    }
+    return out.freeze();
+}
+pub fn shifted(x:f64,y:f64,right:f64,bottom:f64)->Rect {
+    return Rect{x:x,y:y,width:right-x+1f64,height:bottom-y+1f64};
+}
+pub fn channels(colors:List<f64>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for rgb in colors {
+        let parts=color(rgb);
+        for i in 0..3 {out=out.push(parts.at_or(i,0f64)/255f64);}
+    }
+    return out.freeze();
+}
+
+record Prefix {sums:List<f64>,marks:List<f64>,colors:List<f64>,carry:List<f64>,}
+pub fn prefix(size:u32,data:List<f64>,above:List<f64>,accents:List<f64>,protect:List<f64>,carry:List<f64>,discover:Bool)->Prefix {
+    let sums=prefixPlane(size,data,above,[],carry,false);
+    let marks=if length(protect)>0 {prefixPlane(size,data,accents,protect,carry,true)} else {Plane{values:[],carry:[]}};
+    var colors:Buffer<f64>=Buffer.empty();
+    if discover {
+        for i in indices(size) {
+            if data.at_or(i*4+3,0f64)>=128f64 {colors=colors.push(rgb24(data,i*4));}
+        }
+    }
+    var next:Buffer<f64>=Buffer.empty();
+    for value in sums.carry {next=next.push(value);}
+    for value in marks.carry {next=next.push(value);}
+    return Prefix{sums:sums.values,marks:marks.values,colors:colors.freeze(),carry:next.freeze()};
+}
+record Plane {values:List<f64>,carry:List<f64>,}
+fn rgb24(data:List<f64>,p:u32)->f64 {
+    return data.at_or(p,0f64)*65536f64+data.at_or(p+1,0f64)*256f64+data.at_or(p+2,0f64);
+}
+fn prefixPlane(size:u32,data:List<f64>,above:List<f64>,protect:List<f64>,carry:List<f64>,marks:Bool)->Plane {
+    var running:Buffer<f64>=buffer_fill(4,0f64);
+    for i in 0..4 {running=running.set(i,carry.at_or(if marks {i+4} else {i},0f64));}
+    var sums:Buffer<f64>=Buffer.empty();
+    for i in indices(size) {
+        let p=i*4;
+        for c in 0..4 {
+            let value=if marks {if protect.at_or(c,-1f64)==rgb24(data,p) {1f64} else {0f64}}
+                else {if c==3 {1f64} else {data.at_or(p+c,0f64)}};
+            let total=running.at_or(c,0f64)+(if data.at_or(p+3,0f64)>=128f64 {value} else {0f64});
+            running=running.set(c,total);
+            sums=sums.push(above.at_or(p+c,0f64)+total);
+        }
+    }
+    return Plane{values:sums.freeze(),carry:running.freeze()};
+}
+fn cuts(lo:f64,hi:f64)->List<f64> {
+    let a=floor(lo); let b=ceil(hi);
+    let next=m.min(a+1f64,b);
+    return [a,next,m.max(next,floor(hi)),b];
+}
+record Tap {a:f64,b:f64,c:f64,d:f64,weight:f64,}
+record Filter {skip:Bool,area:f64,taps:List<Tap>,}
+pub fn filterPlan(rect:Rect,u:f64,v:f64,ux:f64,vx:f64,uy:f64,vy:f64)->Filter {
+    let fp=footprint(ux,vx,uy,vy);
+    let stride=rect.width+1f64;
+    var area:f64=0f64;
+    var taps:Buffer<Tap>=Buffer.empty();
+    for i in 0..4 {
+        if !fp.skip&&f64_from_u32(i)<fp.count {
+            let s=strip(fp,f64_from_u32(i),u-rect.x,v-rect.y,rect.width,rect.height);
+            if s.right>s.left&&s.bottom>s.top {
+                area=area+s.area;
+                for tap in stripTaps(s,stride) {taps=taps.push(tap);}
+            }
+        }
+    }
+    return Filter{skip:fp.skip,area:area,taps:taps.freeze()};
+}
+pub fn accumulate(taps:List<Tap>,corners:List<f64>)->List<f64> {
+    var values:Buffer<f64>=Buffer.empty();
+    for c in 0..4 {
+        var sum:f64=0f64;
+        var offset:u32=c;
+        for tap in taps {
+            sum=sum+tap.weight*(corners.at_or(offset+12,0f64)-corners.at_or(offset+8,0f64)
+                -corners.at_or(offset+4,0f64)+corners.at_or(offset,0f64));
+            offset=offset+16;
+        }
+        values=values.push(sum);
+    }
+    return values.freeze();
+}
+fn stripTaps(s:Strip,stride:f64)->List<Tap> {
+    var taps:Buffer<Tap>=Buffer.empty();
+    let xs=cuts(s.left,s.right); let ys=cuts(s.top,s.bottom);
+    for j in 0..3 {
+        let y=ys.at_or(j,0f64); let bottom=ys.at_or(j+1,0f64);
+        if bottom!=y {
+            let yw=(m.min(s.bottom,bottom)-m.max(s.top,y))/(bottom-y);
+            for k in 0..3 {
+                let x=xs.at_or(k,0f64); let right=xs.at_or(k+1,0f64);
+                if x!=right {
+                    let w=yw*(m.min(s.right,right)-m.max(s.left,x))/(right-x);
+                    taps=taps.push(Tap{a:(y*stride+x)*4f64,b:(y*stride+right)*4f64,
+                        c:(bottom*stride+x)*4f64,d:(bottom*stride+right)*4f64,weight:w});
+                }
+            }
+        }
+    }
+    return taps.freeze();
+}
+
+// At most 32 discovered swatches. Return a 33rd to signal an invalid implicit palette.
+pub fn discoverPalette(previous:List<f64>,pixels:List<f64>)->List<f64> {
+    var colors:List<f64>=previous;
+    for rgb in pixels {
+        if length(colors)<=32 {
+            var next:Buffer<f64>=Buffer.empty();
+            var inserted:Bool=false;
+            for value in colors {
+                if !inserted&&rgb<=value {
+                    if rgb<value {next=next.push(rgb);}
+                    inserted=true;
+                }
+                next=next.push(value);
+            }
+            if !inserted {next=next.push(rgb);}
+            colors=next.freeze();
+        }
+    }
+    return colors;
+}

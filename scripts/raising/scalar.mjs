@@ -39,16 +39,30 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
     if (cache.has(key)) return cache.get(key);
     const fn = functions.get(name);
     if(!fn?.body||fn.asteriskToken||fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword)
-       ||fn.parameters.length!==types.length)fail(fn,'Unsupported function call or argument count');
-    const local = new Map();
+       ||fn.parameters.length<types.length||(!active.size&&fn.parameters.length!==types.length))
+      fail(fn,'Unsupported function call or argument count');
+    const local = new Map(),defaults=[];
+    const entry=!active.size;
+    if(active.size>24||cache.size>96)fail(fn,'Helper chain too deep');
+    active.add(key);
     const params = fn.parameters.map((parameter, i) => {
-      if(parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
+      if(entry&&parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
       for(const n of bindingNames(parameter.name,fail))if(local.has(n))fail(parameter,'Duplicate parameter '+n);
+      // A linked call has a statically known arity. Only omitted arguments
+      // run their defaults, once, in order and before any body mutation.
+      if(i>=types.length){
+        if(!parameter.initializer)fail(parameter,'Missing required helper argument');
+        const initial=expression(parameter.initializer,local);
+        const value={type:initial.type,code:binding(),parameter:ts.isIdentifier(parameter.name)};
+        defaults.push('let '+value.code+':'+inkType(value.type)+'='+initial.code+';');
+        bindPattern(parameter.name,value,local,fail,inkType);
+        return null;
+      }
       const value={type:types[i],code:binding(),parameter:ts.isIdentifier(parameter.name)};
       // At an explicitly selected entry, pass small fixed vectors as
       // scalars. Literal projections can read the corresponding parameter
       // directly. Other operations still see the same complete list.
-      const shape=components&&active.size===0&&vectorShape(value.type);
+      const shape=components&&entry&&vectorShape(value.type);
       if(shape?.element==='number'&&shape.length>0&&shape.length<=4){
         value.slots=Array.from({length:shape.length},binding);
         value.code='['+value.slots.join(',')+']';
@@ -57,14 +71,13 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
       }
       bindPattern(parameter.name,value,local,fail,inkType);
       return `${value.code}:${inkType(value.type)}`;
-    });
+    }).filter(p=>p!==null);
     const id = name;
-    if(active.size>24||cache.size>96)fail(fn,'Helper chain too deep');
-    active.add(key);
     // Reserve an identity before nested specialisations.
     const pending = {id, type: null};
     cache.set(key, pending);
     const result=ts.isBlock(fn.body)?block(fn.body.statements,local):returned(expression(fn.body,local));
+    if(defaults.length)result.code=defaults.join('\n')+'\n'+result.code;
     pending.type = result.type;
     generated.push(`pub fn ${id}(${params.join(',')})->${inkType(result.type)} {\n${result.code}\n}`);
     active.delete(key);
@@ -77,6 +90,13 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
   }
   function returned(value){return {type:value.type,code:'return '+value.code+';'};}
   function expression(node, env) {
+    if(ts.isTypeOfExpression(node)){
+      const {type}=expression(node.expression,env);
+      return {type:'string',code:JSON.stringify(vectorShape(type)||recordShape(type)?'object':type)};
+    }
+    if(ts.isPropertyAccessExpression(node)&&!node.questionDotToken&&global(node.expression,'Number')&&
+       Object.hasOwn(Number,node.name.text)&&node.name.text!=='length'&&typeof Number[node.name.text]==='number')
+      return {type:'number',code:'f64_from_bits('+bits(Number[node.name.text])+')'};
     const text=stringExpression(node,env,{expression,fail,inkType,binding});
     if(text)return text;
     const array=vectorExpression(node,env,{expression,fail,inkType,truth,binding});
@@ -134,6 +154,8 @@ export function emitScalarInk(fn, name, {types,math=true,link=false,components=f
         if (value.tdz) fail(node, 'Temporal dead-zone access requires general environment semantics');
         return value;
       }
+      if((node.text==='Infinity'||node.text==='NaN')&&global(node,node.text))
+        return {type:'number',code:'f64_from_bits('+bits(node.text==='NaN'?NaN:Infinity)+')'};
       if(link){
         const alias=intrinsic(node);
         if(math&&alias&&typeof Math[alias]==='number'){

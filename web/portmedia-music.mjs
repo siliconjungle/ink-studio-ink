@@ -77,4 +77,5 @@ export function installMusic(op,kernels){
     }));
   }
   musicOperations(op,{fifths,scale,scaleChord,mapScale,quantizePitch,interval,roughness});
+  return midi;
 }

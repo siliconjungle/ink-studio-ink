@@ -12,4 +12,16 @@ export function workloads(add){
       return result.rms+result.peak+result.value.channels[1].mean;
     };
   });
+  add('mediaGraph/stereo sample crossfade',({KIT:{procedural:{mediaGraph}}})=>{
+    const source={sampleRate:16000,channels:2,samples:Float32Array.from({length:4096},(_,i)=>.9*Math.cos(i*.037))};
+    const edit={format:'ink-studio/sample-edit',version:1,source:{id:'take',sampleRate:16000,channels:2,frames:2048},
+      markers:[],clips:[{id:'a',from:120,to:1320},{id:'b',from:1050,to:2048,reverse:true}],
+      joins:[{left:'a',right:'b',curve:'equal-power',frames:256}]};
+    const windows=Array.from({length:8},(_,i)=>({source,edit,options:{firstSample:850+i,endSample:1330+i}}));
+    const render=mediaGraph.operations['audio.renderSampleEdit'];
+    return i=>{
+      const {value,report}=render.run(windows[i&7]);
+      return report.gain+value.samples[481];
+    };
+  });
 }

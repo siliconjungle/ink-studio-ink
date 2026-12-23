@@ -113,6 +113,98 @@ return number.multiply(number.add(number.add(web_local_0,web_local_1),f64_from_b
 pub fn poseKind(web_local_0:f64)->f64 {
 return number.bit_and(number.round(web_local_0),f64_from_bits(4624633867356078080));
 }
+
+
+record Definition {token:u32,enabled:Bool,previous:f64,}
+record ProfileAssignment {slots:List<f64>,append:List<u32>,}
+// Tokens are local identity handles. Preserve the first occurrence and
+// maintain a single monotonically increasing slot space across blocks.
+pub fn assignProfiles(entries:List<Definition>,start:f64)->ProfileAssignment {
+    var ids:Buffer<f64>=buffer_fill(length(entries),-1f64);
+    var slots:Buffer<f64>=Buffer.empty();
+    var append:Buffer<u32>=Buffer.empty();
+    var next:f64=start;
+    var index:u32=0;
+    for entry in entries {
+        var slot:f64=entry.previous;
+        if entry.enabled&&slot<0f64 {
+            slot=ids.at_or(entry.token,-1f64);
+            if slot<0f64 {
+                slot=next;
+                next=next+1f64;
+                ids=ids.set(entry.token,slot);
+                append=append.push(index);
+            }
+        }
+        slots=slots.push(slot);
+        index=index+1;
+    }
+    return ProfileAssignment{slots:slots.freeze(),append:append.freeze()};
+}
+record TableSize {rows:f64,height:f64,capacity:f64,staging:f64,}
+pub fn tableSize(count:f64,width:f64,profiles:f64,rig:Bool)->TableSize {
+    let rows=rowCount(count,width);
+    let height=rows+profiles;
+    let capacity=width*height*4f64;
+    return TableSize{rows:rows,height:height,capacity:capacity,staging:if rig {count*4f64} else {capacity}};
+}
+record Cell {base:f64,bone:Bool,direction:Bool,pixel:Bool,x:f64,y:f64,z:f64,}
+record Posed {index:u32,base:f64,direction:Bool,}
+record Block {values:List<f64>,posed:List<Posed>,}
+pub fn tableBlock(cells:List<Cell>,rows:f64,first:u32)->Block {
+    var values:Buffer<f64>=Buffer.empty();
+    var posed:Buffer<Posed>=Buffer.empty();
+    var i:u32=first;
+    for c in cells {
+        if c.base>=0f64 {
+            values=values.push(c.x).push(c.y).push(c.z).push(signedRow(rows,c.base,c.pixel));
+            if c.bone {posed=posed.push(Posed{index:i,base:c.base,direction:c.direction});}
+        } else {values=values.push(0f64).push(0f64).push(0f64).push(0f64);}
+        i=i+1;
+    }
+    return Block{values:values.freeze(),posed:posed.freeze()};
+}
+record Band {color:List<f64>,steps:f64,clear:Bool,cosine:f64,}
+fn flag(b:Bool)->f64 {return if b {1f64} else {0f64};}
+pub fn packFacing(bands:List<Band>,colors:List<List<f64>>,shift:Bool,directional:Bool,right:List<f64>,front:List<f64>,
+                  width:f64,strength:f64,views:List<List<f64>>)->List<f64> {
+    var data:Buffer<f64>=buffer_fill(316,0f64);
+    data=data.set(0,f64_from_u32(length(bands))).set(1,f64_from_u32(length(colors))).set(2,flag(shift)).set(3,flag(directional));
+    var at:u32=4;
+    for b in bands {
+        data=data.set(at,b.color.at_or(0,b.steps)).set(at+1,b.color.at_or(1,0f64));
+        data=data.set(at+2,b.color.at_or(2,if b.clear {-1f64} else {0f64})).set(at+3,b.cosine);
+        at=at+4;
+    }
+    at=36;
+    for c in colors {
+        data=data.set(at,c.at_or(0,0f64)).set(at+1,c.at_or(1,0f64)).set(at+2,c.at_or(2,0f64));
+        at=at+4;
+    }
+    if directional {
+        for i in 0..3 {data=data.set(292+i,right.at_or(i,0f64)).set(296+i,front.at_or(i,0f64));}
+        data=data.set(295,width).set(299,strength);
+        at=300;
+        for c in views {
+            if length(c)>0 {
+                data=data.set(at,c.at_or(0,0f64)).set(at+1,c.at_or(1,0f64)).set(at+2,c.at_or(2,0f64)).set(at+3,1f64);
+            }
+            at=at+4;
+        }
+    }
+    return data.freeze();
+}
+pub fn needsFrame(value:f64,rig:Bool,free:Bool)->Bool {
+    let kind=poseKind(value);
+    return rig&&!free&&kind!=5f64&&kind!=12f64&&kind!=13f64;
+}
+record PosePlan {source:f64,offset:f64,row:f64,start:f64,refresh:Bool,}
+pub fn posePlan(index:f64,base:f64,slot:f64,frame:Bool,rows:f64,pixel:Bool,updated:Bool)->PosePlan {
+    let profile=if frame&&slot>=0f64 {slot} else {base};
+    return PosePlan{source:index*8f64+1f64,offset:index*4f64,row:signedRow(rows,profile,pixel),
+        start:directionOffset(rows,profile,512f64,73f64),refresh:profile!=base&&!updated};
+}
+
 // shadow-band-paint.js
 // value >= low && value <= high
 pub fn inRange(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
@@ -170,6 +262,73 @@ return number.divide(web_local_0,web_local_1);
 pub fn shadowLevel(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.multiply(numeric.max(f64_from_bits(0),numeric.min(f64_from_bits(4607182418800017408),number.subtract(web_local_0,web_local_1))),web_local_2);
 }
+
+
+record Brush {lo:List<f64>,hi:List<f64>,radius:f64,softness:f64,bias:f64,strength:f64,normal:List<f64>,segments:List<Segment>,}
+fn axisBounds(points:List<List<f64>>,axis:u32,radius:f64,low:Bool)->f64 {
+    let first=points.at_or(0,[]).at_or(axis,0f64);
+    var limit:f64=first;
+    for p in points {
+        let value=p.at_or(axis,0f64);
+        limit=if low {minBound(limit,value)} else {maxBound(limit,value)};
+    }
+    return if low {limit-radius} else {limit+radius};
+}
+fn brushSegment(p:List<f64>,q:List<f64>)->Segment {
+    let x=p.at_or(0,0f64);let y=p.at_or(1,0f64);let z=p.at_or(2,0f64);
+    let dx=q.at_or(0,0f64)-x;let dy=q.at_or(1,0f64)-y;let dz=q.at_or(2,0f64)-z;
+    return Segment{x:x,y:y,z:z,dx:dx,dy:dy,dz:dz,inverse:inverse(dx,dy,dz)};
+}
+pub fn brushPath(points:List<List<f64>>,radius:f64,softness:f64,bias:f64,strength:f64,normal:List<f64>)->Brush {
+    let axes:List<u32>=[0,1,2];
+    let lo=axes.map(fn(i)=>axisBounds(points,i,radius,true));
+    let hi=axes.map(fn(i)=>axisBounds(points,i,radius,false));
+    let d=magnitude(normal);
+    let segments=points.map_indexed(fn(i)=>fn(p)=>brushSegment(p,points.at_or(i+1,p)));
+    return Brush{lo:lo,hi:hi,radius:radius,softness:softness,bias:bias,strength:strength,
+        normal:normal.map(fn(v)=>normalComponent(v,d)),segments:segments};
+}
+fn brushAt(mark:Brush,x:f64,y:f64,z:f64)->f64 {
+    return paintWeight(mark.lo,mark.hi,mark.radius,mark.softness,mark.segments,x,y,z);
+}
+pub fn readBias(marks:List<Brush>,x:f64,y:f64,z:f64)->f64 {
+    var value:f64=0f64;
+    for mark in marks {
+        let alpha=brushAt(mark,x,y,z);
+        if number.truthy(alpha) {value=bias(alpha,mark.bias,value);}
+    }
+    return value;
+}
+pub fn brushIndex(count:u32,size:f64)->f64 {return if count==0 {0f64} else {size/4f64+1f64};}
+pub fn packBrush(m:Brush)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for v in m.lo {out=out.push(v);}
+    out=out.push(m.radius);
+    for v in m.hi {out=out.push(v);}
+    out=out.push(m.softness).push(f64_from_u32(length(m.segments))).push(m.bias).push(0f64).push(0f64);
+    for s in m.segments {
+        out=out.push(s.x).push(s.y).push(s.z).push(s.inverse).push(s.dx).push(s.dy).push(s.dz).push(0f64);
+    }
+    return out.freeze();
+}
+pub fn readNormals(marks:List<Brush>,x:f64,y:f64,z:f64,base:List<f64>)->List<f64> {
+    var current:List<f64>=base;
+    var changed:Bool=false;
+    for mark in marks {
+        let alpha=mark.strength*brushAt(mark,x,y,z);
+        if number.truthy(alpha) {
+            let erase=length(mark.normal)==0;
+            let target=if erase {base} else {mark.normal};
+            if alpha==1f64 {current=target;changed=!erase;} else {
+                current=current.map_indexed(fn(i)=>fn(n)=>blendNormal(n,target.at_or(i,0f64),alpha));
+                changed=true;
+            }
+        }
+    }
+    if !changed {return [];}
+    return normalize(current,[]);
+}
+
 // surface-look.js
 // a[1] * b[2] - a[2] * b[1]
 pub fn cross0(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
@@ -373,6 +532,43 @@ return numeric.cos(web_local_0);
 pub fn sine(web_local_0:f64)->f64 {
 return numeric.sin(web_local_0);
 }
+// nested?(kind===3?3:4):array?5:0
+record Shape_mergeAction_0 {nested:Bool,array:Bool,}
+pub fn mergeAction(web_local_0:Shape_mergeAction_0,web_local_1:f64)->f64 {
+return choose((web_local_0).nested,choose((web_local_1==f64_from_bits(4613937818241073152)),f64_from_bits(4613937818241073152),f64_from_bits(4616189618054758400)),choose((web_local_0).array,f64_from_bits(4617315517961601024),f64_from_bits(0)));
+}
+
+
+record MergeField {id:u32,key:String,nested:Bool,array:Bool,kind:String,}
+record MergeInstruction {index:u32,action:u32,}
+pub fn mergeFields(fields:List<MergeField>)->List<MergeInstruction> {
+    var seen:Buffer<Bool>=buffer_fill(length(fields),false);
+    var out:Buffer<MergeInstruction>=Buffer.empty();
+    var index:u32=0;
+    for f in fields {
+        if !seen.at_or(f.id,false) {
+            seen=seen.set(f.id,true);
+            let kind=mergeKind(f.key,f.kind);
+            let plain=Shape_mergeAction_0{nested:f.nested,array:f.array};
+            let action=if kind==1f64||kind==2f64 {kind} else {mergeAction(plain,kind)};
+            out=out.push(MergeInstruction{index:index,action:number.uint32(action)});
+        }
+        index=index+1;
+    }
+    return out.freeze();
+}
+record RampLayer {active:Bool,authored:Bool,}
+pub fn rampLayers(layers:List<RampLayer>)->List<Bool> {
+    return layers.map(fn(layer)=>applyRamp(layer.active,layer.authored));
+}
+record RampCheck {has:Bool,indexed:List<Bool>,}
+fn explicitRamp(r:RampCheck)->Bool {
+    var valid:Bool=r.has;
+    for indexed in r.indexed {valid=valid&&!indexed;}
+    return valid;
+}
+pub fn explicitRamps(values:List<RampCheck>)->List<Bool> {return values.map(fn(r)=>explicitRamp(r));}
+
 // sprite-surface.js
 // n >= .25 && n <= 16
 pub fn snap(web_local_0:f64)->Bool {
@@ -571,6 +767,216 @@ return number.bit_and(number.right(web_local_0,f64_from_bits(4620693217682128896
 pub fn pixelBlue(web_local_0:f64)->f64 {
 return number.bit_and(web_local_0,f64_from_bits(4643176031446892544));
 }
+
+
+record Candidate {index:f64,vote:f64,protect:Bool,}
+pub fn choosePigment(entries:List<Candidate>,area:f64,coverage:f64)->f64 {
+    var top:f64=-1f64;var best:f64=-1f64;
+    var marked:f64=-1f64;var priority:f64=-1f64;
+    for c in entries {
+        if winningVote(c.vote,top,c.index,best) {top=c.vote;best=c.index;}
+        if c.protect&&protectedVote(c.vote,area,coverage,marked,c.index,priority) {marked=c.vote;priority=c.index;}
+    }
+    return if priority>=0f64 {priority} else {best};
+}
+record Pair {low:f64,high:f64,blend:f64,}
+pub fn pair(level:f64)->Pair {return Pair{low:floor(level),high:ceil(level),blend:level-floor(level)};}
+record Address {at:f64,stride:f64,threshold:u32,}
+pub fn texel(u:f64,v:f64,w:f64,h:f64)->Address {
+    let x=numeric.min(w-1f64,numeric.max(0f64,texelX(u,w)));
+    let y=numeric.min(h-1f64,numeric.max(0f64,texelY(v,h)));
+    return Address{at:(y*w+x)*4f64,stride:w*h*4f64,
+        threshold:rem_or(number.uint32(y),4,0)*4+rem_or(number.uint32(x),4,0)};
+}
+record Pixel {bytes:List<f64>,threshold:u32,}
+record Sample {color:List<f64>,coverage:f64,visible:Bool,normal:List<f64>,roughness:f64,emission:List<f64>,metalness:f64,captured:List<f64>,}
+fn linearPixel(x:f64)->f64 {return numeric.fround(linear(byteScale(x)));}
+fn channel(a:List<f64>,b:List<f64>,i:u32,wa:f64,wb:f64,offset:f64)->f64 {
+    return weighted(wa+wb,a.at_or(i,0f64)-offset,wa,b.at_or(i,0f64)-offset,wb);
+}
+fn emitted(a:List<f64>,b:List<f64>,i:u32,wa:f64,wb:f64)->f64 {
+    return weighted(wa+wb,linearPixel(a.at_or(i,0f64)),wa,linearPixel(b.at_or(i,0f64)),wb);
+}
+pub fn sampleMip(a:Pixel,b:Pixel,blend:f64,strength:f64,scan:Bool,rank:List<f64>)->Sample {
+    let selected=if blend>=0.5f64 {b} else {a};
+    let p=selected.bytes;
+    let coverage=byteScale(p.at_or(3,0f64));
+    let wa=weightA(blend,a.bytes.at_or(3,0f64));let wb=weightB(blend,b.bytes.at_or(3,0f64));
+    let rgb:List<u32>=[0,1,2];
+    let normal=rgb.map(fn(c)=>channel(a.bytes,b.bytes,4+c,wa,wb,128f64));
+    let emission=rgb.map(fn(c)=>strength*emitted(a.bytes,b.bytes,8+c,wa,wb));
+    let captured:List<f64>=if scan {[linearPixel(p.at_or(12,0f64)),linearPixel(p.at_or(13,0f64)),
+        linearPixel(p.at_or(14,0f64)),byteScale(p.at_or(15,0f64))]} else {[]};
+    return Sample{color:rgb.map(fn(c)=>byteScale(p.at_or(c,0f64))),coverage:coverage,
+        visible:visible(coverage,rank.at_or(selected.threshold,0f64)),normal:normalize(normal,[0f64,0f64,1f64]),
+        roughness:byteScale(channel(a.bytes,b.bytes,7,wa,wb,0f64)),emission:emission,
+        metalness:byteScale(channel(a.bytes,b.bytes,11,wa,wb,0f64)),captured:captured};
+}
+record Material {roughness:f64,emission:List<f64>,sheen:f64,captured:List<f64>,daylight:Bool,
+    ambient:f64,custom:Bool,intensity:f64,floatLight:Bool,appearance:f64,source:List<f64>,angles:List<f64>,
+    position:List<f64>,irradiance:List<f64>,highlight:List<f64>,}
+fn scanWeight(view:List<f64>,m:Material)->f64 {
+    if length(m.captured)==0 {return 0f64;}
+    let source=m.source;
+    let delta=sequence(3).map(fn(i)=>viewDirection(source.at_or(i,0f64),source.at_or(3,0f64),m.position.at_or(i,0f64)));
+    let direction=normalize(delta,[0f64,0f64,0f64]);
+    let w=saturate(angleWeight(vectorDot(view,direction),m.angles.at_or(0,0f64),m.angles.at_or(1,0f64)));
+    return capture(m.appearance,m.captured.at_or(3,0f64),w);
+}
+fn lightResponse(n:List<f64>,v:List<f64>,l:List<f64>,m:Material)->f64 {
+    if !m.daylight||!(vectorDot(n,l)>0f64&&vectorDot(n,v)>0f64) {return 0f64;}
+    let sum=l.map_indexed(fn(i)=>fn(x)=>x+v.at_or(i,0f64));
+    let h=normalize(if m.floatLight {sum.map(fn(x)=>numeric.fround(x))} else {sum},[0f64,0f64,0f64]);
+    let half=if m.floatLight {h.map(fn(x)=>numeric.fround(x))} else {h};
+    return specular(m.intensity,m.sheen,1f64-m.roughness,vectorDot(n,half));
+}
+fn paintChannel(i:u32,x:f64,m:Material,diffuse:f64,shine:f64,blend:f64)->f64 {
+    let lit=saturate(litChannel(linear(x),diffuse,m.irradiance.at_or(i,0f64),m.emission.at_or(i,f64_from_bits(9221120237041090560)),shine,m.highlight.at_or(i,0f64)));
+    return display(if number.truthy(blend) {appearance(lit,m.captured.at_or(i,0f64),blend)} else {lit});
+}
+pub fn mipLighting(color:List<f64>,normal:List<f64>,view:List<f64>,light:List<f64>,m:Material)->List<f64> {
+    let power=if m.custom {m.intensity} else {1f64-m.ambient};
+    let diffuse=if m.daylight {diffuseLight(m.ambient,power,vectorDot(normal,light))} else {m.ambient+0f64};
+    let shine=lightResponse(normal,view,light,m);
+    let blend=scanWeight(view,m);
+    return color.map_indexed(fn(i)=>fn(x)=>paintChannel(i,x,m,diffuse,shine,blend));
+}
+
+
+// Each output integrates the original covered texels, never another level.
+// 16 float lanes and one vote per palette entry, at most 64 outputs per span.
+record MipRule {variance:f64,coverage:f64,palette:List<f64>,protect:List<Bool>,normal:Bool,scan:Bool,rough:f64,metal:f64,perPixel:u32,}
+record SourceRow {pigment:List<f64>,normal:List<f64>,appearance:List<f64>,indices:List<u32>,roughness:List<f64>,metal:List<f64>,emission:List<f64>,}
+record Level {w:u32,h:u32,bytes:u32,stride:u32,sx:f64,sy:f64,size:u32,}
+pub fn levels(width:u32,height:u32,scan:Bool,colors:u32)->List<Level> {
+    var w:u32=width;var h:u32=height;
+    var out:Buffer<Level>=Buffer.empty();
+    var done:Bool=false;
+    for i in 0..11 {
+        if !done {
+            let stride=w*h*4;
+            out=out.push(Level{w:w,h:h,bytes:stride*(if scan {4} else {3}),stride:stride,
+                sx:f64_from_u32(width)/f64_from_u32(w),sy:f64_from_u32(height)/f64_from_u32(h),size:16+colors});
+            done=w==1&&h==1;
+            if w>1 {w=quot_or(w,2,1);}
+            if h>1 {h=quot_or(h,2,1);}
+        }
+    }
+    return out.freeze();
+}
+record Span {first:u32,end:u32,left:u32,right:u32,x:u32,count:u32,top:f64,bottom:f64,sx:f64,sy:f64,offset:u32,size:u32,}
+pub fn spans(level:Level,y:u32)->List<Span> {
+    let top=f64_from_u32(y)*level.sy;
+    let bottom=f64_from_u32(y+1)*level.sy;
+    var out:Buffer<Span>=Buffer.empty();
+    for block in sequence(quot_or(level.w+63,64,0)) {
+        let x=block*64;
+        let stop=if x+64>level.w {level.w} else {x+64};
+        out=out.push(Span{first:number.uint32(floor(top)),end:number.uint32(ceil(bottom)),
+            left:number.uint32(floor(f64_from_u32(x)*level.sx)),right:number.uint32(ceil(f64_from_u32(stop)*level.sx)),
+            x:x,count:stop-x,top:top,bottom:bottom,sx:level.sx,sy:level.sy,offset:(y*level.w+x)*4,size:level.size});
+    }
+    return out.freeze();
+}
+fn sourceNormal(values:List<f64>,p:u32)->List<f64> {
+    if values.at_or(p+3,0f64)<128f64 {return [0f64,0f64,1f64];}
+    let raw=sequence(3).map(fn(c)=>decodeNormal(values.at_or(p+c,0f64)));
+    return normalize(raw,[0f64,0f64,1f64]).map(fn(v)=>numeric.fround(v));
+}
+fn sourceValues(src:SourceRow,j:u32,rule:MipRule)->List<f64> {
+    let p=j*4;
+    let n=sourceNormal(src.normal,p);
+    let rough=if length(src.roughness)>0 {roughnessByte(src.roughness.at_or(j,0f64))} else {rule.rough*rule.rough};
+    let metal=if length(src.metal)>0 {byteScale(src.metal.at_or(j,0f64))} else {rule.metal};
+    let a=src.appearance.at_or(p+3,0f64);
+    var values:Buffer<f64>=buffer_fill(16,0f64);
+    values=values.set(0,1f64).set(7,numeric.fround(rough)).set(14,numeric.fround(byteScale(a))).set(15,metal);
+    for c in 0..3 {
+        let base=linearPixel(src.pigment.at_or(p+c,0f64));
+        let emission=linearPixel(src.emission.at_or(j*rule.perPixel+c,0f64));
+        let captured=numeric.fround(premultiply(linearPixel(src.appearance.at_or(p+c,0f64)),a));
+        values=values.set(1+c,base).set(4+c,emission).set(8+c,n.at_or(c,0f64)).set(11+c,captured);
+    }
+    return values.freeze();
+}
+record Window {left:f64,right:f64,top:f64,bottom:f64,sx:u32,start:u32,count:u32,}
+fn window(span:Span,i:u32)->Window {
+    let left=f64_from_u32(span.x+i)*span.sx;
+    let right=f64_from_u32(span.x+i+1)*span.sx;
+    let start=number.uint32(floor(left));
+    return Window{left:left,right:right,top:span.top,bottom:span.bottom,sx:start,start:start-span.left,count:number.uint32(ceil(right))-start};
+}
+fn contribution(src:SourceRow,area:Window,row:f64,delta:u32)->f64 {
+    let coverage=numeric.fround(byteScale(src.pigment.at_or((area.start+delta)*4+3,0f64)));
+    return texelWeight(area.right,f64_from_u32(area.sx+delta),area.left,area.bottom,row,area.top,coverage);
+}
+fn reducePixel(area:Window,rule:MipRule,row:f64,prior:List<f64>,src:SourceRow,offset:u32,size:u32)->List<f64> {
+    var sums:Buffer<f64>=Buffer.empty();
+    for k in sequence(size) {sums=sums.push(prior.at_or(offset+k,0f64));}
+    for delta in sequence(area.count) {
+        let weight=contribution(src,area,row,delta);
+        if weight>0f64 {
+            let j=area.start+delta;
+            let values=sourceValues(src,j,rule);
+            for c in 0..16 {
+                let updated=sums.at_or(c,0f64)+values.at_or(c,0f64)*weight;
+                sums=sums.set(c,updated);
+            }
+            if length(src.indices)>0 {
+                let vote=16+src.indices.at_or(j,0);
+                let updated=sums.at_or(vote,0f64)+weight;
+                sums=sums.set(vote,updated);
+            }
+        }
+    }
+    return sums.freeze();
+}
+pub fn integrate(span:Span,rule:MipRule,row:f64,prior:List<f64>,src:SourceRow)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    for i in sequence(span.count) {
+        let pixel=reducePixel(window(span,i),rule,row,prior,src,i*span.size,span.size);
+        for v in pixel {out=out.push(v);}
+    }
+    return out.freeze();
+}
+fn chooseColor(sum:List<f64>,at:u32,rule:MipRule,area:f64)->f64 {
+    var entries:Buffer<Candidate>=Buffer.empty();
+    for i in sequence(length(rule.palette)) {
+        let vote=sum.at_or(at+16+i,0f64);
+        if vote>0f64 {entries=entries.push(Candidate{vote:vote,index:f64_from_u32(i),protect:rule.protect.at_or(i,false)});}
+    }
+    let index=choosePigment(entries.freeze(),area,rule.coverage);
+    return if index<0f64 {-1f64} else {rule.palette.at_or(number.uint32(index),-1f64)};
+}
+fn outputPixel(sum:List<f64>,at:u32,span:Span,rule:MipRule)->List<f64> {
+    let area=sum.at_or(at,0f64);
+    if area==0f64 {return buffer_fill(16,0f64).freeze();}
+    let color=chooseColor(sum,at,rule,area);
+    let mean=if rule.normal {sequence(3).map(fn(i)=>sum.at_or(at+8+i,0f64)/area)} else {[0f64,0f64,1f64]};
+    let direction=normalize(mean,[0f64,0f64,1f64]);
+    let rough=toByte(roughness(sum.at_or(at+7,0f64)/area,rule.variance,magnitude(mean)));
+    let alpha=sum.at_or(at+14,0f64);
+    var bytes:Buffer<f64>=buffer_fill(16,0f64);
+    if color>=0f64 {bytes=bytes.set(0,pixelRed(color)).set(1,pixelGreen(color)).set(2,pixelBlue(color));}
+    for i in 0..3 {
+        if color<0f64 {bytes=bytes.set(i,toByte(display(sum.at_or(at+i+1,0f64)/area)));}
+        bytes=bytes.set(i+4,encodeNormal(direction.at_or(i,0f64))).set(i+8,toByte(display(sum.at_or(at+4+i,0f64)/area)));
+        if alpha>0f64 {bytes=bytes.set(i+12,toByte(display(sum.at_or(at+11+i,0f64)/alpha)));}
+    }
+    bytes=bytes.set(3,toByte(opacity(area,span.sx,span.sy))).set(7,rough).set(11,toByte(sum.at_or(at+15,0f64)/area)).set(15,toByte(alpha/area));
+    return bytes.freeze();
+}
+pub fn finishSpan(span:Span,rule:MipRule,sums:List<f64>)->List<List<f64>> {
+    let pixels=sequence(span.count).map(fn(i)=>outputPixel(sums,i*span.size,span,rule));
+    var output:Buffer<List<f64>>=Buffer.empty();
+    for layer in sequence(if rule.scan {4} else {3}) {
+        var lane:Buffer<f64>=Buffer.empty();
+        for p in pixels {for i in 0..4 {lane=lane.push(p.at_or(layer*4+i,0f64));}}
+        output=output.push(lane.freeze());
+    }
+    return output.freeze();
+}
+
 // look-inputs.js
 // count!==1||kind!=='string'
 pub fn invalidParameter(web_local_0:f64,web_local_1:String)->Bool {
@@ -604,6 +1010,44 @@ return number.multiply(web_local_0,web_local_1);
 pub fn signal(web_local_0:String)->Bool {
 return (web_local_0=="signal");
 }
+// {stack,palette:!disabled&&(palette||swatches),swatches,override}
+record Shape_resolveLayout_0 {stack:Bool,palette:Bool,disabled:Bool,swatches:Bool,override:Bool,}
+record Shape_resolveLayout_1 {stack:Bool,palette:Bool,swatches:Bool,override:Bool,}
+pub fn resolveLayout(web_local_0:Shape_resolveLayout_0)->Shape_resolveLayout_1 {
+return Shape_resolveLayout_1{stack:(web_local_0).stack,palette:(!((web_local_0).disabled)&&((web_local_0).palette||(web_local_0).swatches)),swatches:(web_local_0).swatches,override:(web_local_0).override};
+}
+
+
+record Node {parent:u32,changed:Bool,array:Bool,}
+record Assignment {parent:u32,child:u32,}
+record CopyPlan {arrays:List<u32>,objects:List<u32>,assignments:List<Assignment>,}
+pub fn copyPlan(nodes:List<Node>)->CopyPlan {
+    var arrays:Buffer<u32>=Buffer.empty();
+    var objects:Buffer<u32>=Buffer.empty();
+    var assignments:Buffer<Assignment>=Buffer.empty();
+    var dirty:Buffer<Bool>=buffer_fill(length(nodes),false);
+    var i:u32=length(nodes);
+    for unused in nodes {
+        i=i-1;
+        let node=nodes.at_or(i,unused);
+        if dirty.at_or(i,false) {
+            if node.array {arrays=arrays.push(i);} else {objects=objects.push(i);}
+        }
+        if i>0&&(dirty.at_or(i,false)||node.changed) {dirty=dirty.set(node.parent,true);}
+    }
+    for node in nodes {
+        if i>0&&(dirty.at_or(i,false)||node.changed) {
+            assignments=assignments.push(Assignment{parent:node.parent,child:i});
+        }
+        i=i+1;
+    }
+    return CopyPlan{arrays:arrays.freeze(),objects:objects.freeze(),assignments:assignments.freeze()};
+}
+pub fn queryAddress(signal:Bool)->List<String> {
+    if signal {return ["source","port"];}
+    return ["source","field","target","args"];
+}
+
 // sprite-scanline-budget.js
 // value >= low && value <= high
 pub fn validLimit(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
@@ -695,6 +1139,163 @@ return floor(number.multiply(web_local_0,f64_from_bits(4613937818241073152)));
 pub fn tintIndex(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_0,f64_from_bits(4607182418800017408)),number.subtract(number.add(web_local_1,web_local_2),f64_from_bits(4620693217682128896))));
 }
+// name==='grass'||name==='leafy'||name==='ivy'||name==='needles'||name==='meadow'
+pub fn isSet(web_local_0:String)->Bool {
+return (((((web_local_0=="grass")||(web_local_0=="leafy"))||(web_local_0=="ivy"))||(web_local_0=="needles"))||(web_local_0=="meadow"));
+}
+
+
+record TextRow {spaces:u32,width:u32,drawn:Bool,}
+record Layout {w:u32,h:u32,indent:u32,order:List<u32>,}
+pub fn artRows(rows:List<TextRow>,hang:Bool)->Layout {
+    let empty=TextRow{spaces:0,width:0,drawn:false};
+    var indent:u32=rows.at_or(0,empty).spaces;
+    var h:u32=1;
+    var width:u32=0;
+    var order:Buffer<u32>=Buffer.empty();
+    for j in sequence(length(rows)) {
+        let i=if hang {j} else {length(rows)-1-j};
+        let row=rows.at_or(i,empty);
+        if row.spaces<indent {indent=row.spaces;}
+        if row.drawn {h=j+1;}
+    }
+    for j in sequence(h) {
+        let i=if hang {j} else {length(rows)-1-j};
+        let row=rows.at_or(i,empty);
+        if row.width>width {width=row.width;}
+        order=order.push(i);
+    }
+    return Layout{w:width-indent,h:h,indent:indent,order:order.freeze()};
+}
+pub fn assemble(width:u32,rows:List<List<f64>>)->List<f64> {
+    var data:Buffer<f64>=Buffer.empty();
+    for row in rows {for i in sequence(width) {data=data.push(row.at_or(i,0f64));}}
+    return data.freeze();
+}
+record Member {kind:String,seed:f64,index:u32,}
+pub fn setMember(name:String,i:f64,seed:f64,palette:Bool,length:f64)->Member {
+    let slot=if length>0f64 {number.uint32(number.remainder(i,length))} else {0};
+    let start=if seed!=0f64 {seed} else {
+        if name=="grass" {11f64} else {if name=="leafy" {13f64} else {
+            if name=="ivy" {17f64} else {if name=="needles" {19f64} else {23f64}}
+        }}
+    };
+    if name=="leafy" {return Member{kind:"bump",seed:start+i*5f64,index:slot};}
+    if name=="ivy" {return Member{kind:"strand",seed:start+i*3f64,index:slot};}
+    if name=="needles" {return Member{kind:"spike",seed:start+i*3f64,index:slot};}
+    if name=="meadow"&&palette&&number.remainder(i,3f64)==2f64 {return Member{kind:"flower",seed:start+i,index:slot};}
+    return Member{kind:"tuft",seed:start+i*7f64,index:slot};
+}
+record Grid {w:u32,h:u32,ax:f64,sink:f64,hang:Bool,cells:List<f64>,error:u32,}
+fn invalidGrid(error:u32,column:f64)->Grid {
+    return Grid{w:0,h:0,ax:column,sink:0f64,hang:false,cells:[],error:error};
+}
+fn finishGrid(w:u32,values:List<f64>,sink:f64,hang:Bool)->Grid {
+    var last:u32=0;var i:u32=0;
+    for value in values {
+        if value!=0f64 {last=i;}
+        i=i+1;
+    }
+    let h=1+quot_or(last,w,0);
+    let cells=sequence(w*h).map(fn(j)=>values.at_or(j,0f64));
+    return Grid{w:w,h:h,ax:anchor(f64_from_u32(w)),sink:sink,hang:hang,cells:cells,error:0};
+}
+fn tuft(h:f64,blades:f64,fan:f64,state:f64)->Grid {
+    let width=fanWidth(7f64,blades,fan);
+    if width<1f64||is_nan(width) {return invalidGrid(1,0f64);}
+    let mid=floor(width/2f64);
+    let w=number.uint32(width);
+    var rng:f64=state;
+    var grid:Buffer<f64>=buffer_fill(w*number.uint32(h),0f64);
+    for i in sequence(number.uint32(numeric.max(0f64,ceil(blades)))) {
+        let off=bladePosition(f64_from_u32(i),blades);
+        let start=bladeRoot(mid,off);
+        rng=advance(rng);
+        let end=bladeEnd(width,mid,off,fan,randomUnit(rng));
+        rng=advance(rng);
+        let size=bladeHeight(h,off,randomUnit(rng));
+        for row in sequence(number.uint32(size)) {
+            let y=f64_from_u32(row);
+            let x=bladeColumn(start,end,y,size);
+            if x>=0f64&&x<width&&y<h {
+                grid=grid.set(row*w+number.uint32(x),if y==size-1f64 {9f64} else {8f64});
+            }
+        }
+    }
+    if h<2f64 {return invalidGrid(2,mid);}
+    return finishGrid(w,grid.freeze(),0f64,false);
+}
+fn out(x:f64,y:f64,w:f64,h:f64)->Bool {
+    let u=(x-(w-1f64)/2f64)/(w/2f64);
+    let v=y/(h+0.4f64);
+    return x<0f64||x>=w||y>h||outsideDome(u,v);
+}
+fn domeCell(x:f64,y:f64,w:f64,h:f64)->f64 {
+    if out(x,y,w,h) {return 0f64;}
+    if y>0f64 {
+        if out(x,y+1f64,w,h)||out(x-1f64,y,w,h)||out(x+1f64,y,w,h) {return 7f64;}
+        if x<(w-1f64)/2f64&&out(x,y+2f64,w,h) {return 9f64;}
+    }
+    return 8f64;
+}
+fn dome(width:f64,h:f64)->Grid {
+    let w=number.uint32(width);
+    var grid:Buffer<f64>=Buffer.empty();
+    for y in sequence(number.uint32(h)+1) {
+        for x in sequence(w) {grid=grid.push(domeCell(f64_from_u32(x),f64_from_u32(y),width,h));}
+    }
+    return finishGrid(w,grid.freeze(),1f64,false);
+}
+fn stem(kind:String,h:u32,state:f64,leaves:f64)->Grid {
+    var grid:Buffer<f64>=buffer_fill(3*h,0f64);
+    var rng:f64=state;
+    let strand=kind=="strand";
+    for y in sequence(h) {
+        let top=y+1==h;
+        if strand {
+            grid=grid.set(y*3+1,if top {8f64} else {7f64});
+            if y>0 {
+                rng=advance(rng);
+                if randomUnit(rng)<leaves {
+                    rng=advance(rng);
+                    grid=grid.set(y*3+number.uint32(leafSide(randomUnit(rng))),if top {8f64} else {9f64});
+                }
+            }
+        } else {
+            let tip=if kind=="flower" {100f64} else {9f64};
+            grid=grid.set(y*3+1,if top {tip} else {8f64});
+        }
+    }
+    if kind=="spike"&&h>2 {grid=grid.set(number.uint32(leafSide(randomUnit(advance(rng)))),8f64);}
+    if kind=="flower"&&randomUnit(advance(rng))<0.6f64 {
+        let column=leafSide(randomUnit(advance(advance(rng))));
+        if h<2 {return invalidGrid(2,column);}
+        grid=grid.set((h-2)*3+number.uint32(column),100f64);
+    }
+    return finishGrid(3,grid.freeze(),0f64,strand);
+}
+pub fn draw(kind:String,seed:f64,height:f64,width:f64,blades:f64,fan:f64,leaves:f64)->Grid {
+    let fallback=if kind=="tuft" {1f64} else {if kind=="bump" {2f64} else {
+        if kind=="strand" {3f64} else {if kind=="spike" {4f64} else {5f64}}
+    }};
+    var rng:f64=initialSeed(if seed==0f64 {fallback} else {seed});
+    var w:f64=width;
+    if kind=="bump"&&w==0f64 {rng=advance(rng);w=4f64+pickHeight(randomUnit(rng));}
+    var h:f64=numeric.min(6f64,height);
+    if height==0f64 {
+        rng=advance(rng);
+        let low=if kind=="spike"||kind=="bump" {2f64} else {3f64};
+        let roll=randomUnit(rng);
+        h=low+(if kind=="strand" {pickLength(roll)} else {pickHeight(roll)});
+    }
+    if kind=="tuft" {
+        if blades==0f64 {rng=advance(rng);return tuft(h,2f64+pickHeight(randomUnit(rng)),fan,rng);}
+        return tuft(h,blades,fan,rng);
+    }
+    if kind=="bump" {return dome(numeric.min(7f64,w),h);}
+    return stem(kind,number.uint32(h),rng,leaves);
+}
+
 // kit/kpzz-sprite-preview.js
 // n >= min && n <= max
 pub fn previewRange(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
@@ -728,6 +1329,59 @@ return number.round(number.divide(number.add(number.multiply(web_local_0,web_loc
 pub fn skinAlpha(web_local_0:f64)->f64 {
 return number.round(number.multiply(web_local_0,f64_from_bits(4643176031446892544)));
 }
+
+
+fn sequence(size:u32)->List<u32> {return buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(unused)=>i);}
+fn equalPixel(a:List<f64>,b:List<f64>,i:u32)->Bool {
+    if a.at_or(i+3,0f64)==0f64&&b.at_or(i+3,0f64)==0f64 {return true;}
+    return samePixel(a.at_or(i,0f64),b.at_or(i,0f64),a.at_or(i+1,0f64),b.at_or(i+1,0f64),
+        a.at_or(i+2,0f64),b.at_or(i+2,0f64),a.at_or(i+3,0f64),b.at_or(i+3,0f64));
+}
+pub fn matches(a:List<f64>,b:List<f64>)->Bool {
+    var same:Bool=true;
+    for pixel in sequence(quot_or(length(a),4,0)) {
+        if same {same=equalPixel(a,b,pixel*4);}
+    }
+    return same;
+}
+record Neighbor {candidate:f64,edge:f64,}
+pub fn neighbors(index:f64,direction:f64,count:u32,frames:Bool)->List<Neighbor> {
+    var list:Buffer<Neighbor>=Buffer.empty();
+    for i in sequence(if frames {1} else {count}) {
+        let candidate=index+direction*(f64_from_u32(i)+1f64);
+        if candidate>=0f64&&candidate<f64_from_u32(count) {
+            let edge=if frames {-1f64} else {if direction>0f64 {candidate-1f64} else {candidate}};
+            list=list.push(Neighbor{candidate:candidate,edge:edge});
+        }
+    }
+    return list.freeze();
+}
+fn overlay(current:List<f64>,prior:List<f64>,source:List<f64>,color:List<f64>,opacity:f64,changesOnly:Bool)->List<f64> {
+    if length(source)==0 {return prior;}
+    var out:Buffer<f64>=Buffer.empty();
+    for pixel in sequence(quot_or(length(current),4,0)) {
+        let i=pixel*4;
+        let a=skinOpacity(source.at_or(i+3,0f64),opacity);
+        if a==0f64||(changesOnly&&equalPixel(source,current,i)) {
+            for j in 0..4 {out=out.push(prior.at_or(i+j,0f64));}
+        } else {
+            let remaining=skinRemain(prior.at_or(i+3,0f64),a);
+            let coverage=a+remaining;
+            for j in 0..3 {
+                let value=skinColor(color.at_or(j,0f64),a,prior.at_or(i+j,0f64),remaining,coverage);
+                out=out.push(number.bit_and(value,255f64));
+            }
+            out=out.push(number.bit_and(skinAlpha(coverage),255f64));
+        }
+    }
+    return out.freeze();
+}
+pub fn onion(current:List<f64>,previous:List<f64>,next:List<f64>,opacity:f64,changesOnly:Bool,blue:List<f64>,red:List<f64>)->List<f64> {
+    let original=current.map(fn(x)=>number.bit_and(x,255f64));
+    let first=overlay(current,original,previous,blue,opacity,changesOnly);
+    return overlay(current,first,next,red,opacity,changesOnly);
+}
+
 // atlas-sprites.js
 // sprite-reconstruction.js
 // (Math.floor(x) + (phase & 7)) & 7
@@ -763,6 +1417,29 @@ return number.multiply(number.add(number.multiply(web_local_0,web_local_1),web_l
 pub fn tileBudget(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
 return (number.add(web_local_0,web_local_1)>web_local_2);
 }
+
+
+record CachePlan {bytes:f64,evict:u32,}
+pub fn storeTile(bytes:f64,added:f64,limit:f64,sizes:List<f64>)->CachePlan {
+    var retained:f64=bytes;
+    var count:u32=0;
+    for size in sizes {
+        if tileBudget(retained,added,limit) {retained=retained-size;count=count+1;}
+    }
+    return CachePlan{bytes:retained+added,evict:count};
+}
+fn rgba(v:List<f64>,alpha:f64)->List<f64> {
+    return [v.at_or(0,0f64),v.at_or(1,0f64),v.at_or(2,0f64),alpha];
+}
+pub fn tilePixel(hit:Bool,n:Bool,e:Bool,color:List<f64>,normal:List<f64>,emission:List<f64>,alpha:f64,depth:f64,fx:f64,rgb:List<f64>)->List<List<f64>> {
+    let empty:List<f64>=[];
+    let paint=if hit {rgba(color,alpha)} else {empty};
+    let direction=if hit {rgba(if n {normal} else {empty},depth)} else {empty};
+    let glow=if hit&&e {emission} else {empty};
+    let effect=if number.truthy(fx) {rgba(rgb,fx)} else {empty};
+    return [paint,direction,glow,effect];
+}
+
 // kit/kq-surface-presets.js
 
 fn vectorDot(a:List<f64>,b:List<f64>)->f64 {

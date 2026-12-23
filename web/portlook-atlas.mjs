@@ -10,18 +10,16 @@ const reprojection=(()=>{
     return value;
   }
   function sample({ image:{width,height,values} }, x, y, channels, out) {
-    if (!(x>=0 && x<width && y>=0 && y<height)) return false;
-    const i=numberValue(I.reprojectedIndex(y,width,x)), lane=width*height*4;
-    if (!values[i+3]) return false;
-    out.alpha=values[i+3];
-    out.depth=channels.depth?values[lane+i+3]:0;
-    out.hasNormal=!!(values[lane+i] || values[lane+i+1] || values[lane+i+2]);
-    out.hasEmission=!!(channels.emission && values[2*lane+i+3]);
-    for (let c=0; c<3; c++) {
-      out.color[c]=values[i+c];
-      out.normal[c]=values[lane+i+c];
-      out.emission[c]=out.hasEmission ? values[2*lane+i+c] : 0;
-    }
+    const {valid,color,normal,emission}=I.reprojectionOffsets(width,height,x,y);
+    if(!valid)return false;
+    const read=i=>[values[i],values[i+1],values[i+2],values[i+3]];
+    const texel=I.decodeProjected(read(color),read(normal),read(emission),!!channels.depth,!!channels.emission);
+    if(!texel.visible)return false;
+    out.alpha=texel.alpha;
+    out.depth=texel.depth;
+    out.hasNormal=texel.hasNormal;
+    out.hasEmission=texel.hasEmission;
+    for(const key of ['color','normal','emission'])for(let i=0;i<3;i++)out[key][i]=texel[key][i];
     return true;
   }
   return {mode,sample};
@@ -576,9 +574,8 @@ const reconstruction=(()=>{
   }
   function hits(plan, { origin, direction, maxDistance = 100, pixelAt, clip }) {
     if (!plan?.rows.length) return [];
-    const magnitude = length(direction),
-      ray = direction.map(n => n / magnitude),
-      result = [];
+    const unit=I.unitRay(Array.from(direction));
+    const ray=direction.map((_,i)=>numberValue(unit[i])),result=[];
     const texel = { color: [0, 0, 0], normal: [0, 0, 0], emission: [0, 0, 0] },
       effectColor = [0, 0, 0];
     for (const row of plan.rows) {
@@ -597,10 +594,9 @@ const reconstruction=(()=>{
         ...(materialId !== undefined && { material: materialId })
       };
       function add(opacity, depth, color, solid) {
-        const distance=I.distance(plane,!!placement.depth,depth??0,scale,facing);
-        if (!(I.within(distance,maxDistance))) return;
-        const point = plus(origin, ray, distance),
-          pixel = pixelAt(point);
+        const hit=I.projectHit(plane,!!placement.depth,depth??0,scale,facing,maxDistance,Array.from(origin),Array.from(ray));
+        if(!hit.visible)return;
+        const distance=hit.distance,point=origin.map((_,i)=>numberValue(hit.point[i])),pixel=pixelAt(point);
         if (!pixel || !load('KIT.sprite.reconstruction.sprite')(row,...pixel)||!load('KIT.sprite.reconstruction.alpha')(opacity,row,...pixel) || (clip && !clip(point))) return;
         result.push({
           kind: 'sprite',
@@ -614,13 +610,17 @@ const reconstruction=(()=>{
           solid
         });
       }
-      const mip = !reprojection && atlas.cutoutImage?.(view, row.cutoutLevel);
-      const body = reprojection ? atlasAPI.sampleReprojected(reprojection,u,v,placement,texel) :
-        mip ? atlas.cutoutSample(view,mip,u,v,placement,texel) : atlas.sample(view,x,y,placement,texel);
-      if (body) add(texel.alpha,texel.depth,texel.color,true);
-      const effect = reprojection ? null : atlas.effect(view),
-        coverage = effect?.sample(x, y, effectColor);
-      if (coverage) add(coverage, effect.depth, effectColor, false);
+      const mip=!reprojection&&atlas.cutoutImage?.(view,row.cutoutLevel);
+      for(const source of I.hitSources(!!reprojection,!!mip)){
+        if(source===3){
+          const effect=atlas.effect(view),coverage=effect?.sample(x,y,effectColor);
+          if(coverage)add(coverage,effect.depth,effectColor,false);
+          continue;
+        }
+        const body=source===2?atlasAPI.sampleReprojected(reprojection,u,v,placement,texel):
+          source===1?atlas.cutoutSample(view,mip,u,v,placement,texel):atlas.sample(view,x,y,placement,texel);
+        if(body)add(texel.alpha,texel.depth,texel.color,true);
+      }
     }
     return result;
   }

@@ -186,6 +186,35 @@ pub fn intersection(origin:List<f64>,ray:List<f64>,at:List<f64>,axes:Basis,pixel
     let x=hitColumn(u); let y=hitRow(v);
     return Hit{inside:x>=0f64&&x<w&&y>=0f64&&y<h,facing:facing,plane:plane,u:u,v:v,x:x,y:y};
 }
+record Offsets {valid:Bool,color:f64,normal:f64,emission:f64,}
+pub fn reprojectionOffsets(w:f64,h:f64,x:f64,y:f64)->Offsets {
+    let i=reprojectedIndex(y,w,x);
+    let lane=w*h*4f64;
+    return Offsets{valid:x>=0f64&&x<w&&y>=0f64&&y<h,color:i,normal:lane+i,emission:2f64*lane+i};
+}
+record Projected {visible:Bool,alpha:f64,depth:f64,hasNormal:Bool,hasEmission:Bool,color:List<f64>,normal:List<f64>,emission:List<f64>,}
+fn present(x:f64)->Bool {return x!=0f64&&x==x;}
+pub fn decodeProjected(rgb:List<f64>,normal:List<f64>,light:List<f64>,depth:Bool,emission:Bool)->Projected {
+    let alpha=rgb.at_or(3,0f64);
+    let lit=emission&&present(light.at_or(3,0f64));
+    let hasNormal=present(normal.at_or(0,0f64))||present(normal.at_or(1,0f64))||present(normal.at_or(2,0f64));
+    return Projected{visible:present(alpha),alpha:alpha,depth:if depth {normal.at_or(3,0f64)} else {0f64},
+        hasNormal:hasNormal,hasEmission:lit,color:rgb,normal:normal,emission:if lit {light} else {[0f64,0f64,0f64]}};
+}
+pub fn unitRay(direction:List<f64>)->List<f64> {
+    let size=magnitude(direction);
+    return direction.map(fn(x)=>number.divide(x,size));
+}
+record ProjectedHit {visible:Bool,distance:f64,point:List<f64>,}
+pub fn projectHit(plane:f64,depth:Bool,value:f64,scale:f64,facing:f64,limit:f64,origin:List<f64>,ray:List<f64>)->ProjectedHit {
+    let d=distance(plane,depth,value,scale,facing);
+    return ProjectedHit{visible:within(d,limit),distance:d,point:along(origin,ray,d)};
+}
+// Dispatch in draw order. Depth reprojection already contains its effect layer.
+pub fn hitSources(projected:Bool,cutout:Bool)->List<u32> {
+    if projected {return [2];}
+    return [if cutout {1} else {0},3];
+}
 pub fn distance(plane:f64,depth:Bool,value:f64,scale:f64,facing:f64)->f64 {
     return plane+(if depth {value*scale/facing} else {0f64});
 }
