@@ -7,12 +7,34 @@ import {functions as T} from '../build/animation/timing.mjs';
 import {timing} from '../web/animation-timing.mjs';
 import {math} from '../web/geometry.mjs';
 import {deformation} from '../web/animation-deform.mjs';
-import {generateAnimation} from '../scripts/raising/animation.mjs';
+import {generateAnimation,signatures as generatedSignatures} from '../scripts/raising/animation.mjs';
+import {functions as raised} from '../build/animation/raised.mjs';
+import {bindParameters} from '../web/animation-parameters.mjs';
+import {signatures} from '../web/animation-signatures.mjs';
 
 const src=new URL('../src/animation_raised.ink',import.meta.url);
-assert.equal(readFileSync(src,'utf8'),generateAnimation(original),'Regenerate via node scripts/raising/animation.mjs');
+const layouts={};
+assert.equal(readFileSync(src,'utf8'),generateAnimation(original,layouts),'Regenerate via node scripts/raising/animation.mjs');
+assert.equal(readFileSync(new URL('../web/animation-signatures.mjs',import.meta.url),'utf8'),generatedSignatures(layouts));
 const {near,vec,number,random,report}=suite('Raised reaction fields, secondary foliage motion and angle wrapping');
 const A=original.KIT.deform,B=deformation(D,math(G)),a=original.KIT.anim,b=timing(T,D);
+const acts=original.KIT.acts,bindings={P:acts.PERFORMANCE},port={};
+for(const [path,{id,layout}] of Object.entries(signatures)){
+  const [,name]=path.split('.');
+  port[name]=bindParameters(raised[id],layout,bindings);
+}
+for(const x of [undefined,0,-0,1,.25,-1,NaN,Infinity,-Infinity]){
+  for(const t of [0,.001,.05,.14,.18,.25,.85,1.4,30,1e10]){
+    near(acts.hitFlash(t,x),port.hitFlash(t,x),'hit flash');
+    near(acts.treeFollow(t,x),port.treeFollow(t,x),'tree follow');
+    for(const cloud of acts.CLOUDS)near(acts.cloud(cloud,t,x),port.cloud(cloud,t,x),'cloud');
+  }
+}
+const isolated=structuredClone(acts.PERFORMANCE);
+const tree=signatures['acts.treeFollow'],follow=bindParameters(raised[tree.id],tree.layout,{P:isolated});
+near(acts.treeFollow(.2),follow(.2),'captured tree motion');
+isolated.tree.amplitude=0;
+assert.equal(Math.abs(follow(.2)),0);
 for(const key of ['stretch','stretchX','Scale','scale','scale3','rot','show','scale🌳',''])near(a.multiplies(key),b.multiplies(key),key);
 for(const a0 of [0,-0,180,-180,Infinity,-Infinity,NaN,-721,1e86,-1e121,-1e-20,.125,1e-9,Number.MAX_VALUE]){
   for(const a1 of [0,-0,180,-180,Infinity,-Infinity,NaN,-1,1.5,540,123.5,1e140,-1e220]){

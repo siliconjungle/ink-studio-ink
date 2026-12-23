@@ -6,6 +6,7 @@ import {surfaceMasks} from './geometry-paint.mjs';
 import {fields} from './geometry-fields.mjs';
 import {routes} from './geometry-routes.mjs';
 import {contours} from './geometry-contours.mjs';
+import {contacts} from './geometry-contacts.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -169,10 +170,12 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const {gltfTransforms,...methods}=surface;
   const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
+  for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
+    provide('KIT.procedural.contacts.'+key,fn);
   for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))
     provide('KIT.procedural.routes.'+key,fn);
-  // Named streams, nearest-path queries and chart sampling are separate
-  // services. Keep this factory partial until their ports are installed.
+  // Keep the expression factory partial until its named-stream and
+  // coordinate chart dependencies are installed.
   provide('KIT.procedural.fields.compile',fields(compiledModule('geometry_fields'),load).compile,{partial:true});
   const procedures=proceduralMesh(mesh,surface,placement.local,data);
   const texture=texturedSurface(ink('geometry_grid'),kit.V);

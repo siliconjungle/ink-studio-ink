@@ -6,6 +6,8 @@ import {character} from './animation-character.mjs';
 import {animationEvents} from './animation-events.mjs';
 import {motionLayers} from './animation-layers.mjs';
 import {cameraImpulses} from './animation-camera.mjs';
+import {bindParameters} from './animation-parameters.mjs';
+import {signatures} from './animation-signatures.mjs';
 
 import {surfaces} from './animation-surface.mjs';
 import {poses,clips} from './animation-pose.mjs';
@@ -39,6 +41,9 @@ export function install({ink,provide,load}){
   const camera=cameraImpulses(ink('animation_camera'),E);
   for(const path of ['KIT.cameraImpulses','CameraImpulses'])
     for(const [name,fn] of Object.entries(camera))provide(path+'.'+name,fn);
+  const bindings={P:load('KIT.acts.PERFORMANCE')},raised=ink('animation_raised');
+  for(const [path,{id,layout}] of Object.entries(signatures))
+    provide('KIT.'+path,bindParameters(raised[id],layout,bindings));
   for(const [name,fn] of Object.entries(anim))
     provide('KIT.anim.'+name,fn);
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};

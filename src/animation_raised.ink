@@ -146,6 +146,35 @@ return [number.multiply(web_local_56,web_local_4),number.multiply(web_local_57,w
 return [number.multiply(web_local_6,web_local_4),number.multiply(web_local_7,web_local_4)];
 }
 
+// KIT.acts.hitFlash
+pub fn hit_flash_aux_3419_number(web_local_6:f64)->f64 {
+return choose((web_local_6<f64_from_bits(0)),f64_from_bits(0),choose((web_local_6>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_6));
+}
+pub fn hit_flash_aux_3466_number(web_local_5:f64)->f64 {
+let web_local_7:f64=hit_flash_aux_3419_number(web_local_5);
+return number.multiply(number.multiply(web_local_7,web_local_7),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_7)));
+}
+pub fn hit_flash(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:f64)->f64 {
+let web_local_4:f64=number.subtract(web_local_0,choose(!(web_local_2),number.negate(web_local_3),web_local_1));
+if ((web_local_4<f64_from_bits(0))||(web_local_4>=number.add(f64_from_bits(4587366580439587226),f64_from_bits(4593851763903000740)))) {
+return f64_from_bits(0);
+}
+return number.multiply(f64_from_bits(4605831338911806259),number.subtract(f64_from_bits(4607182418800017408),hit_flash_aux_3466_number(numeric.max(f64_from_bits(0),number.divide(number.subtract(web_local_4,f64_from_bits(4587366580439587226)),f64_from_bits(4593851763903000740))))));
+}
+
+// KIT.acts.treeFollow
+pub fn tree_follow(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:Bool,web_local_4:f64,web_local_5:f64,web_local_6:f64)->f64 {
+let web_local_7:f64=number.subtract(web_local_0,web_local_2);
+return choose(((web_local_7>f64_from_bits(0))&&(web_local_7<f64_from_bits(4608083138725491507))),number.multiply(number.multiply(number.multiply(choose(!(web_local_3),f64_from_bits(4607182418800017408),web_local_1),web_local_4),numeric.sin(number.multiply(web_local_7,web_local_5))),numeric.exp(number.multiply(number.negate(web_local_7),web_local_6))),f64_from_bits(0));
+}
+
+// KIT.acts.cloud
+pub fn cloud(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64)->List<f64> {
+let web_local_10:f64=number.divide(number.multiply(number.multiply(number.multiply(web_local_0,choose(!(web_local_2),f64_from_bits(4609884578576439706),web_local_1)),f64_from_bits(4614256656552045848)),f64_from_bits(4611686018427387904)),web_local_3);
+let web_local_11:f64=web_local_4;
+return [number.add(web_local_5,number.multiply(web_local_6,number.subtract(numeric.sin(number.add(web_local_10,web_local_11)),numeric.sin(web_local_11)))),web_local_7,number.add(web_local_8,number.multiply(web_local_9,number.subtract(numeric.sin(number.add(number.multiply(web_local_10,f64_from_bits(4604750475001237340)),number.multiply(web_local_11,f64_from_bits(4609884578576439706)))),numeric.sin(number.multiply(web_local_11,f64_from_bits(4609884578576439706))))))];
+}
+
 // CameraImpulses.hash
 pub fn camera_hash(web_local_0:f64,web_local_1:f64)->f64 {
 let web_local_2:f64=number.unsigned_right(number.bit_xor(numeric.imul(number.bit_or(web_local_0,f64_from_bits(0)),f64_from_bits(4735067061577842688)),web_local_1),f64_from_bits(0));
