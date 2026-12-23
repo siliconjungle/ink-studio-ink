@@ -145,3 +145,26 @@ return [number.multiply(web_local_56,web_local_4),number.multiply(web_local_57,w
 }
 return [number.multiply(web_local_6,web_local_4),number.multiply(web_local_7,web_local_4)];
 }
+
+// CameraImpulses.hash
+pub fn camera_hash(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=number.unsigned_right(number.bit_xor(numeric.imul(number.bit_or(web_local_0,f64_from_bits(0)),f64_from_bits(4735067061577842688)),web_local_1),f64_from_bits(0));
+let web_local_3:f64=numeric.imul(number.bit_xor(web_local_2,number.unsigned_right(web_local_2,f64_from_bits(4623507967449235456))),f64_from_bits(4743130880514457600));
+return number.subtract(number.multiply(number.divide(number.unsigned_right(number.bit_xor(web_local_3,number.unsigned_right(web_local_3,f64_from_bits(4625196817309499392))),f64_from_bits(0)),f64_from_bits(4751297606873776128)),f64_from_bits(4611686018427387904)),f64_from_bits(4607182418800017408));
+}
+
+// CameraImpulses.noise
+pub fn camera_noise_aux_1386_number(web_local_3:f64)->f64 {
+let web_local_4:f64=numeric.max(f64_from_bits(0),numeric.min(f64_from_bits(4607182418800017408),web_local_3));
+return number.multiply(number.multiply(web_local_4,web_local_4),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_4)));
+}
+pub fn camera_noise_aux_2256_number_number(web_local_6:f64,web_local_7:f64)->f64 {
+let web_local_8:f64=number.unsigned_right(number.bit_xor(numeric.imul(number.bit_or(web_local_6,f64_from_bits(0)),f64_from_bits(4735067061577842688)),web_local_7),f64_from_bits(0));
+let web_local_9:f64=numeric.imul(number.bit_xor(web_local_8,number.unsigned_right(web_local_8,f64_from_bits(4623507967449235456))),f64_from_bits(4743130880514457600));
+return number.subtract(number.multiply(number.divide(number.unsigned_right(number.bit_xor(web_local_9,number.unsigned_right(web_local_9,f64_from_bits(4625196817309499392))),f64_from_bits(0)),f64_from_bits(4751297606873776128)),f64_from_bits(4611686018427387904)),f64_from_bits(4607182418800017408));
+}
+pub fn camera_noise(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=floor(web_local_0);
+let web_local_5:f64=camera_noise_aux_1386_number(number.subtract(web_local_0,web_local_2));
+return number.add(number.multiply(camera_noise_aux_2256_number_number(web_local_2,web_local_1),number.subtract(f64_from_bits(4607182418800017408),web_local_5)),number.multiply(camera_noise_aux_2256_number_number(number.add(web_local_2,f64_from_bits(4607182418800017408)),web_local_1),web_local_5));
+}

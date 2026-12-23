@@ -48,6 +48,22 @@ export function generateAnimation(api){
     const {source}=emitScalarInk(node,id,{types,link:true});
     lines.push('// KIT.'+path,source,'');
   }
+  // The camera sampler's hash and noise functions are private to its
+  // closure. Resolve them in that file so Math, smooth and local captures
+  // follow the same binding checks as exported Studio methods.
+  const cameraFile=join(kit,'..','camera-impulses.js');
+  const camera=ts.createSourceFile('camera-impulses.js',readFileSync(cameraFile,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  assert.equal(camera.parseDiagnostics.length,0);
+  const call=camera.statements[0].declarationList.declarations[0].initializer;
+  assert.ok(ts.isCallExpression(call)&&ts.isParenthesizedExpression(call.expression));
+  const closure=call.expression.expression;
+  assert.ok(ts.isArrowFunction(closure)&&ts.isBlock(closure.body));
+  for(const name of ['hash','noise']){
+    const matches=closure.body.statements.filter(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
+    assert.equal(matches.length,1,'Missing camera helper '+name);
+    const {source}=emitScalarInk(matches[0],'camera_'+name,{types:[N,N],link:true});
+    lines.push('// CameraImpulses.'+name,source,'');
+  }
   return lines.join('\n');
 }
 

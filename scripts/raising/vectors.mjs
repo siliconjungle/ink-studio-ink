@@ -1,4 +1,4 @@
-// Fixed shape, homogeneous arrays only. No dynamic property lookup or calls
+// Fixed shape or variable-length homogeneous lists. No dynamic property lookup or calls
 // to user-defined iterators. A caller enables this domain with an explicit
 // signature, e.g. number[3] or number[3][2] (two three-component vectors).
 import ts from 'typescript';
@@ -6,6 +6,7 @@ import ts from 'typescript';
 const MAX_WIDTH=4096;
 export function vectorShape(type){
   if(typeof type!=='string')return;
+  if(type.endsWith('[]')&&type.length>2)return {element:type.slice(0,-2),length:null};
   const match=/^(.+)\[(0|[1-9]\d*)\]$/.exec(type);
   if(!match||Number(match[2])>MAX_WIDTH)return;
   return {element:match[1],length:Number(match[2])};
@@ -18,16 +19,17 @@ export function vectorInkType(type,inkType){
 }
 const number=code=>({type:'number',code});
 const numeric=i=>number('f64_from_u32('+i+')');
-const shapeOf=(element,length)=>element+'['+length+']';
+const shapeOf=(element,length)=>element+'['+(length??'')+']';
 function get(source,key,at,fail){
   const shape=vectorShape(source.type);
   if(!shape)fail(at,'Expected a fixed-shape array for indexing');
-  if(key.limit>shape.length)fail(at,'Array index is outside the reviewed shape');
+  if((key.limit===null||shape.length===null)?key.owner!==source.code:key.limit>shape.length)fail(at,'Array index is outside the reviewed shape');
   const {element:type}=shape;
   if(type==='number'||type==='boolean'){
     const read=type==='number'?'atNumber':'atBoolean';
     return {type,code:'vectors.'+read+'('+source.code+','+key.code+')'};
   }
+  if(type==='string')return {type,code:'('+source.code+').at_or('+key.code+',"")'};
   if(!vectorShape(type))fail(at,'Expected a fixed-shape primitive or nested array');
   return {type,code:'('+source.code+').at_or('+key.code+',[])'};
 }
@@ -52,7 +54,7 @@ export function bindPattern(pattern,value,env,fail){
   }
   if(!ts.isArrayBindingPattern(pattern))fail(pattern,'Expected an array or identifier binding');
   const shape=vectorShape(value.type);
-  if(!shape||shape.length<pattern.elements.length)fail(pattern,'Array binding needs a compatible fixed shape');
+  if(!shape||shape.length===null||shape.length<pattern.elements.length)fail(pattern,'Array binding needs a compatible fixed shape');
   for(const [i,match] of pattern.elements.entries()){
     if(ts.isOmittedExpression(match))continue;
     if(match.dotDotDotToken||match.initializer)fail(match,'Array rest/default bindings require general JavaScript semantics');
@@ -82,7 +84,7 @@ function join(parts,where,fail){
   for(const part of parts){
     const shape=vectorShape(part.type);
     if(shape?.element!==type)fail(where,'Concatenation changes the element shape');
-    size+=shape.length;
+    size=size===null||shape.length===null?null:size+shape.length;
   }
   if(size>MAX_WIDTH)fail(where,'Concatenation exceeds the fixed-shape limit');
   return {type:shapeOf(type,size),code:parts.map(v=>v.code).reduce((s,v)=>'('+s+').concat('+v+')')};
@@ -133,7 +135,7 @@ function callback(fn,params,env,{fail,expression}){
 function iterate(source,op,args,env,context){
   const {binding,expression,fail,truth}=context;
   const shape=vectorShape(source.type),item={type:shape.element,code:binding()};
-  const idx=binding(),index={...numeric(idx),ordinal:{code:idx,limit:shape.length}};
+  const idx=binding(),index={...numeric(idx),ordinal:{code:idx,limit:shape.length,owner:source.code}};
   if(op==='reduce'){
     const initial=args.length===2?expression(args[1],env):get(source,constant(0),args[0],fail);
     const state={type:initial.type,code:binding()};
@@ -141,6 +143,10 @@ function iterate(source,op,args,env,context){
     if(body.type!==initial.type)fail(args[0],'Array accumulator must have a stable shape');
     const items=args.length===2?source.code:'('+source.code+').drop(1)';
     return {type:body.type,code:'foldl('+items+','+initial.code+',fn('+item.code+')=>fn('+state.code+')=>'+body.code+')'};
+  }
+  if(op==='filter'){
+    const body=callback(args[0],[item],env,context);
+    return {type:shapeOf(item.type,null),code:'('+source.code+').filter(fn('+item.code+')=>'+truth(body)+')'};
   }
   const body=callback(args[0],[item,index,source],env,context);
   const result=op==='map'?body.code:truth(body);
@@ -153,11 +159,19 @@ function iterate(source,op,args,env,context){
 function arrayMethod(node,env,context){
   const {fail,expression}=context;
   const member=node.expression,op=member.name.text,args=node.arguments;
-  if(!['map','every','some','reduce','slice','at','concat'].includes(op))return;
+  if(!['map','every','some','reduce','slice','at','concat','filter','includes'].includes(op))return;
   const source=expression(member.expression,env);
   const shape=vectorShape(source.type);
   if(!shape)return;
   if(node.questionDotToken||member.questionDotToken)fail(node,'Optional calls require nullable types');
+  if(op==='includes'&&args.length===1){
+    const value=expression(args[0],env);
+    if(!['number','boolean','string'].includes(value.type)||value.type!==shape.element)
+      fail(node,'Only primitive values of the same element type can be searched');
+    const x=context.binding(),hit=context.binding(),v=value.code;
+    const nan=value.type==='number'?'||(is_nan('+x+')&&is_nan('+v+'))':'';
+    return {type:'boolean',code:'foldl('+source.code+',false,fn('+x+')=>fn('+hit+')=>'+hit+'||'+x+'=='+v+nan+')'};
+  }
   if(op==='concat'){
     const parts=args.map(arg=>{
       const value=expression(arg,env);
@@ -167,6 +181,14 @@ function arrayMethod(node,env,context){
     return join([source,...parts],node,fail);
   }
   if(op==='slice'&&args.length<=2){
+    if(shape.length===null){
+      const [start=0,end]=args.map(a=>{
+        const k=literalIndex(a);
+        if(!(k>=0&&k<=0xffffffff))fail(a,'Dynamic slice bounds must be unsigned literals');
+        return k;
+      });
+      return {type:source.type,code:'('+source.code+').drop('+start+')'+(end==null?'':'.take('+Math.max(0,end-start)+')')};
+    }
     const offset=(node,fallback)=>{
       if(!node)return fallback;
       const i=literalIndex(node);
@@ -185,7 +207,7 @@ function arrayMethod(node,env,context){
     return get(source,subscript(args[0],env,context),node,fail);
   }
   if(args.length===1||op==='reduce'&&args.length===2){
-    if(['map','every','some','reduce'].includes(op))return iterate(source,op,args,env,context);
+    if(['map','every','some','reduce','filter'].includes(op))return iterate(source,op,args,env,context);
   }
   fail(node,'Unsupported array method arguments');
 }
@@ -200,8 +222,8 @@ export function vectorExpression(node,env,context){
   }
   if(ts.isPropertyAccessExpression(node)&&node.name.text==='length'){
     if(node.questionDotToken)fail(node,'Optional length needs nullable values');
-    const shape=vectorShape(expression(node.expression,env).type);
-    if(shape)return numeric(shape.length);
+    const value=expression(node.expression,env),shape=vectorShape(value.type);
+    if(shape)return numeric(shape.length===null?'length('+value.code+')':shape.length);
     return;
   }
   if(ts.isArrayLiteralExpression(node))return literal(node,env,context);
@@ -249,7 +271,7 @@ export function inferVectorTypes(fn,{probeWidth=3}={}){
     if(ts.isElementAccessExpression(node))add(node);
     if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)){
       const {name,expression}=node.expression;
-      if(['map','every','some','reduce','slice','at','concat'].includes(name.text)){
+      if(['map','every','some','reduce','slice','at','concat','filter','includes'].includes(name.text)){
         const callback=node.arguments[0];
         const bound=callback&&(ts.isArrowFunction(callback)||ts.isFunctionExpression(callback))
           ?callback.parameters[name.text==='reduce'?1:0]?.name:undefined;

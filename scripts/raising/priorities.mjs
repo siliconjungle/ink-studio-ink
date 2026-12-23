@@ -6,6 +6,7 @@ import {dirname,join,relative,resolve} from 'node:path';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {emitScalarInk} from './scalar.mjs';
+import {inferStringTypes} from './strings.mjs';
 import {inferVectorTypes} from './vectors.mjs';
 const args=process.argv.slice(2);
 const input=resolve(args.find(a=>!a.startsWith('--'))||join(dirname(createRequire(import.meta.url).resolve('ink-studio')),'src'));
@@ -30,7 +31,7 @@ function examine(fn){
     return;
   }
   let group='Accepted',detail;
-  try{emitScalarInk(fn,'probe',{types:inferVectorTypes(fn)});}
+  try{emitScalarInk(fn,'probe',{types:inferStringTypes(fn,inferVectorTypes(fn)),link:true});}
   catch(error){
     if(!(error instanceof SyntaxError))throw error;
     group=category(error);

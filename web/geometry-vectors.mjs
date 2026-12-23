@@ -12,13 +12,13 @@ function predicate(type){
   const cached=predicates.get(type);
   if(cached)return cached;
   if(typeof type!=='string')return invalid;
-  const match=/^(.+)\[(0|[1-9]\d*)\]$/.exec(type);
+  const match=/^(.+)\[(0|[1-9]\d*|)\]$/.exec(type);
   if(!match||+match[2]>4096)return invalid;
-  const item=predicate(match[1]),width=+match[2];
+  const item=predicate(match[1]),width=match[2]===""?null:+match[2];
   if(item===invalid)return invalid;
   const test=value=>{
-    if(!Array.isArray(value)||value.length!==width)return false;
-    for(let i=0;i<width;i++){
+    if(!Array.isArray(value)||width!==null&&value.length!==width)return false;
+    for(let i=0;i<value.length;i++){
       const entry=Object.getOwnPropertyDescriptor(value,i);
       if(!entry||!Object.hasOwn(entry,'value')||!item(entry.value))return false;
     }

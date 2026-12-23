@@ -3,6 +3,8 @@ import {math} from './geometry.mjs';
 import {motionMatching} from './animation-matching.mjs';
 import {motion} from './animation-motion.mjs';
 import {character} from './animation-character.mjs';
+import {animationEvents} from './animation-events.mjs';
+import {motionLayers} from './animation-layers.mjs';
 
 import {surfaces} from './animation-surface.mjs';
 import {poses,clips} from './animation-pose.mjs';
@@ -27,8 +29,14 @@ export function install({ink,provide,load}){
   Object.assign(anim,presentation(ink('animation_presentation'),load),poses(P,T,anim,load),
     character(ink('animation_character')));
   anim.clip=clips(P,T,anim,load);
+  const E=ink('animation_events');
+  for(const [name,fn] of Object.entries(animationEvents(E,load)))
+    provide('KIT.anim.animationEvents.'+name,fn);
+  const overrides=motionLayers(ink('animation_layers'),E,anim,load);
+  provide('KIT.anim.motionLayers.mix',overrides.mix);
+  provide('KIT.anim.motionLayers.create',overrides.create,{partial:true});
   for(const [name,fn] of Object.entries(anim))
-    provide('KIT.anim.'+name,fn,{partial:['clip','layers','camera'].includes(name)});
+    provide('KIT.anim.'+name,fn,{partial:name==='camera'});
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
