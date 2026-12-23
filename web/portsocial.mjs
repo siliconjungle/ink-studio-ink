@@ -14,6 +14,8 @@ import {sediment} from './portsocial-sediment.mjs';
 import {friction} from './portsocial-friction.mjs';
 import {quantities} from './portsocial-units.mjs';
 import {simulationInputs} from './portsocial-inputs.mjs';
+import {solvers as waveSolvers} from './portsocial-acoustics.mjs';
+import {waterBoundaries} from './portsocial-water.mjs';
 import {waveTopology} from './portsocial-waves.mjs';
 import {stories} from './portsocial-story.mjs';
 
@@ -26,6 +28,8 @@ const partialMethods={
   stickSlip:['contact'],
   sediment:['create'],
   waveTopology:['compile'],
+  waveNetworks:['prepare'],
+  waterBoundaries:['create'],
   query:['projection','keyedChanges'],
   storyCleanup:['compile'],
   storyBudgets:['create','unrelated'],
@@ -67,11 +71,16 @@ export function install({ink,provide,original}){
   const run=runtimeServices(ink('portsocial_runtime'),K);
   const {simulationPlace,...simulation}=simulationServices(ink('portsocial_simulation'),K,original);
   provide('KIT.world.simulationPlace',simulationPlace,{partial:true});
+  const topology=waveTopology(ink('portsocial_waves'),K);
+  const {waveDistributed,waveDelay,waveNetworks}=waveSolvers(ink('portsocial_acoustics'),K,topology);
+  provide('KIT.world.waveDistributed',waveDistributed,{partial:true});
+  provide('KIT.world.waveDelay',waveDelay,{partial:true});
   const groups={
     ...timingGroups,
     ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
     ...exchanges(ink('portsocial_exchange'),K),
-    waveTopology:waveTopology(ink('portsocial_waves'),K),
+    waveTopology:topology,waveNetworks,
+    waterBoundaries:waterBoundaries(ink('portsocial_water'),K),
     sediment:sediment(ink('portsocial_sediment')),
     stickSlip:friction(ink('portsocial_friction'),K),
     query:{...story.query,...run.query},

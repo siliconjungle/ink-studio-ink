@@ -55,9 +55,15 @@ for(let i=0;i<100;i++){
 }
 check('fitHeightBands',[{at:1,min:3,max:4},{at:2,min:-1,max:0}],{maxGrade:0});
 check('fitHeightBands',[{at:1,min:3,max:2},{at:2,min:2,max:2}],{maxGrade:1});
+const path=[[0,0],[2,0],[3,1]],settings={occupiedHalfWidth:.3,halfWidth:.25};
+for(const end of [[0,0],[-3,4],[3,-2]]){
+  check('fitReturn',path,end,settings);
+  check('fitReturn',path,end,{...settings,obstacles:[ring]});
+  check('fitReturn',path,end,{...settings,endApproach:[end,[end[0]+1,end[1]]],maxLength:2});
+}
 for(const key of Object.keys(api)){
   assert.throws(()=>ref[key](),e=>{assert.throws(()=>api[key](),{message:e.message});return true;});
 }
-assert.equal(seen.size,11);
+assert.equal(seen.size,12);
 assert.deepEqual(seen,new Set(Object.keys(api)));
 report();

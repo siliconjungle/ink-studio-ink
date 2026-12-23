@@ -35,6 +35,7 @@ import {recessedProfiles} from './geometry-recess.mjs';
 import {simplifyMeshes} from './geometry-decimate.mjs';
 import {fourDimensions} from './geometry-four.mjs';
 import {gridDomains} from './geometry-domain.mjs';
+import {potentialFields} from './geometry-potential.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -255,6 +256,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const space=spatial(index);
   const trajectories=flow(ink('geometry_flow'),data,space);
   const domains=gridDomains(ink('geometry_domain'),data);
+  provide('KIT.procedural.fields.potential',potentialFields(ink('geometry_potential'),ink('geometry_constraints'),domains.gridDomain,load));
   const buildTree=octree(ink('geometry_octree'),samples,data,space);
   provide('KIT.procedural.geometry.octree',buildTree);
   const levels=transitions(ink('geometry_transitions'),samples,data,buildTree);

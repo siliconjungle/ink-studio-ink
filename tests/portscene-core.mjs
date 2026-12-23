@@ -9,7 +9,7 @@ const {near,report,vec}=suite('scene graph');
 const lookup=path=>pathFields(path).reduce((a,k)=>a[k],original);
 const prefix='KIT.procedural.sceneGraph.';
 const entries=new Map(),tested=new Set(testedFields),standalone=new Set();
-const full=new Set(['triangulate','operations.geo%2Etriangulate.run','extrudeImage','sliceStack','operations.geo%2EextrudeImage.run','operations.geo%2EsliceStack.run',
+const full=new Set(['scrambleIndices','operations.geo%2EscrambleIndices.run','triangulate','operations.geo%2Etriangulate.run','extrudeImage','sliceStack','operations.geo%2EextrudeImage.run','operations.geo%2EsliceStack.run',
   'clip','operations.geo%2Eclip.run','light','lightOptions','operations.scene%2Elight.run','skinSprite','compileSpritePose',
   'spritePose','operations.rig%2Epose.run','operations.rig%2EskinSprite.run','transform','camera','bindSprite','operations.geo%2Etransform.run',
   'operations.geo%2Etransform.specialize','operations.rig%2EbindSprite.run','operations.scene%2Ecamera.run','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame',
@@ -17,7 +17,7 @@ const full=new Set(['triangulate','operations.geo%2Etriangulate.run','extrudeIma
   'operations.geo%2Ebox.specialize','operations.geo%2Etube.specialize','operations.scene%2Eobject.run',
   'operations.sdf%2Ebounds.run','sdfOperations.sdf%2Ebounds.run']);
 // Supply the linked triangulation, lighting, raster and landmark contracts in this single-module test.
-const linked=new Set(['geometry.triangulatePolygon','AreaLights.prepare','raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
+const linked=new Set(['geometry.implicitSurface','geometry.toKitMesh','geometry.triangulatePolygon','AreaLights.prepare','raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
 function load(path){
   if(['makeBuilder','makeSculpt','KIT.mesh.box','KIT.mesh.look','KIT.mesh.field','KIT.mesh.solid',
       'TargetSelectors.prepare','KIT.procedural.geometry.dualContour','KIT.procedural.geometry.surfaceNets',
@@ -151,6 +151,21 @@ for(const seed of [0,1,85,-7]){
 }
 check('scrambleIndices',box,{maxDisplacement:.1,faces:new Uint32Array([1,0]),donors:[1],bounds:{min:[0,0,0],max:[2,2,2]}});
 invalid('scrambleIndices',box,{maxDisplacement:1,faces:[0,0]});
+const denseTube=entries.get('tube')([0,0,0],[0,2,0],{radius:.52,sides:32});
+for(const maxDisplacement of [.058,.22,1.01,4]){
+  const generated=check('scrambleIndices',denseTube,{amount:1,maxFaces:130,maxDisplacement,seed:-4294967339});
+  const edits=generated.changes.map(({face,corner,to})=>({face,corner,vertex:to})).reverse();
+  check('scrambleIndices',denseTube,{maxDisplacement,edits,maxFaces:130});
+}
+check('scrambleIndices',denseTube,{maxDisplacement:1,faces:[3,1,2,8,5],donors:[7,1,6,20,2,3,5],
+  seed:Number.MAX_SAFE_INTEGER,amount:1,minDisplacement:.05});
+check('scrambleIndices',box,{maxDisplacement:3,amount:-0});
+check('scrambleIndices',box,{maxDisplacement:3,donors:[]});
+const replayMesh={points:[[0,0,0],[1,0,0],[0,1,0],[0,0,1]],faces:[[0,1,2],[1,2,3]]};
+const firstEdit={face:-0,corner:-0,vertex:3};
+check('scrambleIndices',replayMesh,{maxDisplacement:2,edits:[firstEdit]});
+for(const edits of [[firstEdit,firstEdit],[{...firstEdit,vertex:2}],[undefined],[{...firstEdit,corner:3}]])
+  invalid('scrambleIndices',replayMesh,{maxDisplacement:2,edits});
 invalid('box',{half:[1,0,1]});
 invalid('tube',[0,0,0],[0,0,0]);
 invalid('triangulate',rings,{z:Infinity});
@@ -388,6 +403,10 @@ for(const operation of ['union','intersection','subtract']){
 check('sdfSlices',entries.get('shape')('sphere'),{count:1,width:33,height:32});
 check('sdfSlices',field,{axis:'x',count:2,width:33,height:32});
 check('sdfMesh',planned,meshSettings);
+const reports=[];
+check('sdfMesh',planned,{resolution:null,maxCells:256,onModelingWork:r=>reports.push(r)});
+assert.equal(reports.length,2);
+assert.deepStrictEqual(reports[0],reports[1]);
 check('renderSDF',planned,{width:9,height:8,shadows:false});
 for(const method of ['surfaceNets','dualContour']){
   const options={method,size:[.35,.42,.4],orientation:[-.23,.15,.24]};

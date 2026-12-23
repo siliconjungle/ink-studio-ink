@@ -1,3 +1,4 @@
+import {randomEdits} from './portmesh-random.mjs';
 import {axes as matrix,point as pack,xyz} from './geometry-values.mjs';
 import {frames,packFrame} from './portmesh-pivot.mjs';
 import {record} from './portmesh-subdivision.mjs';
@@ -11,6 +12,7 @@ const index=rows=>new Map(rows.map(row=>[row.id,row]));
 const cardinal=[[1,0,0],[0,1,0],[0,0,1]];
 
 export function componentEdits(I,C,topology,docs,load,freeze,changes,fallback){
+  const seeded=randomEdits(I,C,topology,freeze);
   const {transform,inverse:invert,apply}=frames(I);
   const plane=Object.fromEntries(['point','resolve','project'].map(k=>[k,(...args)=>load('KIT.authoring.constructionPlane.'+k)(...args)]));
   function unit(v,label,divide=false){
@@ -246,13 +248,18 @@ export function componentEdits(I,C,topology,docs,load,freeze,changes,fallback){
       'camera', 'normal', 'tangent', 'pins', 'falloff', 'snap', 'coincident']))
       throw new TypeError('Use a component transform request');
     const kind=request.operation?.kind;
-    if(['push','fold','randomize','replay-randomize'].includes(kind)||
+    if(['push','fold'].includes(kind)||kind!=='replay-randomize'&&
         request.coincident!==undefined&&request.coincident!==false)return fallback(source,request,context);
     const doc=topology.create(source),special=constraints.includes(kind);
+    if(kind==='replay-randomize')return seeded.replay(doc,request);
+    const random=kind==='randomize'&&seeded.parse(request.operation);
     const mirror=kind==='mirror'&&mirrorOperation(request.operation,request);
     const run=mirror?{kind:3,vector:pack(mirror.normal),reverse:mirror.winding==='reverse'}:
-      special?null:operation(request.operation);
+      special||random?null:operation(request.operation);
     if(special&&request.snap!==undefined)throw new TypeError('Align, flatten, and collapse already define their target');
+    if(random&&request.snap!==undefined)throw new TypeError('Randomize uses the authored bounds as its transform target');
+    if(random?.mode==='individual'&&request.falloff!==undefined)
+      throw new TypeError('Use assembly mode for randomized transforms with connected falloff');
     const { space = 'local', normal, tangent } = request;
     if (!['local', 'world', 'normal', 'plane', 'camera'].includes(space) ||
         space !== 'normal' && (normal !== undefined || tangent !== undefined) || space !== 'camera' && request.camera !== undefined)
@@ -298,7 +305,8 @@ export function componentEdits(I,C,topology,docs,load,freeze,changes,fallback){
       const p=anchor.edge?I.interpolate(...points,anchor.at??.5):points[0];
       snapped=snap(request.snap,xyz(p),doc,frame,context,construction,{...anchor,points:points.map(xyz)});
     }
-    const result=I.transform(basis,op,positions,weights,chosen,faces,snapped?pack(snapped.delta):zero,!!snapped);
+    const result=random?seeded.plan(random,doc,selection,chosen,weights,positions,ordered,slots,basis,
+      request.pivot!==undefined||request.planePivot!==undefined||retainedPivot!==undefined):I.transform(basis,op,positions,weights,chosen,faces,snapped?pack(snapped.delta):zero,!!snapped);
     const changed=result.changed.map(i=>{
       const {id,position:before}=ordered[i],after=xyz(result.after[i]);
       if(!vector(after))throw new RangeError('Transform produced a nonfinite position at '+id);
@@ -318,6 +326,8 @@ export function componentEdits(I,C,topology,docs,load,freeze,changes,fallback){
       ...(mirrored.length&&{faces:mirrored})};
     const document=changed.length||mirrored.length?topology.edit(doc,patch):doc;
     let evidence;
+    if(random)evidence={...result.evidence,replay:{selection,operation:{kind:'replay-randomize',version:1,
+      beforeRevision:topology.revision(doc),afterRevision:topology.revision(document),vertices:patch.vertices}}};
     if(mirror){
       const fullyReflected=ids(1),partialFaces=ids(2),reversed=op.reverse?fullyReflected.slice():[];
       evidence={kind:'mirror',...mirror,fullyReflected,partialFaces,reversed,

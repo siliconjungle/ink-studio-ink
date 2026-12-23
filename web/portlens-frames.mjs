@@ -310,3 +310,58 @@ export function controller(I,original,CameraLens,stage,blend){
   };
   return {channel,control};
 }
+
+export function bindRig(I,load){
+  function bind(world, program, { query = world.lookSnapshot?.query, resolvePart } = {}) {
+    const settings = program.avoidance;
+    const base = { ...world.cam, target: world.cam.target?.slice() };
+    function resolveTarget(row) {
+      if (row.node) {
+        const graph = world.sceneGraph;
+        if (!graph?.has(row.node) || (row.socket && !graph.node(row.node).sockets.includes(row.socket))) return;
+        const f = graph.frame({ node: row.node, ...(row.socket && { socket: row.socket }) });
+        return f.visible ? { point: f.position, rotation: f.matrix } : undefined;
+      }
+      if (row.part) return resolvePart?.(row.part, row.point) ?? { point: row.point };
+      return query?.frame({ entity: row.entity, socket: row.socket });
+    }
+    function sample(time, { shot, channels: overrides = {} } = {}) {
+      const edits=world.timeline?.sample(time).edits??[];
+      const selected=I.cameraEdits(edits.map(({path})=>path[0]==='camera'));
+      const channels={...Object.fromEntries(selected.map(i=>[edits[i].path[1],edits[i].value])),...overrides};
+      const args = { shot, channels, base, resolveTarget };
+      let picker;
+      if (settings?.field && query?.field?.(settings.field)?.type === 'number')
+        args.clearance = (point, { exclude }) => {
+          const result = query.probe(settings.field, point, { exclude: exclude.length > 1 ? exclude : exclude[0] });
+          return result.status === 'ok' ? result.value : Infinity;
+        };
+      else if (settings)
+        args.occlusion = ({ origin, direction, maxDistance, radius, exclude }) => {
+          picker ??= load('KIT.procedural.contributions.create')(world, { time });
+          const origins=[origin,...(radius?I.offsets(point(origin),point(direction),radius).map(xyz):[])];
+          let closest;
+          for (const point of origins) {
+            const hit = picker.ray({
+              origin: point,
+              direction,
+              maxDistance: closest ?? maxDistance,
+              water: false,
+              accept: row =>
+                row.solid &&
+                !exclude.includes(row.target.entity) &&
+                !exclude.includes(row.target.object) &&
+                !settings.ignore.some(selector => load('TargetSelectors.matches')(selector, row.target))
+            }).solid;
+            if (hit) closest = hit.distance;
+          }
+          return closest;
+        };
+      return program.sample(time, args);
+    }
+    world.cameraRig = Object.freeze({ duration: program.duration, shots: program.shots, sample });
+    return world;
+  }
+
+  return bind;
+}

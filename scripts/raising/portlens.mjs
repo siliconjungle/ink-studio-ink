@@ -166,3 +166,40 @@ kernel('outlineSample',Array(5).fill('number'),'(x,y,k,samples,width)=>{'+
   effect.slice(effect.indexOf('const a = (k * Math.PI'),effect.indexOf('if (!inside(sx, sy)) continue;'))
   .replaceAll('node.width','width')+'return {sx,sy};}');
 writeFileSync(new URL('src/portlens_effectmath.ink',root),headers.join('\n')+'\n');
+
+headers.splice(5);
+headers[1]='module StudioLensSignals;';
+const signal=initializers('composite-video');
+kernel('weight',['number','number'],'(bandwidth,i)=>{const sigma='+signal('sigma')+
+  ';return '+declaration('composite-video','kernel').body.getText().match(/=> (Math.exp.*?\*\* 2\))/)[1]+';}');
+kernel('carrier',['number','number','number'],'(phase,phaseRate,time)=>{const movingPhase='+signal('movingPhase')
+  .replace('phaseRate ?', 'phaseRate !== 0 ?')+';const angle='+signal('angle')+';return [Math.cos(angle), Math.sin(angle)];}');
+kernel('byte',['number'],signal('byte'));
+const contour=initializers('kit/p51-contour-ribbons');
+const levelRange=declaration('kit/p51-contour-ribbons','levels').body.statements.find(ts.isVariableStatement);
+kernel('bounds',['number','number','number','number'],'(min,max,step,offset)=>{'+levelRange.getText()+
+  'return {first,count:Math.max(0,last-first+1)};}');
+kernel('mod',['number','number'],contour('mod'));
+writeFileSync(new URL('src/portlens_signals.ink',root),headers.join('\n')+'\n');
+
+headers.splice(5);
+headers[1]='module StudioLensSpectrum;';
+const paintFile='kit/p72-paint-mixing',paint=initializers(paintFile);
+for(const name of ['linear','encoded','ratio'])kernel(name,['number'],paint(name));
+kernel('reflect',['number','number'],'(k,s)=>'+declaration(paintFile,'reflect').body.getText());
+// Fold the pinned analytic CIE observer and Planck illuminant on the fixed 36-band grid.
+// Read only the numeric literals in the Gaussian sums and matrix, never execute source.
+const xyz=JSON.parse(paint('xyzToRgb')),white=JSON.parse(paint('white'));
+const observer=paint('observer').split('=> [')[1].split(']')[0].trim().split(/,\s*\n/);
+const terms=observer.map(row=>Array.from(row.matchAll(/([+-]?)\s*([\d.]+) \* gaussian\(l, ([\d.]+), ([\d.]+), ([\d.]+)\)/g),
+  ([,sign,gain,center,left,right])=>[Number(sign+gain),Number(center),Number(left),Number(right)]));
+if(terms.map(row=>row.length).join()!=='3,2,2'||!paint('light').includes('1.438776877e7 / (l * 6504)'))
+  throw Error('Unexpected paint observer');
+const wavelengths=Array.from({length:36},(_,i)=>380+i*10);
+const illuminant=wavelengths.map(l=>1/(l**5*Math.expm1(1.438776877e7/(l*6504))));
+const samples=wavelengths.map(l=>terms.map(row=>row.reduce((sum,[gain,center,left,right])=>
+  sum+gain*Math.exp(-.5*((l-center)*(l<center?left:right))**2),0)));
+const totals=white.map((_,c)=>samples.reduce((sum,p,i)=>sum+p[c]*illuminant[i],0));
+const responses=samples.map((p,i)=>xyz.map(row=>row.reduce((sum,v,k)=>sum+v*p[k]*illuminant[i]*white[k]/totals[k],0)));
+kernel('response',[],'()=>['+responses.flat().join(',')+']');
+writeFileSync(new URL('src/portlens_spectrum.ink',root),headers.join('\n')+'\n');

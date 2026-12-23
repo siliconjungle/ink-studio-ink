@@ -1,3 +1,5 @@
+import {modelAPI} from './portmesh-model.mjs';
+import {turntable} from './portmesh-turntable.mjs';
 import {componentEdits} from './portmesh-transform.mjs';
 import {pivotAPI} from './portmesh-pivot.mjs';
 import {repairAPI} from './portmesh-repair.mjs';
@@ -17,8 +19,16 @@ import {scene} from './portmesh-scene.mjs';
 import {topology} from './portmesh-topology.mjs';
 
 export function install({ink,provide,original,load=original}){
+  let volume;
+  for(const key of ['fromSdf','camera','perspectiveCamera','observe','silhouette','fit','proxy']){
+    provide('KIT.turntableShape.'+key,(...args)=>{
+      volume??=turntable(ink('portmesh_voxels'),load);
+      return volume[key](...args);
+    },{partial:key==='proxy'});
+  }
   const I=ink('portmesh_core'),uv=surface(I);
   for(const [key,fn] of Object.entries(uv))provide('MeshUV.'+key,fn);
+  provide('KIT.procedural.geometry.inspectUV',uv.inspect);
   // Resolve at call time so peer installers can supply the Ink mipmap kernels.
   const mipmaps=Object.fromEntries(['texture','settings','build'].map(key=>[key,(...args)=>load('SemanticTextureMipmaps.'+key)(...args)]));
   const meshes=scene(I,uv,original('SpriteSurface'),mipmaps,original('SimulationMaterialLayers'));
@@ -34,6 +44,13 @@ export function install({ink,provide,original,load=original}){
   for(const [key,fn] of Object.entries(skin))provide('KIT.meshTopology.skin.'+key,fn,{partial:!['normalizer','inspect'].includes(key)});
   const T=topology(I,retained,original('KIT.procedural.data.freeze'),uv,docs,meshes);
   Object.assign(T,selection(I,retained,docs.read),edits(I,retained,original('KIT.procedural.data'),docs));
+  let models;
+  for(const key of ['fromMesh','fromTopology','fromSdf','fromSculpt','fromPuppet','fromCreature','sampleClips','cageSource','mapModelMeshes']){
+    provide('KIT.model.'+key,(...args)=>{
+      models??=modelAPI(ink('portmesh_model'),load,{create:docs.read,triangulate:T.triangulate,inspect:T.inspect},original('PAL_HEX'));
+      return models[key](...args);
+    },{partial:!['fromMesh','sampleClips'].includes(key)});
+  }
   Object.assign(retained,{inspect:T.inspect,select:T.select,edit:T.edit,revision:T.revision});
   const spatial=Object.fromEntries(['pointIndex','expand','boxOf','overlap'].map(key=>[key,(...args)=>load('KIT.procedural.spatial.'+key)(...args)]));
   retained.reviewOverlaps=T.reviewOverlaps=overlapAPI(docs,retained,()=>ink('portmesh_audit'));
@@ -62,7 +79,7 @@ export function install({ink,provide,original,load=original}){
   };
   let patch;
   T.planRetopology=(...args)=>{
-    patch??=retopology(ink('portmesh_patch'),retained,docs,spatial,original('KIT.procedural.data.freeze'),
+    patch??=retopology(ink('portmesh_patch'),ink('portmesh_project'),retained,docs,spatial,original('KIT.procedural.data.freeze'),
       volume=>load('KIT.procedural.sculptMasks.field')(volume));
     return patch(...args);
   };
@@ -71,7 +88,7 @@ export function install({ink,provide,original,load=original}){
     (...args)=>load('KIT.procedural.motion.geometryMorph')(...args));
   for(const [key,fn] of Object.entries(shapes))provide('KIT.meshTopology.shapeKeys.'+key,fn,{partial:key!=='status'});
   T.planRepair=repairAPI(I,retained,docs,original('KIT.procedural.data'),
-    ()=>ink('portmesh_patch'),facingChanges(I));
+    ()=>ink('portmesh_patch'),facingChanges(I),()=>ink('portmesh_audit'));
   Object.assign(T,modifiers(I,retained,meshes,original('KIT'),docs.read));
   for(const [key,fn] of Object.entries(T))provide('KIT.meshTopology.'+key,fn,{partial:!['planPivot','reviewOverlaps','health','uv.inspect','select','inspect','revision','tintRemapSettings'].includes(key)});
 }

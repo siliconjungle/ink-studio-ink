@@ -1,8 +1,9 @@
+import {polygonize} from './portscene-extraction.mjs';
 import {sampledSDFTrace} from './geometry-sampled.mjs';
 import {point as vec,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 
-export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,integer,range,vector,pixels,fieldPlan}) {
+export function fields(I,{KIT:K,load,AreaLights,CameraLens,SceneOptics},{A,color,integer,range,vector,pixels,fieldPlan}) {
   const P=K.procedural, V=K.V;
   // Keep native fields and their WeakMap-backed sampling, interval and tag plans.
   const {sdfSampler:sampler,sdfTags:tagSampler,sdfTagCatalog:tagCatalog,transformSDF,tagSDF:tag,
@@ -56,7 +57,7 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
   }
 
   function sdfMesh(source, { bounds: explicitBounds, time = 0, color: tint = '#b7bccb', ...options } = {}) {
-    return K.sdf.toMesh(sampler(source, time), { ...options, bounds: extent(source, explicitBounds), color: color(tint) });
+    return polygonize(I,load,sampler(source,time),extent(source,explicitBounds),{...options,color:color(tint)});
   }
 
   function slices(source, { width = 32, height = 32, count = 20, axis = 'z', bounds: explicitBounds, time = 0,

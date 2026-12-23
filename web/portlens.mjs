@@ -1,7 +1,12 @@
+import {temporal} from './portlens-history.mjs';
+import {pigments} from './portlens-paint.mjs';
+import {anchorGeometry} from './portlens-anchors.mjs';
+import {contours} from './portlens-contour.mjs';
+import {rasterGraph} from './portlens-raster.mjs';
 import {renderer} from './portlens-path.mjs';
 import {lightingRoom} from './portlens-room.mjs';
 import {headless} from './portlens-headless.mjs';
-import {captures} from './portlens-capture.mjs';
+import {captures,directAtlas} from './portlens-capture.mjs';
 import {transport} from './portlens-transport.mjs';
 import {graphUtilities} from './portlens-graph.mjs';
 import {effects} from './portlens-effects.mjs';
@@ -10,7 +15,7 @@ import {inspection} from './portlens-inspect.mjs';
 import {gait} from './portlens-gait.mjs';
 import {scan} from './portlens-scan.mjs';
 import {stages,contract} from './portlens-stages.mjs';
-import {rig,graph,outputs,controller} from './portlens-frames.mjs';
+import {rig,graph,outputs,controller,bindRig} from './portlens-frames.mjs';
 import {camera} from './portlens-camera.mjs';
 import {staging} from './portlens-staging.mjs';
 import {reflections,detail,proxy} from './portlens-reflection.mjs';
@@ -124,13 +129,16 @@ export function installRendering({ink,provide}){
   for(const [group,api] of Object.entries(rendering(ink('portlens_render'))))
     for(const [key,fn] of Object.entries(api))provide('KIT.rendering.'+group+'.'+key,fn);
 }
-export function installFrames({ink,original,provide}){
+export function installFrames({ink,original,provide,load=original}){
   const I=ink('portlens_frames'),K=ink('portlens_motion');
   const lens=camera(ink('portlens_core'),ink('portlens_scalar'));
   const api=rig(I,K,lens);
   for(const [key,fn] of Object.entries(api))provide('KIT.cameraRig.'+key,fn);
   const stage=staging(ink('portlens_core'),ink('portlens_scalar'),lens,ink('portlens_targets'));
-  for(const [key,fn] of Object.entries(controller(I,original,lens,stage,api.blend)))
+  const controls=controller(I,load,lens,stage,api.blend);
+  provide('KIT.cameraControl',controls.control,{partial:true});
+  provide('KIT.cameraRig.bind',bindRig(I,load),{partial:true});
+  for(const [key,fn] of Object.entries(controls))
     provide('KIT.cameraRig.'+key,fn,{partial:true});
   for(const [key,fn] of Object.entries(graph(I,K)))provide('KIT.renderGraph.'+key,fn,{partial:key==='replay'});
   for(const [key,fn] of Object.entries(outputs(I,original('KIT.renderOutputs.is'))))
@@ -188,7 +196,57 @@ export function installRenderer({ink,load,original,provide}){
   const api=renderer(ink('portlens_path'),ink('portlens_headless'),load,original('studio.render'));
   for(const [key,fn] of Object.entries(api)) provide('studio.'+key,fn,{partial:true});
 }
+export function installAtlas({ink,load,provide}){
+  const api=directAtlas(ink('portlens_atlas'),ink('portlens_signals'),ink('portlens_capture'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.cameraAtlas.'+key,fn,{partial:key==='create'||key==='raster'});
+}
+export function installRaster({ink,provide,load}){
+  for(const [key,fn] of Object.entries(rasterGraph(ink('portlens_raster'),load)))
+    provide('KIT.renderGraph.'+key,fn,{partial:key==='scheduleTable'||key==='windowFrame'});
+}
+export function installPacing({ink,provide}){
+  const I=ink('portlens_pacing');
+  provide('KIT.rendering.framePacing.create',function create(levels=[1296000,991440,756000,576000]){
+    const pixels=Array.from(levels);
+    if(!pixels.length||pixels.some((n,i)=>!Number.isSafeInteger(n)||n<1||i>0&&n>=pixels[i-1]))
+      throw new RangeError('Pixel budgets must be positive integers, highest first');
+    let state=I.initial();
+    return {
+      sample(now,playing){state=I.sample(state,Number(now),!!playing,pixels.length);},
+      get pixels(){return pixels[state.quality.level];}
+    };
+  });
+  provide('KIT.rendering.spatialGrade.mask',name=>{
+    const {kind,field,space,interpolation}=I.mask();
+    return {type:kind,field,path:[name],space,interpolation};
+  });
+}
+export function installContours({ink,load,provide}){
+  const api=contours(ink('portlens_contour'),ink('portlens_signals'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.contour.'+key,fn,{partial:!['levels','bands'].includes(key)});
+}
+export function installAnchorGeometry({ink,load,provide}){
+  for(const [key,fn] of Object.entries(anchorGeometry(ink('portlens_anchors'),load)))
+    provide('KIT.materialisation.'+key,fn,{partial:true});
+}
+export function installPigments({ink,load,provide}){
+  for(const [key,fn] of Object.entries(pigments(ink('portlens_paint'),load)))
+    provide('KIT.paint.'+key,fn,{partial:true});
+}
+export function installHistory({ink,load,provide}){
+  for(const [key,fn] of Object.entries(temporal(ink('portlens_history'),load)))
+    provide('KIT.renderGraph.'+key,fn,{partial:true});
+}
 export function install(studio){
+  installHistory(studio);
+  installPigments(studio);
+  installAnchorGeometry(studio);
+  installContours(studio);
+  installPacing(studio);
+  installRaster(studio);
+  installAtlas(studio);
   installRenderer(studio);
   installRoom(studio);
   installHeadless(studio);

@@ -6,7 +6,7 @@ export const vector=p=>Array.isArray(p)&&p.length===3&&Array.from(p).every(n=>fi
 export const id=s=>typeof s==='string'&&s.trim().length>0&&s.length<=96;
 const zero=point([0,0,0]);
 
-export function projections(I,api,docs,spatial,field){
+export function projections(I,api,docs,spatial,field,P){
   function direction(raw,label){
     if(!vector(raw)||I.vectorLength(point(raw))<1e-8)throw new TypeError(label+' needs a nonzero XYZ direction');
     return I.unitVector(point(raw));
@@ -118,7 +118,8 @@ export function projections(I,api,docs,spatial,field){
         throw new TypeError('A retopology field needs a named SDF or a box or sphere volume');
       const sample=raw.volume?field(raw.volume):context.sdf?.(object);
       if(typeof sample!=='function')throw new RangeError('No signed form for retopology: '+object);
-      return {label,project:fieldProject(sample,options)};
+      const project=fieldProject(sample,options);
+      return {label,batch:jobs=>jobs.map(({seed,limit})=>project(seed,limit))};
     }
     if(!record(raw,['kind','document','object','part','revision'])||raw.document!==undefined&&object!==undefined||
       kind==='scan-proxy'&&raw.document===undefined&&object===undefined)
@@ -127,20 +128,21 @@ export function projections(I,api,docs,spatial,field){
     if(!source)throw new RangeError('No retained retopology mesh '+object);
     const surface=docs.read(source),revision=api.revision(surface);
     if(raw.revision!==undefined&&raw.revision!==revision)throw new RangeError('Stale retopology reference revision');
-    const {triangles}=input(surface);
+    if(!surface.faces.length)throw new RangeError('Select at least one mesh face for each Boolean operand');
+    const vertices=new Map(surface.vertices.map(v=>[v.id,point(v.position)]));
+    const triangles=Array.from(docs.trianglesOf(surface),({face,local})=>({face:face.id,corners:local.map(i=>face.corners[i])}));
     if(triangles.length>40000)throw new RangeError('The retopology reference exceeds 40000 triangles');
-    const tree=spatial.pointIndex(triangles);
+    const tree=P.prepare(triangles.map(t=>t.corners.map(c=>vertices.get(c.vertex))));
     const {along,facing,minFacing,tolerance}=options;
-    return {label:{...label,mesh:surface.id,revision},project(seed,limit){
-      const q={seed:point(seed),along:along??zero,directed:!!along,facing,minFacing,tolerance,limit};
-      const bounds=I.search(q),rows=[];
-      tree.box({min:xyz(bounds.min),max:xyz(bounds.max)},row=>{rows.push(row.t);});
-      const hits=along?I.rays(q,rows):[];
-      const result=I.project(q,rows,hits);
-      if(result.distance<0)return null;
-      const row=triangles[result.id];
-      return {point:xyz(result.p),normal:xyz(row.t.normal),distance:result.distance,
-        face:row.face.id,triangle:row.corners,barycentric:xyz(result.weights)};
+    const q={seed:zero,along:along??zero,directed:!!along,facing,minFacing,tolerance,limit:0};
+    return {label:{...label,mesh:surface.id,revision},batch(jobs){
+      const results=P.project(tree,q,jobs.map(({seed,limit})=>({seed:point(seed),limit})));
+      return results.map(result=>{
+        if(result.distance<0)return null;
+        const row=triangles[result.id];
+        return {point:xyz(result.p),normal:xyz(tree.rows[result.id].normal),distance:result.distance,
+          face:row.face,triangle:row.corners.map(c=>c.id),barycentric:xyz(result.weights)};
+      });
     }};
   }
   function intersections(document,tolerance,maxWork,selection){

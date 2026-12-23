@@ -1,3 +1,4 @@
+import {functions as project} from '../build/portmesh/project.mjs';
 import {functions as audit} from '../build/portmesh/audit.mjs';
 import {functions as patch} from '../build/portmesh/patch.mjs';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import {install} from '../web/portmesh.mjs';
 
 const {near,random,report}=suite('Mesh health and repair');
 const T=original.KIT.meshTopology,A={};
-install({ink:key=>{if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
+install({ink:key=>{if(key==='portmesh_project')return project;if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
   original:key=>key.split('.').reduce((v,k)=>v[k],original),
   provide:(key,fn)=>{if(key.startsWith('KIT.meshTopology.'))A[key.slice(17)]=fn;}});
 function check(name,...args){
@@ -80,6 +81,8 @@ for(const projection of [{maxDistance:.2,direction:[0,0,-1]},{maxDistance:.2,nor
   check(plan,target,{...request,projection});
   check(plan,target,{...request,projection,surface:{kind:'sdf',object:'plane'}},{sdf:()=>((x,y,z)=>z)});
 }
+check(plan,target,{...request,size:[5,6],projection:{maxDistance:.2,maxDeviation:.001},
+  surface:{kind:'sdf',object:'curve'}},{sdf:()=>((x,y,z)=>z-.02*Math.sin(x*17))});
 const guides=[{id:'g',kind:'seam',axis:'row',index:1,points:[[0,.5,0],[1,.5,0]]},
   {id:'side',kind:'flow',axis:'column',index:1,points:[[.33,0,0],[.33,1,0]]}];
 check(plan,target,{...request,guides,pins:[{kind:'silhouette',at:[2,1],position:[.65,.5,.01]}]});
@@ -151,6 +154,12 @@ const tiles=T.create({id:'tiles',vertices:Array.from({length:6},(_,i)=>({id:'v'+
   uv:[((k+i)%3)/2,Math.floor(k/3)],attributes:{tint:[.5,.5,1],scale:1}}))}))});
 const merge={kind:'merge-tiles',faces:['face0','face1']};
 fixing(tiles,merge);
+const painted=T.create({...tiles,skin:{joints:['hand','base']},
+  vertices:tiles.vertices.map((v,i)=>({...v,weights:i===2?{hand:1}:{base:1}})),
+  faces:tiles.faces.map((f,i)=>({...f,corners:f.corners.map((c,j)=>({...c,
+    ...(i&&j===1&&{normal:[0,0,1]}),attributes:{...c.attributes,'uv/1':[i*.2,j*.1],scale:i+1,tint:[.4+i*.2,.3,1]}}))}))});
+fixing(painted,merge);
+fixing(painted,{...merge,mode:'force'});
 const loss=T.edit(tiles,{faces:[{...tiles.faces[0],material:'other'}]});
 fixing(loss,merge);
 fixing(loss,{...merge,mode:'force'});
@@ -170,6 +179,9 @@ check(boolean,combined,{id:'same-mesh',revision:T.revision(combined),operation:'
 fails(boolean,solid,{...args(solid,tool),solver:{kind:'sdf'}});
 const weighted=T.create({...cases[6],skin:{joints:['a','b']},vertices:cases[6].vertices.map((v,i)=>({...v,
   weights:i<3?{a:1}:{b:1}}))});
+for(const change of [{weights:'match'},{weights:'keep',remove:['v/1']}]){
+  fails(repair,weighted,{revision:T.revision(weighted),operations:[{kind:'weld',keep:'v/0',remove:['v/3'],maxDistance:0,...change}]});
+}
 fixing(weighted,{kind:'weld',keep:'v/0',remove:['v/3','v/6'],maxDistance:0,weights:'average'});
 const stamped=T.edit(reference,{faces:[{...reference.faces[0],corners:reference.faces[0].corners.map(c=>({...c,uv:[.3,.4]}))}]});
 fixing(stamped,{kind:'join-triangles',edge:shared});

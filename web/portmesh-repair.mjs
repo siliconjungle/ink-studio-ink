@@ -3,7 +3,7 @@ import {point as pack,xyz} from './geometry-values.mjs';
 import {resolve} from './portmesh-layout.mjs';
 import {subdivision,crossesWinding,record} from './portmesh-subdivision.mjs';
 
-export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
+export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes,audit){
   const format='ink-studio/mesh-repair';
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const index=rows=>new Map(rows.map(row=>[row.id,row]));
@@ -32,23 +32,24 @@ export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
       throw new TypeError('Weld needs a retained vertex, distinct removed vertices, and a nonnegative maximum distance');
     const vertices = index(doc.vertices), keeper = vertices.get(op.keep), removed = [...op.remove].sort();
     if (!keeper || removed.some(id => !vertices.has(id))) throw new RangeError('Unknown weld vertex');
-    const source = removed.map(id => vertices.get(id));
-    if (source.some(row => I.duplicateDistance(pack(row.position),pack(keeper.position),op.maxDistance)<0))
-      throw new RangeError('Weld vertices exceed the maximum distance');
-    const policy = op.weights ?? 'match';
-    if (policy === 'match' && source.some(row => !equal(row.weights, keeper.weights)))
-      throw new RangeError('Weld weights differ. Choose keep or average to resolve them');
-    const verticesToUpdate = [];
-    if (policy === 'average') {
-      const rows = [keeper, ...source], names = [...new Set(rows.flatMap(row => Object.keys(row.weights ?? {})))].sort();
-      if (names.length) verticesToUpdate.push({ ...keeper, weights: Object.fromEntries(names.map(name =>
-        [name,I.weightAverage(rows.map(row=>Object.hasOwn(row.weights??{},name)?row.weights[name]:0))]))});
-    }
-    const remapped=new Set(removed),swap=id=>remapped.has(id)?keeper.id:id;
+    const rows=[keeper,...removed.map(id=>vertices.get(id))];
+    const policy=op.weights??'match';
+    const names=policy==='average'?[...new Set(rows.flatMap(v=>Object.keys(v.weights??{})))].sort():[];
+    const slots=new Map(doc.vertices.map((v,i)=>[v.id,i])),remapped=new Set(removed);
+    const signatures=new Map(),mask=doc.vertices.map(v=>remapped.has(v.id)),keep=slots.get(keeper.id);
+    const plan=I.planWeldEdit(doc.vertices.map(v=>pack(v.position)),mask,keep,op.maxDistance,
+      doc.vertices.map(v=>{
+        const key=JSON.stringify(v.weights);
+        if(!signatures.has(key))signatures.set(key,signatures.size);
+        return signatures.get(key);
+      }),names.map(name=>rows.map(v=>Object.hasOwn(v.weights??{},name)?v.weights[name]:0)),
+      doc.edges.map(e=>e.vertices.map(id=>slots.get(id))));
+    if(!plan.distancesOk)throw new RangeError('Weld vertices exceed the maximum distance');
+    if(policy==='match'&&!plan.weightsOk)throw new RangeError('Weld weights differ. Choose keep or average to resolve them');
+    const verticesToUpdate=names.length?[{...keeper,weights:Object.fromEntries(names.map((name,i)=>[name,plan.averages[i]]))}]:[];
+    const swap=id=>doc.vertices[plan.ids[slots.get(id)]].id;
     const faces=[],removeFaces=[],corners=[];
-    const slots=new Map(doc.vertices.map((v,i)=>[v.id,i]));
-    const edits=I.weldRings(doc.faces.map(f=>f.corners.map(c=>slots.get(c.vertex))),
-      doc.vertices.map(v=>remapped.has(v.id)),slots.get(keeper.id));
+    const edits=I.weldRings(doc.faces.map(f=>f.corners.map(c=>slots.get(c.vertex))),mask,keep);
     for(const [i,face] of doc.faces.entries()){
       const edit=edits[i];
       if(!edit.changed)continue;
@@ -72,9 +73,9 @@ export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
     }
     const next = topology.edit(doc, { vertices: verticesToUpdate, removeVertices: removed, faces, removeFaces });
     const nextEdge = new Map(next.edges.map(edge => [JSON.stringify(edge.vertices), edge.id]));
-    const edges = doc.edges.flatMap(edge => {
-      if (!edge.vertices.some(id => remapped.has(id))) return [];
-      const id = nextEdge.get(JSON.stringify(edge.vertices.map(swap).sort()));
+    const edges = doc.edges.flatMap((edge,i) => {
+      if(!plan.edges[i].length)return [];
+      const id=nextEdge.get(JSON.stringify(plan.edges[i].map(j=>doc.vertices[j].id).sort()));
       return id ? [{ from: edge.id, to: id }] : [];
     });
     return { document: next, links: { corners, edges },
@@ -288,46 +289,61 @@ export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
     pinned:(c,set)=>Boolean(set?c.uvPins?.[set]:c.uvPinned),
     seam:(e,set)=>Boolean(set?e.uvSeams?.[set]:e.uvSeam)
   };
-  const sameUV=(a,b,epsilon=1e-6)=>I.deviation(a,b)<=epsilon;
   const rotate=(rows,start)=>I.rotateRing(rows.length,start).map(i=>rows[i]);
   function facePlane(g,ring){
     const point=c=>pack(g.vertices.get(c.vertex).position);
     const basis=I.chartFrame(...ring.map(point));
     if(!basis.size)throw new RangeError('Dissolve needs a stable face plane');
-    return c=>I.coordinates(basis,point(c));
+    return basis;
   }
   const layout = corner => Object.entries(meshCornerTint.generic(corner) ?? {}).map(([key,value])=>
     [key,Array.isArray(value) ? value.length : 0]);
   const weights = (g,corner) => g.vertices.get(corner.vertex).weights ?? {};
   const weight = (g,corner,channel) => Object.hasOwn(weights(g,corner),channel) ? weights(g,corner)[channel] : 0;
-  const blend=(rows,x,y)=>I.chartBlend(...rows,x,y);
   const tint=(row,mode='multiply')=>meshCornerTint.stream(row,mode);
-  function dissolveMapping(doc,g,face,corners,tolerance){
-    const [a,b,c]=faceTriangles(doc,[face.id]).get(face.id)[0].map(id=>g.corners.get(id));
-    const coordinates = facePlane(g,[a,b,c]), attributeLayout = layout(a);
-    if (corners.some(corner => !equal(corner.normal, a.normal)))
-      throw new RangeError('Dissolve would change authored corner normal interpolation');
-    if (corners.some(corner => !equal(layout(corner), attributeLayout)))
-      throw new RangeError('Dissolve would merge different corner attribute layouts');
-    const channels = [...new Set(corners.flatMap(corner => Object.keys(weights(g,corner))))];
-    for (const corner of corners) {
-      const {distance,x,y} = coordinates(corner);
-      if (Math.abs(distance) > tolerance) throw new RangeError('Dissolve would remove a geometric crease');
-      const uv = blend([a.uv,b.uv,c.uv],x,y);
-      if (!sameUV(corner.uv, uv)) throw new RangeError('Dissolve would change the face UV interpolation');
-      for (const [channel, width] of attributeLayout) {
-        const values = [a, b, c, corner].map(row => width ? row.attributes[channel] : [row.attributes[channel]]);
-        if(I.deviates(...values,x,y))
-          throw new RangeError('Dissolve would change corner attribute interpolation for ' + channel);
-      }
-      if (!sameUV(tint(corner,doc.tintBlend),blend([a,b,c].map(row=>tint(row,doc.tintBlend)),x,y),1e-6))
-        throw new RangeError('Dissolve would change corner tint interpolation');
-      for (const channel of channels) {
-        const expected = I.repairAffine(weight(g,a,channel),weight(g,b,channel),weight(g,c,channel),x,y);
-        if (!sameUV([weight(g,corner,channel)],[expected]))
-          throw new RangeError('Dissolve would change weight interpolation for ' + channel);
-      }
+  function registration(g,reference,corners,mode,tiles,tolerance=0){
+    const [first]=reference,basis=facePlane(g,reference),attributeLayout=layout(first);
+    if(!tiles){
+      if(corners.some(c=>!equal(c.normal,first.normal)))
+        throw new RangeError('Dissolve would change authored corner normal interpolation');
+      if(corners.some(c=>!equal(layout(c),attributeLayout)))
+        throw new RangeError('Dissolve would merge different corner attribute layouts');
     }
+    const channels=[],encoded=[];
+    function add(field,read,message,attribute=false){
+      const [a,b,c]=reference.map(read);
+      encoded.push({a,b,c,attribute});
+      channels.push({field,read,message});
+    }
+    for(const set of tiles?[0,...MaterialUV.setsOf(first)]:[0])
+      add({kind:'uv-interpolation',set},row=>MaterialUV.uv(row,set),'the face UV interpolation');
+    for(const [attribute,width] of attributeLayout){
+      if(tiles&&MaterialUV.isKey(attribute))continue;
+      add({kind:'attribute-interpolation',attribute},row=>width?row.attributes[attribute]:[row.attributes[attribute]],
+        'corner attribute interpolation for '+attribute,true);
+    }
+    add({kind:'attribute-interpolation',attribute:'tint'},row=>tint(row,mode),'corner tint interpolation');
+    const joints=[...new Set(corners.flatMap(c=>Object.keys(weights(g,c))))];
+    for(const joint of tiles?joints.sort():joints)
+      add({kind:'weight-interpolation',joint},row=>[weight(g,row,joint)],'weight interpolation for '+joint);
+    const normals=new Map();
+    function normalId(c){
+      const key=JSON.stringify(c.normal);
+      if(!normals.has(key))normals.set(key,normals.size);
+      return normals.get(key);
+    }
+    const inputs=corners.map(c=>({point:pack(g.vertices.get(c.vertex).position),normal:normalId(c),
+      values:channels.map(info=>info.read(c))}));
+    const errors=audit().registration(basis,encoded,inputs,reference.map(normalId),tiles,tolerance);
+    return {errors,channels,inputs};
+  }
+  function dissolveMapping(doc,g,face,corners,tolerance){
+    const reference=faceTriangles(doc,[face.id]).get(face.id)[0].map(id=>g.corners.get(id));
+    const {errors,channels}=registration(g,reference,corners,doc.tintBlend,false,tolerance);
+    if(!errors.length)return;
+    const first=errors[0];
+    if(!first.kind)throw new RangeError('Dissolve would remove a geometric crease');
+    throw new RangeError('Dissolve would change '+channels[first.channel].message);
   }
 
   function outside(face, use) {
@@ -461,38 +477,15 @@ export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
     return blockers ? {document:doc,links:{},effect,blockers} : {document:joined,links,effect};
   }
 
-  function tileRegistration(g, faces, reference, mode) {
-    const corners = faces.flatMap(face=>face.corners);
-    const coordinates = facePlane(g,reference);
-    const position=c=>pack(g.vertices.get(c.vertex).position);
-    const span=I.chartSpan(I.chartFrame(...reference.map(position)),corners.map(position));
-    const uvSets = [0,...MaterialUV.setsOf(reference[0])];
-    const attributes = layout(reference[0]).filter(([key])=>!MaterialUV.isKey(key));
-    const joints = [...new Set(corners.flatMap(corner=>Object.keys(weights(g,corner))))].sort();
-    const issues = [];
-    for (const face of faces) for (const corner of face.corners) {
-      const {distance,x,y} = coordinates(corner);
-      if (Math.abs(distance) > 1e-7*span)
-        issues.push({kind:'geometry-interpolation',face:face.id,corner:corner.id,planeDistance:distance});
-      const compare = (kind, channel, values, actual) => {
-        const expected = blend(values,x,y);
-        if (!sameUV(actual,expected,1e-9)) issues.push({kind,...channel,face:face.id,corner:corner.id,actual,expected});
-      };
-      for (const set of uvSets)
-        compare('uv-interpolation',{set},reference.map(row=>MaterialUV.uv(row,set)),MaterialUV.uv(corner,set));
-      for (const [key,width] of attributes) {
-        const value = row=>width ? row.attributes[key] : [row.attributes[key]];
-        compare('attribute-interpolation',{attribute:key},reference.map(value),value(corner));
-      }
-      compare('attribute-interpolation',{attribute:'tint'},reference.map(row=>tint(row,mode)),tint(corner,mode));
-      for (const joint of joints) {
-        const value = row=>[weight(g,row,joint)];
-        compare('weight-interpolation',{joint},reference.map(value),value(corner));
-      }
-      if (reference.some(row=>!equal(row.normal,corner.normal))) issues.push({
-        kind:'corner-shading',face:face.id,corner:corner.id,normal:corner.normal ?? null});
-    }
-    return issues;
+  function tileRegistration(g,faces,reference,mode){
+    const corners=faces.flatMap(face=>face.corners),owners=faces.flatMap(f=>f.corners.map(()=>f.id));
+    const {errors,channels,inputs}=registration(g,reference,corners,mode,true);
+    return errors.map(({corner:i,channel:j,kind,expected,distance})=>{
+      const face=owners[i],corner=corners[i].id;
+      if(kind===0)return {kind:'geometry-interpolation',face,corner,planeDistance:distance};
+      if(kind===2)return {kind:'corner-shading',face,corner,normal:corners[i].normal??null};
+      return {...channels[j].field,face,corner,actual:inputs[i].values[j],expected};
+    });
   }
 
   function mergeTiles(doc, op) {

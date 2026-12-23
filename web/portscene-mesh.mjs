@@ -155,44 +155,14 @@ export function scene(I,{AreaLights,load}) {
     return clipMesh(I,mesh,planes,cap,()=>color(capColor));
   }
 
-  const probesPerCell = 16;
-
   function selection(value, count, name) {
-    if (value === undefined) return;
+    if (value === undefined) return {all:true,ids:[]};
     if (!list(value) || value.length > count)
       throw new RangeError('Invalid mesh scramble ' + name);
-    const sorted = Array.from(value);
-    if (!sorted.every(id => integer(id, 0, count - 1))) throw new RangeError('Invalid mesh scramble ' + name);
-    const ids = new Set(sorted.sort((a, b) => a - b));
-    if (ids.size !== value.length) throw new RangeError('Duplicate mesh scramble ' + name);
-    return ids;
-  }
-
-  function donorGrid(points, donors, inside, size) {
-    const cells = new Map();
-    const site = id => points[id].map(n => I.cell(n,size));
-    const ids = donors ?? points.keys();
-    for (const id of ids) {
-      if (!inside[id]) continue;
-      const key = site(id).join(',');
-      if (!cells.has(key)) cells.set(key, []);
-      cells.get(key).push(id);
-    }
-    return function* near(id, dice) {
-      const [x, y, z] = site(id);
-      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const cell = cells.get([x + dx, y + dy, z + dz].join(','));
-        if (!cell) continue;
-        const start = I.pick(0,cell.length,dice());
-        for (let n = 0; n < Math.min(cell.length, probesPerCell); n++) yield cell[(start + n) % cell.length];
-      }
-    };
-  }
-
-  function randomStream(label,seed){
-    const origin=I.seedFor(Array.from(label,c=>c.charCodeAt(0)),seed>>>0)||1;
-    let index=0;
-    return ()=>I.draw(origin,index++);
+    const ids = Array.from(value);
+    if (!ids.every(id => integer(id, 0, count - 1))) throw new RangeError('Invalid mesh scramble ' + name);
+    if (new Set(ids).size !== value.length) throw new RangeError('Duplicate mesh scramble ' + name);
+    return {all:false,ids};
   }
 
   function scrambleIndices(source, options = {}) {
@@ -207,74 +177,33 @@ export function scene(I,{AreaLights,load}) {
     const value = indexed(source), { pos, tri } = value, count = tri.length / 3;
     const faces = selection(options.faces, count, 'faces');
     const donors = selection(options.donors, pos.length / 3, 'donors');
-    const box = options.bounds === undefined ? null : bounds(options.bounds);
-    const points = Array.from({ length: pos.length / 3 }, (_, i) => pos.subarray(i * 3, i * 3 + 3));
-    const inside = Uint8Array.from(points, point => !box || point.every((n, axis) => I.within(n,box.min[axis],box.max[axis])));
-    const eligible = [];
-    for (let face = 0; face < count; face++) {
-      const i = face * 3;
-      if ((!faces || faces.has(face)) && inside[tri[i]] && inside[tri[i + 1]] && inside[tri[i + 2]]) eligible.push(face);
-    }
-    const changes = [];
-
-
-    function redirect(face, corner, to) {
-      const i = face * 3, from = tri[i + corner], a = tri[i + (corner + 1) % 3], b = tri[i + (corner + 2) % 3];
-      if (to === from || to === a || to === b) return;
-      const pa = points[a], pb = points[b], prev = points[from], next = points[to];
-      const displacement = I.displacement(vec(pa),vec(pb),vec(prev),vec(next),minDisplacement,maxDisplacement);
-      if (displacement) return {face,corner,from,to,displacement};
-    }
-
-    let attemptedFaces;
-    if (edits !== undefined) {
-      const selected = new Set(eligible), touched = new Set();
-      for (const edit of edits) {
-        if (!record(edit) || Object.keys(edit).some(key => !['face', 'corner', 'vertex'].includes(key)) ||
-            !selected.has(edit.face) || touched.has(edit.face) || !integer(edit.corner, 0, 2) ||
-            !integer(edit.vertex, 0, points.length - 1) || !inside[edit.vertex] || donors && !donors.has(edit.vertex))
-          throw new RangeError('Invalid mesh corner edit or multiple edits on a face');
-        const change = redirect(edit.face, edit.corner, edit.vertex);
-        if (!change) throw new RangeError('Corner edit exceeds displacement limits or degenerates the face');
-        touched.add(edit.face);
-        changes.push(change);
-      }
-      attemptedFaces = edits.length;
-    } else {
-      attemptedFaces = I.attempts(maxFaces,amount,eligible.length);
-      if (attemptedFaces) {
-        const near = donorGrid(points, donors, inside, maxDisplacement);
-        const dice = randomStream('mesh-index-selection',seed);
-        for (let i = 0; i < attemptedFaces; i++) {
-          const pick = I.pick(i,eligible.length,dice());
-          [eligible[i], eligible[pick]] = [eligible[pick], eligible[i]];
-          const face = eligible[i], local = randomStream('mesh-index:'+face,seed);
-          const start = I.pick(0,3,local());
-          for (let n = 0; n < 3; n++) {
-            const corner = (start + n) % 3;
-            let change, matches = 0;
-            for (const donor of near(tri[face * 3 + corner], local)) {
-              const candidate = redirect(face, corner, donor);
-              if (candidate && I.replaceCandidate(local(),++matches)) change = candidate;
-            }
-            if (change) {
-              changes.push(change);
-              break;
-            }
-          }
-        }
+    const box = options.bounds === undefined ? {min:[-1e6,-1e6,-1e6],max:[1e6,1e6,1e6]} : bounds(options.bounds);
+    const points=Array.from({length:pos.length/3},(_,i)=>vec(pos.subarray(i*3,i*3+3)));
+    const requests=Array.from(edits??[],edit=>{
+      if(!record(edit)||Object.keys(edit).some(key=>!['face','corner','vertex'].includes(key))||
+          !integer(edit.face,0,count-1)||!integer(edit.corner,0,2)||!integer(edit.vertex,0,points.length-1))
+        return {valid:false,face:0,corner:0,vertex:0};
+      return {valid:true,face:edit.face,corner:edit.corner,vertex:edit.vertex};
+    });
+    const {indices,changes,error,...report}=I.scramble({points,tri,lo:minDisplacement,hi:maxDisplacement},
+      faces,donors,vec(box.min),vec(box.max),edits!==undefined,requests,maxFaces,amount,seed>>>0);
+    if(error===1)throw new RangeError('Invalid mesh corner edit or multiple edits on a face');
+    if(error===2)throw new RangeError('Corner edit exceeds displacement limits or degenerates the face');
+    // Integer indices in the Ink ABI erase the sign of an authored zero.
+    if(requests.length){
+      const authored=new Map(requests.map(row=>[row.face,row]));
+      for(const row of changes){
+        const input=authored.get(row.face);
+        row.face=input.face;
+        row.corner=input.corner;
+        row.to=input.vertex;
       }
     }
-    changes.sort((a, b) => a.face - b.face);
-    let largestDisplacement = 0;
-    for (const change of changes) {
-      tri[change.face * 3 + change.corner] = change.to;
-      largestDisplacement = I.upper(largestDisplacement,change.displacement);
-    }
-    return { value, changes, report: { eligibleFaces: eligible.length, attemptedFaces, changedFaces: changes.length,
-      largestDisplacement } };
+    if(!requests.length&&edits===undefined&&report.attemptedFaces===0&&
+        (Object.is(amount,-0)||Object.is(maxFaces,-0)))report.attemptedFaces=-0;
+    tri.set(indices);
+    return {value,changes,report};
   }
-
 
   function light(kind, options = {}) {
     const { id = kind, ...settings } = options;

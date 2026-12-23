@@ -177,3 +177,8 @@ pub fn skip(g:Grid,p:r.Point,d:r.Point)->Skip {
     let z=exit(g.b.min.z,g.b.max.z,g.step.z,g.side,b.z,p.z,d.z);
     return Skip{id:key(g,b),distance:m.max(0f64,m.min(x,m.min(y,z))-1e-7f64)};
 }
+
+record Work {cells:u32,vertices:u32,triangles:u32,}
+pub fn remeshCounts(cells:u32,positions:u32,indices:u32)->Work {
+    return Work{cells:cells,vertices:quot_or(positions,3,0),triangles:quot_or(indices,3,0)};
+}

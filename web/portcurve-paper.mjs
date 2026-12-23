@@ -3,7 +3,11 @@ import {numberValue} from './numeric-values.mjs';
 export function paper(I,load){
   const service=path=>(...args)=>load("KIT."+path)(...args);
   const methods=(prefix,names)=>Object.fromEntries(names.split(" ").map(k=>[k,service(prefix+"."+k)]));
-  const K={V:methods("V","add sub mad norm len perp cross mul"),M:methods("M","tr app"),procedural:{
+  const SpriteSurface={make:(...args)=>load("SpriteSurface.make")(...args)};
+  const SurfaceLook={prepare:(...args)=>load("SurfaceLook.prepare")(...args)};
+  const makeBuilder=(...args)=>load("makeBuilder")(...args);
+  const K={surfacePatches:methods("surfacePatches","triangle"),
+    V:methods("V","add sub mad norm len perp cross mul dot dist"),M:methods("M","tr app"),procedural:{
     geometry:methods("procedural.geometry","triangulatePolygon profileDistance"),
     data:methods("procedural.data","freeze"),transforms:methods("procedural.transforms","local"),
     surfaceCells:methods("procedural.surfaceCells","fieldMask")}};
@@ -451,7 +455,266 @@ export function paper(I,load){
     }
     return { layers: maps, stats: { pixels, work, samples } };
   }
-  K.paper={stack,cut,relief,raycast,sdf,finish,shadows};
+  function paintedAtlas(rt, maps, { light, ambient, shadowStrength, texture }) {
+    const width = Math.max(1024, ...maps.layers.map(m => m.width)),
+      atlas = SpriteSurface.make(width, 8192),
+      L = V.norm(light),
+      grain = texture === false ? 0 : texture === true ? 0.12 : (texture.grain ?? 0.12),
+      fibers = texture === false ? 0 : texture === true ? 0.035 : (texture.fibers ?? 0.035),
+      seed = texture === true || texture === false ? 1 : (texture.seed ?? 1);
+    for (const l of rt.layers) {
+      const map = maps.layers[l.index],
+        sx = numberValue(I.paperExpr21(+(map.bounds.max[0]),+(map.bounds.min[0]))),
+        sy = numberValue(I.paperExpr21(+(map.bounds.max[1]),+(map.bounds.min[1]))),
+        normal = l.normal([0, 0, 1]),
+        lit = numberValue(I.paperExpr51(+(ambient),+(ambient),+(V.dot(normal, L)))),
+        t = numberValue(I.paperExpr17(+(l.row.thickness)));
+      const points = l.row.points.flatMap(([x, y]) => l.world([x, y, t])),
+        uvs = l.row.points.flatMap(([x, y]) => I.paperExpr52(+(x),+(map.bounds.min[0]),+(sx),+(map.bounds.max[1]),+(y),+(sy)).map(numberValue));
+      const paint={grain,fibers,seed,lit,shadowStrength,color:l.row.color};
+      let row=-1,pixels;
+      atlas.mesh(
+        { points, uvs, triangles: l.row.triangles.flat() },
+        map.width,
+        map.height,
+        (x, y) => {
+          if(row!==y){
+            row=y;
+            pixels=I.paintRow(paint,y,Array.from(map.coverage.subarray(numberValue(I.paperExpr10(+(y),+(map.width))),numberValue(I.paperExpr53(+(y),+(map.width))))));
+          }
+          return pixels[x];
+        },
+        { id: l.row.id }
+      );
+    }
+    return atlas.finish();
+  }
+  function draw(
+    B,
+    plan,
+    {
+      light = [-0.5, 0.7, 1],
+      ambient = 0.58,
+      shadowStrength = 0.38,
+      softness = 0.035,
+      shadowSamples = 5,
+      shadowStep = 0.18,
+      maxMarks = 80000,
+      maxShadowTests = 16000000,
+      texture = true,
+      paint = 'atlas',
+      texel = 0.04,
+      maxPixels = 1000000,
+      object = 'paper',
+      material = 'paper-stock'
+    } = {}
+  ) {
+    if (!B?.dab || !point(light) || V.len(light) < EPS) fail('invalid builder/light');
+    num(ambient, 0, 1, 'ambient');
+    num(shadowStrength, 0, 1, 'shadow strength');
+    num(softness, 0, 0.5, 'shadow softness');
+    integer(shadowSamples, 1, 16, 'shadow samples');
+    num(shadowStep, 0.01, 100, 'shadow step');
+    integer(maxMarks, 1, 500000, 'mark budget');
+    integer(maxShadowTests, 1, 40000000, 'shadow budget');
+    if (!['atlas', 'native'].includes(paint)) fail('invalid paper paint mode');
+    const rt = runtime(plan),
+      L = V.norm(light),
+      U = V.perp(L),
+      W = V.cross(L, U),
+      rows = [],
+      work = { tests: 0, max: maxShadowTests },
+      paperFinish = texture === false ? null : finish(texture === true ? {} : texture);
+    if (paperFinish) SurfaceLook.prepare(paperFinish, [], L, {}, { validateOnly: true });
+    const maps =
+      paint === 'atlas'
+        ? shadows(plan, {
+            light: L,
+            softness,
+            samples: shadowSamples,
+            texel,
+            maxPixels,
+            maxWork: maxShadowTests,
+            enabled: shadowStrength > 0
+          })
+        : null;
+    const spriteSurfaces = maps ? paintedAtlas(rt, maps, { light: L, ambient, shadowStrength, texture }) : null;
+    const add = (l, points, color, part, shade) => {
+      if (paint === 'atlas' && part === 'front') return;
+      if (rows.length >= maxMarks) fail('mark budget exceeded');
+      const world = points.map(l.world),
+        cross = V.cross(V.sub(world[1], world[0]), V.sub(world[2], world[0])),
+        length = V.len(cross);
+      if (length < 1e-14) return;
+      const n = V.mul(cross, numberValue(I.paperExpr54(+(length)))),
+        center = V.mul(V.add(world[0], V.add(world[1], world[2])), 1 / 3);
+      let visibility = 1;
+      if (paint === 'native' && shade && shadowStrength && numberValue(I.paperExpr55(+(V.dot(n, L)))) > 0) {
+        let covered = 0;
+        for (let i = 0; i < shadowSamples; i++) {
+          const a = numberValue(I.paperExpr43(+(i))),
+            r = numberValue(I.paperExpr44(+(softness),+(i),+(shadowSamples))),
+            dir = V.norm(V.add(L, V.add(V.mul(U, numberValue(I.paperExpr45(+(a),+(r)))), V.mul(W, numberValue(I.paperExpr46(+(a),+(r)))))));
+          if (raycastInner(rt, V.mad(center, n, 0.00002), dir, { exclude: l.index }, work)) covered++;
+        }
+        visibility = numberValue(I.paperExpr56(+(shadowStrength),+(covered),+(shadowSamples)));
+      }
+      const value = numberValue(I.paperExpr57(+(ambient),+(ambient),+(V.dot(n, L)),+(visibility)));
+      rows.push({
+        points: world,
+        normal: n,
+        color: color.map(x => numberValue(I.paperExpr58(+(x),+(value)))),
+        albedo: color.map(x => numberValue(I.paperExpr59(+(x)))),
+        layer: l.row.id,
+        part
+      });
+    };
+    const projected = new Map();
+    function shadowBounds(l) {
+      if (projected.has(l)) return projected.get(l);
+      const d = M.app(l.inverse, L),
+        boxes = [],
+        height = numberValue(I.paperExpr17(+(l.row.thickness)));
+      if (d[2] > EPS)
+        for (const caster of rt.layers) {
+          if (caster === l) continue;
+          const corners = Array.from({ length: 8 }, (_, i) =>
+            l.local(
+              caster.world([
+                caster.bounds[i & 1 ? 'max' : 'min'][0],
+                caster.bounds[i & 2 ? 'max' : 'min'][1],
+                numberValue(I.paperExpr60(+(i & 4 ? 1 : -1),+(caster.row.thickness)))
+              ])
+            )
+          );
+          if (corners.every(p => p[2] <= numberValue(I.paperExpr6(+(height),+(EPS))))) continue;
+          const q = corners.map(p => I.paperExpr61(+(p[0]),+(height),+(p[2]),+(d[0]),+(d[2]),+(p[1]),+(height),+(p[2]),+(d[1]),+(d[2])).map(numberValue));
+          const reach = Math.max(...corners.map(p => numberValue(I.paperExpr62(+(height),+(p[2]))))),
+            margin = [0, 1].map(k =>
+              d[2] <= numberValue(I.paperExpr6(+(softness),+(EPS))) ? 1e15 : numberValue(I.paperExpr63(+(reach),+(softness),+(d[2]),+(d[k]),+(d[2]),+(d[2]),+(softness)))
+            );
+          boxes.push({
+            min: [0, 1].map(k => numberValue(I.paperExpr21(+(Math.min(...q.map(p => p[k]))),+(margin[k])))),
+            max: [0, 1].map(k => numberValue(I.paperExpr6(+(Math.max(...q.map(p => p[k]))),+(margin[k]))))
+          });
+        }
+      projected.set(l, boxes);
+      return boxes;
+    }
+    function possible(l, points) {
+      const min = [0, 1].map(k => Math.min(...points.map(p => p[k]))),
+        max = [0, 1].map(k => Math.max(...points.map(p => p[k]))),
+        margin = EPS;
+      return shadowBounds(l).some(b => min.every((v, k) => v <= numberValue(I.paperExpr6(+(b.max[k]),+(margin))) && max[k] >= numberValue(I.paperExpr21(+(b.min[k]),+(margin)))));
+    }
+    function cap(l, a, b, c, color, part, shade) {
+      const queue = [[a, b, c]];
+      while (queue.length) {
+        const p = queue.pop(),
+          lengths = [V.dist(p[0], p[1]), V.dist(p[1], p[2]), V.dist(p[2], p[0])],
+          max = Math.max(...lengths),
+          i = lengths.indexOf(max);
+        if (paint === 'native' && shade && shadowStrength && possible(l, p) && max > shadowStep) {
+          if (numberValue(I.paperExpr64(+(rows.length),+(queue.length))) > maxMarks) fail('mark budget exceeded');
+          const j = numberValue(I.paperExpr36(+(i))),
+            k = numberValue(I.paperExpr65(+(i))),
+            mid = V.mul(V.add(p[i], p[j]), 0.5);
+          queue.push([p[i], mid, p[k]], [mid, p[j], p[k]]);
+        } else add(l, p, color, part, shade && possible(l, p));
+      }
+    }
+    for (const l of rt.layers) {
+      const t = numberValue(I.paperExpr17(+(l.row.thickness)));
+      for (const tri of l.row.triangles) {
+        const p = tri.map(i => [...l.row.points[i], t]);
+        cap(l, ...p, l.row.color, 'front', true);
+        if (t)
+          add(
+            l,
+            p
+              .slice()
+              .reverse()
+              .map(q => [q[0], q[1], -t]),
+            l.row.backColor,
+            'back',
+            false
+          );
+      }
+      if (t)
+        for (const ring of l.row.rings)
+          for (let i = 0; i < ring.length; i++) {
+            const a = ring[i],
+              b = ring[numberValue(I.paperExpr5(+(i),+(ring.length)))];
+            add(
+              l,
+              [
+                [...a, -t],
+                [...b, -t],
+                [...b, t]
+              ],
+              l.row.edgeColor,
+              'edge',
+              false
+            );
+            add(
+              l,
+              [
+                [...a, -t],
+                [...b, t],
+                [...a, t]
+              ],
+              l.row.edgeColor,
+              'edge',
+              false
+            );
+          }
+    }
+    const first = B.count(),
+      layers = new Map();
+    for (const row of rows) {
+      const a = B.count();
+      K.surfacePatches.triangle(B, row.points, {
+        normal: row.normal,
+        color: row.color,
+        albedo: row.albedo,
+        object,
+        material,
+        target: { entity: object, surface: row.layer },
+        finish: paperFinish,
+        light: L
+      });
+      const range = layers.get(row.layer) ?? { id: row.layer, first: a, end: a };
+      range.end = B.count();
+      layers.set(row.layer, range);
+    }
+    return {
+      first,
+      end: B.count(),
+      ids: I.markIds(first,B.count()),
+      layers: [...layers.values()],
+      spriteSurfaces,
+      stats: {
+        marks: rows.length,
+        shadowTests: work.tests,
+        ...(maps && { shadowPixels: maps.stats.pixels, shadowWork: maps.stats.work })
+      }
+    };
+  }
+  function world(plan, { background = '#0b1724', camera, draw: settings = {}, ...options } = {}) {
+    const bg = rgb(background),
+      B = makeBuilder(1, [numberValue(I.background(bg)), 0xe9d6aa]);
+    const batch = draw(B, plan, settings);
+    return B.finish({
+      radius: 100,
+      dither: 0,
+      fog: { c: 0, start: 1, max: 0 },
+      look: { pixelSize: 1, clean: 1, splatCoverage: 'continuous' },
+      cam: { target: [0, 0, 0.3], dist: 8, yaw: 0.12, pitch: 0.08, ...camera },
+      ...(batch.spriteSurfaces && { spriteSurfaces: batch.spriteSurfaces }),
+      ...options
+    });
+  }
+  K.paper = Object.freeze({ stack, cut, relief, raycast, sdf, finish, shadows, draw, world });
 })(K);
   return K.paper;
 }

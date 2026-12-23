@@ -403,3 +403,19 @@ return number.add(number.negate(f64_from_bits(4607182418800017408)),web_local_0)
 pub fn obstacleExpr100(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.min(web_local_0,numeric.max(web_local_1,web_local_2));
 }
+// [(v0 - v1),(v2 - v3)]
+pub fn obstacleExpr101(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->List<f64> {
+return [number.subtract(web_local_0,web_local_1),number.subtract(web_local_2,web_local_3)];
+}
+// ((v0 + (v1 * v2)) + (v3 * v4))
+pub fn obstacleExpr102(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->f64 {
+return number.add(number.add(web_local_0,number.multiply(web_local_1,web_local_2)),number.multiply(web_local_3,web_local_4));
+}
+// (v0 * ((v1 - v2)))
+pub fn obstacleExpr103(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.multiply(web_local_0,number.subtract(web_local_1,web_local_2));
+}
+// ((v0) + 2)
+pub fn obstacleExpr104(web_local_0:f64)->f64 {
+return number.add(web_local_0,f64_from_bits(4611686018427387904));
+}

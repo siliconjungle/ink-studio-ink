@@ -59,7 +59,8 @@ export function reflections(I,detail,S){
 
   const record = value => value && Object.getPrototypeOf(value) === Object.prototype;
   const vector = value => Array.isArray(value) && value.length === 3 && Array.from(value).every(Number.isFinite);
-  const faces = [
+  let faceCache, cubeCache;
+  const faces = () => faceCache ??= [
     [[1,0,0],[0,1,0]], [[-1,0,0],[0,1,0]], [[0,1,0],[0,0,-1]],
     [[0,-1,0],[0,0,1]], [[0,0,1],[0,1,0]], [[0,0,-1],[0,1,0]]
   ].map(([forward,up]) => ({ forward, up, right:cross(forward,up) }));
@@ -97,14 +98,14 @@ export function reflections(I,detail,S){
   }
 
   function view(at, face) {
-    const { right, up, forward } = faces[face], back = forward.map(n=>-n);
+    const { right, up, forward } = faces()[face], back = forward.map(n=>-n);
     return [
       right[0],up[0],back[0],0, right[1],up[1],back[1],0, right[2],up[2],back[2],0,
       -dot(right,at),-dot(up,at),-dot(back,at),1
     ];
   }
 
-  const cube=faces.map(({forward,right,up})=>({x:p(forward),y:p(right),z:p(up)}));
+  const cube=()=>cubeCache??=faces().map(({forward,right,up})=>({x:p(forward),y:p(right),z:p(up)}));
   const zero={x:0,y:0,z:0};
   const triple=(data,i)=>({x:data[i],y:data[i+1],z:data[i+2]});
   function levels(frames, size) {
@@ -153,7 +154,7 @@ export function reflections(I,detail,S){
       const key=JSON.stringify([probe.id,size]);
       if(!cache.has(key)){
         const captureProbe=size===probe.size ? probe : {...probe,size};
-        cache.set(key,levels(faces.map((_,i)=>capture(captureProbe,i)),size));
+        cache.set(key,levels(faces().map((_,i)=>capture(captureProbe,i)),size));
       }
       const mip=cache.get(key), [along,across]=roughness;
       const lod=I.levels(along,across,size,mip.length-1);
@@ -167,7 +168,7 @@ export function reflections(I,detail,S){
       let filtered={rgb:zero,alpha:0};
       for(const tap of plan){
         const level=mip[tap.level];
-        for(const {face,index,gain} of S.texels(tap,level.size,cube)){
+        for(const {face,index,gain} of S.texels(tap,level.size,cube())){
           const pixels=level.faces[face];
           filtered=S.accumulate(filtered,triple(pixels,index),pixels[index+3],gain);
         }

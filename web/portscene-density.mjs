@@ -1,3 +1,4 @@
+import {polygonize} from './portscene-extraction.mjs';
 // Call user-provided fields in lattice order. Brick buffers and mutable callbacks
 // remain private to the field handle, just like the Studio renderer's volumes.
 import {point,xyz,box,bounds as unpack} from './geometry-values.mjs';
@@ -159,7 +160,7 @@ export function density(I,load){
     if (typeof field?.sample !== 'function' || !Number.isFinite(time) || !Number.isFinite(resolution) || resolution <= 0)
       throw new RangeError('Density meshing needs a field, time and positive pitch');
     const bounds=unpack(I.expand(box(extent),resolution));
-    return load('KIT.sdf.toMesh')((x, y, z) => numberValue(I.subtract(iso,+field.sample(x,y,z,time))), { ...options, bounds, resolution });
+    return polygonize(I,load,(x,y,z)=>numberValue(I.subtract(iso,+field.sample(x,y,z,time))),bounds,{...options,resolution});
   }
 
   function scatter(field, { minDensity = .15, time = 0, mask, radius = .18, ...options } = {}) {

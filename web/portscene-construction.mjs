@@ -17,5 +17,5 @@ export function installConstruction({ink,load,provide,original}){
   group('construct','construct',construct,
     ['constraints.compile','damage','extrude','loadPaths','offset','profile','supportGraph','weightedRoof'],['supportGraph']);
   group('density','density',density,['bounded','fromSdf','fromPath','fromTerrain','sparse','toMesh','scatter'],
-    ['bounded','fromSdf','fromPath','fromTerrain','sparse','scatter']);
+    ['bounded','fromSdf','fromPath','fromTerrain','sparse','scatter','toMesh']);
 }

@@ -187,7 +187,7 @@ function atlas(I,load){
     });
   }
 
-  return options=>raster(options,render);
+  return {create,raster,headless:options=>raster(options,render)};
 }
 
 function groupsAPI(I,load){
@@ -295,5 +295,80 @@ function groupsAPI(I,load){
   return captureLightGroups;
 }
 export function captures(I,load){
-  return {createCameraAtlas:atlas(I,load),captureLightGroups:groupsAPI(I,load)};
+  return {createCameraAtlas:atlas(I,load).headless,captureLightGroups:groupsAPI(I,load)};
+}
+
+function signals(A,S,I){
+  const keys = ['lumaBandwidth', 'chromaBandwidth', 'artifacts', 'phase', 'phaseRate'];
+  const inUnit = value => Number.isFinite(value) && value >= 0 && value <= 1;
+  function prepare(options = true) {
+    if (options === false) return null;
+    if (options === true) options = {};
+    if (!options || ![Object.prototype, null].includes(Object.getPrototypeOf(options)) ||
+        Object.keys(options).some(key => !keys.includes(key)))
+      throw new TypeError('Composite video needs a record of bandwidth and phase controls');
+    const { lumaBandwidth = .62, chromaBandwidth = .28, artifacts = .55, phase = 0, phaseRate = 1 } = options;
+    if (![lumaBandwidth, chromaBandwidth, artifacts].every(inUnit) || !Number.isFinite(phase) ||
+        !Number.isFinite(phaseRate) || Math.abs(phaseRate) > 240)
+      throw new RangeError('Composite bandwidths and artifacts need values from 0 to 1, and phaseRate from -240 to 240');
+    if (lumaBandwidth === 1 && chromaBandwidth === 1) return null;
+    return Object.freeze({ luma: Object.freeze(A.kernel(lumaBandwidth)), chroma: Object.freeze(A.kernel(chromaBandwidth)),
+      artifacts, phase: A.phase(phase), phaseRate });
+  }
+
+  function carrier({ phase, phaseRate }, time) {
+    if (!Number.isFinite(time)) throw new TypeError('Composite video time must be finite');
+    return S.carrier(phase,phaseRate,time);
+  }
+  function filter(source,settings,time){
+    const {w,h,rgb,rgba,alpha}=validateImage(source);
+    const output=rgba?new Uint8Array(rgba):new Uint8Array(w*h*4);
+    const wave=settings&&carrier(settings,time);
+    for(let row=0;row<h;row++){
+      const start=row*w,end=start+w;
+      if(!rgba)output.set(I.rgba(rgb.subarray(start*3,end*3),alpha?.subarray(start,end)??[]),start*4);
+      if(settings)output.set(A.line(output.subarray(start*4,end*4),row,settings.luma,settings.chroma,settings.artifacts,...wave),start*4);
+    }
+    return {w,h,rgba:output};
+  }
+  return {prepare,carrier,filter};
+}
+
+export function directAtlas(A,S,I,load){
+  const video=signals(A,S,I);
+  const integer=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
+  const maxPixels=4096*4096;
+  function prepare({ width, height, views, maxViewsPerFrame = 4, maxPixelsPerFrame = width * height } = {}) {
+    if (!integer(width, 1, 4096) || !integer(height, 1, 4096) ||
+      !integer(maxViewsPerFrame, 1, 64) || !integer(maxPixelsPerFrame, 1, maxPixels) ||
+      !Array.isArray(views) || !integer(views.length, 1, 64))
+      throw new RangeError('A camera atlas needs bounded dimensions, views and budgets');
+    const used = new Set(), tiles = [];
+    let retained = 0;
+    const definitions = Array.from(views, (view, index) => {
+      const { id, rect, fps = 12, frame, source, compositeVideo = false } = view ?? {};
+      if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || used.has(id) ||
+        !Array.isArray(rect) || rect.length !== 4 || !Array.from(rect).every(n => integer(n, 0, 4096)) ||
+        !Number.isFinite(fps) || fps <= 0 || fps > 240 ||
+        (frame !== undefined && typeof frame !== 'function' && !frameOptions(frame)) ||
+        (source !== undefined && typeof source !== 'function'))
+        throw new TypeError('Invalid camera atlas view at index ' + index);
+      const [x, y, w, h] = rect;
+      const placement=A.place({x,y,width:w,height:h},tiles,width,height,maxPixelsPerFrame,!!source,retained,
+        load('KIT.renderOutputs').maxPixels);
+      if(!placement.fits) throw new RangeError('Camera atlas tile cannot fit its atlas or frame budget: ' + id);
+      retained=placement.retained;
+      if(placement.tooLarge) throw new RangeError('Camera atlas render outputs exceed the retained pixel budget');
+      if(placement.overlap) throw new RangeError('Camera atlas tiles must not overlap: ' + id);
+      const tile=Object.freeze({id,x,y,width:w,height:h,fps,uv:Object.freeze(placement.uv)});
+      used.add(id);
+      tiles.push(tile);
+      return Object.freeze({ tile, frame, source, index, signal: video.prepare(compositeVideo) });
+    });
+    return Object.freeze({ width, height, maxViewsPerFrame, maxPixelsPerFrame,
+      tiles: Object.freeze(tiles), definitions: Object.freeze(definitions) });
+  }
+
+  const {create,raster}=atlas(I,load);
+  return {create,prepare,raster,'video.prepare':video.prepare,'video.filter':video.filter,'video.carrier':video.carrier};
 }

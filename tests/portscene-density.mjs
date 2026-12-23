@@ -8,12 +8,12 @@ const lookup=path=>path.split('.').reduce((a,k)=>a[k],original);
 const entries=new Map(),used=new Set();
 installConstruction({ink(name){assert.equal(name,'portscene_density');return I;},
   load(path){
-    assert.ok(['KIT.procedural.sampling.poisson','KIT.sdf.toMesh'].includes(path),path);
+    assert.ok(['KIT.procedural.sampling.poisson','KIT.procedural.geometry.implicitSurface','KIT.procedural.geometry.toKitMesh'].includes(path),path);
     return lookup(path);
   },
   provide(path,fn,{partial}){
     if(!path.startsWith('KIT.procedural.density.'))return;
-    assert.equal(partial,path.endsWith('.toMesh'));
+    assert.equal(partial,false);
     entries.set(path.split('.').at(-1),[lookup(path),fn]);
   }});
 function compare(key,...args){
@@ -60,6 +60,14 @@ for(const source of [ball,{bounds,sample:(x,y,z)=>Number(x>.8&&y>.8&&z>.8)}]){
 }
 equal(compare('scatter',ball,{seed:12,radius:.4,mask:p=>p[0]>.01}));
 equal(compare('toMesh',ball,{resolution:.32}));
+equal(entries.get('toMesh').map(fn=>{
+  const work=[];
+  const mesh=fn(ball,{resolution:.25,color:[.1,.2,.3],maxCells:128,onModelingWork:row=>work.push(row)});
+  assert.equal(work.length,1);
+  return {work,mesh};
+}));
+reject('toMesh',{bounds,sample:()=>0},{resolution:.4});
+reject('toMesh',ball,{resolution:.32,maxCells:0});
 for(const [key,args] of [['bounded',[{}]],['fromSdf',[{bounds,field,feather:-1}]],
   ['fromTerrain',[{bounds,terrain:{}}]],['fromPath',[{points:[[1,2,3],[1,2,3]]}]],
   ['sparse',[ball,{brick:1}]],['scatter',[ball,{mask:4}]],['toMesh',[ball,{iso:0}]]])reject(key,...args);

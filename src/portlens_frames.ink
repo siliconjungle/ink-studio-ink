@@ -104,3 +104,24 @@ pub fn constrain(pitch:f64,dist:f64)->r.Point {
     let limit=1.5707963267948966f64;
     return r.point(m.max(-limit,m.min(limit,pitch)),m.max(0.41f64,m.min(1000000f64,dist)),0f64);
 }
+
+fn normalized(v:r.Point)->r.Point {
+    let size=m.hypot_all([v.x,v.y,v.z]);
+    return if size>1e-9f64 {r.point(v.x/size,v.y/size,v.z/size)} else {r.point(0f64,1f64,0f64)};
+}
+pub fn offsets(origin:r.Point,direction:r.Point,radius:f64)->List<r.Point> {
+    let axis=if m.abs(direction.y)<0.9f64 {r.point(0f64,1f64,0f64)} else {r.point(1f64,0f64,0f64)};
+    let right=normalized(r.cross(axis,direction));
+    let up=r.cross(direction,right);
+    return [r.add(origin,r.scale(right,-radius)),r.add(origin,r.scale(right,radius)),
+        r.add(origin,r.scale(up,-radius)),r.add(origin,r.scale(up,radius))];
+}
+pub fn cameraEdits(flags:List<Bool>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for active in flags {
+        if active {out=out.push(i);}
+        i=i+1;
+    }
+    return out.freeze();
+}

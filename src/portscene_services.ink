@@ -423,3 +423,205 @@ pub fn volumeDensity(at:List<r.Point>,side:f64,o:r.Point,h:r.Point,size:r.Point)
     let half=r.point(0.5f64,0.5f64,0.5f64);
     return Bounds{min:r.add(o,mul(r.sub(lo,half),h)),max:r.add(o,mul(r.add(hi,half),h))};
 }
+
+// Section contours are bounded to 256 points in total. Visit edges in
+// source order so a collapsed edge and a crossing keep their error priority.
+record ContourEdge {a:profile.UV,b:profile.UV,loopId:u32,index:u32,n:u32,}
+fn overlaps(a:f64,b:f64,c:f64,d:f64)->Bool {
+    return math.max(math.min(a,b),math.min(c,d))<=math.min(math.max(a,b),math.max(c,d))+1e-8f64;
+}
+fn side(e:ContourEdge,p:profile.UV)->f64 {
+    let v=(e.b.x-e.a.x)*(p.y-e.a.y)-(e.b.y-e.a.y)*(p.x-e.a.x);
+    return if math.abs(v)<1e-8f64 {0f64} else {math.sign(v)};
+}
+fn touches(e:ContourEdge,f:ContourEdge)->Bool {
+    if e.loopId==f.loopId && (f.index==e.index+1 || (e.index==0 && f.index==e.n-1)) {return false;}
+    return overlaps(e.a.x,e.b.x,f.a.x,f.b.x) && overlaps(e.a.y,e.b.y,f.a.y,f.b.y)
+        && side(e,f.a)*side(e,f.b)<=0f64 && side(f,e.a)*side(f,e.b)<=0f64;
+}
+pub fn checkContours(loops:List<List<profile.UV>>)->u32 {
+    var rows:Buffer<ContourEdge>=Buffer.empty();
+    var id:u32=0;
+    for path in loops {
+        let n=length(path);
+        let first=path.at_or(0,profile.UV{x:0f64,y:0f64});
+        for i in profile.indices(n) {
+            rows=rows.push(ContourEdge{a:path.at_or(i,first),b:path.at_or(i+1,first),loopId:id,index:i,n:n});
+        }
+        id=id+1;
+    }
+    let edges=rows.freeze();
+    var start:u32=0;
+    var error:u32=0;
+    for edge in edges {
+        if error==0 && math.hypot(edge.a.x-edge.b.x,edge.a.y-edge.b.y)<=1e-8f64 {error=1;}
+        start=start+1;
+        if error==0 {
+            for k in profile.indices(length(edges)-start) {
+                if touches(edge,edges.at_or(start+k,edge)) {error=2;}
+            }
+        }
+    }
+    return error;
+}
+record Meridian {sign:f64,depth:u32,reverse:Bool,lo:f64,hi:f64,}
+pub fn meridians(loops:List<List<profile.UV>>)->List<Meridian> {
+    let fields=loops.map(fn(path)=>profile.edges([path]));
+    let n=f64_from_u32(length(loops));
+    var result:Buffer<Meridian>=Buffer.empty();
+    var i:u32=0;
+    for path in loops {
+        let sign=math.sign(sectionArea(path,length(path)));
+        let p=path.at_or(0,profile.UV{x:0f64,y:0f64});
+        var depth:u32=0;
+        var j:u32=0;
+        for field in fields {
+            if i!=j && profile.distance(field,p.x,p.y,false)<0f64 {depth=depth+1;}
+            j=j+1;
+        }
+        result=result.push(Meridian{sign:sign,depth:depth,reverse:(sign<0f64)!=(rem_or(depth,2,0)==1),
+            lo:0.04f64+0.92f64*f64_from_u32(i)/n,hi:0.04f64+0.92f64*f64_from_u32(i+1)/n-0.025f64/n});
+        i=i+1;
+    }
+    return result.freeze();
+}
+pub fn turnedRing(origin:r.Point,radius:f64,y:f64,cols:List<f64>)->List<r.Point> {
+    let samples=if radius==0f64 {[0f64]} else {cols};
+    return samples.map(fn(t)=>profile.revolvePoint(origin,radius,y,arc(t)));
+}
+pub fn loftRing(points:List<profile.UV>,cols:List<f64>,y:f64,center:List<f64>,scale:f64,roll:f64)->List<List<f64>> {
+    return cols.map(fn(u)=>loftPoint(points,length(points),u,y,center,scale,roll));
+}
+pub fn anchorPosition(a:r.Point,b:r.Point,t:f64)->r.Point {return r.add(a,r.scale(r.sub(b,a),t));}
+pub fn movedVertex(actual:r.Point,position:r.Point,base:r.Point)->r.Point {
+    return r.add(actual,r.sub(position,base));
+}
+record Station {pole:Bool,crease:f64,}
+record Band {a:u32,b:u32,poleA:Bool,poleB:Bool,v0:f64,v1:f64,flip:Bool,}
+record Rim {row:u32,crease:f64,seam:Bool,}
+record End {row:u32,center:f64,flip:Bool,}
+record Layout {bands:List<Band>,ends:List<End>,rims:List<Rim>,}
+pub fn sectionLayout(rows:List<Station>,closed:Bool,caps:Bool,reverse:Bool,mirror:Bool,lo:f64,hi:f64)->Layout {
+    let n=length(rows);
+    let intervals=if closed {n} else {n-1};
+    let span=f64_from_u32(intervals);
+    let flip=reverse!=mirror;
+    let fallback=Station{pole:false,crease:0f64};
+    var bands:Buffer<Band>=Buffer.empty();
+    var rims:Buffer<Rim>=Buffer.empty();
+    for i in profile.indices(n) {
+        let a=rows.at_or(i,fallback);
+        let j=rem_or(i+1,n,0);
+        let b=rows.at_or(j,fallback);
+        if i<intervals && !(a.pole && b.pole) {
+            bands=bands.push(Band{a:i,b:j,poleA:a.pole,poleB:b.pole,flip:flip,
+                v0:mix(lo,hi,f64_from_u32(i)/span),v1:mix(lo,hi,f64_from_u32(i+1)/span)});
+        }
+        let capped=caps && (i==0 || i==n-1);
+        let seam=capped || (closed && i==0);
+        let crease=if capped {1f64} else {a.crease};
+        if !a.pole && (seam || crease!=0f64) {rims=rims.push(Rim{row:i,crease:crease,seam:seam});}
+    }
+    let ends=if caps {[End{row:0,center:0.245f64,flip:flip},End{row:n-1,center:0.755f64,flip:!flip}]} else {[]};
+    return Layout{bands:bands.freeze(),ends:ends,rims:rims.freeze()};
+}
+record Corner {row:u32,column:u32,uv:List<f64>,}
+record Tile {column:u32,part:String,corners:List<Corner>,}
+record Seam {from:u32,to:u32,crease:f64,seam:Bool,}
+record Strip {tiles:List<Tile>,edges:List<Seam>,}
+fn corner(row:u32,column:u32,u:f64,v:f64)->Corner {return Corner{row:row,column:column,uv:[u,v]};}
+fn orientedCorners(items:List<Corner>,flip:Bool)->List<Corner> {
+    if !flip {return items;}
+    return items.map_indexed(fn(i)=>fn(c)=>items.at_or(length(items)-1-i,c));
+}
+// Process one band per call to bound temporary storage. A loft uses the
+// same diagonal for each edit even when its four corners are not coplanar.
+pub fn bandStrip(b:Band,cols:List<f64>,creases:List<Bool>,loft:Bool)->Strip {
+    let n=length(cols);
+    var tiles:Buffer<Tile>=Buffer.empty();
+    var edges:Buffer<Seam>=Buffer.empty();
+    for i in profile.indices(n) {
+        let j=rem_or(i+1,n,0);
+        let u=sectionU(cols.at_or(i,0f64));
+        let v=sectionU(cols.at_or(i+1,1f64));
+        let mid=(u+v)/2f64;
+        let a=if b.poleA {corner(b.a,0,mid,b.v0)} else {corner(b.a,i,u,b.v0)};
+        let c=if b.poleB {corner(b.b,0,mid,b.v1)} else {corner(b.b,i,u,b.v1)};
+        let d=corner(b.b,j,v,b.v1);
+        let e=corner(b.a,j,v,b.v0);
+        if loft {
+            tiles=tiles.push(Tile{column:i,part:"/a",corners:orientedCorners([a,c,d],b.flip)});
+            tiles=tiles.push(Tile{column:i,part:"/b",corners:orientedCorners([a,d,e],b.flip)});
+        } else {
+            let quad=if b.poleA {[a,c,d]} else {if b.poleB {[a,c,e]} else {[a,c,d,e]}};
+            tiles=tiles.push(Tile{column:i,part:"",corners:orientedCorners(quad,b.flip)});
+        }
+        let crease=creases.at_or(i,false);
+        if i==0 || crease {
+            edges=edges.push(Seam{from:a.column,to:c.column,crease:if crease {1f64} else {0f64},seam:i==0});
+        }
+    }
+    return Strip{tiles:tiles.freeze(),edges:edges.freeze()};
+}
+pub fn capCorners(end:End,cols:List<f64>)->List<Corner> {
+    let items=cols.map_indexed(fn(i)=>fn(t)=>Corner{row:end.row,column:i,uv:cap(t,end.center)});
+    return orientedCorners(items,end.flip);
+}
+pub fn rimEdges(rim:Rim,n:u32)->List<Seam> {
+    return profile.indices(n).map(fn(i)=>Seam{from:i,to:rem_or(i+1,n,0),crease:rim.crease,seam:rim.seam});
+}
+
+record SweepProfile {shape:String,w:f64,h:f64,fold:f64,cup:f64,round:f64,}
+fn outlineSample(p:SweepProfile,t:f64,slope:f64)->profile.UV {
+    let w=math.max(0.0001f64,p.w);
+    let h=math.max(0.0001f64,p.h);
+    let c=math.cos(arc(t));
+    let s=math.sin(arc(t));
+    if p.shape=="round" {
+        let u=w*c;
+        return profile.UV{x:u,y:h*s+generated.sweepLift(u,slope,p.cup)};
+    }
+    let radius=if p.shape=="rect" {p.round*h} else {h};
+    var lo:f64=0f64;
+    var hi:f64=2f64*math.hypot(w,h);
+    for i in profile.indices(36) {
+        let mid=(lo+hi)/2f64;
+        if generated.sweepRoundedBox(c*mid,s*mid,w,h,radius)<0f64 {lo=mid;} else {hi=mid;}
+    }
+    let u=c*(lo+hi)/2f64;
+    return profile.UV{x:u,y:s*(lo+hi)/2f64+generated.sweepLift(u,slope,p.cup)};
+}
+pub fn sweptSection(p:r.Point,right:r.Point,up:r.Point,roll:f64,shape:SweepProfile,columns:List<f64>)->List<r.Point> {
+    let slope=math.tan(shape.fold);
+    let outline=columns.map(fn(t)=>outlineSample(shape,t,slope));
+    return sweepRing(p,right,up,roll,outline);
+}
+
+pub fn stationDistance(a:r.Point,b:r.Point)->f64 {return geo.dist(a,b);}
+pub fn frameValid(right:r.Point,up:r.Point)->Bool {
+    return geo.len(right)>1e-8f64 && geo.len(up)>1e-8f64 && geo.len(r.cross(right,up))>1e-8f64;
+}
+pub fn distinctStations(points:List<r.Point>,closed:Bool)->Bool {
+    let n=length(points);
+    var distinct:Bool=true;
+    for i in profile.indices(n) {
+        if i+1<n || closed {
+            let a=points.at_or(i,r.zero());
+            let b=points.at_or(rem_or(i+1,n,0),r.zero());
+            distinct=distinct && stationDistance(a,b)>1e-8f64;
+        }
+    }
+    return distinct;
+}
+record Chain {reverse:Bool,lo:f64,hi:f64,}
+pub fn straightChain(caps:Bool,winding:f64)->Chain {
+    return Chain{reverse:winding<0f64,lo:0.05f64,hi:if caps {0.70f64} else {0.95f64}};
+}
+pub fn creaseOrder(columns:List<u32>)->List<u32> {
+    let rows=columns.map_indexed(fn(i)=>fn(c)=>c*128+i).sort();
+    return rows.map(fn(v)=>rem_or(v,128,0));
+}
+record Digest {first:u32,second:u32,}
+pub fn sectionDigest(units:List<u32>,state:Digest)->Digest {
+    return Digest{first:revision(units,state.first),second:revision(units,state.second)};
+}

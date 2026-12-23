@@ -11,12 +11,12 @@ const api={},lookup=p=>p.split('.').reduce((v,k)=>v[k],original),pending=new Set
 installFrames({ink:key=>({frames,motion,core,scalar,targets})[key.slice(9)],original:lookup,provide(path,fn){
   assert.equal(typeof lookup(path),'function');assert(!pending.has(path));pending.add(path);api[path]=fn;
 }});
-assert.equal(pending.size,11);
+assert.equal(pending.size,13);
 function check(key,run){
   const p='KIT.'+key;
   pending.delete(p);
   let expected;
-  try{expected=run(lookup(p));}catch(e){assert.throws(()=>run(api[p]),{name:e.name,message:e.message});return;}
+  try{expected=run(lookup(p));}catch(e){if(key==='cameraRig.bind')throw e;assert.throws(()=>run(api[p]),{name:e.name,message:e.message});return;}
   near(expected,run(api[p]),p,0);
 }
 const call=(path,...args)=>check(path,f=>f(...args));
@@ -61,7 +61,7 @@ for(const key of ['shot','railProgress','yaw','fov','other'])for(const shots of 
     return key==='shot'&&c?[c.mode,c.validate('a'),c.validate('c')]:c;
   });
 for(const handoff of [0,.65])for(const damping of [0,12]){
-  check('cameraRig.control',control=>{
+  for(const key of ['cameraRig.control','cameraControl'])check(key,control=>{
     const source={sample:t=>({camera:{target:[t,-t,t/2],dist:5+t,yaw:3+t,pitch:.1},shot:'idle'})};
     const c=control(source,{handoff,damping,limits:{distance:[1,20]}});
     const frames=[c.read(),c.update(.2),c.update(.1)];
@@ -75,4 +75,22 @@ for(const handoff of [0,.65])for(const damping of [0,12]){
   });
 }
 check('cameraRig.control',fn=>fn(()=>({})).input({pan:[1]}));
+assert.equal(api['KIT.cameraControl'],api['KIT.cameraRig.control']);
+for(const kind of ['none','field','ray'])check('cameraRig.bind',bind=>{
+  const timeline={sample:time=>({edits:[{path:['camera','yaw'],value:time},{path:['other','pitch'],value:99}]})};
+  const world={cam:{target:[1,2,3]},timeline,count:1,pal:[0x4488ff],data:Float32Array.from(
+    [0,0,0,1,.5,.5,.5,0x4080ff,0,0,0,0,0,0,0,1])};
+  const query={field:()=>({type:'number'}),probe:(_,p,{exclude})=>({status:'ok',value:p[0]+exclude.length}),
+    frame:row=>({point:[1,2,3],row})};
+  const program={duration:4,shots:['shot'],avoidance:kind==='none'?null:{field:kind==='field'?'distance':null,ignore:[]},
+    sample(time,args){
+      const {channels,shot,base,resolveTarget,clearance,occlusion}=args;
+      const ray=direction=>occlusion?.({origin:[0,0,2],direction,maxDistance:5,radius:.3,exclude:[]});
+      return {channels,shot,base,entity:resolveTarget({entity:'a'}),part:resolveTarget({part:'b',point:[0,0,0]}),
+        gap:clearance?.([3,0,1],{exclude:['abc']}),z:ray([0,0,-1]),y:ray([0,1,0])};
+    }};
+  assert.equal(bind(world,program,{query}),world);
+  assert(Object.isFrozen(world.cameraRig));
+  return [world.cameraRig.sample(.5),world.cameraRig.sample(1,{shot:'shot',channels:{yaw:.4}})];
+});
 assert.equal(pending.size,0);report();

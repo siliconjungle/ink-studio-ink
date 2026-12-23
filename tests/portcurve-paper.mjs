@@ -49,6 +49,24 @@ for(const [k,...args] of [['finish',{seed:-1}],['cut',()=>-1,{bounds,cell,maxVer
   ['shadows',a,{texel:.02,maxPixels:1}]]){
   assert.throws(()=>ref[k](...args),e=>{assert.throws(()=>api[k](...args),{message:e.message});return true;});
 }
-assert.equal(seen.size,7);
+for(const draw of [
+  {paint:'native',texture:false,shadowStep:1.3,shadowSamples:2},
+  {paint:'atlas',texture:{grain:.34,fibers:.13,seed:4294967295},texel:.35,shadowSamples:2},
+  {paint:'atlas',texture:false,shadowStrength:0,texel:.45}
+]){
+  function render(lib,plan){
+    const builder=original.makeBuilder(1,[0x998877,0x110033]);
+    const batch=lib.draw(builder,plan,draw);
+    return [batch,builder.count()];
+  }
+  assert.deepEqual(render(api,b),render(ref,a));
+  assert.deepEqual(api.world(b,{draw,background:[36,21,225],camera:{dist:7}}),
+    ref.world(a,{draw,background:[36,21,225],camera:{dist:7}}));
+}
+for(const opts of [{paint:'invalid'},{paint:'native',maxMarks:1}])
+  assert.throws(()=>ref.world(a,{draw:opts}),e=>{assert.throws(()=>api.world(b,{draw:opts}),{message:e.message});return true;});
+seen.add('draw');
+seen.add('world');
+assert.equal(seen.size,9);
 assert.deepEqual(seen,new Set(Object.keys(api)));
 report();

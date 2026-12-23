@@ -26,9 +26,9 @@ export function install({ink,provide,original,load}){
   const prefix='KIT.procedural.sceneGraph.';
   fieldNodes(A,host.KIT.procedural.sceneGraph.sdfOperations,prefix,provide);
   // Independence from Studio alone is insufficient. Keep algorithms with
-  // JS control flow (e.g. index scrambling and brick sampling)
+  // JS control flow (e.g. brick sampling)
   // partial, including their graph entry points.
-  const complete=new Set(['triangulate','extrudeImage','sliceStack','clip','light','lightOptions','spritePose','compileSpritePose','skinSprite',
+  const complete=new Set(['scrambleIndices','triangulate','extrudeImage','sliceStack','clip','light','lightOptions','spritePose','compileSpritePose','skinSprite',
     'transform','camera','bindSprite','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame']);
   for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!complete.has(name)});
   provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}));

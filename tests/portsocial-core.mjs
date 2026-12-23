@@ -16,11 +16,13 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,194);
-const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(waveTopology\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
+assert.equal(registered.size,198);
+const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(waveTopology\.|waveDistributed|waveDelay|waveNetworks\.|waterBoundaries\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,92);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,96);
+for(const key of ['waveDelay','waveDistributed','waveNetworks.prepare','waterBoundaries.create'])
+  assert.equal(registered.get('KIT.world.'+key).partial,true);
 for(const name of ['unit','assertLink','normalize','converter','equalRate','rateText','rateValue']){
   const entry=registered.get('KIT.quantities.'+name);
   assert.equal(entry.fn,registered.get('KIT.procedural.quantities.'+name).fn);

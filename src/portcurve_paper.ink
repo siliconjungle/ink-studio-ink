@@ -3,6 +3,26 @@ module StudioCurvepaper;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portcurve_neural.ink" as hashes;
+record Paint {grain:f64,fibers:f64,seed:f64,lit:f64,shadowStrength:f64,color:List<f64>,}
+fn channel(v:f64,shade:f64)->u32 {return number.uint32(numeric.max(0f64,numeric.min(255f64,number.round(v*shade))));}
+fn pixel(p:Paint,x:u32,y:u32,coverage:f64)->u32 {
+    let a=hashes.product(number.uint32(f64_from_u32(x)+p.seed),374761393) ^ hashes.product(y,668265263);
+    let h=hashes.product(a ^ wrapping_shr(a,13),1274126177);
+    let fiber=if rem_or(h,113,0)==0 {p.fibers*2.5f64} else {0f64};
+    let grain=(f64_from_u32(wrapping_shr(h,8))/16777215f64-0.5f64)*p.grain*0.45f64;
+    let shade=p.lit*(1f64-p.shadowStrength*coverage/255f64)*(1f64+grain-fiber);
+    return channel(p.color.at_or(0,0f64),shade)*65536+channel(p.color.at_or(1,0f64),shade)*256+channel(p.color.at_or(2,0f64),shade);
+}
+pub fn paintRow(p:Paint,y:u32,coverage:List<f64>)->List<u32> {
+    return coverage.map_indexed(fn(x)=>fn(v)=>pixel(p,x,y,v));
+}
+pub fn background(bg:List<f64>)->f64 {
+    return floor(bg.at_or(0,0f64))*65536f64+floor(bg.at_or(1,0f64))*256f64+bg.at_or(2,0f64);
+}
+pub fn markIds(first:u32,end:u32)->List<u32> {
+    return buffer_fill(end-first,0).freeze().map_indexed(fn(i)=>fn(v)=>first+i);
+}
 pub fn area(r:List<List<f64>>)->f64 {
     var total:f64=0f64;
     var i:u32=0;
@@ -220,4 +240,64 @@ return [number.multiply(number.divide(number.subtract(number.add(web_local_0,num
 // (v0 + 1)
 pub fn paperExpr50(web_local_0:f64)->f64 {
 return number.add(web_local_0,f64_from_bits(4607182418800017408));
+}
+// (v0 + (((1 - v1)) * Math.max(0,v2)))
+pub fn paperExpr51(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.add(web_local_0,number.multiply(number.subtract(f64_from_bits(4607182418800017408),web_local_1),numeric.max(f64_from_bits(0),web_local_2)));
+}
+// [(((v0 - v1)) / v2),(((v3 - v4)) / v5)]
+pub fn paperExpr52(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->List<f64> {
+return [number.divide(number.subtract(web_local_0,web_local_1),web_local_2),number.divide(number.subtract(web_local_3,web_local_4),web_local_5)];
+}
+// (((v0 + 1)) * v1)
+pub fn paperExpr53(web_local_0:f64,web_local_1:f64)->f64 {
+return number.multiply(number.add(web_local_0,f64_from_bits(4607182418800017408)),web_local_1);
+}
+// (1 / v0)
+pub fn paperExpr54(web_local_0:f64)->f64 {
+return number.divide(f64_from_bits(4607182418800017408),web_local_0);
+}
+// Math.max(0,v0)
+pub fn paperExpr55(web_local_0:f64)->f64 {
+return numeric.max(f64_from_bits(0),web_local_0);
+}
+// (1 - (((v0 * v1)) / v2))
+pub fn paperExpr56(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.subtract(f64_from_bits(4607182418800017408),number.divide(number.multiply(web_local_0,web_local_1),web_local_2));
+}
+// (((v0 + (((1 - v1)) * Math.max(0,v2)))) * v3)
+pub fn paperExpr57(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+return number.multiply(number.add(web_local_0,number.multiply(number.subtract(f64_from_bits(4607182418800017408),web_local_1),numeric.max(f64_from_bits(0),web_local_2))),web_local_3);
+}
+// Math.round((v0 * v1))
+pub fn paperExpr58(web_local_0:f64,web_local_1:f64)->f64 {
+return number.round(number.multiply(web_local_0,web_local_1));
+}
+// (v0 / 255)
+pub fn paperExpr59(web_local_0:f64)->f64 {
+return number.divide(web_local_0,f64_from_bits(4643176031446892544));
+}
+// ((((v0) * v1)) / 2)
+pub fn paperExpr60(web_local_0:f64,web_local_1:f64)->f64 {
+return number.divide(number.multiply(web_local_0,web_local_1),f64_from_bits(4611686018427387904));
+}
+// [(v0 + (((((v1 - v2)) * v3)) / v4)),(v5 + (((((v6 - v7)) * v8)) / v9))]
+pub fn paperExpr61(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64)->List<f64> {
+return [number.add(web_local_0,number.divide(number.multiply(number.subtract(web_local_1,web_local_2),web_local_3),web_local_4)),number.add(web_local_5,number.divide(number.multiply(number.subtract(web_local_6,web_local_7),web_local_8),web_local_9))];
+}
+// Math.abs((v0 - v1))
+pub fn paperExpr62(web_local_0:f64,web_local_1:f64)->f64 {
+return numeric.abs(number.subtract(web_local_0,web_local_1));
+}
+// ((((v0 * v1) * ((v2 + Math.abs(v3))))) / ((v4 * ((v5 - v6)))))
+pub fn paperExpr63(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64)->f64 {
+return number.divide(number.multiply(number.multiply(web_local_0,web_local_1),number.add(web_local_2,numeric.abs(web_local_3))),number.multiply(web_local_4,number.subtract(web_local_5,web_local_6)));
+}
+// ((v0 + v1) + 2)
+pub fn paperExpr64(web_local_0:f64,web_local_1:f64)->f64 {
+return number.add(number.add(web_local_0,web_local_1),f64_from_bits(4611686018427387904));
+}
+// (((v0 + 2)) % 3)
+pub fn paperExpr65(web_local_0:f64)->f64 {
+return number.remainder(number.add(web_local_0,f64_from_bits(4611686018427387904)),f64_from_bits(4613937818241073152));
 }

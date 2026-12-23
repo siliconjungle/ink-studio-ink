@@ -414,4 +414,11 @@ export function workloads(add){
     const grid=motion.gridDomain({width:80,height:64,cell:.2,mask:(x,z)=>x<8||x>8.3||z<3});
     return i=>grid.trace(.1,.1,13,(i%96)/8);
   },{minSamples:32});
+  add('fields/solve a masked boundary potential',({KIT:{procedural:{fields}}})=>{
+    const field=fields.potential({width:22,height:16,cell:.1,mask:(x,z)=>x<1||x>1.2||z<.6});
+    return i=>{
+      const frame=field.solve({boundary:{xMin:0,xMax:1+i%3},tolerance:1e-6});
+      return frame.stats.iterations+frame.sample('potential',.5,.4);
+    };
+  },{minSamples:8});
 }

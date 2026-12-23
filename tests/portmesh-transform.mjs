@@ -111,4 +111,16 @@ compare(all,move,{snap:{kind:'edge',anchor:{edge:edge.ids[0]},id:edge.ids[0],mat
 for(const options of [{falloff:{}},{pins:{vertices:['bad']}},{operation:{kind:'scale',factors:0}},
   {space:'invalid'},{snap:{kind:'vertex',id:'unknown'}},{operation:{kind:'collapse'}},
   {space:'normal',normal:[0,0,1],tangent:[0,0,1]}])fails(key,doc,{selection:all,operation:move,...options});
+const seeded={kind:'randomize',seed:4294967295,
+  translation:{x:{min:-.03,max:.09,step:.03},y:{min:.01,max:.02}},
+  rotation:{x:{min:-7,max:7},z:{min:0,max:2,step:.2,rounding:'floor'}},
+  scale:{y:{min:.97,max:1.03,step:.01,rounding:'ceiling'}}};
+for(const mode of ['assembly','individual'])for(const selection of [middle,all,edge,one]){
+  const result=compare(selection,{...seeded,mode},{space:'world',frame,pins:{vertices:['v6']}});
+  check(key,doc,result.report.operation.replay);
+}
+compare(middle,seeded,{falloff:{radius:2.5}});
+compare(T.select(doc,{domain:'vertices',ids:['v1','v7','v11']}),{...seeded,mode:'individual'});
+for(const operation of [{...seeded,seed:-1},{...seeded,translation:{x:{min:.1,max:.13,step:1}}},
+  {kind:'replay-randomize'},{kind:'randomize',seed:0}])fails(key,doc,{operation,selection:all});
 report();

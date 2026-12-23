@@ -2979,3 +2979,309 @@ region("      const distance=own(row,'distance')?",'\n    });',`const distance=I
       const point=I.probe(tube.links.map(i=>segments[i]),distance.value);
       return {name,section:tube.links[point.index],ratio:point.ratio};`);
 emitService('waves',waves,'export function waveTopology(I,K){','compile,finite,array');
+
+// Wave solvers keep their mutable checkpoint arrays at the ABI. The
+// distributed solver evaluates the face and cell sweeps as whole Ink lists.
+const acoustics=[header,'module StudioWaveSolvers;',...ink.slice(2,4)];
+const acousticHost=[header,`import {numberValue as num} from './numeric-values.mjs';
+export function solvers(I,K,T){
+  const W=K.world,{check,record,equal,own}=W.data,{freeze}=K.procedural.data;
+  const finite=Number.isFinite,array=T.array;
+  const integer=(x,a,b)=>typeof x==='number'&&I.integer(x,a,b);
+  const unpack=row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,num(v)]));
+  function store(target,source){for(let i=0;i<source.length;i++)target[i]=num(source[i]);}
+  const levels=(nodes,input)=>nodes.map(n=>({level:n.source<0?0:input[n.source],fixed:!!n.pressureSource,
+    released:!!n.released,weight:n.admittance+n.outside}));
+`];
+const acoustic=(name,params,code)=>rule(name,params,code,acoustics);
+service('puhq-wave-distributed','  const lerp','  W.waveDistributed');
+acoustic('integer',{n:N,min:N,max:N},'return Number.isSafeInteger(n)&&n>=min&&n<=max;');
+acoustic('cellPlan',{length:N,cellLength:N,density:N,area:N,bulk:N},
+  `const count=Math.ceil(length/cellLength),dx=length/count;
+   const compliance=area*dx/bulk,inertance=density*dx/area;
+   return {count,dx,compliance,inertance,rate:2*(count===1?4:3)/(compliance*inertance)};`);
+acoustic('stability',{cfl:N,maxSlope:N,sampleRate:N},
+  'return {maxDt:2*cfl/Math.sqrt(maxSlope),substeps:Math.max(1,Math.ceil(Math.sqrt(maxSlope)/(2*cfl*sampleRate)))};');
+acoustic('gains',{soundSpeed:N,loss:N,dt:N,compliance:N,inertance:N},
+  `const sigma=soundSpeed*loss;
+   const time=sigma===0?dt:-Math.expm1(-sigma*dt)/sigma;
+   return {decay:Math.exp(-sigma*dt),pGain:time/compliance,qGain:time/inertance};`);
+acoustic('lerp',{a:N,b:N,t:N},'return a+(b-a)*t;');
+acoustics.push(`
+record Node {level:f64,fixed:Bool,released:Bool,weight:f64,}
+record Link {from:u32,to:u32,cell:u32,face:u32,count:u32,decay:f64,qGain:f64,pGain:f64,}
+record Edge {from:u32,to:u32,left:f64,right:f64,}
+record Junction {pressure:List<f64>,}
+fn accumulate(values:Buffer<f64>,i:u32,x:f64)->Buffer<f64> {
+    let prior=values.at_or(i,0f64);
+    return values.set(i,prior+x);
+}
+fn maximum(values:Buffer<f64>,i:u32,x:f64)->Buffer<f64> {
+    let prior=values.at_or(i,0f64);
+    return values.set(i,numeric.max(prior,numeric.abs(x)));
+}
+fn junctions(nodes:List<Node>,edges:List<Edge>,factor:f64)->List<f64> {
+    var load:Buffer<f64>=buffer_fill(length(nodes),0f64);
+    for edge in edges {
+        load=accumulate(load,edge.from,edge.left);
+        load=accumulate(load,edge.to,edge.right);
+    }
+    var result:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for node in nodes {
+        let pressure=(node.level+factor*load.at_or(i,0f64))/node.weight;
+        result=result.push(if node.fixed {node.level} else {if node.released {0f64} else {pressure}});
+        i=i+1;
+    }
+    return result.freeze();
+}
+record Balance {outward:List<f64>,through:List<f64>,}
+fn balance(n:u32,edges:List<Edge>)->Balance {
+    var flow:Buffer<f64>=buffer_fill(n,0f64);
+    var peak:Buffer<f64>=buffer_fill(n,0f64);
+    for edge in edges {
+        flow=accumulate(flow,edge.from,edge.left);
+        flow=accumulate(flow,edge.to,edge.right);
+        peak=maximum(peak,edge.from,edge.left);
+        peak=maximum(peak,edge.to,edge.right);
+    }
+    return Balance{outward:flow.freeze(),through:peak.freeze()};
+}
+fn bias(links:List<Link>,p:List<f64>,q:List<f64>)->List<Edge> {
+    var result:Buffer<Edge>=Buffer.empty();
+    for link in links {
+        let left=link.decay*q.at_or(link.face,0f64)-2f64*link.qGain*p.at_or(link.cell,0f64);
+        let right=link.decay*q.at_or(link.face+link.count,0f64)+2f64*link.qGain*p.at_or(link.cell+link.count-1,0f64);
+        result=result.push(Edge{from:link.from,to:link.to,left:-left,right:right});
+    }
+    return result.freeze();
+}
+fn interior(link:Link,p:List<f64>,q:List<f64>,faces:Buffer<f64>)->Buffer<f64> {
+    return repeat_until(link.count-1,faces,fn(v)=>false,fn(i)=>fn(v)=>v.push(
+        link.decay*q.at_or(link.face+i+1,0f64)+link.qGain*(p.at_or(link.cell+i,0f64)-p.at_or(link.cell+i+1,0f64))));
+}
+fn cells(link:Link,p:List<f64>,q:List<f64>,result:Buffer<f64>)->Buffer<f64> {
+    return repeat_until(link.count,result,fn(v)=>false,fn(i)=>fn(v)=>v.push(
+        link.decay*p.at_or(link.cell+i,0f64)+link.pGain*(q.at_or(link.face+i,0f64)-q.at_or(link.face+i+1,0f64))));
+}
+record State {pressure:List<f64>,flow:List<f64>,nodes:List<f64>,balance:Balance,}
+pub fn distributed(links:List<Link>,nodes:List<Node>,p:List<f64>,q:List<f64>)->State {
+    let edges=bias(links,p,q);
+    let pressure=junctions(nodes,edges,1f64);
+    var flow:Buffer<f64>=Buffer.empty();
+    var ends:Buffer<Edge>=Buffer.empty();
+    var i:u32=0;
+    for link in links {
+        let edge=edges.at_or(i,Edge{from:0,to:0,left:0f64,right:0f64});
+        let a= -edge.left+2f64*link.qGain*pressure.at_or(link.from,0f64);
+        let b=edge.right-2f64*link.qGain*pressure.at_or(link.to,0f64);
+        ends=ends.push(Edge{from:link.from,to:link.to,left:a,right:-b});
+        flow=interior(link,p,q,flow.push(a));
+        flow=flow.push(b);
+        i=i+1;
+    }
+    let faces=flow.freeze();
+    var result:Buffer<f64>=Buffer.empty();
+    for link in links {result=cells(link,p,faces,result);}
+    return State{pressure:result.freeze(),flow:faces,nodes:pressure,balance:balance(length(nodes),ends.freeze())};
+}
+`);
+edit('const lerp=(a,b,t)=>a+(b-a)*t;', 'const lerp=(a,b,t)=>num(I.lerp(a,b,t));');
+edit('const count=Math.ceil(link.length/cellLength), dx=link.length/count;',
+  'const {count,dx,compliance,inertance,rate}=unpack(I.cellPlan(link.length,cellLength,density,link.area,bulk));');
+region('      const compliance=link.area','      check(finite(rate)','');
+region('    const maxDt=2*cfl','    return {links,cells','const {maxDt,substeps}=unpack(I.stability(cfl,maxSlope,sampleRate));');
+region('      const sigma=soundSpeed','      const {from,to,qGain}',`Object.assign(link,unpack(I.gains(soundSpeed,link.loss,dt,link.compliance,link.inertance)));`);
+edit('outward=new Float64Array(nodes.length), load=new Float64Array(nodes.length);','outward=new Float64Array(nodes.length);');
+region('        load.fill(0);','        if(observe)observe',`const state=I.distributed(links,levels(nodes,input).map((row,i)=>({...row,weight:weight[i]})),Array.from(p),Array.from(q));
+        store(p,state.pressure);store(q,state.flow);
+        store(pressure,state.nodes);store(outward,state.balance.outward);
+        if(observe)store(through,state.balance.through);`);
+group('distributed','create',acousticHost);
+service('puhr-wave-delay','  function create','  W.waveDelay');
+acoustic('delayPlan',{length:N,speed:N,rate:N,loss:N},
+  `const desired=length/speed*rate,nearest=Math.round(desired);
+   const effective=Math.max(1,Math.abs(desired-nearest)<1e-9?nearest:desired);
+   const delay=Math.floor(effective),fraction=effective-delay;
+   return {desired,effective,delay,fraction,a:(1-fraction)/(1+fraction),transmission:Math.exp(-loss*length)};`);
+acoustic('taps',{ratio:N,delay:N,loss:N,length:N},
+  'return {arrivalAge:ratio*delay,returnAge:(1-ratio)*delay,forwardLoss:Math.exp(-loss*length*ratio),returnLoss:Math.exp(-loss*length*(1-ratio))};');
+acoustic('tapPlan',{base:N,offset:N,delay:N,age:N,slot:N},
+  `const at=base+offset*delay,lo=Math.floor(age);
+   return {end:lo===delay,last:lo+1===delay,first:at+(slot+delay-lo)%delay,next:at+(slot+delay-lo-1)%delay,fraction:age-lo};`);
+acoustic('sampleTap',{first:N,next:N,loss:N,atEnd:N,fraction:N,end:B,last:B},
+  'const a=first*loss,b=last?atEnd:next*loss;return end?atEnd:fraction===0?a:a+(b-a)*fraction;');
+acoustics.push(`
+record Guide {from:u32,to:u32,y:f64,a:f64,fraction:f64,transmission:f64,forward:f64,backward:f64,}
+record Received {values:List<f64>,memory:List<f64>,edges:List<Edge>,}
+fn receive(links:List<Guide>,memory:List<f64>)->Received {
+    var values:Buffer<f64>=Buffer.empty();
+    var saved:Buffer<f64>=Buffer.empty();
+    var edges:Buffer<Edge>=Buffer.empty();
+    var i:u32=0;
+    for link in links {
+        let pass=link.fraction==0f64;
+        let a=link.a*link.forward+memory.at_or(i,0f64)-link.a*memory.at_or(i+1,0f64);
+        let b=link.a*link.backward+memory.at_or(i+2,0f64)-link.a*memory.at_or(i+3,0f64);
+        let f=(if pass {link.forward} else {a})*link.transmission;
+        let r=(if pass {link.backward} else {b})*link.transmission;
+        if pass {
+            saved=saved.push(memory.at_or(i,0f64)).push(memory.at_or(i+1,0f64)).push(memory.at_or(i+2,0f64)).push(memory.at_or(i+3,0f64));
+        } else {saved=saved.push(link.forward).push(a).push(link.backward).push(b);}
+        values=values.push(f).push(r);
+        edges=edges.push(Edge{from:link.from,to:link.to,left:link.y*r,right:link.y*f});
+        i=i+4;
+    }
+    return Received{values:values.freeze(),memory:saved.freeze(),edges:edges.freeze()};
+}
+record Delay {nodes:List<f64>,balance:Balance,received:List<f64>,memory:List<f64>,writes:List<f64>,}
+pub fn scatter(links:List<Guide>,nodes:List<Node>,memory:List<f64>)->Delay {
+    let received=receive(links,memory);
+    let pressure=junctions(nodes,received.edges,2f64);
+    var ends:Buffer<Edge>=Buffer.empty();
+    var writes:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for link in links {
+        let f=received.values.at_or(i,0f64);
+        let b=received.values.at_or(i+1,0f64);
+        let x=pressure.at_or(link.from,0f64);
+        let y=pressure.at_or(link.to,0f64);
+        writes=writes.push(x-b).push(y-f);
+        ends=ends.push(Edge{from:link.from,to:link.to,left:link.y*(x-2f64*b),right:link.y*(y-2f64*f)});
+        i=i+2;
+    }
+    return Delay{nodes:pressure,balance:balance(length(nodes),ends.freeze()),received:received.values,
+        memory:received.memory,writes:writes.freeze()};
+}
+`);
+edit(', inputSum=new Float64Array(nodes.length)','');
+region('      const desired=link.length','      const at=entries;',`const {desired,effective,delay,fraction,a,transmission}=unpack(I.delayPlan(link.length,soundSpeed,sampleRate,link.loss));`);
+region('      return {...link,at,delay','\n    });','return {...link,at,delay,slot:0,a,fraction,transmission};');
+region('      return {...site,link,arrivalAge','\n    });','return {...site,link,...unpack(I.taps(ratio,link.delay,link.loss,link.length))};');
+region('    function receive','    function step',`function tap(link,offset,age,loss,atEnd){
+      const {first,next,fraction,end,last}=I.tapPlan(link.at,offset,link.delay,age,link.slot);
+      return num(I.sampleTap(ring[first],ring[next],loss,atEnd,fraction,end,last));
+    }`);
+region('      inputSum.fill(0);','      if(observe)observe',`const guides=links.map(link=>{
+        link.slot=sample%link.delay;
+        const index=link.at+link.slot;
+        return {...link,forward:ring[index],backward:ring[index+link.delay]};
+      });
+      const result=I.scatter(guides,levels(nodes,input),Array.from(allpass));
+      store(allpass,result.memory);store(received,result.received);
+      store(pressure,result.nodes);store(outward,result.balance.outward);
+      if(observe)store(through,result.balance.through);
+      links.forEach(({at,slot,delay},i)=>{
+        ring[at+slot]=num(result.writes[2*i]);
+        ring[at+delay+slot]=num(result.writes[2*i+1]);
+      });`);
+group('delay','create',acousticHost);
+service('puhs-wave-networks','  const runFormat','  W.waveNetworks');
+acoustic('block',{sample:N,count:N,work:N,max:N,collect:B,probes:N},
+  'return {end:sample+count,safe:sample+count<=Number.MAX_SAFE_INTEGER,allowed:count*work<=max,capacity:!collect||count*probes<=1000000};');
+acoustic('residual',{outside:N,pressure:N,outward:N,incoming:N,through:N},
+  'const load=outside*pressure;return {error:outward+load-incoming,scale:Math.max(through,Math.abs(load),Math.abs(incoming))};');
+edit('W.waveDistributed(spec,review):W.waveDelay(spec,review)','distributed.create(spec,review):delay.create(spec,review)');
+edit('load=outside*pressure[i]', '{error,scale}=I.residual(outside,pressure[i],outward[i],incoming,through[i])');
+edit('outward[i]+load-incoming,Math.max(through[i],Math.abs(load),Math.abs(incoming))','num(error),num(scale)');
+edit('check(integer(count,0,65536)&&sample+count<=Number.MAX_SAFE_INTEGER',`const budget=I.block(sample,typeof count==='number'?count:NaN,workPerSample,maxWork,!!collect,probes.length);
+      check(integer(count,0,65536)&&budget.safe`);
+edit('count*workPerSample<=maxWork','budget.allowed');
+edit('!collect||count*probes.length<=1000000','budget.capacity');
+edit('sample+=count;','sample=budget.end;');
+group('waveNetworks','prepare',acousticHost);
+acousticHost.push('  return {waveDistributed:distributed.create,waveDelay:delay.create,waveNetworks};\n}');
+writeFileSync('src/portsocial_acoustics.ink',acoustics.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-acoustics.mjs',acousticHost.join('\n').replace(/[ \t]+$/gm,'').trimEnd()+'\n');
+
+service('pu4-world-water-boundaries','  const W=','  W.waterBoundaries');
+const water=[header,'module StudioBoundaryWater;',...ink.slice(2,4)];
+const waterRule=(name,params,code)=>rule(name,params,code,water);
+waterRule('inRange',{value:N,maximum:N},'return Number.isFinite(value)&&value>=0&&value<=maximum;');
+waterRule('flow',{kind:S,rate:N,dt:N,direction:S,outside:N,floor:N,depth:N},
+  `const amount=rate*dt;
+   const gap=Math.max(0,outside-floor)-depth;
+   const skip=kind==='exchange'&&(!Number.isFinite(outside)||gap>0&&direction==='out'||gap<0&&direction==='in');
+   return {skip,amount:kind==='exchange'?gap*Math.min(1,amount):kind==='sink'?-amount:amount};`);
+waterRule('account',{depth:N,applied:N,area:N},
+  'return {depth:depth+applied,added:Math.max(0,applied)*area,drained:Math.max(0,-applied)*area};');
+waterRule('note',{prior:'{added:number,drained:number}',added:N,drained:N},
+  'return {added:prior.added+added,drained:prior.drained+drained};');
+waterRule('edge',{j:N,width:N,height:N,side:N},
+  `const cell=side<2?j*width+(side===0?0:width-1):(side===2?0:width*(height-1))+j;
+   return {cell,address:cell*4+side};`);
+waterRule('open',{active:B,opening:N,previous:N},'return active&&opening>previous;');
+water.push(`
+record Region {min:List<f64>,max:List<f64>,}
+fn inside(x:f64,z:f64,b:Region)->Bool {
+    return x>=b.min.at_or(0,0f64)&&x<=b.max.at_or(0,0f64)&&z>=b.min.at_or(1,0f64)&&z<=b.max.at_or(1,0f64);
+}
+pub fn selected(points:List<List<f64>>,bounds:Region)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for p in points {
+        if inside(p.at_or(0,0f64),p.at_or(1,0f64),bounds) {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
+record Grid {width:u32,height:u32,ox:f64,oz:f64,dx:f64,dz:f64,}
+fn wall(grid:Grid,b:Region,normal:Bool,i:u32,indices:Buffer<u32>)->Buffer<u32> {
+    let width=f64_from_u32(grid.width);
+    let z=floor(f64_from_u32(i)/width);
+    let x=f64_from_u32(i)-z*width;
+    if (normal&&x+1f64==width)||(!normal&&z+1f64==f64_from_u32(grid.height)) {return indices;}
+    let px=grid.ox+(x+(if normal {1f64} else {0.5f64}))*grid.dx;
+    let pz=grid.oz+(z+(if normal {0.5f64} else {1f64}))*grid.dz;
+    if inside(px,pz,b) {return indices.push(i*2+(if normal {0} else {1}));}
+    return indices;
+}
+pub fn walls(grid:Grid,b:Region,normal:Bool)->List<u32> {
+    let empty:Buffer<u32>=Buffer.empty();
+    return repeat_until(grid.width*grid.height,empty,fn(v)=>false,fn(i)=>fn(v)=>wall(grid,b,normal,i,v)).freeze();
+}
+`);
+edit('{bounds,zone}=W.fields','{bounds}=W.fields');
+edit('const inRange=(n,max)=>Number.isFinite(n)&&n>=0&&n<=max;', "const inRange=(n,max)=>typeof n==='number'&&I.inRange(n,max);");
+region('          const xNormal=rule.axis', "        check(count>0,",`const indices=I.walls({width,height,ox,oz,dx,dz},rule.bounds,rule.axis==='x');
+          count=indices.length;
+          if(active)for(const address of indices)walls.add(address);
+        }else if(rule.kind==='open'){
+          const side=sides.indexOf(rule.side),xNormal=side<2,opening=rule.opening??1;
+          const addresses=[];
+          const faces=Array.from({length:xNormal?height:width},(_,j)=>{
+            const {cell,address}=I.edge(j,width,height,side);
+            addresses.push(address);
+            const face=point(cell);
+            face[xNormal?0:1]=[ox,maxX,oz,maxZ][side];
+            return Array.from(face);
+          });
+          const indices=I.selected(faces,rule.bounds);
+          count=indices.length;
+          for(const i of indices){
+            const address=addresses[i];
+            if(I.open(active,opening,edges.get(address)?.opening??0))edges.set(address,{key,opening});
+          }
+        }else{
+          for(let first=0;first<size;first+=1024){
+            const points=Array.from({length:Math.min(1024,size-first)},(_,i)=>Array.from(point(first+i)));
+            const indices=I.selected(points,rule.bounds);
+            count+=indices.length;
+            if(active)for(const i of indices){
+              const cell=first+i,next=cells.get(cell)??[];
+              if(!next.length)cells.set(cell,next);
+              next.push({key,rule});
+            }
+          }
+        }`);
+region('        flow.added+=added;', '\n      };',`const row=I.note(flow,added,drained);
+        flow.added=num(row.added);
+        flow.drained=num(row.drained);`);
+region('            let amount=rule.rate*dt;', '\n          }\n        }\n      };',`const outside=rule.kind==='exchange'?head(cell,rule.field,floor):0;
+            const step=I.flow(rule.kind,rule.rate,dt,rule.direction??'both',typeof outside==='number'?outside:NaN,floor,depth);
+            if(step.skip)continue;
+            const applied=change(num(step.amount));
+            const next=I.account(depth,applied,cellArea);
+            depth=num(next.depth);
+            if(applied)note(key,num(next.added),num(next.drained));`);
+emitService('water',water,'export function waterBoundaries(I,K){','create');

@@ -18,7 +18,7 @@ export function installServices({ink,provide,load}){
   group('KIT.sceneGraph',hierarchy,
     ['transform','compose','inverse','point','reference','create','attach','fromRig','fromDiorama'],['transform','compose','inverse','point','reference']);
   group('KIT.procedural.sectionMeshes',sections,
-    ['create','compile','plan','sweep','loft','revolve','revision','anchor']);
+    ['create','compile','plan','sweep','loft','revolve','revision','anchor'],['create','revision']);
   group('KIT.procedural.sparseVolume',sparse,
     ['create','inspect','sampler','combine','bake','bakeSparse','resample','dense','pack','extract']);
   group('KIT.procedural.surfaceState',surface,

@@ -6,11 +6,15 @@ import "noise.ink" as noise;
 import "portscene_raised.ink" as predicates;
 import "portscene_sdf.ink" as sdf;
 import "portscene_volume.ink" as rasterVolume;
+import "portscene_density.ink" as density;
 import "geometry_math.ink" as geo;
 import "geometry_profile.ink" as profile;
 import "geometry_planes.ink" as planes;
 import "js_math.ink" as math;
 
+pub fn remeshCounts(cells:u32,positions:u32,indices:u32)->density.Work {
+    return density.remeshCounts(cells,positions,indices);
+}
 pub fn volumeMesh(g:rasterVolume.Grid)->rasterVolume.VolumeMesh {return rasterVolume.build(g);}
 pub fn volumeBytes(rgb:r.Point)->r.Point {return rasterVolume.bytes(rgb);}
 pub fn sdfPrimitive(kind:String,d:r.Point,rounding:f64)->sdf.Plan { return sdf.primitive(kind,d,rounding); }
@@ -685,7 +689,8 @@ pub fn displacement(a:r.Point,b:r.Point,prev:r.Point,next:r.Point,lo:f64,hi:f64)
     if r.dot(normal,normal)<=r.dot(u,u)*r.dot(v,v)*1e-16f64 { return 0f64; }
     return sqrt(d);
 }
-pub fn cell(n:f64,size:f64)->f64 { return floor(n/size); }
+// Studio maps over Float32Array slices, including for integer grid sites.
+pub fn cell(n:f64,size:f64)->f64 { return math.fround(floor(n/size)); }
 pub fn pick(start:f64,end:f64,dice:f64)->f64 { return start+floor(dice*(end-start)); }
 pub fn attempts(limit:f64,amount:f64,count:f64)->f64 {
     let neg=0f64-amount*count;
@@ -1014,4 +1019,189 @@ pub fn poseAt(keys:List<PoseKey>,first:PoseKey,last:u32,time:f64)->PoseSample {
 }
 pub fn poseValid(angle:f64,x:f64,y:f64,scale:f64)->Bool {
     return within(angle,-1e6f64,1e6f64) && within(x,-1e6f64,1e6f64) && within(y,-1e6f64,1e6f64) && within(scale,0.001f64,100f64);
+}
+
+// Mesh corner redirection. The explicit replay path and the randomized
+// search both evaluate displacements against the unedited index buffer.
+record Scramble {points:List<r.Point>,tri:List<u32>,lo:f64,hi:f64,}
+record Edit {face:u32,corner:u32,vertex:u32,valid:Bool,}
+record Change {face:u32,corner:u32,from:u32,to:u32,displacement:f64,}
+record Scrambled {indices:List<u32>,changes:List<Change>,eligibleFaces:u32,attemptedFaces:u32,
+    changedFaces:u32,largestDisplacement:f64,error:u32,}
+record Chosen {changes:List<Change>,error:u32,}
+fn emptyChange()->Change {return Change{face:0,corner:0,from:0,to:0,displacement:0f64};}
+fn redirect(s:Scramble,f:u32,k:u32,id:u32)->Change {
+    let offset=f*3;
+    let prev=s.tri.at_or(offset+k,0);
+    let a=s.tri.at_or(offset+rem_or(k+1,3,0),0);
+    let b=s.tri.at_or(offset+rem_or(k+2,3,0),0);
+    if id==prev || id==a || id==b {return emptyChange();}
+    let d=displacement(s.points.at_or(a,r.zero()),s.points.at_or(b,r.zero()),
+        s.points.at_or(prev,r.zero()),s.points.at_or(id,r.zero()),s.lo,s.hi);
+    return Change{face:f,corner:k,from:prev,to:id,displacement:d};
+}
+fn replay(s:Scramble,faces:List<u32>,donors:List<u32>,edits:List<Edit>)->Chosen {
+    var allowed:Map<u32,Bool>=Map.empty();
+    var permitted:Map<u32,Bool>=Map.empty();
+    for f in faces {allowed=allowed.set(f,true);}
+    for d in donors {permitted=permitted.set(d,true);}
+    var error:u32=0;
+    var result:Buffer<Change>=Buffer.empty();
+    for e in edits {
+        if error==0 {
+            if !e.valid || !allowed.get_or(e.face,false) || !permitted.get_or(e.vertex,false) {error=1;}
+            if error==0 {
+                let edit=redirect(s,e.face,e.corner,e.vertex);
+                if edit.displacement==0f64 {error=2;}
+                allowed=allowed.set(e.face,false);
+                result=result.push(edit);
+            }
+        }
+    }
+    return Chosen{changes:result.freeze(),error:error};
+}
+fn seedOrOne(value:u32)->u32 {return if value==0 {1} else {value};}
+// Face IDs have at most six decimal digits. Append those digits to the
+// seed for "mesh-index:" in the same order as its JS decimal spelling.
+fn faceSeed(prefix:u32,face:u32)->u32 {
+    var seed:u32=prefix;
+    let divisors:List<u32>=[100000,10000,1000,100,10,1];
+    for divisor in divisors {
+        if face>=divisor || divisor==1 {
+            let digit=rem_or(quot_or(face,divisor,0),10,0);
+            seed=(seed^(48+digit))*16777619;
+        }
+    }
+    return seedOrOne(seed);
+}
+fn selectedFaces(faces:List<u32>,n:u32,seed:u32)->List<u32> {
+    var rows:Buffer<u32>=buffer(faces);
+    var result:Buffer<u32>=Buffer.empty();
+    for i in profile.indices(n) {
+        rows=rows.swap(i,i+noise.shuffle_index(noise.random_word(seed,i),length(faces)-i));
+        result=result.push(rows.at_or(i,0));
+    }
+    return result.freeze();
+}
+fn donorCell(p:r.Point,size:f64)->r.Point {
+    return r.point(cell(p.x,size),cell(p.y,size),cell(p.z,size));
+}
+fn adjacentCell(p:r.Point,i:u32)->r.Point {
+    return r.point(p.x+f64_from_u32(rem_or(i,3,0))-1f64,
+        p.y+f64_from_u32(rem_or(quot_or(i,3,0),3,0))-1f64,p.z+f64_from_u32(quot_or(i,9,0))-1f64);
+}
+record CellRange {p:r.Point,start:u32,count:u32,}
+fn lookupCell(bucket:List<CellRange>,p:r.Point)->CellRange {
+    return foldl(bucket,CellRange{p:p,start:0,count:0},fn(row)=>fn(found)=>
+        if row.p.x==p.x && row.p.y==p.y && row.p.z==p.z {row} else {found});
+}
+record Reservoir {best:Change,matches:u32,index:u32,}
+fn probeDonors(s:Scramble,face:u32,corner:u32,seed:u32,prior:Reservoir,cellRange:CellRange,ids:List<u32>)->Reservoir {
+    if cellRange.count==0 {return prior;}
+    let start=noise.shuffle_index(noise.random_word(seed,prior.index),cellRange.count);
+    var index:u32=prior.index+1;
+    var matches:u32=prior.matches;
+    var best:Change=prior.best;
+    for i in profile.indices(16) {
+        if i<cellRange.count {
+            let slot=cellRange.start+rem_or(start+i,cellRange.count,0);
+            let edit=redirect(s,face,corner,ids.at_or(slot,0));
+            if edit.displacement!=0f64 {
+                matches=matches+1;
+                if replaceCandidate(draw(seed,index),f64_from_u32(matches)) {best=edit;}
+                index=index+1;
+            }
+        }
+    }
+    return Reservoir{best:best,matches:matches,index:index};
+}
+// Group donors by exact cell identity and vertex ID. Sorting a packed pair
+// avoids repeated list concatenation for dense cells. Hash collisions share
+// only a lookup bucket, never their vertex ranges.
+record DonorGrid {table:Map<u64,List<CellRange>>,ids:List<u32>,}
+fn donorGrid(s:Scramble,donors:List<u32>)->DonorGrid {
+    let cells=mesh.weld(donors.map(fn(i)=>donorCell(s.points.at_or(i,r.zero()),s.hi)));
+    let sorted=donors.map_indexed(fn(i)=>fn(id)=>word_widen_u32_to_u64(cells.triangles.at_or(i,0))*4294967296+
+        word_widen_u32_to_u64(id)).sort();
+    let ids=sorted.map(fn(pair)=>word_narrow_u64_to_u32(pair));
+    var table:Map<u64,List<CellRange>>=Map.empty();
+    var start:u32=0;
+    var end:u32=0;
+    for pair in sorted {
+        end=end+1;
+        let group=wrapping_shr(pair,32);
+        if end==length(sorted) || wrapping_shr(sorted.at_or(end,0),32)!=group {
+            let p=cells.positions.at_or(word_narrow_u64_to_u32(group),r.zero());
+            let key=mesh.key(p);
+            let bucket=table.get_or(key,[]);
+            table=table.set(key,bucket.concat([CellRange{p:p,start:start,count:end-start}]));
+            start=end;
+        }
+    }
+    return DonorGrid{table:table,ids:ids};
+}
+record Search {gridData:DonorGrid,changes:Buffer<Change>,}
+fn searchOne(s:Scramble,face:u32,prefix:u32,search:Search)->Search {
+    let probes=profile.indices(81);
+    let seed=faceSeed(prefix,face);
+    let first=noise.shuffle_index(noise.random_word(seed,0),3);
+    var state:Reservoir=Reservoir{best:emptyChange(),matches:0,index:1};
+    var complete:Bool=false;
+    var center:r.Point=r.zero();
+    for i in probes {
+        if !complete {
+            let corner=rem_or(first+quot_or(i,27,0),3,0);
+            let slot=rem_or(i,27,0);
+            if slot==0 {
+                let from=s.tri.at_or(face*3+corner,0);
+                center=donorCell(s.points.at_or(from,r.zero()),s.hi);
+            }
+            let p=adjacentCell(center,slot);
+            let row=lookupCell(search.gridData.table.get_or(mesh.key(p),[]),p);
+            state=probeDonors(s,face,corner,seed,state,row,search.gridData.ids);
+            if slot==26 && state.matches>0 {complete=true;}
+        }
+    }
+    if complete {return Search{..search,changes:search.changes.push(state.best)};}
+    return search;
+}
+fn randomEdits(s:Scramble,faces:List<u32>,donors:List<u32>,prefix:u32)->Chosen {
+    let initial=Search{gridData:donorGrid(s,donors),changes:Buffer.empty()};
+    let result=foldl(faces,initial,fn(face)=>fn(search)=>searchOne(s,face,prefix,search));
+    return Chosen{changes:result.changes.freeze(),error:0};
+}
+fn applyEdits(s:Scramble,chosen:Chosen,eligible:u32,total:u32)->Scrambled {
+    let ids=chosen.changes.map(fn(c)=>c.face).sort();
+    var rows:Map<u32,Change>=Map.empty();
+    var indices:Buffer<u32>=buffer(s.tri);
+    var largest:f64=0f64;
+    for c in chosen.changes {
+        rows=rows.set(c.face,c);
+        indices=indices.set(c.face*3+c.corner,c.to);
+        largest=math.max(largest,c.displacement);
+    }
+    var changes:Buffer<Change>=Buffer.empty();
+    for id in ids {changes=changes.push(rows.get_or(id,emptyChange()));}
+    return Scrambled{indices:indices.freeze(),changes:changes.freeze(),eligibleFaces:eligible,
+        attemptedFaces:total,changedFaces:length(ids),largestDisplacement:largest,error:chosen.error};
+}
+record Selection {all:Bool,ids:List<u32>,}
+pub fn scramble(s:Scramble,facesIn:Selection,donorsIn:Selection,min:r.Point,max:r.Point,
+                explicit:Bool,edits:List<Edit>,limit:u32,amount:f64,seed:u32)->Scrambled {
+    let inside=s.points.map(fn(p)=>p.x>=min.x && p.x<=max.x && p.y>=min.y && p.y<=max.y && p.z>=min.z && p.z<=max.z);
+    let faceIds=if facesIn.all {profile.indices(quot_or(length(s.tri),3,0))} else {facesIn.ids.sort()};
+    let eligible=faceIds.filter(fn(f)=>inside.at_or(s.tri.at_or(f*3,0),false)
+        && inside.at_or(s.tri.at_or(f*3+1,0),false) && inside.at_or(s.tri.at_or(f*3+2,0),false));
+    let n=length(eligible);
+    let total=geo.unsigned(attempts(f64_from_u32(limit),amount,f64_from_u32(n)));
+    if !explicit && total==0 {return applyEdits(s,Chosen{changes:[],error:0},n,0);}
+    let donorIds=if donorsIn.all {profile.indices(length(s.points))} else {donorsIn.ids};
+    let donors=donorIds.filter(fn(i)=>inside.at_or(i,false));
+    if explicit {return applyEdits(s,replay(s,eligible,donors,edits),n,length(edits));}
+    // Hash the shared label, then the suffixes in mesh-index-selection and mesh-index:<face>.
+    let label=seedFor([109,101,115,104,45,105,110,100,101,120],seed);
+    let select=seedOrOne(seedFor([45,115,101,108,101,99,116,105,111,110],label));
+    let prefix=seedFor([58],label);
+    let faces=selectedFaces(eligible,total,select);
+    return applyEdits(s,randomEdits(s,faces,donors,prefix),n,total);
 }

@@ -259,3 +259,41 @@ fn groupReview(f:Matches,n:u32,limit:f64)->ReviewResult {
     return ReviewResult{groups:groups.freeze(),distance:f.distance.freeze(),ids:ids.freeze(),checked:f.checked,
         complete:f.complete,duplicates:total,count:count,truncated:f64_from_u32(total)>limit};
 }
+
+// Both dissolve and tile merging check interpolation against a retained
+// triangle. Preserve the separate arithmetic order for dissolve attributes.
+record Channel {a:List<f64>,b:List<f64>,c:List<f64>,attribute:Bool,}
+record ValueRow {point:r.Point,values:List<List<f64>>,normal:u32,}
+record Mismatch {corner:u32,channel:u32,kind:u32,expected:List<f64>,distance:f64,}
+fn checkChannels(channels:List<Channel>,row:ValueRow,q:core.Coordinate,tiles:Bool,i:u32,
+        initial:Buffer<Mismatch>)->Buffer<Mismatch> {
+    var errors:Buffer<Mismatch>=initial;
+    let epsilon=if tiles {1e-9f64} else {1e-6f64};
+    var j:u32=0;
+    for channel in channels {
+        let value=row.values.at_or(j,[]);
+        let expected=core.chartBlend(channel.a,channel.b,channel.c,q.x,q.y);
+        let differs=if !tiles && channel.attribute {
+            core.deviates(channel.a,channel.b,channel.c,value,q.x,q.y)
+        } else {core.deviation(value,expected)>epsilon};
+        if differs {errors=errors.push(Mismatch{corner:i,channel:j,kind:1,expected:expected,distance:0f64});}
+        j=j+1;
+    }
+    return errors;
+}
+pub fn registration(basis:core.ChartFrame,channels:List<Channel>,rows:List<ValueRow>,normals:List<u32>,
+    tiles:Bool,tolerance:f64)->List<Mismatch> {
+    let eps=if tiles {1e-7f64*core.chartSpan(basis,rows.map(fn(row)=>row.point))} else {tolerance};
+    var errors:Buffer<Mismatch>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        let q=core.coordinates(basis,row.point);
+        if m.abs(q.distance)>eps {errors=errors.push(Mismatch{corner:i,channel:0,kind:0,expected:[],distance:q.distance});}
+        errors=checkChannels(channels,row,q,tiles,i,errors);
+        if tiles && foldl(normals,false,fn(n)=>fn(b)=>b || n!=row.normal) {
+            errors=errors.push(Mismatch{corner:i,channel:0,kind:2,expected:[],distance:0f64});
+        }
+        i=i+1;
+    }
+    return errors.freeze();
+}

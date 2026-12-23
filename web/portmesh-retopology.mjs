@@ -1,13 +1,12 @@
 import {projections,vector as xyz,id,finite} from './portmesh-projection.mjs';
-import {point,xyz as unpack} from './geometry-values.mjs';
+import {point,xyz as unpack,bounds} from './geometry-values.mjs';
 import {pair,record} from './portmesh-subdivision.mjs';
 
-export function retopology(I,api,docs,spatial,freeze,field){
-  const S=projections(I,api,docs,spatial,field);
+export function retopology(I,P,api,docs,spatial,freeze,field){
+  const S=projections(I,api,docs,spatial,field,P);
   const sides=['bottom','right','top','left'];
   const key=(i,j)=>i+'/'+j;
-  const grid=(side,n,w,h)=>side==='bottom' ? [n,0] : side==='top' ? [n,h] : side==='left' ? [0,n] : [w,n];
-  const edges=(axis,n,w,h)=>Array.from({length:(axis==='row' ? w : h)+1},(_,i)=>axis==='row' ? [i,n] : [n,i]);
+  const coord=({i,j})=>[i,j];
   function samples(raw,length) {
     if (!record(raw,['points','sampling']) || !Array.isArray(raw.points) || raw.points.length<2 || raw.points.length>129 ||
         !Array.from(raw.points).every(xyz) || !['arc','knots'].includes(raw.sampling ?? 'arc'))
@@ -48,8 +47,7 @@ export function retopology(I,api,docs,spatial,freeze,field){
       prior.synthetic &&= synthetic;
     }
     for (const side of sides) {
-      const length=(side==='bottom' || side==='top' ? w : h)+1;
-      const trace=Array.from({length},(_,i)=>grid(side,i,w,h));
+      const trace=P.side(sides.indexOf(side),w,h).map(coord),length=trace.length;
       const rim=rims[side], rail=rails[side];
       if (rim!==undefined) {
         if (rail!==undefined || !Array.isArray(rim) || rim.length!==length || new Set(rim).size!==length ||
@@ -83,7 +81,7 @@ export function retopology(I,api,docs,spatial,freeze,field){
           !Number.isSafeInteger(raw.index) || raw.index<0 || raw.index>(raw.axis==='row' ? h : w))
         throw new TypeError('A guide needs an ID, row or column index, kind and XYZ path');
       const {id:guideId,axis,index,kind,...curve}=raw, row=axis==='row' ? guideRows : guideColumns;
-      const trace=edges(axis,index,w,h), pin=['seam','silhouette'].includes(kind) ? kind : undefined;
+      const trace=P.path(axis==='row',index,w,h).map(coord), pin=['seam','silhouette'].includes(kind) ? kind : undefined;
       row.add(index);
       samples(curve,trace.length).forEach((p,i)=>place(trace[i],p,{source:guideId,pin}));
       paths.push({id:guideId,kind,grid:trace});
@@ -99,11 +97,9 @@ export function retopology(I,api,docs,spatial,freeze,field){
     function sideProfile(side) {
       if (rails[side] || rims[side]) return;
       const i=side==='left' ? 0 : w, anchors=[...guideRows].sort((a,b)=>a-b);
-      for (const [k,start] of anchors.slice(0,-1).entries()) {
-        const end=anchors[k+1], a=nodes.get(key(i,start)).position, b=nodes.get(key(i,end)).position;
-        for(let j=start+1;j<end;j++) if (!nodes.has(key(i,j)))
-          place([i,j],unpack(I.interpolate(point(a),point(b),(j-start)/(end-start))),{synthetic:true});
-      }
+      const positions=anchors.map(j=>point(nodes.get(key(i,j)).position));
+      for(const {j,p} of P.profile(i,anchors,positions))
+        if(!nodes.has(key(i,j)))place([i,j],unpack(p),{synthetic:true});
     }
     sideProfile('left');
     sideProfile('right');
@@ -142,10 +138,11 @@ export function retopology(I,api,docs,spatial,freeze,field){
       ids.add(id);
       return id;
     }
-    for(let j=0;j<=h;j++) for(let i=0;i<=w;i++) {
-      const node=nodes.get(key(i,j)), pinned=node.kinds.length>0;
-      node.id=node.vertex ?? makeId('v',i,j);
-      const hit=surface.project(node.position,pinned ? options.pinTolerance : options.maxDistance);
+    const tasks=P.schedule(w,h).map(({i,j})=>nodes.get(key(i,j)));
+    const hits=surface.batch(tasks.map(node=>({seed:node.position,limit:node.kinds.length?options.pinTolerance:options.maxDistance})));
+    for(const [k,node] of tasks.entries()){
+      const [i,j]=node.at,pinned=node.kinds.length>0,hit=hits[k];
+      node.id=node.vertex??makeId('v',i,j);
       if (!hit) issues.push({kind:pinned ? 'pin-off-surface' : 'projection-miss',at:node.at,position:node.position});
       const position=hit && !pinned ? hit.point : node.position;
       ordered.push({id:node.id,at:node.at,authored:node.position,position,pins:[...new Set(node.kinds)],
@@ -154,23 +151,20 @@ export function retopology(I,api,docs,spatial,freeze,field){
     }
     const at=(i,j)=>ordered[j*(w+1)+i], rows=[];
     const grid=I.patch(ordered.map(row=>({p:point(row.position),hit:!!row.hit,normal:point(row.hit?.normal??[0,0,0])})),w,h);
-    for(const {i,j,ratio:edgeRatio,score,folded,probes} of grid.quads){
-      const faceId=makeId('f',i,j);
-      if(folded)issues.push({kind:'folded-quad',at:[i,j],face:faceId});
-      const fits=probes.map(unpack).map(point=>{
-        const hit=surface.project(point,options.maxDistance);
-        return hit ? {point,distance:hit.distance} : {point,distance:null};
-      });
-      const missing=fits.filter(row=>row.distance===null);
-      if (missing.length) issues.push({kind:'unsupported-quad',at:[i,j],face:faceId,probes:missing.map(row=>row.point)});
-      const deviation=Math.max(0,...fits.map(row=>row.distance ?? 0));
-      if (options.maxDeviation!==undefined && deviation>options.maxDeviation)
-        issues.push({kind:'surface-deviation',at:[i,j],face:faceId,deviation});
-      rows.push({i,j,id:faceId,score,edgeRatio,deviation,missing:missing.length});
-    }
     const flip=construction.flip??grid.flip;
+    const samples=P.probes(grid.quads).map(p=>({seed:unpack(p),limit:options.maxDistance}));
+    const fit=P.assess(grid.quads,surface.batch(samples).map(hit=>hit?.distance??-1),w,h,flip,
+      options.maxDeviation??-1,ordered.map(v=>point(v.position)),ordered.map(v=>v.hit?.distance??0));
+    for(const [k,{i,j,ratio:edgeRatio,folded}] of grid.quads.entries()){
+      const faceId=makeId('f',i,j);
+      const {missing,deviation,exceeds,orientation}=fit.rows[k];
+      if(folded)issues.push({kind:'folded-quad',at:[i,j],face:faceId});
+      if(missing.length)issues.push({kind:'unsupported-quad',at:[i,j],face:faceId,probes:missing.map(unpack)});
+      if(exceeds)issues.push({kind:'surface-deviation',at:[i,j],face:faceId,deviation});
+      rows.push({i,j,id:faceId,orientation,edgeRatio,deviation,missing:missing.length});
+    }
     for(const row of rows){
-      const {i,j}=row,oriented=I.orient(i,j,w,h,row.score,flip);
+      const {i,j,orientation:oriented}=row;
       const score=oriented.score===2?null:oriented.score;
       if(oriented.reversed)issues.push({kind:'reversed-surface-quad',at:[i,j],face:row.id,normalDot:score});
       const corners=oriented.corners.map(({index,u,v},k)=>({id:makeId('c',i,j,'/'+k),vertex:ordered[index].id,uv:[u,v]}));
@@ -207,9 +201,7 @@ export function retopology(I,api,docs,spatial,freeze,field){
     const report={format:'ink-studio/mesh-retopology',version:1,mesh:doc.id,id:request.id,beforeRevision,
       afterRevision:document ? api.revision(document) : null,surface:surface.label,size:[w,h],flip,
       canCommit:issues.length===0,issues,health,vertices:ordered,quads:faceRows,guides:traces,rims:rimUses,
-      pins,bounds:spatial.boxOf(ordered.map(row=>row.position)),
-      maxSnapDistance:Math.max(0,...ordered.flatMap(row=>row.hit ? [row.hit.distance] : [])),
-      maxDeviation:Math.max(0,...faceRows.map(row=>row.deviation))};
+      pins,bounds:bounds(fit.bounds),maxSnapDistance:fit.maxSnapDistance,maxDeviation:fit.maxDeviation};
     return freeze({document,patch:issues.length ? {} : proposed,report});
   }
 

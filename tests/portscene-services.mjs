@@ -145,10 +145,33 @@ const profile=[[-1,-1],[1,-1],[1,1],[-1,1]];
 const loft=same(M('loft'),[{y:0,profile},{y:1,profile,roll:.15,scale:.8}],
   {attachments:[{id:'pin',section:'section-0',u:.35}]});
 same(M('sweep'),[[0,0,0],[.1,1,.2],[.1,2,.4]],{shape:'round',twist:.03},{sides:6});
+for(const shape of ['flat','rect','round'])
+  same(M('sweep'),[[0,0,0],[.1,1,.2],[.1,2,.4]],{shape,w:t=>.11+t*.03,h:.05,fold:.13,cup:.2,round:.45},
+    {sides:11,profileCreases:[0,4,9]});
+same(M('sweep'),[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0]],{shape:'rect',round:0},{sides:8});
 const turned=same(M('revolve'),[[[0,0],[1,0],[.8,1],[0,1]]],[1,0,0],{sides:8});
+// Reversed and mirrored lofts retain the same local diagonal and corner IDs.
+const backward=profile.slice().reverse();
+const mirrored=same(M('loft'),[{y:0,profile:backward},{y:1,profile:backward,crease:.4},
+  {y:2,profile:backward,roll:.04}],{pose:{scale:[-1,2,1]},sides:8,profileCreases:[0,2],capMaterial:'rim',
+    attachments:[{id:'snap',section:'section-1',u:.72}]});
+same(M('plan'),mirrored.source,{sections:[{id:'section-1',scale:1.4,crease:1,material:'brass'}]});
+same(M('revolve'),[[[.5,0],[2,0],[2,2],[.5,2]],[[1,.5],[1.5,.5],[1.5,1],[1,1]]],
+  [0,-.5,.3],{sides:7,profileCreases:[1,4]});
+same(M('revolve'),[[[0,0],[0,1],[1,1],[1,0],[0,0]]],[0,0,0],{sides:5,profileCreases:[0,2]});
+fail(M('revolve'),[[[0,0],[1,0],[1,0],[1,1],[0,1]]]);
+fail(M('revolve'),[[[0,0],[2,0],[2,2],[0,2]],[[1,1],[3,1],[3,3],[1,3]]]);
+fail(M('loft'),[{y:0,profile:[[0,0],[2,2],[1,0],[0,2]]},{y:1,profile}]);
 same(M('create'),JSON.parse(JSON.stringify(loft.source)));
 same(M('compile'),loft.source);
 same(M('revision'),loft.source);
+const longLoft={...loft.source,profileCreases:[3,-0,2,1],attachments:Array.from({length:180},
+  (_,i)=>({id:'anchor-'+i,section:'section-0',u:i/180}))};
+const loftSource=same(M('create'),longLoft);
+assert.ok(Object.isFrozen(loftSource.attachments)&&Object.isFrozen(loftSource.sections[0].profile[0]));
+assert.equal(M('create')[1](loftSource),loftSource);
+same(M('revision'),longLoft);
+for(const pose of [{position:undefined},{scale:[1,,1]},{position:NaN},{position:0n}])fail(M('create'),{...loft.source,pose});
 same(M('plan'),loft.source,{sections:[{id:'section-0',center:[.2,.3]}]});
 for(const u of [0,.3,.5,1])same(M('anchor'),loft.source,{section:'section-1',u},{mesh:loft.mesh});
 same(M('anchor'),turned.source,{section:'section-0-0',u:.5});
@@ -230,6 +253,7 @@ same(T('bind').map((fn,i)=>()=>{
 assert.equal(entries.size,41);
 assert.equal(tested.size,entries.size);
 assert.deepEqual(full,new Set(['KIT.sceneGraph.transform','KIT.sceneGraph.compose','KIT.sceneGraph.inverse','KIT.sceneGraph.point','KIT.sceneGraph.reference',
+  'KIT.procedural.sectionMeshes.create','KIT.procedural.sectionMeshes.revision',
   ...['ramp','valueOf','correspondence','editBounds','window','into','isUv'].map(k=>'KIT.procedural.surfaceState.'+k)]));
 console.log('Compared',tested.size,'paths,',full.size,'fully converted,',entries.size-full.size,'partial');
 report();

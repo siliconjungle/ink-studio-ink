@@ -12,8 +12,21 @@ install({ink(name){assert.equal(name,'portmesh_core');return I;},original:lookup
   assert(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(entries.size,108);
-assert.equal(partialPaths.size,55);
+assert.equal(entries.size,125);
+const geometryInspect='KIT.procedural.geometry.inspectUV';
+assert.strictEqual(entries.get(geometryInspect),entries.get('MeshUV.inspect'));
+for(const path of ['MeshUV.inspect',geometryInspect]){
+  assert(!partialPaths.has(path));
+  const inspect=entries.get(path),reference=lookup(path);
+  const input={points:[[0,0,0],[1,0,0],[0,1,0]],triangles:[[0,1,2]],uvs:[[[0,0],[1,0],[0,1]]]};
+  for(const options of [undefined,{size:[17,9],padding:0,maxChecks:1}])
+    near(reference(input,options),inspect(input,options),path);
+  assert.throws(()=>reference(input,{size:[1]}),err=>{
+    assert.throws(()=>inspect(input,{size:[1]}),{name:err.name,message:err.message});
+    return true;
+  });
+}
+assert.equal(partialPaths.size,63);
 const branch=name=>Object.fromEntries([...entries].filter(([key])=>key.startsWith(name+'.')).map(([key,fn])=>[key.slice(name.length+1),fn]));
 const K=original.KIT,T=K.meshTopology,A=branch('KIT.meshTopology');
 const indexed={id:'sheet',positions:[0,0,0,1,0,0,0,1,0,1,1,0],indices:[0,1,2,1,3,2],uvs:[0,0,1,0,0,1,1,1]};

@@ -2,13 +2,23 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portlens/optics.mjs';
 import {functions as sampler} from '../build/portlens/sampler.mjs';
-import {installOptics} from '../web/portlens.mjs';
+import studio from 'ink-studio';
+import {install,installOptics} from '../web/portlens.mjs';
 
 const {near:compareExact,report,vec,number}=suite('Reflection, volume and exposure');
 const near=(expected,actual,label)=>compareExact(expected,actual,label,0);
 const read=path=>path.split('.').reduce((v,k)=>v[k],original);
 const O='SceneOptics.',R='KIT.reflection.',P='ReflectionProbes.',D=R+'detail.',X=R+'proxy.';
 const api={},pending=new Set();
+const cold=new Proxy({}, {get:(_,key)=>()=>assert.fail('Eager Ink operation '+String(key))});
+const source={...original,studio},lookup=p=>p.split('.').reduce((v,k)=>v[k],source);
+const registrations=new Set();
+install({ink:()=>cold,original:lookup,load:lookup,provide(path,fn){
+  assert.equal(typeof lookup(path),'function',path);
+  assert.equal(typeof fn,'function',path);
+  assert(!registrations.has(path),path);
+  registrations.add(path);
+}});
 installOptics({ink:key=>({portlens_optics:I,portlens_sampler:sampler})[key],original:read,provide(path,fn,{partial}){
   assert.equal(typeof read(path),'function');
   assert(!pending.has(path));

@@ -7,6 +7,10 @@ import {props} from './portcurve-props.mjs';
 import {visibility} from './portcurve-visibility.mjs';
 import {paper} from './portcurve-paper.mjs';
 import {competitive} from './portcurve-competitive.mjs';
+import {contacts} from './portcurve-contacts.mjs';
+import {streets} from './portcurve-streets.mjs';
+import {installMotion} from './portcurve-motion.mjs';
+import {routing} from './portcurve-routing.mjs';
 import {paths} from './portcurve-paths.mjs';
 import {lattice} from './portcurve-lattice.mjs';
 import {cultures} from './portcurve-cultures.mjs';
@@ -295,6 +299,10 @@ export function install(studio){
   installVisibility(studio);
   installPaper(studio);
   installCompetitive(studio);
+  installDifferential(studio);
+  installStreets(studio);
+  installMotion(studio);
+  installRouting(studio);
   installLattice(studio);
   installCultures(studio);
   installEcology(studio);
@@ -334,6 +342,23 @@ export function installVisibility({ink,provide,load}){
   const api=visibility({...ink('portcurve_visibility'),...ink('portcurve_bands')},load);
   for(const [key,fn] of Object.entries(api))
     provide('KIT.procedural.routes.'+key,fn,{partial:key!=='fitHeightBands'});
+}
+
+export function installRouting({ink,provide,load}){
+  const {projected,...api}=routing({...ink('portcurve_routing'),...ink('portcurve_transport')},load);
+  for(const [key,fn] of Object.entries(api))provide('KIT.procedural.routes.'+key,fn,{partial:true});
+  provide('KIT.procedural.routes.projected.create',projected.create,{partial:true});
+}
+
+export function installStreets({ink,provide,load}){
+  const api=streets({...ink('portcurve_streets'),...ink('portcurve_strips')},load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.procedural.routes.'+key,fn,{partial:!['tensor','stripFootprint','stripJoin'].includes(key)});
+}
+
+export function installDifferential({ink,provide,load}){
+  const api=contacts({...ink('portcurve_contacts'),...ink('portcurve_differential')},load);
+  for(const key of ['curve','shell'])provide('KIT.procedural.growth.differential.'+key,api[key],{partial:true});
 }
 
 export function installCompetitive({ink,provide,load}){

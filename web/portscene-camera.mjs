@@ -2,8 +2,11 @@ import {numberValue} from './numeric-values.mjs';
 
 // Only the scene node's single authored lens layer is exposed here.
 export function cameras(I,{KIT:K},A){
-  const defaultFov = I.defaultFov(),
-    defaultSensorHeight = 24;
+  // Accessing a compiled function can load the entire scene module.
+  // Keep the lens default local to this installation and resolve it on demand.
+  let cachedFov;
+  const defaultFov=()=>cachedFov??=I.defaultFov();
+  const defaultSensorHeight=24;
   const finite = Number.isFinite;
   const check = (ok, message) => {
     if (!ok) throw new RangeError('Camera lens: ' + message);
@@ -14,10 +17,10 @@ export function cameras(I,{KIT:K},A){
     check(finite(sensor)&&sensor>0,'sensor height must be positive millimeters');
     const focal=options.focalLength,hasFocal=focal!==undefined;
     const changeSensor=options.sensorHeight!==undefined,hasFov=options.fov!==undefined;
-    const fov=options.fov??defaultFov;
+    const fov=options.fov??defaultFov();
     if(hasFocal)check(finite(focal)&&focal>0,'focal length and sensor height must be positive millimeters');
     else check(fovOK(fov),'vertical field of view must be in (0, pi)');
-    const lens=I.sceneLens(sensor,changeSensor,hasFocal?defaultFov:fov,hasFov,focal??0,hasFocal);
+    const lens=I.sceneLens(sensor,changeSensor,hasFocal?defaultFov():fov,hasFov,focal??0,hasFocal);
     check(fovOK(numberValue(lens.fov)),'lens must have a representable vertical field of view');
     if(hasFov&&hasFocal)check(I.consistent(+options.fov,lens.fov),'choose field of view or focal length');
     const focusDistance=options.focusDistance??undefined;
