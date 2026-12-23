@@ -1,0 +1,30 @@
+module StudioDioramaRaised;
+import "js_vectors.ink" as vectors;
+import "js_math.ink" as numeric;
+import "js_number.ink" as number;
+// K.M.rot
+pub fn rot(web_local_0:List<f64>,web_local_1:f64)->List<f64> {
+let web_local_2:f64=numeric.cos(web_local_1);
+let web_local_3:f64=numeric.sin(web_local_1);
+let web_local_4:f64=number.subtract(f64_from_bits(4607182418800017408),web_local_2);
+let web_local_5:f64=vectors.atNumber(web_local_0,0);
+let web_local_6:f64=vectors.atNumber(web_local_0,1);
+let web_local_7:f64=vectors.atNumber(web_local_0,2);
+return [number.add(number.multiply(number.multiply(web_local_4,web_local_5),web_local_5),web_local_2),number.subtract(number.multiply(number.multiply(web_local_4,web_local_5),web_local_6),number.multiply(web_local_3,web_local_7)),number.add(number.multiply(number.multiply(web_local_4,web_local_5),web_local_7),number.multiply(web_local_3,web_local_6)),number.add(number.multiply(number.multiply(web_local_4,web_local_5),web_local_6),number.multiply(web_local_3,web_local_7)),number.add(number.multiply(number.multiply(web_local_4,web_local_6),web_local_6),web_local_2),number.subtract(number.multiply(number.multiply(web_local_4,web_local_6),web_local_7),number.multiply(web_local_3,web_local_5)),number.subtract(number.multiply(number.multiply(web_local_4,web_local_5),web_local_7),number.multiply(web_local_3,web_local_6)),number.add(number.multiply(number.multiply(web_local_4,web_local_6),web_local_7),number.multiply(web_local_3,web_local_5)),number.add(number.multiply(number.multiply(web_local_4,web_local_7),web_local_7),web_local_2)];
+}
+// K.M.mul
+pub fn mul(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
+return [number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,3))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,6))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,1)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,4))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,7))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,2)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,5))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,8))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_1,3))),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_1,6))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_1,1)),number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_1,4))),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_1,7))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_1,2)),number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_1,5))),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_1,8))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,6),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,7),vectors.atNumber(web_local_1,3))),number.multiply(vectors.atNumber(web_local_0,8),vectors.atNumber(web_local_1,6))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,6),vectors.atNumber(web_local_1,1)),number.multiply(vectors.atNumber(web_local_0,7),vectors.atNumber(web_local_1,4))),number.multiply(vectors.atNumber(web_local_0,8),vectors.atNumber(web_local_1,7))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,6),vectors.atNumber(web_local_1,2)),number.multiply(vectors.atNumber(web_local_0,7),vectors.atNumber(web_local_1,5))),number.multiply(vectors.atNumber(web_local_0,8),vectors.atNumber(web_local_1,8)))];
+}
+// K.M.app
+pub fn app(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
+return [number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_1,1))),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_1,2))),number.add(number.add(number.multiply(vectors.atNumber(web_local_0,6),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,7),vectors.atNumber(web_local_1,1))),number.multiply(vectors.atNumber(web_local_0,8),vectors.atNumber(web_local_1,2)))];
+}
+// K.M.tr
+pub fn tr(web_local_0:List<f64>)->List<f64> {
+return [vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_0,6),vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_0,7),vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_0,8)];
+}
+// K.M.det
+pub fn det(web_local_0:List<f64>)->f64 {
+return number.add(number.subtract(number.multiply(vectors.atNumber(web_local_0,0),number.subtract(number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_0,8)),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_0,7)))),number.multiply(vectors.atNumber(web_local_0,1),number.subtract(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_0,8)),number.multiply(vectors.atNumber(web_local_0,5),vectors.atNumber(web_local_0,6))))),number.multiply(vectors.atNumber(web_local_0,2),number.subtract(number.multiply(vectors.atNumber(web_local_0,3),vectors.atNumber(web_local_0,7)),number.multiply(vectors.atNumber(web_local_0,4),vectors.atNumber(web_local_0,6)))));
+}

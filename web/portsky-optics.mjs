@@ -79,7 +79,11 @@ export function optics(I){
     }
     return sky.celestial?sky.celestial.shade(ray,output):output;
   }
-  return {aerial,airTransmission,withCelestials,shade,scattering};
+  function forReflection(sky){
+    const field=sky?.paletteField;
+    return I.reflectPalette(field!=null,field?.reflections===false)?{...sky,paletteField:undefined}:sky;
+  }
+  return {aerial,airTransmission,withCelestials,shade,scattering,forReflection};
 }
 
 export function shadows(I){

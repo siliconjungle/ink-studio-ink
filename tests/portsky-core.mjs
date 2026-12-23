@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portsky/core.mjs';
-import {install} from '../web/portsky.mjs';
+import {installCore as install} from '../web/portsky.mjs';
 
 const {near,report,vec}=suite('sky');
 const load=path=>path.split('.').reduce((obj,k)=>obj[k],original);
@@ -271,7 +271,16 @@ for(const direction of [[1,0,0],[0,1,0],[0,0,1],[0,.6,.8],...Array.from({length:
 }
 check(trace,[],min,max,10);
 check(trace,load(atmosphere+'prepare')([{type:'field',field}]),[0,0,0],[0,0,1],5,undefined,{});
+for(const s of [null,undefined,{}, {paletteField:{reflections:false},sun:[1,2,3]}, {paletteField:{reflections:true}}]){
+  pair(sky+'forReflection',f=>{const result=f(s);return [result,result===s];});
+}
+const lighting=atmosphere+'lighting';
+check(lighting);
+check(lighting,{sun:{direction:[1,2,3],color:0},points:[{at:[1,0,1],color:[1.1,.4,-1]}],
+  spots:[{direction:[0,0,1],at:min,color:'#ff12ab',surfaceIntensity:.2}]},[0xf345ab]);
+check(lighting,{point:{at:min,color:'#aabbcc'}},[],{localLights:false});
+check(lighting,{sun:{direction:[1,0,0],color:'bad'}});
 assert.deepEqual(tested,new Set(paths.keys()));
-assert.equal(paths.size,31);
-assert.equal(partial.size,12);
+assert.equal(paths.size,33);
+assert.equal(partial.size,13);
 report();

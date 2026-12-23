@@ -281,3 +281,12 @@ pub fn outside(p:r.Point,lo:r.Point,hi:r.Point)->Bool {
     return p.x<lo.x||p.x>hi.x||p.y<lo.y||p.y>hi.y||p.z<lo.z||p.z>hi.z;
 }
 pub fn offset(start:f64,i:f64,size:f64)->f64 {return start+i*size;}
+
+// Preserve the backdrop identity unless an explicitly excluded palette is bound.
+pub fn reflectPalette(hasField:Bool,excluded:Bool)->Bool {return hasField&&excluded;}
+pub fn unpackVolumeColor(value:f64)->r.Point {
+    let bits=n.uint32(value);
+    return r.point(channel(f64_from_u32(wrapping_shr(bits,16)&255)),
+        channel(f64_from_u32(wrapping_shr(bits,8)&255)),channel(f64_from_u32(bits&255)));
+}
+pub fn lengthOf(v:r.Point)->f64 {return m.hypot_all([v.x,v.y,v.z]);}

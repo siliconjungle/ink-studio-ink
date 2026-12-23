@@ -3,6 +3,10 @@ import {original,suite} from './geometry-reference.mjs';
 import {fieldViews} from '../web/geometry-views.mjs';
 import {contours} from '../web/geometry-contours.mjs';
 import {implicit} from '../web/geometry-implicit.mjs';
+import {flow} from '../web/geometry-flow.mjs';
+import {spatial} from '../web/geometry-spatial.mjs';
+import {functions as F} from '../build/geometry/flow.mjs';
+import {functions as S} from '../build/geometry/spatial.mjs';
 import {functions as T} from '../build/geometry/implicit.mjs';
 import {functions as I} from '../build/geometry/views.mjs';
 import {functions as C} from '../build/geometry/contours.mjs';
@@ -11,7 +15,7 @@ const {near,vec,report}=suite('Field source domains, chart slicing, contour prom
 const {fieldViews:A,procedural:P}=original.KIT;
 const services={'KIT.procedural.contours.march':contours(C,P.data).march,
   'KIT.procedural.geometry.implicitSurface':implicit(T,P.data,P.geometry.builder).implicitSurface,
-  'KIT.procedural.motion.streamline':P.motion.streamline};
+  'KIT.procedural.motion.streamline':flow(F,P.data,spatial(S)).streamline};
 const B=fieldViews(I,P.data,key=>services[key],A);
 const bounds={min:[-1,-2,-3],max:[1,2,3]};
 const scalar={bounds,type:'number',units:'Pa',sample:(x,y,z)=>x*x+y*y+z*z-.6};

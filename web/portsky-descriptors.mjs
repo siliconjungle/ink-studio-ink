@@ -70,7 +70,7 @@ export function descriptors(I,load,{bands:fieldBands,compile}){
     else if (Array.isArray(value)) return point(value, 'Volume colour').map(n => I.unitColor(n));
     if (!Number.isInteger(value))
       throw new TypeError('Volume colour must be a palette index, hex colour or RGB triple');
-    return [16,8,0].map(shift=>I.channel(value>>shift&255));
+    return xyz(I.unpackVolumeColor(value));
   }
 
   function field(options = {}) {
@@ -156,5 +156,8 @@ export function descriptors(I,load,{bands:fieldBands,compile}){
       .filter(d => d.density > 0);
   }
 
-  return {...volumeKinds,shaped,prepare:prepareVolumes};
+  function lighting(settings,palette,options){
+    return load('VolumeLight.lighting')(settings,volumeColor,palette,options);
+  }
+  return {...volumeKinds,shaped,prepare:prepareVolumes,lighting};
 }

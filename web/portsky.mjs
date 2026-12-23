@@ -1,3 +1,8 @@
+import {installDiorama} from './portsky-diorama.mjs';
+import {installEcology} from './portsky-ecology.mjs';
+import {particles} from './portsky-particles.mjs';
+import {clouds} from './portsky-cloud.mjs';
+import {climate} from './portsky-climate.mjs';
 import {tracer,cutouts} from './portsky-trace.mjs';
 import {environment} from './portsky-environment.mjs';
 import {palette} from './portsky-palette.mjs';
@@ -10,7 +15,34 @@ import {optics,shadows} from './portsky-optics.mjs';
 import {lightning} from './portsky-lightning.mjs';
 import {depthBands} from './portsky-depth.mjs';
 
-export function install({ink,provide,load}){
+export function install(studio){
+  installCore(studio);
+  installClouds(studio);
+  installParticles(studio);
+  installClimate(studio);
+  installDiorama(studio);
+  installEcology(studio);
+}
+
+export function installClouds({ink,provide,load}){
+  const api=clouds(ink('portsky_cloud'),load);
+  for(const prefix of ['KIT.clouds','CloudField'])
+    for(const [name,fn] of Object.entries(api))provide(prefix+'.'+name,fn,{partial:true});
+}
+
+export function installParticles({ink,provide}){
+  for(const [name,fn] of Object.entries(particles(ink('portsky_particles'))))
+    provide('KIT.atmosphere.emitters.'+name,fn);
+}
+
+export function installClimate({ink,provide,load}){
+  const api=climate(ink('portsky_weather'),load);
+  provide('KIT.weather.bind',api.bind,{partial:true});
+  provide('KIT.weather.tracks.compile',api.compile,{partial:true});
+  for(const name of ['wind','timeline','opticalWeather'])provide('EnvironmentFrame.'+name,api[name],{partial:true});
+}
+
+export function installCore({ink,provide,load}){
   const I=ink('portsky_core');
   provide('KIT.atmosphere.trace',tracer(I,load),{partial:true});
   provide('KIT.atmosphere.cutouts',cutouts(I,load),{partial:true});

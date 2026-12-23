@@ -61,10 +61,10 @@ export function volume(I){
   return {history,occluder};
 }
 
-export function emitters(I){
+export function socketTools(I){
   const up=[0,1,0];
   const V={
-    len:v=>Math.hypot(...v),
+    len:v=>I.lengthOf(point(v)),
     norm:v=>{const length=V.len(v);return v.map(x=>I.divide(x,length));},
     lerp:(a,b,t)=>xyz(I.vectorMix(point(a),point(b),t))
   };
@@ -100,6 +100,11 @@ export function emitters(I){
     }
     return lo;
   }
+  return {up,number,vector,unit,pose,keyOf,interpolate,floor};
+}
+
+export function emitters(I){
+  const {keyOf,pose,interpolate,floor}=socketTools(I);
   function history(targets, lifetime) {
     const indexed = new Map(targets.map((target,i) => [keyOf(target),i])), frames = [];
     return {

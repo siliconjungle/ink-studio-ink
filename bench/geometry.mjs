@@ -251,4 +251,15 @@ export function workloads(add){
       return sampling.cells+checksum;
     };
   },{minSamples:4});
+  add('fields/trace adaptive streamline',({KIT:{procedural:{motion}}})=>{
+    const spin=(x,y,z,t)=>[-y,x,.03*Math.sin(t)];
+    return i=>{
+      const line=motion.streamline(spin,[.7,.1,0],{time:(i&31)/32,maxSteps:12,step:.2});
+      return line.length+line.points.at(-1)[0];
+    };
+  },{minSamples:8});
+  add('fields/obstacle wake vorticity',({KIT:{procedural:{motion}}})=>{
+    const wake=motion.obstacleWake((x,y,z)=>Math.hypot(x,y,z)-.3);
+    return i=>wake.vorticity(.35,.03,0,(i&255)/256)[1];
+  },{minSamples:8});
 }
