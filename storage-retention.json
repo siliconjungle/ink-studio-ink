@@ -7348,6 +7348,30 @@
     {
       "path": "web/geometry-voxels.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portsocial_random.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portsocial_sensors.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portsocial-random.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portsocial-sensors.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portsocial-random.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portsocial-sensors.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

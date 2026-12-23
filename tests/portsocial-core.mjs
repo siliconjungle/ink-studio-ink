@@ -16,11 +16,18 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,198);
-const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(waveTopology\.|waveDistributed|waveDelay|waveNetworks\.|waterBoundaries\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
+assert.equal(registered.size,218);
+const prior=[...registered].filter(([key])=>key.startsWith('KIT.world.')&&!/^KIT\.world\.(sensorSources\.|waveTopology\.|waveDistributed|waveDelay|waveNetworks\.|waterBoundaries\.|story|query\.|runtime\.|runRecords\.|stepDebug\.|simulation|soundEvents\.|transfers\.|transferCoupling\.|stickSlip\.|sediment\.)/.test(key));
 assert.equal(prior.length,57);
 assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,96);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,114);
+for(const name of ['create','distribution','correlated','isStream','from','spatial']){
+  const entry=registered.get('KIT.random.'+name);
+  assert.equal(entry.partial,true);
+  assert.equal(registered.get('KIT.procedural.random.'+name).fn,entry.fn);
+  if(name!=='spatial')assert.equal(registered.get('Randomness.'+name).fn,entry.fn);
+}
+for(const name of ['prepare','missing','value'])assert.equal(registered.get('KIT.world.sensorSources.'+name).partial,name==='prepare');
 for(const key of ['waveDelay','waveDistributed','waveNetworks.prepare','waterBoundaries.create'])
   assert.equal(registered.get('KIT.world.'+key).partial,true);
 for(const name of ['unit','assertLink','normalize','converter','equalRate','rateText','rateValue']){

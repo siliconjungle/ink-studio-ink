@@ -271,6 +271,62 @@ function rebind(fn,declaration,arity,fail){
   return result;
 }
 
+// Some Studio methods write a dense result through their final argument.
+// Lift the arithmetic as a tuple and let the host perform the same ordered
+// writes. A read from the destination, a skipped index or an interleaved
+// user call would make the two operations observably different.
+export function specializeDestination(fn,{types,width}){
+  const fail=message=>{throw new SyntaxError(message+' at '+fn.getStart());};
+  if(!(ts.isMethodDeclaration(fn)||ts.isArrowFunction(fn)||ts.isFunctionDeclaration(fn))||
+     !fn.body||!ts.isBlock(fn.body)||fn.asteriskToken||fn.modifiers?.length||
+     !ts.isArrowFunction(fn)&&(!fn.name||!ts.isIdentifier(fn.name))||
+     !Number.isSafeInteger(width)||width<1||width>4096||
+     fn.parameters.length!==types.length+1||types.some(type=>type!=='number')||
+     fn.parameters.some(p=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken))
+    fail('Expected numeric arguments followed by a destination');
+  const params=fn.parameters.map(p=>p.name.text),destination=params.pop();
+  if(new Set([...params,destination]).size!==params.length+1)fail('Duplicate argument');
+  const statements=fn.body.statements,last=statements.at(-1);
+  if(statements.length<=width||!ts.isReturnStatement(last)||!last.expression||
+     !ts.isIdentifier(last.expression)||last.expression.text!==destination)
+    fail('Expected a final return of the destination');
+  const setup=statements.slice(0,-width-1);
+  function guard(node){
+    if(ts.isIdentifier(node)&&node.text===destination)fail('Unexpected use of destination');
+    if(ts.isFunctionLike(node)||ts.isNewExpression(node)||ts.isAwaitExpression(node)||
+       ts.isPrefixUnaryExpression(node)&&(node.operator===ts.SyntaxKind.PlusPlusToken||node.operator===ts.SyntaxKind.MinusMinusToken)||
+       ts.isYieldExpression(node)||ts.isPostfixUnaryExpression(node)||
+       ts.isBinaryExpression(node)&&node.operatorToken.kind>=ts.SyntaxKind.FirstAssignment&&
+         node.operatorToken.kind<=ts.SyntaxKind.LastAssignment)
+      fail('Expected pure expressions');
+    if(ts.isCallExpression(node)&&(!ts.isPropertyAccessExpression(node.expression)||node.questionDotToken||
+       node.expression.questionDotToken||!ts.isIdentifier(node.expression.expression)||
+       node.expression.expression.text!=='Math'||bindingAt(node.expression.expression)!==undefined||
+       node.expression.name.text==='random'))fail('Expected a pure Math operation');
+    ts.forEachChild(node,guard);
+  }
+  for(const statement of setup){
+    if(!ts.isVariableStatement(statement)||!(statement.declarationList.flags&ts.NodeFlags.Const))
+      fail('Expected const setup');
+    guard(statement);
+  }
+  const values=statements.slice(-width-1,-1).map((statement,index)=>{
+    const expr=ts.isExpressionStatement(statement)&&statement.expression;
+    if(!expr||!ts.isBinaryExpression(expr)||expr.operatorToken.kind!==ts.SyntaxKind.EqualsToken||
+       !ts.isElementAccessExpression(expr.left)||expr.left.questionDotToken||
+       !ts.isIdentifier(expr.left.expression)||expr.left.expression.text!==destination||
+       !ts.isNumericLiteral(expr.left.argumentExpression)||Number(expr.left.argumentExpression.text)!==index)
+      fail('Expected dense indexed destination writes');
+    guard(expr.right);
+    return '('+expr.right.getText()+')';
+  });
+  const prefix=ts.isArrowFunction(fn)?'':ts.isMethodDeclaration(fn)?fn.name.getText():'function '+fn.name.text;
+  const text=prefix+'('+params.join(',')+')'+(ts.isArrowFunction(fn)?'=>':'')+'{\n'+
+    setup.map(s=>s.getText()).join('\n')+'\nreturn ['+values.join(',')+'];\n}';
+  return {node:rebind(fn,text,params.length,fail),types,
+    layout:types.map((type,index)=>({kind:'argument',index,type})),destination:{index:params.length,width}};
+}
+
 // Extract a pure argument of a reviewed host callback, e.g. the key in
 // palette.forEach((color,index)=>lookup.set(packedColor,index)). Only
 // the selected argument is lifted. The mutation stays on its host.

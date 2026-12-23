@@ -52,7 +52,7 @@ function inventory(value,path){
     for(const [key,entry] of Object.entries(value))inventory(entry,path+'.'+key.replaceAll('.','%2E'));
   }
 }
-for(const key of ['anim','acts','deform','bones','viewPoses','poseCorrectives','cameraImpulses','timeDomains','frameSplats','pool',
+for(const key of ['anim','acts','deform','bones','viewPoses','poseCorrectives','cameraImpulses','timeDomains','frameSplats','pool','dissolve',
   'motionMatching','puppet','rig','spine','ik2','grid','pick','stage','palIndex','creature','rot'])inventory(original.KIT[key],'KIT.'+key);
 inventory(original.KIT.frameSplats.capture,'KIT.frameSplats.capture');
 inventory(original.KIT.rig.fromGroups,'KIT.rig.fromGroups');

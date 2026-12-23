@@ -5,6 +5,15 @@ import "js_number.ink" as number;
 import "js_math.ink" as numeric;
 import "js_vectors.ink" as vectors;
 
+// KIT.dissolve.at
+pub fn dissolve(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->List<f64> {
+let web_local_4:f64=number.remainder(numeric.abs(number.multiply(numeric.sin(number.multiply(web_local_0,f64_from_bits(4623502225359710559))),f64_from_bits(4676246942254693456))),f64_from_bits(4607182418800017408));
+let web_local_5:f64=number.remainder(numeric.abs(number.multiply(numeric.sin(number.multiply(web_local_0,f64_from_bits(4635205574900121076))),f64_from_bits(4668121269122025652))),f64_from_bits(4607182418800017408));
+let web_local_6:f64=number.add(f64_from_bits(4608083138725491507),number.multiply(f64_from_bits(4614388178203810202),web_local_4));
+let web_local_7:f64=number.multiply(web_local_5,f64_from_bits(4618760256179416344));
+return [number.multiply(number.multiply(number.add(number.multiply(web_local_2,f64_from_bits(4603579539098121011)),number.multiply(numeric.cos(web_local_7),f64_from_bits(4602678819172646912))),web_local_6),web_local_1),number.subtract(number.multiply(number.add(f64_from_bits(4609434218613702656),number.multiply(f64_from_bits(4613937818241073152),web_local_4)),web_local_1),number.multiply(number.multiply(f64_from_bits(4621256167635550208),web_local_1),web_local_1)),number.multiply(number.multiply(number.add(number.multiply(web_local_3,f64_from_bits(4603579539098121011)),number.multiply(numeric.sin(web_local_7),f64_from_bits(4602678819172646912))),web_local_6),web_local_1),numeric.max(f64_from_bits(0),number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_1,number.add(f64_from_bits(4601778099247172813),number.multiply(f64_from_bits(4601778099247172813),web_local_5)))))];
+}
+
 // KIT.stage
 record Shape_stage_seed_0 {count:f64,}
 pub fn stage_seed(web_local_0:Shape_stage_seed_0)->f64 {

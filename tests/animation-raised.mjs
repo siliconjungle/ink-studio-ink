@@ -13,7 +13,7 @@ import {functions as raised} from '../build/animation/raised.mjs';
 import {bindParameters,bindKernel} from '../web/animation-parameters.mjs';
 import {signatures} from '../web/animation-signatures.mjs';
 import {numberValue} from '../web/numeric-values.mjs';
-import {specializeCallArgument} from '../scripts/raising/parameters.mjs';
+import {specializeCallArgument,specializeDestination} from '../scripts/raising/parameters.mjs';
 
 const src=new URL('../src/animation_raised.ink',import.meta.url);
 const layouts={};
@@ -28,6 +28,17 @@ function projection(code){
 }
 assert.equal(projection('x=>M.add(x*4)'),'(x)=>(x*4)');
 assert.equal(projection('xs=>xs.forEach((v,i)=>M.add(v+2,i))'),'(v)=>(v+2)');
+function destination(source){
+  const file=ts.createSourceFile('stores.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  assert.equal(file.parseDiagnostics.length,0);
+  return specializeDestination(file.statements[0],{types:['number'],width:2});
+}
+const store=destination('function f(x,out){const a=x+1;out[0]=Math.cos(a);out[1]=x;return out;}');
+assert.deepEqual(store.destination,{index:1,width:2});
+for(const body of ['out[0]=x;out[1]=out[0];','out[1]=x;out[0]=x;','out[0]=x;out[2]=x;',
+  'out[0]=f(x);out[1]=x;','out[0]=Math.random();out[1]=x;','out[0]=x++;out[1]=x;',
+  'out[0]=x;out[1]+=x;','const a=out;out[0]=x;out[1]=x;','out[x]=x;out[1]=x;'])
+  assert.throws(()=>destination('function f(x,out){'+body+'return out;}'),SyntaxError);
 for(const code of ['x=>M.add(other+x)','x=>M.add(h(x))','x=>M.add(x+=1)','x=>M.add?.(x)',
   'x=>M.add(...x)','x=>{M.add(x);M.add(x);}','x=>{x+=1;M.add(x);}','x=>x&&M.add(x)'])
   assert.throws(()=>projection(code),SyntaxError);
@@ -53,6 +64,17 @@ for(const [path,signature] of Object.entries(signatures)){
   const [,name]=path.split('.');
   port[name]=bindKernel(raised,signature,bindings);
 }
+for(const output of [[],new Float32Array(6),new Float64Array(4),new Float64Array(2)]){
+  for(let i=0;i<96;i++){
+    const args=[i*637,number(2),number(),number()],expected=output.slice(),actual=output.slice();
+    original.KIT.dissolve.at(...args,expected);
+    assert.equal(port.at(...args,actual),actual);
+    near(expected,actual,'dissolve destination',0);
+  }
+}
+const writes=[],proxy=new Proxy([],{set(target,key,value){writes.push(key);target[key]=value;return true;}});
+assert.equal(port.at(7,.3,1,0,proxy),proxy);
+assert.deepEqual(writes,['0','1','2','3']);
 for(const x of [undefined,0,-0,1,.25,-1,NaN,Infinity,-Infinity]){
   for(const t of [0,.001,.05,.14,.18,.25,.85,1.4,30,1e10]){
     near(acts.hitFlash(t,x),port.hitFlash(t,x),'hit flash');

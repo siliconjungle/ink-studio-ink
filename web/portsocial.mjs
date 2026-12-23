@@ -1,3 +1,5 @@
+import {randomness} from './portsocial-random.mjs';
+import {sensorSources} from './portsocial-sensors.mjs';
 import {timing} from './portsocial-timing.mjs';
 import {measurements} from './portsocial-signal.mjs';
 import {crossings} from './portsocial-crossings.mjs';
@@ -24,6 +26,7 @@ import {stories} from './portsocial-story.mjs';
 const partialMethods={
   // Contact hashing, provider registration, mutable bed updates and
   // transactional endpoint writes retain host callbacks or orchestration.
+  sensorSources:['prepare'],
   transferCoupling:['registerLaw','create'],
   stickSlip:['contact'],
   sediment:['create'],
@@ -53,6 +56,14 @@ const partialMethods={
 
 export function install({ink,provide,original}){
   const K=original('KIT');
+  // Share one handle registry across aliases. Host services still manage
+  // identity, checkpoints, recipe assembly, ordering and noise sampling.
+  const random=randomness(ink('portsocial_random'),K,original('Randomness'));
+  for(const [name,fn] of Object.entries(random)){
+    provide('KIT.random.'+name,fn,{partial:true});
+    provide('KIT.procedural.random.'+name,fn,{partial:true});
+    if(name!=='spatial')provide('Randomness.'+name,fn,{partial:true});
+  }
   // Both public quantity namespaces expose the same functions. Exact
   // rational clocks and Studio's immutable unit cache retain host services.
   const units=quantities(ink('portsocial_units'),K);
@@ -77,6 +88,7 @@ export function install({ink,provide,original}){
   provide('KIT.world.waveDelay',waveDelay,{partial:true});
   const groups={
     ...timingGroups,
+    sensorSources:sensorSources(ink('portsocial_sensors'),K),
     ...run,...story,...simulation,...policies(ink('portsocial_policy'),K),
     ...exchanges(ink('portsocial_exchange'),K),
     waveTopology:topology,waveNetworks,

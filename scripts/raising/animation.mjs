@@ -5,13 +5,15 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join,resolve} from 'node:path';
 import ts from 'typescript';
 import {emitScalarInk} from './scalar.mjs';
-import {specializeParameters,specializeSamples,specializeMarker,specializeBatch,specializeCallArgument} from './parameters.mjs';
+import {specializeParameters,specializeSamples,specializeMarker,specializeBatch,specializeCallArgument,
+  specializeDestination} from './parameters.mjs';
 import {bindingAt} from './bindings.mjs';
 
 const require=createRequire(import.meta.url);
 const kit=join(dirname(require.resolve('ink-studio')),'src','kit');
 const N='number',S='string';
 const kernels=[
+  ['kn-effects.js','dissolve.at','dissolve',[N,N,N,N],null,{width:4}],
   ['k1-stage.js','stage','stage_seed',['{count:number}'],null,{argument:{callee:'K.seed'}}],
   ['k1-stage.js','palIndex','palette_color',[N],null,{argument:{callee:'m.set'}}],
   ['k0-math.js','hash','act_hash',[N,N,N]],
@@ -162,7 +164,7 @@ export function generateAnimation(api,layouts={}){
       assert.equal(ast.parseDiagnostics.length,0);
       const entries=new Map();
       function visit(node){
-        if(ts.isArrowFunction(node)){
+        if(ts.isArrowFunction(node)||ts.isMethodDeclaration(node)){
           const key=node.getText();
           if(entries.has(key))entries.set(key,null);else entries.set(key,node);
         }
@@ -176,7 +178,10 @@ export function generateAnimation(api,layouts={}){
     assert.ok(node,'Unknown or ambiguous source for KIT.'+path);
     const options={types,captures,...shape},metadata={};
     let config;
-    if(shape.argument){
+    if(shape.width){
+      config=specializeDestination(node,options);
+      metadata.destination=config.destination;
+    }else if(shape.argument){
       config=specializeCallArgument(node,options);
     }else if(shape.callback!==undefined){
       const {sampler,result,callback,arity,width}=specializeSamples(node,options);

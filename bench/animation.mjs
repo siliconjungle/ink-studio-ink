@@ -129,6 +129,10 @@ export function workloads(add){
       return weights[0][1]+tangent[0]+tail.JT[4].at(axis)[2];
     };
   }));
+  add(...setup('Animation / dissolve displacement and scale',K=>{
+    const out=new Float32Array(4);
+    return i=>K.dissolve.at(i,(i%90)/100,.7,-.2,out)[0]+out[3];
+  }));
   add(...setup('Animation / creature cutaway material sampling',K=>{
     const field=K.rot({n3:(x,y,z)=>.5+.25*Math.sin(x+y+z)},{pick:()=>3},
       [[.2,1,0,.35],[.5,1,.1,.25,.45,.14]],[3]);

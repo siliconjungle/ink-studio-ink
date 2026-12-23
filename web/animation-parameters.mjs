@@ -42,8 +42,14 @@ export function bindParameters(call,layout,bindings={}){
   const read=layout.map(entry=>reader(entry,bindings));
   return (...args)=>decode(call(...read.map(get=>get(args))));
 }
-export function bindKernel(ink,{id,layout,sampler,marker,batch},bindings={}){
+export function bindKernel(ink,{id,layout,sampler,marker,batch,destination},bindings={}){
   const finish=bindParameters(ink[id],layout,bindings);
+  if(destination)return (...args)=>{
+    const values=finish(...args),out=args[destination.index];
+    if(!Array.isArray(values)||values.length!==destination.width)throw Error('Incomplete Ink destination');
+    for(let i=0;i<values.length;i++)out[i]=values[i];
+    return out;
+  };
   if(batch){
     const measure=bindParameters(ink[batch.id],batch.layout,bindings);
     return (...args)=>{
