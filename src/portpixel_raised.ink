@@ -42,6 +42,14 @@ return number.multiply(number.add(number.multiply(number.multiply(floor(number.d
 pub fn bounded(web_local_0:f64)->Bool {
 return ((is_finite(web_local_0))&&(numeric.abs(web_local_0)<=f64_from_bits(4741671816366391296)));
 }
+// kit/par-distort-raster-motion range
+pub fn range(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=web_local_1))&&(web_local_0<=web_local_2));
+}
+// kit/par-distort-raster-motion motionError
+pub fn motionError(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->f64 {
+return number.add(numeric.pow(number.subtract(number.add(number.subtract(number.multiply(web_local_0,web_local_4),number.multiply(web_local_1,web_local_5)),web_local_2),web_local_6),f64_from_bits(4611686018427387904)),numeric.pow(number.subtract(number.add(number.add(number.multiply(web_local_1,web_local_4),number.multiply(web_local_0,web_local_5)),web_local_3),web_local_7),f64_from_bits(4611686018427387904)));
+}
 // pixel-paint-tools modulo
 pub fn modulo(web_local_0:f64,web_local_1:f64)->f64 {
 return number.remainder(number.add(number.remainder(web_local_0,web_local_1),web_local_1),web_local_1);
@@ -70,6 +78,20 @@ return numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_0,f64_
 // kit/kpx-pixel uvOf
 pub fn uvOf(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->List<f64> {
 return choose((numeric.abs(web_local_4)>f64_from_bits(4604480259023595110)),[web_local_0,web_local_2,f64_from_bits(0)],choose((numeric.abs(web_local_3)>numeric.abs(web_local_5)),[number.multiply(web_local_2,numeric.sign(choose(number.truthy(web_local_3),web_local_3,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4607182418800017408)],[number.multiply(number.negate(web_local_0),numeric.sign(choose(number.truthy(web_local_5),web_local_5,f64_from_bits(4607182418800017408)))),web_local_1,f64_from_bits(4611686018427387904)]));
+}
+// kit/kpx-pixel grassPatch
+pub fn grassPatch(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.multiply(numeric.sin(number.add(number.divide(web_local_0,web_local_2),number.multiply(f64_from_bits(4608533498688228557),numeric.sin(number.divide(web_local_1,number.multiply(web_local_2,f64_from_bits(4610334938539176755))))))),numeric.sin(number.add(number.divide(web_local_1,web_local_2),number.multiply(f64_from_bits(4606281698874543309),numeric.sin(number.divide(web_local_0,number.multiply(web_local_2,f64_from_bits(4608533498688228557))))))));
+}
+// kit/par-effects-raster-patches clipBlock
+pub fn clipBlock(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64)->List<f64> {
+let web_local_10:f64=number.subtract(web_local_4,web_local_0);
+let web_local_11:f64=number.subtract(web_local_5,web_local_1);
+let web_local_12:f64=numeric.max(numeric.max(web_local_0,f64_from_bits(0)),number.negate(web_local_10));
+let web_local_13:f64=numeric.min(numeric.min(number.add(web_local_0,web_local_2),web_local_6),number.subtract(web_local_8,web_local_10));
+let web_local_14:f64=numeric.max(numeric.max(web_local_1,f64_from_bits(0)),number.negate(web_local_11));
+let web_local_15:f64=numeric.min(numeric.min(number.add(web_local_1,web_local_3),web_local_7),number.subtract(web_local_9,web_local_11));
+return [web_local_10,web_local_11,web_local_12,web_local_13,web_local_14,web_local_15];
 }
 // pixel-craft lumOf
 pub fn lumOf(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {

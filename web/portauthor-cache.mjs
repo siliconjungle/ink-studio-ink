@@ -19,7 +19,7 @@ function snapshot(value,seen=new Set()){
 }
 
 export function installCache(I,provide){
-  const channels=I.channels(),globals=I.globals();
+  let channels,globals;
   function signature(value){
     const seen=new Set(),tokens=[];
     function visit(input,key='',first=true){
@@ -60,10 +60,10 @@ export function installCache(I,provide){
   }
   function sceneKey(spec,style,meshes){
     const geometry=Object.fromEntries(Object.keys(spec).filter(key=>I.include(key)).map(key=>[key,spec[key]]));
-    return signature([geometry,style,meshes,globals.map(name=>globalThis[name])]);
+    return signature([geometry,style,meshes,(globals??=I.globals()).map(name=>globalThis[name])]);
   }
   function pack(world){
-    const selected=I.packedChannels(channels.map(key=>Object.hasOwn(world,key)));
+    const selected=I.packedChannels((channels??=I.channels()).map(key=>Object.hasOwn(world,key)));
     return Object.fromEntries(selected.map(key=>[key,world[key]]));
   }
   function isPacked(value){

@@ -4,10 +4,11 @@ import {measurementNodes} from './portgraph-measurements.mjs';
 import {numberValue} from './numeric-values.mjs';
 
 function attributes(K,load,name){
-  const fixed=name==='attributeLineage'?null:K[name]();
+  let fixed;
   return input=>{
     const slots=Object.create(null);
-    if(!fixed)slots.domain=input.domain;
+    if(name==='attributeLineage')slots.domain=input.domain;
+    else fixed??=K[name]();
     const plan=fixed??K[name](typeof slots.domain==='string'?slots.domain:'');
     if(name==='attributeMesh'){
       const {mesh,options,...domains}=input;

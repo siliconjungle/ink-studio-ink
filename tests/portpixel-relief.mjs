@@ -10,6 +10,8 @@ import {distances} from '../web/geometry-distance.mjs';
 import {masks} from '../web/portcolor-masks.mjs';
 import {raster} from '../web/portfield-raster.mjs';
 import {functions as portpixel_vision} from '../build/portpixel/vision.mjs';
+import {installBlocks} from '../web/portpixel-blocks.mjs';
+import {functions as portpixel_blocks} from '../build/portpixel/blocks.mjs';
 import {installVision} from '../web/portpixel-vision.mjs';
 import {installRelief} from '../web/portpixel-relief.mjs';
 const {near,report,random}=suite('pixel relief effects');
@@ -20,11 +22,13 @@ const load=path=>{
   const [group,name]=path.split('.').slice(-2);
   return ({raster:R,geometry:G,materials:A})[group]?.[name]??lookup(path);
 };
-const studio={ink:k=>({portpixel_relief,portpixel_rows,portpixel_vision})[k],load,
+const studio={ink:k=>({portpixel_relief,portpixel_rows,portpixel_vision,portpixel_blocks})[k],load,
   provide(path,fn){assert.equal(typeof lookup(path),'function');api[path]=fn;}};
-installVision(studio,installRelief(studio));
+const relief=installRelief(studio);
+installBlocks(studio,relief);
+installVision(studio,relief);
 function call(name,source,options){
-  for(const [key,args] of [[name,[source,options]],['operations.fx%2E'+name+'.run',[{source,options},{seed:12,time:.7}]]]){
+  for(const [key,args] of [[name,[source,options]],['operations.fx%2E'+name+'.run',[{source,options,banks:options.banks},{seed:12,time:.7}]]]){
     const path='KIT.procedural.pixelEffects.'+key;
     let a;
     try{a=lookup(path)(...args);}catch(e){assert.throws(()=>api[path](...args),{name:e.name,message:e.message});continue;}
@@ -54,6 +58,13 @@ for(const channels of [1,2,3,4]){
     call('analyze',source,{pointMode,limit:1});
   }
   call('analyze',source,{stride:0});
+  const banks={extra:{width:5,height:4,channels,data:Array.from({length:20*channels},()=>random()*300)}};
+  const blocks=[{rect:[-4,-1,12,6],from:[-2,1]},{rect:[1,1,7,4],from:[-1,0],bank:'extra'},{rect:[2,2,5,4],from:[0,1]}];
+  call('blockSubstitute',source,{blocks,banks});
+  call('blockSubstitute',source,{blocks,banks,mask:source,maskChannel:0});
+  call('blockSubstitute',source,{blocks});
+  call('blockSubstitute',source,{blocks:[{rect:[9,9,5,2],bank:'extra'}],banks});
+  call('blockSubstitute',source,{blocks:[{rect:[1,1,-1,2]}]});
   call('tvStatic',source,{seed:121,time:1.75});
   call('erode',source,{radius:0});
   call('repair',source,{radius:0});
@@ -63,5 +74,6 @@ for(const channels of [1,2,3,4]){
 }
 const sample={width:109,height:156,channels:4,data:Uint8Array.from({length:109*156*4},()=>random()*256)};
 call('repair',sample,{method:'bridge',maxGap:3});
-assert.equal(seen.size,14);
+call('blockSubstitute',sample,{blocks:Array(4000).fill({rect:[0,0,109,156]})});
+assert.equal(seen.size,16);
 report();

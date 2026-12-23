@@ -1,3 +1,4 @@
+import {installBrushes} from './portauthor-brushes.mjs';
 import {installLayout} from './portauthor-layout.mjs';
 import {installHybrid} from './portauthor-hybrid.mjs';
 import {installPackages} from './portauthor-packs.mjs';
@@ -34,13 +35,23 @@ export function install({ink,provide,original}){
   const prefabs=installPrefabs(ink('portauthor_prefabs'),K,provide,services,records);
   services.sceneInstances=prefabs.sceneInstances;
   services.scenePrefabs={...K.authoring.scenePrefabs,...prefabs.scenePrefabs};
-  const base=installTiles(ink('portauthor_tiles'),provide);
-  const sheets=installSheets(ink('portauthor_sheets'),original('KIT.procedural.data.freeze'),base,provide);
+  // Keep one local copy of each tile namespace so new plans can call
+  // the installed kernels without resolving the entire Studio wrapper.
+  const tiles={};
+  function provideTile(path,fn,options){
+    const [,,domain,name]=path.split('.');
+    if(domain.startsWith('tileset'))(tiles[domain]??={})[name]=fn;
+    provide(path,fn,options);
+  }
+  const base=installTiles(ink('portauthor_tiles'),provideTile);
+  const sheets=installSheets(ink('portauthor_sheets'),original('KIT.procedural.data.freeze'),base,provideTile);
   const localKit={authoring:K.authoring,procedural:K.procedural,meshTopology:K.meshTopology,sceneGraph:K.sceneGraph,
     world:{data:records.world},diorama:{solidBounds:K.diorama.solidBounds,solidFrames:{inverse:prefabs.inverse}}};
   Object.assign(services,installCore({ink,provide,original},sheets,prefabs,localKit),{tilesets:sheets});
   installLayout(ink('portauthor_layout'),K,provide,services);
-  services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provide,services);
+  services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provideTile,services);
+  installBrushes(ink('portauthor_brushes'),K,provide,{...services,...tiles,
+    meshTopologyScene:K.authoring.meshTopologyScene,assetReferences:paths.assetReferences});
 }
 
 export function installPrefabs(I,K,provide,services=K.authoring,records={world:K.world.data,data:K.procedural.data}){

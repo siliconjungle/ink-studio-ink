@@ -117,6 +117,87 @@ return numeric.fround(number.add(web_local_0,number.multiply(number.subtract(web
 pub fn graph_frameTick(web_local_0:f64,web_local_1:f64)->f64 {
 return numeric.max(f64_from_bits(0),floor(number.add(number.multiply(web_local_0,web_local_1),f64_from_bits(4487126258331716666))));
 }
+record Shape_graph_layerBudget_0 {size:f64,written:f64,frames:f64,}
+pub fn graph_layerBudget(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->Shape_graph_layerBudget_0 {
+return Shape_graph_layerBudget_0{size:number.multiply(number.multiply(web_local_0,web_local_1),f64_from_bits(4616189618054758400)),written:number.add(web_local_3,number.multiply(number.multiply(number.multiply(web_local_0,web_local_1),f64_from_bits(4616189618054758400)),web_local_2)),frames:numeric.max(web_local_4,web_local_2)};
+}
+pub fn graph_visitBudget(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->Bool {
+return (number.multiply(number.multiply(number.multiply(web_local_0,web_local_1),numeric.max(f64_from_bits(4607182418800017408),web_local_2)),number.add(f64_from_bits(4607182418800017408),web_local_3))<=f64_from_bits(4723858744448909312));
+}
+pub fn graph_fragmentTime(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:f64,web_local_4:f64,web_local_5:f64)->f64 {
+let web_local_6:f64=number.subtract(web_local_5,web_local_1);
+let web_local_7:f64=number.add(web_local_0,web_local_4);
+return choose((web_local_3>=f64_from_bits(0)),number.add(web_local_1,web_local_3),number.add(web_local_1,choose(web_local_2,number.remainder(number.add(number.remainder(web_local_7,web_local_6),web_local_6),web_local_6),numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_6,f64_from_bits(4607182418800017408)),web_local_7)))));
+}
+pub fn graph_mouthLayout(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->Bool {
+return (((number.multiply(web_local_0,web_local_1)<=f64_from_bits(4701340746312056832))&&(number.add(web_local_2,web_local_4)<=web_local_0))&&(number.add(web_local_3,web_local_5)<=web_local_1));
+}
+record Shape_graph_newSheet_0 {source:Bool,approval:Bool,}
+pub fn graph_newSheet(web_local_0:Shape_graph_newSheet_0)->Bool {
+return (((web_local_0).source==true)||((web_local_0).approval==true));
+}
+pub fn graph_exposure(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->Bool {
+return ((((web_local_0==web_local_2)&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>=number.add(web_local_2,f64_from_bits(4607182418800017408))))&&(web_local_1<=web_local_3));
+}
+
+// Label each parent walk with its origin. Each step either marks a new
+// layer or completes one walk, so two passes over the node count suffice.
+// Layer handles start at 1. Zero ends the chain and n+1 is a missing parent.
+pub fn graph_invalidLayer(parents:List<u32>)->u32 {
+    let n=length(parents);
+    var marked:Buffer<u32>=buffer_fill(n+1,0);
+    var root:u32=1;
+    var cursor:u32=1;
+    var bad:u32=0;
+    for pass in 0..2 {
+        for entry in parents {
+            if root<=n&&bad==0 {
+                let seen=marked.at_or(cursor,0);
+                if cursor>n||seen==root {
+                    bad=root;
+                } else {
+                    if cursor==0||seen!=0 {
+                        root=root+1;
+                        cursor=root;
+                    } else {
+                        marked=marked.set(cursor,root);
+                        cursor=parents.at_or(cursor-1,0);
+                    }
+                }
+            }
+        }
+    }
+    return bad;
+}
+// Half-open exposure lookup for at most 14400 ordered holds.
+pub fn graph_exposureAt(ends:List<f64>,frame:f64)->u32 {
+    var a:u32=0;
+    var b:u32=length(ends);
+    if frame<0f64 {return b;}
+    for pass in 0..14 {
+        if a<b {
+            let mid=number.uint32(floor(f64_from_u32(a+b)*0.5f64));
+            if ends.at_or(mid,0f64)<=frame {a=mid+1;} else {b=mid;}
+        }
+    }
+    return a;
+}
+record BankPlan {frames:List<f64>,indices:List<u32>,}
+pub fn graph_banks(frames:List<f64>,count:u32)->BankPlan {
+    var seen:Buffer<Bool>=buffer_fill(count,false);
+    var unique:Buffer<f64>=Buffer.empty();
+    var indices:Buffer<u32>=Buffer.empty();
+    for frame in frames {
+        let key=number.uint32(frame);
+        if !seen.at_or(key,false) {
+            seen=seen.set(key,true);
+            unique=unique.push(frame);
+        }
+        indices=indices.push(key);
+    }
+    return BankPlan{frames:unique.freeze(),indices:indices.freeze()};
+}
+
 pub fn graph_clipFrame(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:Bool)->f64 {
 let web_local_4:f64=number.subtract(web_local_2,web_local_1);
 return number.add(web_local_1,choose(web_local_3,number.remainder(number.add(number.remainder(web_local_0,web_local_4),web_local_4),web_local_4),numeric.max(f64_from_bits(0),numeric.min(number.subtract(web_local_4,f64_from_bits(4607182418800017408)),web_local_0))));

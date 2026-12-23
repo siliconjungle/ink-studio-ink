@@ -1,10 +1,11 @@
 import {all,integer,record as object} from './portgraph-abi.mjs';
+import {mouthCels} from './portgraph-mouth.mjs';
 const record=v=>object(v)&&[null,Object.prototype].includes(Object.getPrototypeOf(v));
 const tuple=(v,n,test=Number.isFinite)=>Array.isArray(v)&&v.length===n&&all(v,test);
 const byte=v=>v instanceof Uint8Array||v instanceof Uint8ClampedArray;
 const coordinate=v=>integer(v,-2147483648,2147483647);
 // Retain the pinned asset ABI, including snapshot isolation and symbol identity.
-// Exact take times and optional fragment clocks still use animation services.
+// Resolve exact take times and optional fragment clocks after the linker runs.
 export function layeredAssets(K, bind, load, validRaster, tvStatic) {
   function view(source){
     if(!validRaster(source)||source.width>8192||source.height>8192||source.width*source.height>4e6)
@@ -164,13 +165,16 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
         throw new TypeError('Raster pivot needs two finite pixel coordinates');
       return value.slice();
     }
-    const origin = copyPivot(pivot), size = width * height * 4, planes = new Map();
-    let frameCount = 0, written = 0;
+    const origin = copyPivot(pivot), planes = new Map();
+    let budget=K.layerBudget(width,height,0,0,0);
+    const {size}=budget;
     for (const [name, definition] of Object.entries(layers)) {
       const { frames, opacity = 1, parent, material, pivot } = definition || {};
       if (!name || !Number.isFinite(opacity) || opacity < 0 || opacity > 1 ||
-          !Array.isArray(frames) || !frames.length || frames.length > 512 || (written += size * frames.length) > 64e6)
+          !Array.isArray(frames) || !frames.length || frames.length > 512)
         throw new RangeError('Invalid raster layer or pixel budget exceeded: ' + name);
+      budget=K.layerBudget(width,height,frames.length,budget.written,budget.frames);
+      if(budget.written>64e6)throw new RangeError('Invalid raster layer or pixel budget exceeded: ' + name);
       if ([parent, material].some(value => value !== undefined && (typeof value !== 'string' || !value)))
         throw new TypeError('Raster parent and material references need names: ' + name);
       const images = frames.map(frame => {
@@ -182,18 +186,12 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
           throw new RangeError('Raster RGBA channels must be bytes');
         return { data: Uint8Array.from(raw), pivot: copyPivot(frame?.pivot) };
       });
-      frameCount = Math.max(frameCount, images.length);
       planes.set(name, { opacity, images, parent, material, pivot: copyPivot(pivot) });
     }
-    const visited = new Set();
-    for (const name of planes.keys()) {
-      const chain = new Set();
-      for (let current = name; current !== undefined && !visited.has(current); current = planes.get(current).parent) {
-        if (!planes.has(current) || chain.has(current)) throw new RangeError('Invalid raster layer hierarchy: ' + name);
-        chain.add(current);
-      }
-      for (const current of chain) visited.add(current);
-    }
+    const frameCount=budget.frames,keys=[...planes.keys()];
+    const slots=new Map(keys.map((key,i)=>[key,i+1]));
+    const bad=K.invalidLayer(Array.from(planes.values(),({parent})=>parent===undefined?0:slots.get(parent)??keys.length+1));
+    if(bad)throw new RangeError('Invalid raster layer hierarchy: '+keys[bad-1]);
     const clips = new Map([['all', { start: 0, end: frameCount, fps, loop: true }]]);
     for (const [name, item] of Object.entries(tags)) {
       const { start, end, fps: rate = fps, loop = true } = item || {};
@@ -272,7 +270,7 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
         if ((offset !== undefined && (!Number.isSafeInteger(offset) || Math.abs(offset) > 2147483647)) ||
             (hold !== undefined && (offset !== undefined || !Number.isSafeInteger(hold) || hold < 0 || hold >= length)))
           throw new RangeError('Sprite fragment needs a signed frame offset or an in-tag hold frame');
-        return hold === undefined ? select(K.add(tick, offset ?? 0)) : K.add(clip.start, hold);
+        return K.fragmentTime(tick,clip.start,clip.loop,hold??-1,offset??0,clip.end);
       }
       const base = select(tick), partFrames = new Map();
       for (const [name, part] of Object.entries(parts)) {
@@ -280,7 +278,7 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
           throw new TypeError('Invalid sprite fragment ' + name);
         partFrames.set(name, timed(part));
       }
-      const blocks = [], stripFrames = [], distinct = new Set();
+      const stripFrames = [], rects=[];
       for (const strip of strips) {
         if (!record(strip) || Object.keys(strip).some(key => !['rect', 'hold', 'offset', 'clock'].includes(key)) ||
             !Array.isArray(strip.rect) || strip.rect.length !== 4 ||
@@ -289,15 +287,16 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
           throw new TypeError('Sprite strips need an integer rectangle with positive dimensions');
         const frame = timed(strip);
         stripFrames.push(frame);
-        distinct.add(frame);
-        blocks.push({ rect: strip.rect, bank: String(frame) });
+        rects.push(strip.rect);
       }
-      if (width * height * Math.max(1, names.length) * (1 + distinct.size) > 64e6)
+      const {frames:distinct,indices}=K.banks(stripFrames,frameCount);
+      if (!K.visitBudget(width,height,names.length,distinct.length))
         throw new RangeError('Sprite desync exceeds its composition visit budget');
       const { data } = compositeFrames(base, names, partFrames);
       let value = { width, height, channels: 4, data, ...(origin && { pivot: origin.slice() }) };
-      if (blocks.length) {
-        const banks = Object.fromEntries([...distinct].map(frame => [frame, compositeFrames(frame, names)]));
+      if (rects.length) {
+        const blocks=rects.map((rect,i)=>({rect,bank:String(indices[i])}));
+        const banks = Object.fromEntries(distinct.map(frame => [frame, compositeFrames(frame, names)]));
         value = substitute({source:value, banks, options:{blocks}}).value;
       }
       return { value, frames: { base,
@@ -321,7 +320,8 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
     return Object.freeze({ [rasterBrand]: true, width, height, frameCount, layers: [...planes.keys()], tags: [...clips.keys()],
       clipInfo, frameAt, layer, composite, spriteDesync, snapshot });
   }
-  bind('raster', raster, true);
+  bind('raster', raster);
+  bind('operations.raster%2EmouthCels.instantiate',mouthCels(K,load));
   bind('operations.anim%2EspriteDesync.instantiate', () => {
     let previous, asset;
     return ({source, options}, {time, take}) => {
@@ -334,5 +334,5 @@ export function layeredAssets(K, bind, load, validRaster, tvStatic) {
         ? load('KIT.procedural.takeTime.requireFrame')(take).start : undefined;
       return asset.spriteDesync(settings, exact);
     };
-  }, true);
+  });
 }

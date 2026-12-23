@@ -6,7 +6,8 @@ export function installPalette({ink:kernel,original,load,provide},look){
   const P=kernel('portpixel_palette'),K=kernel('portpixel_raised'),G=kernel('portpixel_grade');
   const {paletteSelector,roleColor,nearest,bayerRank,ink,gradePalette}=look;
   const presets=original('PixelLook.presets'),stipple=presets.stipple;
-  const bayerRanks=Float32Array.from({length:16},(_,i)=>bayerRank(i&3,i>>2));
+  let bayerRanks;
+  const getBayerRanks=()=>bayerRanks??=Float32Array.from({length:16},(_,i)=>bayerRank(i&3,i>>2));
   const fraction=n=>typeof n==='number'&&K.fraction(n);
   const isColor=n=>typeof n==='number'&&K.isColor(n);
   const isSwatch=s=>typeof s==='string'&&/^#[0-9a-f]{6}$/i.test(s);
@@ -165,14 +166,14 @@ export function installPalette({ink:kernel,original,load,provide},look){
   function prepareTone(definition, blueNoise) {
     const settings = toneSettings(definition);
     if (!settings) return null;
-    let width = 4, height = 4, thresholds = bayerRanks.slice();
+    let width = 4, height = 4, thresholds;
     if (settings.pattern === 'blue-noise') {
       if (typeof blueNoise !== 'function') throw new TypeError('Pass materials.blueNoise to prepare this tone pattern');
       const tile = blueNoise({ seed: settings.seed });
       width = tile.width;
       height = tile.height;
       thresholds = Float32Array.from(tile.ranks, rank => P.rank(rank,tile.ranks.length));
-    }
+    } else thresholds = getBayerRanks().slice();
     return {
       ...settings, width, height, thresholds,
       palette: settings.stops.map(stop => parseInt(stop[1].slice(1), 16))
@@ -308,7 +309,7 @@ export function installPalette({ink:kernel,original,load,provide},look){
       });
     }
     const amount = pattern === 'none' ? 0 : strength;
-    let width = 4, height = 4, ranks = bayerRanks;
+    let width = 4, height = 4, ranks;
     if (pattern === 'checker') {
       width = height = 2;
       ranks = Float32Array.of(.25, .75, .75, .25);
@@ -317,7 +318,7 @@ export function installPalette({ink:kernel,original,load,provide},look){
       const tile = blueNoise({ seed });
       ({ width, height } = tile);
       ranks = Float32Array.from(tile.ranks, rank => P.rank(rank,tile.ranks.length));
-    }
+    } else ranks = getBayerRanks();
     const reservedIndex = rgb => exact.size ? exact.get(packedRgb(rgb)) : undefined;
     const sites = lab ?? swatches;
     function closest(input, hue) {

@@ -37,6 +37,12 @@ raise('pixel-look',{fraction:undefined,isColor:undefined,hueWeight:undefined,
 });
 raise('kit/par-effects-raster-tiles',{tileStart:['{columns:number,tileHeight:number,tileWidth:number,width:number,channels:number}','number']});
 raise('kit/par-distort-raster-core',{bounded:undefined},src=>src.replace('bounded=n=>finite(n)','bounded=n=>Number.isFinite(n)'));
+// Lift the inner consensus score from the sample loop. Keep the source
+// expression intact so the converter preserves arithmetic ordering.
+raise('kit/par-distort-raster-motion',{range:undefined,motionError:undefined},src=>{
+  const squared=src.match(/const squared = ([^;]+);/)[1];
+  return src+'\nfunction motionError(a,b,tx,ty,x,y,u,v){return '+squared+';}';
+});
 // Freehand only calls the corner test once it has three concrete points.
 raise('pixel-paint-tools',{modulo:undefined,corner:['number[2]','number[2]','number[2]']},
   src=>src.replace('if (!previous) return false;',''));
@@ -51,6 +57,19 @@ raise('kit/kpx-pixel',{level:undefined,uvOf:undefined,rampStep:undefined},src=>
     'const rampStep = (count, b, d) => Math.max(0, Math.min(count - 1, b + d));')
     .replace('Math.sign(nx || 1)','Math.sign(nx ? nx : 1)')
     .replace('Math.sign(nz || 1)','Math.sign(nz ? nz : 1)'));
+// Lawn and turf share the same patch modulation.
+raise('kit/kpx-pixel',{grassPatch:undefined},src=>{
+  const patches=[...src.matchAll(/pn = (Math\.sin[^;\n]+?)[,;]\n/g)].map(m=>m[1]);
+  if(patches.length!==2||patches[0]!==patches[1])throw Error('Review grass modulation');
+  return src+'\nfunction grassPatch(x,z,ps){return '+patches[0]+';}';
+});
+// Lift the rectangle intersection out of the bank lookup loop.
+raise('kit/par-effects-raster-patches',{clipBlock:undefined},src=>{
+  const clip=src.slice(src.indexOf('const dx = from'),src.indexOf('if (right <= left'))
+    .replaceAll('donor.width','dw').replaceAll('donor.height','dh').replaceAll('from[0]','u').replaceAll('from[1]','v');
+  return src+'\nfunction clipBlock(x,y,w,h,u,v,width,height,dw,dh){'+clip+
+    'return [dx,dy,left,right,top,bottom];}';
+});
 // Scalarize one RGB triplet per iteration of the native craft scan.
 raise('pixel-craft',{colOf:undefined,lumOf:undefined},src=>src
   .replaceAll('(rgb, i) =>','(r, g, b) =>')

@@ -187,7 +187,7 @@ const selection=portion('../tileset-selection','  function pick(','  function be
 const paint=portion('../tileset-selection','  function paintOrientation(','  // Forward transform');
 const grid=portion('../tileset-selection','  const layoutKeys','  function block(');
 const sampler=portion('p00-procedural','    let h = hash(text, seed);','\n  }');
-catalog('Sheets',[
+const sheetKernels=[
   ['texels','({width,height})=>width*height',[size]],
   ['layout','({width,height},indexed)=>{const bytes=width*height*(indexed?1:4);return {bytes,padding:(3-bytes%3)%3,encoded:4*Math.ceil(bytes/3)}}',[size,b]],
   ['fits','({width,height},{x,y,width:w,height:h})=>x>=0 && y>=0 && w>=1 && h>=1 && w<=width-x && h<=height-y',[size,rect]],
@@ -210,7 +210,8 @@ catalog('Sheets',[
   ['transform','(x,y,angle,flipX,flipY)=>{const u=flipX?1-x:x,v=flipY?1-y:y;const a=angle===90?1-v:angle===180?1-u:angle===270?v:u;const d=angle===90?u:angle===180?1-v:angle===270?1-u:v;return d?a:3-a}',[n,n,n,b,b]],
   ['angle','a=>a===0 || a===90 || a===180 || a===270',[n]],
   ['weight','value=>value>=0',[n]]
-],`
+];
+catalog('Sheets',sheetKernels,`
 pub fn hashText(units:List<f64>)->f64 {
     var h:f64=2166136261f64;
     for unit in units { h=numeric.imul(number.bit_xor(h,unit),16777619f64); }
@@ -1381,7 +1382,8 @@ pub fn texels(count:f64)->Bool {return count<=16384f64;}
 const num=x=>typeof x==='number'?x:NaN;
 const text=x=>typeof x==='string'?x:'';
 export function textureServices(I,K){
-  const maxEdge=128,channels=I.channels();
+  let channelKeys;
+  const maxEdge=128,channels=()=>channelKeys??=I.channels();
   const list=x=>Array.isArray(x)?Array.from(x,num):[];
   const inRange=(x,lo,hi)=>I.inRange(num(x),lo,hi);
   const integer=(x,lo,hi)=>I.integer(num(x),lo,hi);
@@ -1396,6 +1398,8 @@ export function textureServices(I,K){
     I.encoded(Array.from({length:s.length},(_,i)=>s.charCodeAt(i)),n);
 `],
     [block('  const channels=', '  function validate('),''],
+    ['channels.slice(1)','channels().slice(1)'],
+    ['of channels)', 'of channels())'],
     ['images.length>maxMaps','!I.width(images.length)'],
     ['maps.length>maxMaps','!I.width(maps.length)'],
     ['sum>maxPixels','!I.texels(sum)'],
@@ -1894,7 +1898,7 @@ export function lookServices(I,original,{clone,freeze,chars,unique,num,numbers})
 
 {
   const body=adapterSection('p23-hybrid-ownership','  const format =','  A.hybridOwnership =',[
-    [['  const channels =','  const compiled ='],'  const channels=I.channels();\n'],
+    [['  const channels =','  const compiled ='],'  let channelKeys;\n  const channels=()=>channelKeys??=I.channels();\n'],
     ["TargetSelectors.name(id) && !['__proto__', 'constructor', 'prototype'].includes(id)","typeof id==='string'&&I.safe(id,id.length,!!id.trim())"],
     [['  const sameTarget =','  const target ='],''],
     [['  const intersects =','  function prepare('],''],
@@ -1952,7 +1956,13 @@ export function lookServices(I,original,{clone,freeze,chars,unique,num,numbers})
 const text=x=>typeof x==='string'?x:'';
 export function installHybrid(I,original,provide){
   const {freeze}=original('KIT').procedural.data;
-`+body+`  const api={prepare,route,manages,plan,create};
+`+rewrite(body,[
+    ['fields(row.owners, channels)','fields(row.owners, channels())'],
+    ['fields(pin, channels)','fields(pin, channels())'],
+    ['channels.includes(', 'channels().includes('],
+    ['channels.map(', 'channels().map('],
+    ['of channels)', 'of channels())']
+  ])+`  const api={prepare,route,manages,plan,create};
   for(const [key,fn] of Object.entries(api))provide('KIT.authoring.hybridOwnership.'+key,fn,{partial:true});
   return api;
 }
@@ -2016,6 +2026,467 @@ export function installLayout(functions,K,provide,services=K.authoring){
   for(const [domain,methods] of Object.entries({prefabInstanceArray,prefabStamp}))
     for(const [name,fn] of Object.entries(methods))
       provide('KIT.authoring.'+domain+'.'+name,fn,{partial:true});
+}
+`);
+}
+
+{
+  const scalars=count=>Array(count).fill(n);
+  const pair='number[2]';
+  const selectionKernels=sheetKernels.filter(([key])=>['fits','gridFits','validBand','transform','angle'].includes(key));
+  catalog('Brushes',[
+    ...selectionKernels,
+    ['name','(count,key)=>count>0&&count<=256&&key!=="__proto__"&&key!=="constructor"&&key!=="prototype"',[n,s]],
+    ['texel','(uv,width,height)=>[uv[0]*(width-1),uv[1]*(height-1)]',[pair,n,n]],
+    ['extent','(pixels,scale,density)=>pixels*scale/density',scalars(3)],
+    ['validSize','a=>Number.isFinite(a[0])&&a[0]>0&&Number.isFinite(a[1])&&a[1]>0',[pair]],
+    ['bounded','(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<max',[n,n]],
+    ['index','x=>Number.isSafeInteger(x)&&x>=0',[n]],
+    ['limit','(size,offset,padding,stride)=>offset+Math.floor((size-offset+padding)/stride)*stride-padding',scalars(4)],
+    ['aligned','(x,width,offset,padding,stride)=>x>=offset&&(x-offset)%stride===0&&(width+padding)%stride===0',scalars(5)],
+    ['cell','(start,column,width,padding)=>[start+column*(width+padding),column*width]',scalars(4)],
+    ['inset','(x,y,w,h,left,top,right,bottom)=>[x+left,y+top,x+w-right,y+h-bottom]',scalars(8)],
+    ['normalize','(a,b,c,d,w,h)=>[a/w,b/h,c/w,d/h]',scalars(6)],
+    ['turn','(x,y,w,h,r,a,b)=>{const u=a?w-x:x,v=b?h-y:y;return r===90?[h-v,u]:r===180?[w-u,h-v]:r===270?[v,w-u]:[u,v]}',[n,n,n,n,n,b,b]],
+    ['flipAxes','rotation=>rotation===90||rotation===270',[n]],
+    ['paintChanges','(kind,same)=>kind==="material"||kind==="geometry-interpolation"||(kind==="shared-uv"||kind==="uv-interpolation")&&same',[s,b]],
+    ['changed','(kind,uv,discarded)=>kind==="join-triangles"&&uv||kind==="merge-tiles"&&discarded',[s,b,b]],
+    ['merged','(status,from,to)=>status==="merged"&&from===2&&to===1',[s,n,n]],
+    ['split','(commit,retained,n,m,paint)=>commit&&retained&&n>1&&n===m&&paint',[b,b,n,n,b]],
+    ['splitParent','(valid,n,count,contains)=>valid&&n===4&&count===2&&contains',[b,n,n,b]],
+    ['child','(mesh,face,n,material)=>mesh&&face&&n===3&&material',[b,b,n,b]],
+    ['advance','(enabled,attachments,keys)=>[!enabled&&attachments,!enabled&&keys]',[b,b,b]],
+    ['shift','(pitch,index)=>[pitch[0]*index,pitch[1]*index]',[pair,n]],
+    ['edge','(step,w,h)=>[step[0]<0?w:0,step[1]<0?0:h]',[pair,n,n]],
+    ['inBounds','(p,w,h)=>p[0]>=0&&p[0]<=w&&p[1]>=0&&p[1]<=h',[pair,n,n]],
+    ['aspect','(size,count,span)=>span===count?size:size*count/span',scalars(3)],
+    ['overlap','(n,extent,abut)=>Number.isSafeInteger(n)&&n>=0&&n<extent&&(abut?n===0:n!==0)',[n,n,b]],
+    ['anchor','(x,y,w,h,u,v)=>[x/(w/u),(h-y)/(h/v)]',scalars(6)],
+    ['pitch','(step,travel,overlap)=>[step[0]*(travel-overlap),step[1]*(travel-overlap)]',[pair,n,n]],
+    ['address','(u,v,x,y)=>[u+x,v+y]',scalars(4)],
+    ['offset','(x,y,h)=>[Math.floor(x),h-1-Math.floor(y)]',scalars(3)],
+    ['difference','(a,b)=>[a[0]-b[0],a[1]-b[1]]',[pair,pair]],
+    ['det','(b,at,anchor)=>b[0]*(at[1]-anchor[1])-b[1]*(at[0]-anchor[0])',[pair,pair,pair]],
+    ['weights','(point,anchor,b,c,det)=>{const x=point[0]-anchor[0],y=point[1]-anchor[1];return [(x*c[1]-y*c[0])/det,(b[0]*y-b[1]*x)/det]}',[pair,pair,pair,pair,n]],
+    ['affine','(n,a,b,p,q)=>n+(a-n)*p+(b-n)*q',scalars(5)],
+    ['clampUV','n=>Math.max(0,Math.min(1,n))',[n]],
+    ['chart','(n,right,bottom,u,v)=>Math.max(0,Math.min(1,n+(right-n)*u+(bottom-n)*v))',scalars(5)],
+    ['segments','(radial,axial,sphere)=>Number.isSafeInteger(radial)&&radial>=3&&radial<=128&&Number.isSafeInteger(axial)&&axial>=(sphere?2:1)&&axial<=64',[n,n,b]],
+    ['divide','x=>Number.isSafeInteger(x)&&x>=1&&x<=24',[n]],
+    ['close','(a,b)=>Math.abs(a-b)<=1e-9',[n,n]]
+  ],`
+pub fn mad(origin:List<f64>,axis:List<f64>,scale:f64)->List<f64> {return g.mad(origin,axis,scale);}
+pub fn move(origin:List<f64>,x:List<f64>,y:List<f64>,u:f64,v:f64,w:f64,h:f64)->List<f64> {
+    return g.mad(g.mad(origin,x,u*w),y,v*h);
+}
+pub fn frame(origin:List<f64>,b:List<f64>,c:List<f64>,d:List<f64>)->List<List<f64>> {
+    let u=g.sub(b,origin);
+    let v=g.sub(d,origin);
+    let w=g.len(u);
+    let h=g.len(v);
+    if w==0f64 || h==0f64 {return [];}
+    let right=g.scale(u,1f64/w);
+    let up=g.scale(v,1f64/h);
+    if numeric.abs(g.dot(right,up))>1e-6f64 || g.dist(c,g.add(b,v))>1e-6f64*numeric.max(w,h) {return [];}
+    return [right,up,g.cross(right,up),[w,h]];
+}
+pub fn material(hasSlot:Bool,same:Bool,used:Bool,changed:Bool,baked:Bool)->List<String> {
+    var result:Buffer<String>=Buffer.empty();
+    if (hasSlot && !same) || (!hasSlot && used) {result=result.push("material-in-use");}
+    if changed {result=result.push("different-material-definition");}
+    if baked {result=result.push("material-has-bake");}
+    return result.freeze();
+}
+record BindingWrite {index:u32,action:u32,}
+// Preserve unrelated bindings by reference. Action 1 retains the parent ID,
+// action 2 reserves a fresh source ID in output order.
+pub fn bindingWrites(matches:List<Bool>,retained:List<Bool>)->List<BindingWrite> {
+    var writes:Buffer<BindingWrite>=Buffer.empty();
+    var i:u32=0;
+    for matched in matches {
+        if matched {
+            var j:u32=0;
+            for keep in retained {
+                writes=writes.push(BindingWrite{index:j,action:if keep {1} else {2}});
+                j=j+1;
+            }
+        } else {
+            writes=writes.push(BindingWrite{index:i,action:0});
+        }
+        i=i+1;
+    }
+    return writes.freeze();
+}
+pub fn sourceKey(element:String)->String {return string_concat("tileset/",element);}
+pub fn withSuffix(base:String,suffix:String)->String {
+    return if suffix=="0" {base} else {string_concat(base,string_concat("/",suffix))};
+}
+pub fn available(baseUsed:Bool,suffixes:List<u32>)->u32 {
+    if !baseUsed {return 0;}
+    var taken:Buffer<Bool>=buffer_fill(length(suffixes)+2,false);
+    for suffix in suffixes {taken=taken.set(suffix,true);}
+    var n:u32=2;
+    for unused in suffixes {if taken.at_or(n,false) {n=n+1;}}
+    return n;
+}
+// One entry per sampled tile, followed by the surviving tile indices
+// in first placement order. A replacement keeps its predecessor's slot.
+fn addressKey(point:List<u32>,delta:u32,width:u32,height:u32,vertical:Bool)->u32 {
+    let u=point.at_or(0,0);
+    let v=point.at_or(1,0);
+    return if vertical {(delta+v)*width+u} else {(delta+u)*height+v};
+}
+pub fn schedule(indices:List<u32>,offsets:List<List<u32>>,width:u32,height:u32,stride:u32,vertical:Bool,reverse:Bool)->List<List<u32>> {
+    var keys:Buffer<u32>=Buffer.empty();
+    for index in indices {
+        let delta=(if reverse {length(indices)-1-index} else {index})*stride;
+        for point in offsets {keys=keys.push(addressKey(point,delta,width,height,vertical));}
+    }
+    return foldCells(keys.freeze());
+}
+fn foldCells(keys:List<u32>)->List<List<u32>> {
+    var slots:Buffer<u32>=buffer_fill(length(keys),0);
+    var live:Buffer<u32>=Buffer.empty();
+    var replaced:Buffer<u32>=Buffer.empty();
+    var next:u32=0;
+    var sample:u32=0;
+    for key in keys {
+        let slot=slots.at_or(key,0);
+        if slot==0 {
+            next=next+1;
+            slots=slots.set(key,next);
+            live=live.push(sample);
+            replaced=replaced.push(0);
+        } else {
+            replaced=replaced.push(live.at_or(slot-1,0)+1);
+            live=live.set(slot-1,sample);
+        }
+        sample=sample+1;
+    }
+    return [replaced.freeze(),live.freeze()];
+}
+pub fn additions(occupied:List<Bool>)->List<u32> {
+    var result:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for used in occupied {
+        if !used {result=result.push(i);}
+        i=i+1;
+    }
+    return result.freeze();
+}
+pub fn digest(chars:List<u32>)->Bool {
+    var ok:Bool=length(chars)==64;
+    for c in chars {ok=ok && ((c>=48 && c<=57) || (c>=97 && c<=102));}
+    return ok;
+}
+pub fn link(png:Bool,mode:String,chars:List<u32>)->Bool {
+    return png && (mode=="manual" || mode=="on-load") && digest(chars);
+}
+fn at(p:List<f64>,axis:u32)->f64 {return p.at_or(axis,0f64);}
+fn on(a:f64,b:f64)->Bool {return numeric.abs(a-b)<=1e-7f64;}
+fn along(a:f64,b:f64,lo:f64,hi:f64)->Bool {return (on(a,lo) && on(b,lo)) || (on(a,hi) && on(b,hi));}
+fn inside(p:List<f64>,low:List<f64>,high:List<f64>)->Bool {
+    return at(p,0)>=at(low,0)-1e-7f64 && at(p,0)<=at(high,0)+1e-7f64 &&
+        at(p,1)>=at(low,1)-1e-7f64 && at(p,1)<=at(high,1)+1e-7f64;
+}
+fn triangle(a:List<f64>,b:List<f64>,c:List<f64>)->f64 {
+    return (at(b,0)-at(a,0))*(at(c,1)-at(a,1))-(at(b,1)-at(a,1))*(at(c,0)-at(a,0));
+}
+fn matchBounds(points:List<List<f64>>,low:List<f64>,high:List<f64>)->Bool {
+    let bound=tiles.bounds(points);
+    return on(at(bound,0),at(low,0)) && on(at(bound,1),at(low,1)) &&
+        on(at(bound,2),at(high,0)) && on(at(bound,3),at(high,1));
+}
+fn border(points:List<List<f64>>,low:List<f64>,high:List<f64>)->Bool {
+    let a=points.at_or(0,[]);
+    var edges:Bool=true;
+    var area:f64=0f64;
+    var i:u32=0;
+    for p in points {
+        let b=points.at_or(i+1,a);
+        edges=edges && (along(at(p,0),at(b,0),at(low,0),at(high,0)) || along(at(p,1),at(b,1),at(low,1),at(high,1)));
+        area=area+triangle(a,p,b);
+        i=i+1;
+    }
+    let w=at(high,0)-at(low,0);
+    let h=at(high,1)-at(low,1);
+    return w==0f64 || h==0f64 || (edges && numeric.abs(numeric.abs(area)-2f64*w*h)<=4e-7f64*(w+h));
+}
+// 0 excludes the polygon, 1 selects it and 2 requests triangulation.
+pub fn classify(points:List<List<f64>>,low:List<f64>,high:List<f64>,mode:String)->u32 {
+    var allInside:Bool=true;
+    var any:Bool=false;
+    for p in points {
+        let fits=inside(p,low,high);
+        allInside=allInside && fits;
+        any=any || fits;
+    }
+    if mode=="touch" {
+        if any {return 1;}
+        return if tiles.overlaps(points,low,high) {2} else {0};
+    }
+    if !allInside {return 0;}
+    if mode=="inside" {return 1;}
+    return if matchBounds(points,low,high) && border(points,low,high) {1} else {0};
+}
+record Corner {vertex:u32,slot:u32,valid:Bool,}
+pub fn joined(corners:List<Corner>)->List<u32> {
+    var slots:Buffer<u32>=buffer_fill(4,4);
+    var valid:Bool=true;
+    for row in corners {
+        let prior=slots.at_or(row.vertex,5);
+        valid=valid && row.valid && row.vertex<4 && (prior==4 || row.slot==prior);
+        if row.vertex<4 {slots=slots.set(row.vertex,row.slot);}
+    }
+    return if valid {slots.freeze()} else {[]};
+}
+pub fn rotation(order:List<u32>,prior:List<u32>,choices:List<List<u32>>)->u32 {
+    var result:u32=4;
+    var i:u32=0;
+    for choice in choices {
+        var j:u32=0;
+        var matchRow:Bool=true;
+        for slot in order {
+            matchRow=matchRow && choice.at_or(j,4)==prior.at_or(slot,5);
+            j=j+1;
+        }
+        if result==4 && matchRow {result=i;}
+        i=i+1;
+    }
+    return result;
+}
+`,['import "portauthor_space.ink" as g;','import "portauthor_tiles.ink" as tiles;']);
+}
+
+// Specialize the shared atlas tools. The sheet service supplies the same
+// pick and paint rules used for image extraction and collection previews.
+{
+  const file='../tileset-selection';
+  const block=adapterSection(file,'  function block(','  function pack(',[
+    ['offsetX+Math.floor((grid.width-offsetX+paddingX)/strideX)*strideX-paddingX','I.limit(grid.width,offsetX,paddingX,strideX)'],
+    ['offsetY+Math.floor((grid.height-offsetY+paddingY)/strideY)*strideY-paddingY','I.limit(grid.height,offsetY,paddingY,strideY)'],
+    [['    if (x < offsetX','      throw new RangeError(\'A tile brush must'],
+      '    if(!I.aligned(x,width,offsetX,paddingX,strideX)||!I.aligned(y,height,offsetY,paddingY,strideY))\n'],
+    ['![column,row].every(Number.isSafeInteger) || column<0 || row<0 || column>=brush.columns || row>=brush.rows',
+      '!I.bounded(num(column),brush.columns)||!I.bounded(num(row),brush.rows)'],
+    [['    return {column,row,x:brush.x','  }\n\n  function pack('],
+      `    const [x,u]=I.cell(brush.x,column,width,paddingX),[y,v]=I.cell(brush.y,row,height,paddingY);
+    return {column,row,x,y,width,height,offset:[u,v]};
+`]
+  ]);
+  const transform=adapterSection(file,'  function paintTransform(','  function paintCorners(',[
+    ['rotation === 90 || rotation === 270','I.flipAxes(rotation)'],
+    [['      const u = flipX ?', '    }\n    return {width:turn'],
+      '      return I.turn(x,y,width,height,rotation,flipX,flipY);\n']
+  ]);
+  const uv=rewrite(portion(file,'  const edges =', '  return Object.freeze('),[
+    ['[x+left,y+top,x+width-right,y+height-bottom]','I.inset(x,y,width,height,left,top,right,bottom)'],
+    ['[u0/grid.width,v0/grid.height,u1/grid.width,v1/grid.height]','I.normalize(u0,v0,u1,v1,grid.width,grid.height)']
+  ]);
+  const faces='p23-tileset-faces';
+  const split=adapterSection(faces,'  function splitSources(', '  function sameMaterial(',[
+    [['      if (prior.review || !isSourceBinding', '      const sourceSlots ='],
+      `      const valid=!prior.review&&isSourceBinding(prior)&&binding.review?.reason==='split';
+      const count=valid&&parent?.corners.length===4?candidates.length:0;
+      if(!I.splitParent(valid,parent?.corners.length??0,num(count),count===2&&candidates.includes(parent.id)))return [binding];
+`],
+    [['        if (source?.mesh !==','        const slots = face.corners.map'],
+      '        if(!I.child(source?.mesh===before.id,source?.face===parent.id,face?.corners.length??0,face?.material===parent.material))return null;\n'],
+    [['        const base = \'tileset/\'+element;', '        return {...prior,id,element'],
+      '        const id=element===parent.id?prior.id:allocate(I,used,element);\n']
+  ]);
+  const join=adapterSection(faces,'  function matchingJoinSource(', '  function cropSource(',[
+    ['    const slots = new Map();','    const slots=[];'],
+    [['        if (!target || !sameMaterial', '    if (order.every('],
+      `        slots.push({vertex:target?quad.corners.indexOf(target):4,slot:order[i],
+          valid:!!target&&sameMaterial(MaterialUV.uv(corner,uvSet),MaterialUV.uv(target,uvSet))});
+      }
+    }
+    const order=I.joined(slots);
+    if(!order.length)return;
+`],
+    [['    const prior = TilesetSelection.paintCorners(quadCorners,paint)', '  }\n\n  function joinSources'],
+      `    const rotations=[0,90,180,270],prior=TilesetSelection.paintCorners(quadCorners,paint);
+    const choices=rotations.map(rotation=>TilesetSelection.paintCorners(quadCorners,{...paint,rotation}));
+    const index=I.rotation(order,prior,choices);
+    if(index<4)return {...first,paint:{...paint,rotation:rotations[index]}};
+`],
+    ["row.status === 'merged' &&\n      row.from.length === 2 && row.to.length === 1",
+      "row.status==='merged'&&I.merged(row.status,row.from.length,row.to.length)"],
+    ["kind === 'join-triangles' && step.uvSets.some(row=>row.set === uvSet && row.discontinuous)",
+      "I.changed(text(kind),kind==='join-triangles'&&step.uvSets.some(row=>row.set===uvSet&&row.discontinuous),false)"],
+    [['        const paintChanges = discarded.some(', '        const before = step.before'],
+      '        const paintChanges=discarded.some(({kind,set})=>I.paintChanges(text(kind),set===uvSet));\n']
+  ]);
+  const source=adapterSection(faces,'  function readCollectionChoice(', '  function extrusionUpdates(',[
+    ['const index = value=>Number.isSafeInteger(value) && value>=0;', 'const index=value=>I.index(num(value));'],
+    [['    const conflicts = [];\n    if (slot ?', '  }\n\n  function extrusionBrush'],
+      `    return I.material(!!slot,slot?.texture?.tileset===tileset,!!doc?.faces.some(row=>row.material===material),
+      !!(slot&&materialDefinition&&!sameMaterial(slot,materialDefinition)),!!existing?.bakes?.some(row=>row.material===material))
+      .map(reason=>({reason,material}));
+`]
+  ]);
+  const prepare=adapterSection(faces,'  function prepare(scene, request,', '  function cornersFor(',[
+    ['!Array.from(worldSize).every(n=>Number.isFinite(n) && n>0)','!I.validSize(Array.from(worldSize,num))'],
+    ['pixels*brushScale/density','I.extent(pixels,brushScale,density)']
+  ]);
+  const append=adapterSection(faces,'  function append(', '  function activeWraps(',[
+    [['    if (doc && !existing.modifiers','    const materials = [...brushes]'],
+      `    if(doc){
+      const enabled=!!existing.modifiers?.some(modifier=>modifier.enabled!==false);
+      const before=enabled?undefined:topology.revision(doc),after=enabled?undefined:topology.revision(row.document);
+      const [attachments,keys]=I.advance(enabled,row.attachments?.revision===before,row.shapeKeys?.restRevision===before);
+      if(attachments)row.attachments={...row.attachments,revision:after};
+      if(keys)row.shapeKeys={...row.shapeKeys,restRevision:after};
+    }
+`],
+    [['    const materials = [...brushes]', '    return {...row,bindings:'],
+      `    const rows=[...brushes];
+    const materials=I.additions(rows.map(item=>!!item.slot)).map(i=>{
+      const {material,materialDefinition,source}=rows[i];
+      return materialDefinition??{id:material,texture:{tileset:source.selection.tileset}};
+    });
+`]
+  ]);
+  const eyedrop=adapterSection('p23-tileset-eyedrop','  function frameOf(', '  const same =',[
+    [['    const u = V.sub(b,origin)', '  }\n\n  const same ='],
+      `    const [right,up,normal,size]=I.frame(origin,b,c,d);
+    return right?{origin,right,up,normal:normal.map(n=>n||0),size}:null;
+`]
+  ]);
+  const atlas=adapterSection('p23-tileset-atlas-selection','  function select(scene, request)', '  A.tilesetAtlasSelection =',[
+    [['      if (mode===\'match\')', '    }\n    if (corners.size)'],
+      `      const action=I.classify(points,min,max,mode);
+      if(action===1)picked.add(face.id);
+      if(action===2)face.corners.forEach(({id},i)=>corners.set(id,points[i]));
+`]
+  ]);
+  const picked=adapterSection('p23-tileset-picked-split','  function atlasFor(', '  A.tilesetPickedSplit =',[
+    ['plan.report.canCommit && validSource && cropRows.length > 1 &&\n      cropRows.length === children.length && cropRows.every(row=>row.paint)',
+      'I.split(!!plan.report.canCommit,!!validSource,cropRows.length,children?.length??0,cropRows.every(row=>row.paint))'],
+    [['    return bindings.flatMap(binding=>{','  }\n\n  A.tilesetPickedSplit ='],
+      `    const writes=I.bindingWrites(bindings.map(binding=>binding.id===prior.id),
+      children.map(child=>child.face===prior.element));
+    return writes.map(({index,action})=>{
+      if(!action)return bindings[index];
+      const {face:element,selection,paint}=children[index];
+      const id=action===1?prior.id:allocate(I,used,element);
+      const {format,version,atlasSize}=prior.data;
+      return {id,domain:'faces',element,data:{format,version,atlasSize,selection,paint}};
+    });
+`]
+  ]);
+  const links=adapterSection('p23-tileset-sources','  const record =','  A.tilesetSources =',[
+    ['!/\\.png$/i.test(link.file) ||\n          !modes.includes(link.refresh) || !digest(link.sha256)',
+      "!I.link(/\\.png$/i.test(link.file),text(link.refresh),typeof link.sha256==='string'&&link.sha256.length===64?Array.from(link.sha256,c=>c.charCodeAt(0)):[])"]
+  ]);
+  const runs=adapterSection('p23-tileset-brush-runs','  const directions =','  A.tilesetBrushRuns =',[
+    [['    if (!Number.isSafeInteger(overlapTiles)',"      throw new RangeError('Overlap must"],"    if(!I.overlap(num(overlapTiles),travel,spacing==='abut'))\n"],
+    ['[step[0]<0 ? art.width : 0,step[1]<0 ? 0 : art.height]','I.edge(step,art.width,art.height)'],
+    ['(resolvedAnchor[0]<0 || resolvedAnchor[0]>width || resolvedAnchor[1]<0 || resolvedAnchor[1]>height)','!I.inBounds(resolvedAnchor,width,height)'],
+    ['grid.width === columns ? size[0] : size[0]*columns/grid.width','I.aspect(size[0],columns,grid.width)'],
+    ['grid.height === rows ? size[1] : size[1]*rows/grid.height','I.aspect(size[1],rows,grid.height)'],
+    ['V.mad(V.mad(p,frame.axes[0],u*tileU),frame.axes[1],v*tileV)','I.move(p,frame.axes[0],frame.axes[1],u,v,tileU,tileV)'],
+    ['[paintAnchor[0]/(art.width/grid.width),(art.height-paintAnchor[1])/(art.height/grid.height)]','I.anchor(...paintAnchor,art.width,art.height,grid.width,grid.height)'],
+    ['step.map(n=>n*(travel-overlapTiles))','I.pitch(step,travel,overlapTiles)'],
+    ['const cells = new Map(), stamps','const cells = [], stamps'],
+    [['      const [u,v] = run.grid.point','      paint.push({row,column,offset'],
+      '      const offset=I.offset(...run.grid.point([column+.5,row+.5]),run.grid.height);\n'],
+    [['    for (let index=0;index<run.count;index++) {','        const face = id+'],
+      `    const indices=Array.from({length:run.count},(_,i)=>i);
+    const [prior,live]=I.schedule(indices,paint.map(tile=>tile.offset),run.grid.width,run.grid.height,
+      Math.abs(pitch[0]||pitch[1]),!pitch[0],pitch[0]<0||pitch[1]<0);
+    for(const index of indices){
+      const [u,v]=I.shift(pitch,index),replaced=[];
+      for(const tile of paint){
+        const address=I.address(u,v,...tile.offset),previous=cells[prior[cells.length]-1];
+`],
+    ['cells.set(key,{address,face,stamp:index,tile})','cells.push({address,face,stamp:index,tile})'],
+    ['of cells.values()', 'of live.map(i=>cells[i])']
+  ]);
+  const primitives=adapterSection('p23-tileset-primitives','  const format =','  A.tilesetPrimitives =',[
+    ['Math.abs(n-b[i])<=1e-9','I.close(n,b[i])'],
+    ['!Number.isSafeInteger(subdivisions) || subdivisions<1 || subdivisions>24','!I.divide(num(subdivisions))'],
+    [['    if (!Number.isSafeInteger(radial)',"      throw new RangeError('Primitive segments"],
+      "    if(!I.segments(num(radial),num(axial),kind==='sphere'))\n"],
+    ['V.mad(','I.mad('],
+    ['Math.max(0,Math.min(1,n+(right[i]-n)*u+(bottom[i]-n)*v))','I.chart(n,right[i],bottom[i],u,v)'],
+    ['first[0].map((n,i)=>n-anchor[i])','I.difference(first[0],anchor)'],
+    ['b[0]*(at[1]-anchor[1])-b[1]*(at[0]-anchor[0])','I.det(b,at,anchor)'],
+    ['second[0].map((n,i)=>n-anchor[i])','I.difference(second[0],anchor)'],
+    [['    const map = ([u,v])=>{','    if (samples.every(([at,uv])'],
+      `    const map=point=>{
+      const [p,q]=I.weights(point,anchor,b,c,det);
+      return origin.map((n,i)=>I.affine(n,first[1][i],second[1][i],p,q));
+    };
+`],
+    ['map(at).map(n=>Math.max(0,Math.min(1,n)))','map(at).map(n=>I.clampUV(n))']
+  ]);
+  writeFileSync('web/portauthor-brushes.mjs',banner+`
+import {sheetServices} from './portauthor-sheets.mjs';
+import {numericKernels} from './portauthor-values.mjs';
+const num=x=>typeof x==='number'?x:NaN;
+const text=x=>typeof x==='string'?x:'';
+function allocate(I,used,element){
+  const base=I.sourceKey(''+element),occupied=used.has(base);
+  const suffixes=occupied?Array.from(used,key=>{
+    const value=Number(text(key).slice(base.length+1));
+    return Number.isInteger(value)&&value>=2&&value<=used.size+1&&key===base+'/'+value?value:0;
+  }):[];
+  const suffix=I.available(occupied,suffixes),id=I.withSuffix(base,String(suffix));
+  used.add(id);
+  return id;
+}
+function selectionTools(I){
+  const base=sheetServices(I).TilesetSelection;
+  const {pick,tileSize,gridFits,layoutKeys,paintOrientation,paintCorners}=base;
+`+block+transform+uv+`  return {...base,block,readBrush,cell,hasGaps,paintTransform,uvMapping};
+}
+
+export function installBrushes(functions,K,provide,services=K.authoring){
+  const I=numericKernels(functions),A={...services},topology=K.meshTopology,{freeze}=K.procedural.data;
+  const TilesetSelection=selectionTools(I);
+  const TargetSelectors={name:x=>typeof x==='string'&&!!x.trim()&&x.length<=256};
+  const MaterialUV={resolve:bindings=>bindings?.pigment??0,key:set=>'uv/'+set,
+    uv:(corner,set)=>set?corner.attributes?.['uv/'+set]:corner.uv,texel:I.texel};
+  function faces(){
+    const {sourceCorners,isSourceBinding,cropSource,sameMaterial,stamp}=A.tilesetFaces;
+    const fields=${JSON.stringify(literalTable(faces,'fields'))},quadCorners=[0,1,2,3];
+    const name=x=>typeof x==='string'&&!!x.trim()&&I.name(x.length,x);
+`+split+join+source+prepare+append+`    return {splitSources,joinSources,previewMerges,extrusionBrush,prepare,append,plan};
+  }
+  function eye(){
+    const {recover,sourceBinding}=A.tilesetEyedrop,format='ink-studio/tileset-face-pick';
+`+eyedrop+portion('p23-tileset-eyedrop','  function inspect(', '  A.tilesetEyedrop =')+`    return {inspect};
+  }
+  function atlas(){
+    const {touches}=A.tilesetAtlasSelection;
+`+atlas+`    return {select};
+  }
+  function picked(){
+`+picked+`    return {atlasFor,decorate,install};
+  }
+  function links(){
+`+links+`    return {prepare};
+  }
+  function primitivePlans(){
+    const T=topology;
+    MaterialUV.isKey=key=>typeof key==='string'&&/^uv\\/[1-9]\\d*$/.test(key)&&Number(key.slice(3))<=31;
+`+primitives+`    return {plan};
+  }
+  function brushRuns(){
+`+runs+`    return {plan};
+  }
+  const methods={tilesetPrimitives:primitivePlans(),tilesetBrushRuns:brushRuns(),tilesetFaces:faces(),tilesetEyedrop:eye(),tilesetAtlasSelection:atlas(),
+    tilesetPickedSplit:picked(),tilesetSources:links()};
+  for(const [domain,entries] of Object.entries(methods)){
+    A[domain]={...A[domain],...entries};
+    for(const [name,fn] of Object.entries(entries)){
+      const partial=domain!=='tilesetPickedSplit'||name!=='install';
+      provide('KIT.authoring.'+domain+'.'+name,fn,{partial});
+    }
+  }
+  return A;
 }
 `);
 }

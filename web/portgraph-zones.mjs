@@ -1,3 +1,17 @@
+export function jsonCopier(K,record){
+  return function copy(value,path='$'){
+    if(value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value))return value;
+    if(Array.isArray(value))return Array.from(value,(item,i)=>copy(item,path+'['+i+']'));
+    if(!record(value))throw new Error(path+': expected finite JSON data');
+    const result={};
+    for(const key of Object.keys(value)){
+      if(K.reserved(key))throw new Error(path+': unsafe key '+key);
+      result[key]=copy(value[key],path+'.'+key);
+    }
+    return result;
+  };
+}
+
 export function zoneOperations(K,{record},seedFor){
   function repeat(value,times,apply,{seed=0,limit=4096}={}){
     if(typeof times!=='number'||typeof seed!=='number'||!K.zone(times,Number(limit),100000,seed)||typeof apply!=='function')
@@ -17,17 +31,7 @@ export function zoneOperations(K,{record},seedFor){
       return apply(value,{id,index,seed:seedFor(typeof id+'/'+id,seed)});
     });
   }
-  function copy(value,path='$'){
-    if(value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value))return value;
-    if(Array.isArray(value))return Array.from(value,(item,i)=>copy(item,path+'['+i+']'));
-    if(!record(value))throw new Error(path+': expected finite JSON data');
-    const result={};
-    for(const key of Object.keys(value)){
-      if(K.reserved(key))throw new Error(path+': unsafe key '+key);
-      result[key]=copy(value[key],path+'.'+key);
-    }
-    return result;
-  }
+  const copy=jsonCopier(K,record);
   function simulation({initial,step,dt=1/60,checkpoint=15,cache=32,maxSteps=10000,clone=copy,seed=0}={}){
     if(typeof step!=='function'||typeof clone!=='function'||!Number.isFinite(dt)||dt<=0||
         ![checkpoint,cache,maxSteps].every(n=>typeof n==='number'&&K.bound(n,100000))||!Number.isSafeInteger(seed))
@@ -64,8 +68,8 @@ export function zoneOperations(K,{record},seedFor){
 
 // Quantity parsing and graph evaluation are separate Studio services. Keep
 // these registrations partial even when a particular spec has no quantities.
-export function schemaOperations(K,{validator,identifier,compatible},original){
-  const units=()=>original('KIT.quantities');
+export function schemaOperations(K,{validator,identifier,compatible},load){
+  const units=()=>load('KIT.quantities');
   function sockets(spec){
     if(!spec||typeof spec!=='object'||Array.isArray(spec))throw new TypeError('Expected named graph sockets');
     return Object.fromEntries(Object.entries(spec).map(([key,raw])=>{
@@ -84,7 +88,7 @@ export function schemaOperations(K,{validator,identifier,compatible},original){
   }
   function group(spec,{operations,groups,outputs,system}={}){
     const inputs=sockets(spec.inputs||{}),declared=Object.hasOwn(spec,'result');
-    const create=original('KIT.procedural.graph.create');
+    const create=load('KIT.procedural.graph.create');
     const plan=outputs===undefined||system===undefined?create(spec,{operations,groups,planOnly:true}):undefined;
     const inferred=outputs===undefined&&plan.plan().outputs;
     const result=sockets(outputs??Object.fromEntries(Object.entries(inferred).map(([key,{type,quantity}])=>

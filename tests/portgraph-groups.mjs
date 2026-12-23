@@ -6,14 +6,27 @@ import {valid,literal} from '../web/portgraph.mjs';
 const {near,report}=suite('portgraph-groups');
 const get=path=>path.split('.').reduce((v,k)=>v[k.replaceAll('%2E','.')],original);
 const paths=new Map(),used=new Set();
-installGroups({ink:name=>{assert.equal(name,'portgraph_groups');return I;},original:get,
+const privateTypes=new Set(),services=new Set();
+const invoked=new Map();
+const tracked=Object.fromEntries(Object.entries(I).map(([key,fn])=>[key,(...args)=>{
+  invoked.set(key,(invoked.get(key)??0)+1);
+  return fn(...args);
+}]));
+installGroups({ink:name=>{assert.equal(name,'portgraph_groups');return tracked;},
+  original:path=>{
+    assert.equal(path,'KIT.procedural.graphTypes.validator');
+    return type=>{privateTypes.add(type);return get(path)(type);};
+  },
+  load:path=>{services.add(path);return get(path);},
   provide(path,fn,{partial}){
-    assert.equal(partial,['graphTypes.validator','graph.group','graph.operationSchema','graph.operations.quantity%2Econvert.specialize']
+    assert.equal(partial,['graphTypes.validator','graph.group','graph.operationSchema','graph.operations.quantity%2Econvert.specialize',
+      'operations.atlas%2Ecompile.run','operations.model%2Emodifiers.run']
       .some(key=>path.endsWith('.'+key)));
     assert.equal(typeof get(path),'function',path);
     assert(!paths.has(path));
     paths.set(path,[get(path),fn]);
   }},{valid,literal});
+assert.equal(invoked.size,0,'group installation must not call Ink');
 function pair(name){
   const path='KIT.procedural.'+name;
   used.add(path);
@@ -34,7 +47,9 @@ const names=['any','number','integer','unitScalar','string','boolean','vec2','ve
   'array<integer>','array<array<frames>>','array<array<number>>','array<field>','array<unknown>','array<>','array<string>',
   'points','geometry','mesh','record','field','cameraGrid','image','raster','typedImage','heightImage','colorImage',
   'normalImage','grayImage','linearRaster','scalarRaster','displayRaster','reliefHeight','regionField','materialChannels',
-  'functionLocals','trace','sceneMesh','worldFrame','liveSnapshot','unknown','constructor','__proto__','',null,undefined,1];
+  'functionLocals','trace','sceneMesh','worldFrame','liveSnapshot','unknown','constructor','__proto__','',null,undefined,1,
+  'vectorDocument','fontResource','shape2d','shapeLibrary','scatterSurface','fieldSpriteMaterial','fieldSpriteSurface',
+  'world','renderFrame','path','palette','atlas','audio','gridField','pointBuffer','eventLog'];
 for(const k of ['validType','validResultType','validInputType']){
   const f=pair('graphFunctions.'+k);
   for(const name of names)compare(f,g=>g(name),k+' '+name);
@@ -51,6 +66,114 @@ for(const name of names){
       {width:1,height:1,data:[1,2,3]},new Float64Array([1,2]),()=>0].map(x=>attempt(()=>v(x)));
   },'validator '+name);
 }
+assert.deepEqual(privateTypes,new Set(['fontResource','vectorDocument']));
+const [refValidator,validator]=pair('graphTypes.validator');
+function contract(type,valid,bad=[]){
+  const expected=refValidator(type),actual=validator(type);
+  assert.equal(actual,validator(type),type+' stable validator identity');
+  assert(expected(valid),type+' fixture');
+  for(const input of [valid,...bad]){
+    const reference=expected(input);
+    const result=actual(input);
+    assert.equal(result,reference,type+' return identity');
+    near(reference,result,type,0);
+    compare(pair('graphTypes.validator'),fn=>fn('array<array<'+type+'>>')([[input]]),type+' nested');
+  }
+}
+const pixels={width:1,height:1,data:new Float32Array([1.5,0,-1,.5])};
+const one={width:1,height:1,data:[.3]};
+const wide=new Float64Array(16388);
+wide[16387]=1.01;
+contract('raster',pixels,[{...pixels,channels:0},{...pixels,channels:2},{...one,data:[Infinity]},
+  {...one,data:new BigUint64Array(1)},{...one,data:Array(1)},{...one,data:['1']}]);
+contract('displayRaster',{...pixels,data:new Uint8ClampedArray(4)},[pixels,{...one,colorSpace:'srgb-linear'}]);
+contract('linearRaster',pixels,[{width:4097,height:1,data:wide},{...pixels,data:new Uint8Array(4)},
+  {...pixels,colorSpace:'srgb'},{...pixels,data:[1,2,3,-.1]}]);
+contract('scalarRaster',one,[pixels,{...one,colorSpace:'srgb'}]);
+contract('reliefHeight',one,[null,pixels]);
+contract('image',one,[{...one,width:NaN},{width:0,height:1,data:0}]);
+const poly={points:[[1,2,3],[0,0,0],[1,0,0]],faces:[new Uint16Array([0,1,2])]};
+const packed={positions:new Float64Array(poly.points.flat()),indices:[0,1,2]};
+contract('mesh',poly,[packed,{...packed,indices:[1,1,3]},{...poly,faces:[[2,2,-1]]},{...packed,indices:[1,2]}]);
+contract('geometry',packed,[poly,{points:[],faces:[]},{positions:null}]);
+contract('path',poly,[poly.points,{...poly,closed:0},[[0,0],[1,2,3]]]);
+contract('palette',{palette:['#c0ffee',0xffffff,[.5,0,1]]},[[0xff0000],['#fff'],[[0,1,2]]]);
+const atlas={metadata:{width:1,height:1,frames:[{rect:{x:0,y:0,width:1,height:1}}]},images:{color:[0,0,0,255]}};
+contract('atlas',atlas,[{...atlas,metadata:{width:1,height:1,scenery:{}}},{...atlas,images:{color:[1,0,0,1.5]}},
+  {...atlas,metadata:{...atlas.metadata,width:0}},{...atlas,metadata:{...atlas.metadata,frames:[{rect:{x:1,y:0,width:1,height:1}}]}},
+  {[Symbol.for('ink-studio.sprite-atlas')]:true,select(){},snapshot(){}}]);
+const audio={sampleRate:44100,channels:2,samples:new Float32Array([-1,1,.5,0])};
+contract('audio',audio,[{...audio,samples:[1,0,1]},{...audio,samples:[1,-1.1]},{...audio,sampleRate:'48'}]);
+contract('frameRate',{numerator:30000,denominator:1001},[.001,1000,1001,{numerator:1,denominator:0}]);
+const camera={width:1,height:1,view:new Float32Array(16),tangent:1,ortho:false,clipNear:.1,clipFar:1};
+contract('cameraGrid',camera,[{...camera,clipFar:.1},{...camera,ortho:1}]);
+const grid={format:'ink-studio/grid-field',version:1,shape:[2,1],components:2,origin:[0,0],spacing:[1,1],
+  frame:'local',unit:'m',data:new Float32Array(4)};
+contract('gridField',grid,[{...grid,components:1},{...grid,spacing:[-1,0]},{...grid,shape:[0,2]}]);
+const trace={format:'ink-studio/sample-trace',version:1,sampleRate:8000,startSample:0,frames:2,
+  channels:{'0.left':{unit:'Pa',samples:[1,2]}}};
+contract('trace',trace,[{...trace,frames:0},{...trace,startSample:Number.MAX_SAFE_INTEGER},
+  {...trace,channels:{constructor:{unit:'m',samples:[1,2]}}}]);
+const points={format:'ink-studio/point-buffer',version:1,count:2,frame:'world',unit:'m',positions:new Float32Array(6),
+  velocities:new Float64Array(6),velocityValid:new Uint8Array([1,0]),ids:['x',2]};
+contract('pointBuffer',points,[{...points,ids:[1,1]},{...points,velocityValid:[1,2]},{...points,velocities:undefined}]);
+const event={event:{kind:'contact'},at:{numerator:0,denominator:1},exact:{numerator:'0',denominator:'2'}};
+const log={format:'ink-studio/event-log',version:1,entries:[event],dropped:0};
+contract('eventLog',log,[{...log,entries:[{...event,at:-1}]},{...log,entries:[{...event,exact:{numerator:'01',denominator:'1'}}]}]);
+const world={format:'ink-studio/world-graph-frame',version:1,world:'A',branch:'main',tick:0,seed:-1,dt:.1,eventFrom:1,events:[],samples:{}};
+contract('worldFrame',world,[null,{...world,eventFrom:2},{...world,branch:'prototype'}]);
+contract('world',{count:1,data:new Float32Array(16)},[{count:2,data:[1]}]);
+contract('renderFrame',{w:1,h:1,rgb:[1,2,3]},[{w:1,h:1,rgb:[1,2]}]);
+contract('fieldSpriteMaterial',{format:'ink-studio/field-sprite-material',sample(){}});
+contract('fieldSpriteSurface',{format:'ink-studio/field-sprite-surface',value:one,position:one,normal:one,illumination:one,coverage:one});
+const images=original.KIT.procedural.graphImages;
+const color=images.declare({width:2,height:1,data:new Uint8Array([255,0,0,128,0,255,255,255])},{intent:'color',layout:'rgba'});
+const gray=images.declare({width:2,height:1,data:new Uint8Array([8,244])},{intent:'data'});
+for(const [name,source] of [['sampleGray',gray],['sampleColor',color]]){
+  const main=pair('graph.operations.fn%2E'+name+'.run');
+  const alias=pair('graphFunctions.operations.fn%2E'+name+'.run');
+  assert.equal(main[0],alias[0]);
+  assert.equal(main[1],alias[1]);
+  for(const options of [{},{filter:'linear',wrapU:'mirror',wrapV:'wrap',mip:.6,mipFilter:'linear'},
+    {filter:'bad'},{mip:-1},{unexpected:true}])for(const uv of [[.25,.5],[-2.1,.6],[NaN,0]]){
+    compare(main,fn=>{
+      const cache=images.textureSampling.createCache(),context={calls:0,textureCache(){this.calls++;return cache;}};
+      const value=fn({source,uv,...options},context);
+      assert.equal(context.calls,1);
+      return {value,bytes:cache.bytes};
+    },name);
+  }
+  const success=compare(alias,fn=>fn({source,uv:[0,0]}),name);
+  assert(success.result);
+  compare(alias,fn=>fn({source:{},uv:[1,2]}),name+' invalid texture');
+  assert(services.has('KIT.procedural.graphImages.textureSampling.'+name));
+}
+for(const [name,method] of [['materialSample','sample'],['rasterLayer','layer']]){
+  const f=pair('graph.operations.'+name+'.run');
+  for(const uv of [[.2,.4],new Float32Array([.5,.6]),new Set([1,2,3])]){
+    const result=compare(f,fn=>{
+      const sentinel={height:.5},calls=[];
+      const source={[method](...args){assert.equal(this,source);calls.push(args);return sentinel;}};
+      const value=fn({source,uv,layer:'ink',tag:'idle'},{time:.75});
+      assert.equal(method==='sample'?value:value.value,sentinel);
+      return calls;
+    },name+' call shape');
+    assert(result.result);
+  }
+  for(const source of [{},null])compare(f,fn=>fn({source,uv:[1,2]},{}),name+' bad handle');
+}
+const compileAtlas=pair('graph.operations.atlas%2Ecompile.run'),arrayAtlas=pair('graph.arrays.operations.atlas%2Ecompile.run');
+assert.equal(compileAtlas[0],arrayAtlas[0]);
+assert.equal(compileAtlas[1],arrayAtlas[1]);
+const rawAtlas={metadata:{width:1,height:1,frames:[{frame:0,yaw:0,rect:{x:0,y:0,width:1,height:1}}]},
+  images:{color:Uint8Array.of(200,30,20,255)}};
+assert(compare(compileAtlas,fn=>{
+  const {value}=fn({source:rawAtlas});
+  assert.equal(fn({source:value}).value,value);
+  return value.snapshot();
+},'atlas snapshot').result);
+compare(arrayAtlas,fn=>fn({source:{}}),'atlas invalid');
+assert(services.has('KIT.sprite.atlas'));
 const sort=pair('graph.arrays.stableSort');
 for(const items of [[1,2,1,-0,0],['a','aa','𐀀','\ue000','a','\ud800'],[1,''],[Infinity],[],Array(4),null]){
   for(const order of [undefined,'asc','desc','bad'])compare(sort,fn=>{
@@ -268,6 +391,55 @@ for(const make of pair('graph.group')){
 }
 assert.deepEqual(asyncGroups[1],asyncGroups[0]);
 assert.equal(asyncGroups[1][1].value,42);
+const prefab=pair('graph.operations.model%2Eprefab.run'),review=pair('graph.operations.model%2Ecompare.run');
+const part=(id,splitFrom)=>({id,splitFrom,value:{points:[1,2,3]}});
+const define=(rows,extra={})=>({model:'test',revision:1,sections:{parts:rows},...extra});
+function build(spec){
+  return compare(prefab,fn=>{
+    const {value}=fn(spec);
+    assert(Object.isFrozen(value)&&Object.isFrozen(value.generation.sections));
+    return value;
+  },'prefab').result;
+}
+const before=build(define({a:[part('q'),part('a'),part('k')],b:[part('b'),part('t')]},
+  {base:{parts:{existing:{}}}}));
+assert(before);
+for(const after of [
+  build(define([part('splitB','b'),part('splitA','b'),part('q'),part('added'),part('z','absent')],{revision:3})),
+  build(define([part('new','b'),part('q'),part('child','q'),part('z','existing'),part('d','existing')])),
+  build(define([part('k'),part('q'),part('n','t'),part('m','t')],{model:'changed'})),
+  build(define(Array.from({length:70},(_,i)=>part('p'+i,'b')))),
+  {parts:{b:{}}},{}
+]){
+  assert(after);
+  assert(compare(review,fn=>fn({before,after}),'member review').result);
+}
+const worldSpec=define([],{kind:'world',sections:{systems:[part('system')],entities:[part('0'),part('_x')]}});
+const generated=build(worldSpec);
+assert(generated&&!Object.hasOwn(generated,'solids'));
+compare(review,fn=>fn({before:{},after:generated,kind:'world'}),'world sections');
+for(const raw of [define([part('same'),part('same')]),define([part('q','q')]),define([part('constructor')]),
+  define(Array(10001)),define([part('x')],{base:{parts:{x:{}}}}),define([{id:'ok',value:{bad:NaN}}]),
+  define([], {kind:'world'}),define([],{base:{constructor:2}}),null,{}])
+  compare(prefab,fn=>fn(raw),'invalid generation');
+for(const after of [null,{generation:{}},{...before,parts:{}},{...before,generation:{...before.generation,sections:{bad:{}}}}])
+  compare(review,fn=>fn({before,after}),'invalid member review');
+const modify=pair('graph.operations.model%2Emodifiers.run');
+const document=original.KIT.meshTopology.fromIndexed({id:'panel',positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]});
+const mirror={id:'mirror',kind:'mirror',normal:[1,0,0],flipU:true};
+for(const modeling of [false,true])for(const modifiers of [[],[mirror],[{...mirror,viewFrom:[1,2,3]}]]){
+  const out=compare(modify,fn=>{
+    const calls=[];
+    const result=fn({source:document,modifiers,targets:{}},{modeling,recordModeling({stages}){calls.push(stages.map(v=>v.kind));}});
+    assert.equal(calls.length,Number(modeling));
+    return {result,calls};
+  },'modifier diagnostics');
+  assert(out.result);
+}
+compare(modify,fn=>fn({source:document,modifiers:[{...mirror,normal:[0,0,0]}],targets:{}},{}),'bad modifier');
+assert(services.has('KIT.meshTopology.evaluateModifiers'));
 assert.deepEqual(used,new Set(paths.keys()));
-assert.equal(paths.size,43);
+assert.equal(paths.size,54);
+for(const key of Object.keys(I).filter(key=>key.startsWith('graph_call__')))
+  assert.equal(invoked.get(key),1,'cached call plan '+key);
 report();

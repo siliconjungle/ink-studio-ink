@@ -3,7 +3,8 @@
 const num=x=>typeof x==='number'?x:NaN;
 const text=x=>typeof x==='string'?x:'';
 export function textureServices(I,K){
-  const maxEdge=128,channels=I.channels();
+  let channelKeys;
+  const maxEdge=128,channels=()=>channelKeys??=I.channels();
   const list=x=>Array.isArray(x)?Array.from(x,num):[];
   const inRange=(x,lo,hi)=>I.inRange(num(x),lo,hi);
   const integer=(x,lo,hi)=>I.integer(num(x),lo,hi);
@@ -20,7 +21,7 @@ export function textureServices(I,K){
     const { tints, alphaTints, images, layers={} }=texture||{};
     if(alphaTints!==undefined&&!bytes(alphaTints,vertices)||tints!==undefined&&!bytes(tints,vertices*3)||!Array.isArray(images)||!I.width(images.length)||
        !layers||typeof layers!=='object'||Array.isArray(layers)||
-       !Object.keys(layers).every(key=>channels.slice(1).includes(key)))
+       !Object.keys(layers).every(key=>channels().slice(1).includes(key)))
       throw Error('Invalid asset texture');
     let sum=0;
     for(const image of images) {
@@ -78,7 +79,7 @@ export function textureServices(I,K){
   }
 
   function checkPrimitive(json,part,count,accessor) {
-    for(const channel of channels) {
+    for(const channel of channels()) {
       const spec=binding(json,part,channel);
       if(!spec||spec.source===undefined) continue;
       const a=json.accessors[spec.index];
@@ -209,7 +210,7 @@ export function textureServices(I,K){
     }
     return {
       visit(part,range) {
-        for(const channel of channels) {
+        for(const channel of channels()) {
           const spec=binding(json,part,channel);
           if(!spec) continue;
           if(!materialIds.has(channel)) materialIds.set(channel,new Map());

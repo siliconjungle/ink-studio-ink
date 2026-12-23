@@ -11,9 +11,14 @@ const linkedFrame=frame=>linkedTime.create({fps:frame.fps}).at(frame.frame);
 const load=path=>path==='KIT.procedural.takeTime'?linkedTime:
   path.startsWith('KIT.procedural.takeTime.')?linkedTime[path.split('.').at(-1)]:get(path);
 const paths=new Map(),used=new Set();
-installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return I;},original:get,load,
+let installing=true;
+const tracked=Object.fromEntries(Object.entries(I).map(([key,fn])=>[key,(...args)=>{
+  assert(!installing,'asset installation must not call '+key);
+  return fn(...args);
+}]));
+installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return tracked;},original:get,load,
   provide(path,fn,{partial}){
-    assert.equal(partial,/\.raster$|spriteDesync|regionObservations|trackRegions/.test(path));
+    assert.equal(partial,/regionObservations|trackRegions/.test(path));
     assert.equal(typeof get(path),'function',path);
     const id=path.slice('KIT.procedural.graph.'.length);
     const owner={proc:'generator',anim:'animationGraph',fx:'pixelEffects'}[id.split('.')[1]?.split('%2E')[0]];
@@ -24,6 +29,7 @@ installAssets({ink:name=>{assert.equal(name,'portgraph_assets');return I;},origi
     assert(!paths.has(id));
     paths.set(id,[get(path),fn]);
   }});
+installing=false;
 function compare(id,invoke){
   const [before,after]=paths.get(id);
   let expected;
@@ -165,6 +171,39 @@ const tracking=compare('operations.fx%2EtrackRegions.instantiate',fn=>{
 });
 assert.equal(tracking[2].frame,3);
 compare('operations.fx%2EtrackRegions.instantiate',fn=>fn()({frames:[frames[0],images.n1],options:{}},{time:0}));
-assert.equal(paths.size,17);
+for(const parents of [[2,2,-1],[1,2,3,-1],[-1,3,3,1],[2,0,1],[1,4],[1,2,1,4,3]]){
+  const layers=Object.fromEntries(parents.map((parent,i)=>['p'+i,{frames:[make(i)],...(parent>=0&&{parent:'p'+parent})}]));
+  compare('raster',fn=>fn({...source,layers,tags:{}}).snapshot());
+}
+compare('raster',fn=>fn(source).spriteDesync({time:2,tag:'wrap',strips:[
+  {rect:[0,0,1,1],hold:0},{rect:[1,0,1,1],hold:0},{rect:[1,0,1,1],offset:1}]}));
+const mouth='operations.raster%2EmouthCels.instantiate';
+const sheet={format:'ink-studio/mouth-cels',version:1,id:'face',fps:24,frames:5,
+  rig:{grid:[2,1],size:[1,1],origin:[1,0],poses:['rest','open'],rest:'rest'},
+  holds:[{id:'a',from:0,to:1,pose:'rest',approval:'approved',phones:[]},
+    {id:'b',from:1,to:4,pose:'open',approval:'proposed',phones:['phone-1']},
+    {id:'c',from:4,to:5,pose:'rest',approval:'approved',phones:[]}]};
+const face={width:2,height:1,data:Uint8Array.from(make(10)),pivot:[1,0]};
+const cels=Object.fromEntries(['rest','open'].map((key,i)=>[key,{width:1,height:1,data:Uint8Array.of(10,i*255,15,128)}]));
+const args={sheet,face,cels,approvedOnly:false};
+const played=compare(mouth,fn=>{
+  const run=fn(),at=n=>run(args,{time:{numerator:n,denominator:24}});
+  const rows=[-1,0,1,2,3,4,5,6].map(at);
+  assert.equal(rows[2].hold,rows[4].hold);
+  assert.notEqual(rows[6].hold,rows[7].hold);
+  assert(Object.isFrozen(rows[2].hold)&&Object.isFrozen(rows[2].hold.phones));
+  assert.throws(()=>run({...args,approvedOnly:true},{time:0}),/animator approval/);
+  assert.equal(at(1).hold,rows[2].hold);
+  assert.notEqual(run({...args,sheet:{...sheet}},{time:0}).hold,rows[1].hold);
+  return [...rows,run(args,{take:issuedTake})];
+});
+assert.equal(played[2].hold.pose,'open');
+assert.deepEqual(paths.get(mouth)[1]()({...args,approvedOnly:undefined},{take:linkedFrame(issuedTake)}),played.at(-1));
+for(const changes of [{frames:6},{fps:0},{rig:{...sheet.rig,origin:[2,0]}},{holds:[sheet.holds[1]]},
+  {id:'constructor'},{holds:[{...sheet.holds[0],to:'1'}]},{rig:{...sheet.rig,poses:['open']}}])
+  compare(mouth,fn=>fn()({...args,sheet:{...sheet,...changes}},{time:0}));
+for(const input of [{approvedOnly:true},{cels:{}},{face:{}}])compare(mouth,fn=>fn()({...args,...input},{time:0}));
+compare(mouth,fn=>fn()(args,{take:{}}));
+assert.equal(paths.size,18);
 assert.deepEqual(used,new Set(paths.keys()));
 report();

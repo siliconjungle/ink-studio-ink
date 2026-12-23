@@ -17,11 +17,13 @@ const studio={original:lookup,load:key=>bindings.get(key)??lookup(key),
   provide:(key,fn)=>bindings.set(key,fn)};
 installCore(studio);
 const look=installLook(studio);
+let rankCalls=0;
 installPalette({...studio,provide(path,fn,{partial=false}={}){
   assert.equal(typeof lookup(path),'function');
   assert.equal(partial,/prepare(Palette|LookPolicy|PaletteConstraints)$/.test(path));
   assert.ok(!bindings.has(path));bindings.set(path,fn);ports.set(path.split('.')[1],fn);
-}},look);
+}},{...look,bayerRank(x,y){rankCalls++;return look.bayerRank(x,y);}});
+assert.equal(rankCalls,0,'palette installation must not invoke Bayer Ink');
 function compare(name,run,bad=false){
   const before=original.PixelLook[name],after=ports.get(name);
   if(bad){
@@ -40,6 +42,18 @@ const swatches=[[0,0,0],[0,1,0],[1,0,0],[1,1,1]];
 const prior=Float32Array.from(swatches.flat());
 const colors=[...swatches,...Array.from({length:14},()=>[random(),random(),random()])];
 const blueNoise=()=>({width:2,height:2,ranks:[0,2,1,3]});
+call('prepareTone',{pattern:'blue-noise'},blueNoise);
+const simple={palette:['#000000','#ffffff']};
+const prepare=ports.get('preparePalette');
+prepare({...simple,dither:{pattern:'checker',strength:1}});
+assert.equal(rankCalls,0,'other tiles should bypass Bayer initialization');
+const first=prepare(simple);
+assert.equal(rankCalls,16);
+const tone=ports.get('prepareTone')({pattern:'bayer'});
+assert.deepEqual(tone.thresholds,first.ranks);
+assert.notEqual(tone.thresholds,first.ranks);
+assert.equal(prepare(simple).ranks,first.ranks);
+assert.equal(rankCalls,16,'reuse one Ink-generated tile per installation');
 compare('prepareRemap',f=>{
   const plan=f(remap,palette,roles),clips=[];
   return [plan.protects(0),plan.target(1),plan.target(2),plan.grade(prior,.6,(...c)=>clips.push(c)),clips];

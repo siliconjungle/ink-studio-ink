@@ -4,7 +4,8 @@ const text=x=>typeof x==='string'?x:'';
 export function installHybrid(I,original,provide){
   const {freeze}=original('KIT').procedural.data;
   const format = 'ink-studio/hybrid-ownership';
-  const channels=I.channels();
+  let channelKeys;
+  const channels=()=>channelKeys??=I.channels();
   const compiled = new WeakMap();
   const name = id => typeof id==='string'&&I.safe(id,id.length,!!id.trim());
   const record = value => !!value && Object.getPrototypeOf(value) === Object.prototype;
@@ -26,11 +27,11 @@ export function installHybrid(I,original,provide){
     const byPart = new Map(), assets = new Set();
     for (const row of raw.parts) {
       if (!fields(row, ['object', 'part', 'owners', 'derived']) || !name(row.object) || !name(row.part) ||
-          byPart.has(key(row)) || !fields(row.owners, channels) ||
+          byPart.has(key(row)) || !fields(row.owners, channels()) ||
           row.derived !== undefined && (!Array.isArray(row.derived) || row.derived.length > 32))
         throw new TypeError('Hybrid parts need distinct object and part IDs, owners and up to 32 derived outputs');
       const { object, part } = row;
-      const owners = Object.fromEntries(channels.map(channel => {
+      const owners = Object.fromEntries(channels().map(channel => {
         const owner = row.owners[channel], source = owner && Object.hasOwn(sources, owner.source) && sources[owner.source];
         if (!fields(owner, ['source', 'destination']) || !source || !I.owner(channel,source.kind) ||
             owner.destination !== undefined && !name(owner.destination))
@@ -60,7 +61,7 @@ export function installHybrid(I,original,provide){
   function route(raw, address) {
     const declaration = prepare(raw);
     if (!fields(address, ['object', 'part', 'channel']) || !name(address.object) ||
-        !name(address.part) || !channels.includes(address.channel))
+        !name(address.part) || !channels().includes(address.channel))
       throw new TypeError('Choose a hybrid object, part and authored channel');
     const part = compiled.get(declaration).get(key(address));
     if (!part) throw new RangeError('Unknown hybrid part ' + address.object + '/' + address.part);
@@ -82,7 +83,7 @@ export function installHybrid(I,original,provide){
     for(const part of declaration.parts){
       targets.push(part);
       for(const item of part.derived)if(item.target)targets.push(item.target);
-      for(const channel of channels)targets.push(declaration.sources[part.owners[channel].source].target);
+      for(const channel of channels())targets.push(declaration.sources[part.owners[channel].source].target);
     }
     const address=t=>({object:text(t.object),part:text(t.part),wildcard:t.part===undefined});
     return I.manages(address(scope),targets.map(address));
@@ -93,7 +94,7 @@ export function installHybrid(I,original,provide){
 
   function checkedRevisions(raw) {
     if (!record(raw) || Object.values(raw).some(pin => !revisionId(pin) &&
-        !(fields(pin, channels) && Object.keys(pin).length && Object.values(pin).every(revisionId))))
+        !(fields(pin, channels()) && Object.keys(pin).length && Object.values(pin).every(revisionId))))
       throw new TypeError('Hybrid revisions need stable strings or nonnegative integers, optionally pinned by channel');
     return raw;
   }
@@ -105,7 +106,7 @@ export function installHybrid(I,original,provide){
         throw new TypeError('Use a prior hybrid rebuild report');
       for (const row of previous.outputs) {
         if (!record(row) || !name(row.id) || prior.has(row.id) || !Array.isArray(row.inputs) ||
-            row.inputs.some(input => !record(input) || !channels.includes(input.channel) ||
+            row.inputs.some(input => !record(input) || !channels().includes(input.channel) ||
               !revisionId(input.revision) || !target(input.target)) ||
             new Set(row.inputs.map(input => input.channel)).size !== row.inputs.length)
           throw new TypeError('Invalid output in prior hybrid rebuild report');

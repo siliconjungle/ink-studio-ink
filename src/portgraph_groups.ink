@@ -104,6 +104,118 @@ pub fn graph_known(key:String)->Bool {
     if key=="frames"||key=="rgb8"||key=="srgb"||key=="srgb-linear"||key=="displayRaster" { return true; }
     return false;
 }
+pub fn graph_handle(key:String)->String {
+    if key=="functionLocals" { return "KIT.procedural.graphControl.validScope"; }
+    if key=="typedImage" { return "KIT.procedural.graphImages.valid"; }
+    if key=="colorImage" { return "KIT.procedural.graphImages.valid"; }
+    if key=="grayImage" { return "KIT.procedural.graphImages.validGray"; }
+    if key=="heightImage" { return "KIT.procedural.graphImages.valid"; }
+    if key=="normalImage" { return "KIT.procedural.graphImages.valid"; }
+    if key=="regionField" { return "KIT.procedural.graphImages.regions.valid"; }
+    if key=="shape2d" { return "KIT.procedural.shapeLibrary.validShape"; }
+    return graph_handle8(key);
+}
+fn graph_handle8(key:String)->String {
+    if key=="shapeLibrary" { return "KIT.procedural.shapeLibrary.valid"; }
+    if key=="scatterSurface" { return "KIT.procedural.graphImages.scatterMappers.valid"; }
+    if key=="materialChannels" { return "KIT.procedural.materialChannels.valid"; }
+    if key=="sceneMesh" { return "KIT.sceneMeshes.valid"; }
+    return "";
+}
+pub fn graph_intent(key:String)->String {
+    if key=="colorImage" { return "color"; }
+    if key=="heightImage" { return "height"; }
+    if key=="normalImage" { return "normal"; }
+    return "";
+}
+record GraphCall {owner:String,method:String,inputs:List<String>,args:List<String>,output:String,spread:String,}
+pub fn graph_call__fn__sampleColor()->GraphCall {return GraphCall{owner:"KIT.procedural.graphImages.textureSampling",method:"sampleColor",inputs:["source","uv"],args:["source","uv","options","cache"],output:"value",spread:""};}
+pub fn graph_call__fn__sampleGray()->GraphCall {return GraphCall{owner:"KIT.procedural.graphImages.textureSampling",method:"sampleGray",inputs:["source","uv"],args:["source","uv","options","cache"],output:"value",spread:""};}
+pub fn graph_call__rasterLayer()->GraphCall {return GraphCall{owner:"source",method:"layer",inputs:["source","layer","tag"],args:["layer","time","tag"],output:"value",spread:""};}
+pub fn graph_call__materialSample()->GraphCall {return GraphCall{owner:"source",method:"sample",inputs:["source","uv"],args:["uv","time"],output:"",spread:"uv"};}
+pub fn graph_call__atlas__compile()->GraphCall {return GraphCall{owner:"KIT.sprite",method:"atlas",inputs:["source"],args:["source"],output:"value",spread:""};}
+pub fn graph_check_vertex(web_local_0:f64,web_local_1:f64)->Bool {
+return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<web_local_1));
+}
+pub fn graph_check_unit(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4607182418800017408)));
+}
+pub fn graph_check_byteLevel(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4643176031446892544)));
+}
+pub fn graph_check_count(web_local_0:f64,web_local_1:f64)->Bool {
+return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=web_local_1));
+}
+pub fn graph_dimensionsOK(web_local_0:f64,web_local_1:f64)->Bool {
+return (((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>f64_from_bits(0)))&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>f64_from_bits(0)))&&(is_finite(number.multiply(web_local_0,web_local_1))&&trunc(number.multiply(web_local_0,web_local_1))==number.multiply(web_local_0,web_local_1)&&numeric.abs(number.multiply(web_local_0,web_local_1))<=9007199254740991f64));
+}
+pub fn graph_rasterSize(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+let web_local_4:f64=choose((web_local_3==f64_from_bits(0)),number.divide(web_local_2,number.multiply(web_local_0,web_local_1)),web_local_3);
+return choose(((((is_finite(web_local_4)&&trunc(web_local_4)==web_local_4&&numeric.abs(web_local_4)<=9007199254740991f64)&&(web_local_4>=f64_from_bits(4607182418800017408)))&&(web_local_4<=f64_from_bits(4616189618054758400)))&&(web_local_2==number.multiply(number.multiply(web_local_0,web_local_1),web_local_4))),web_local_4,f64_from_bits(0));
+}
+pub fn graph_rateOK(web_local_0:f64,web_local_1:f64)->Bool {
+let web_local_2:f64=number.divide(web_local_0,web_local_1);
+return (((is_finite(web_local_2))&&(web_local_2>=f64_from_bits(4562254508917369340)))&&(web_local_2<=f64_from_bits(4652007308841189376)));
+}
+record Shape_graph_cameraOK_0 {tangent:f64,near:f64,far:f64,}
+pub fn graph_cameraOK(web_local_0:Shape_graph_cameraOK_0)->Bool {
+return ((((((is_finite((web_local_0).tangent))&&((web_local_0).tangent>f64_from_bits(0)))&&(is_finite((web_local_0).near)))&&((web_local_0).near>f64_from_bits(0)))&&(is_finite((web_local_0).far)))&&((web_local_0).far>(web_local_0).near));
+}
+pub fn graph_atlasRect(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->Bool {
+return ((((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_0>=f64_from_bits(0)))&&(web_local_1>=f64_from_bits(0)))&&(number.add(web_local_0,web_local_2)<=web_local_4))&&(number.add(web_local_1,web_local_3)<=web_local_5));
+}
+pub fn graph_audioOK(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return ((((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>f64_from_bits(0)))&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>f64_from_bits(0)))&&(web_local_2<=f64_from_bits(4719355144821538816)))&&(number.remainder(web_local_2,web_local_1)==f64_from_bits(0)));
+}
+pub fn graph_traceOK(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->Bool {
+return ((((((((((((is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64)&&(web_local_1>=f64_from_bits(0)))&&(is_finite(number.add(web_local_1,web_local_2))&&trunc(number.add(web_local_1,web_local_2))==number.add(web_local_1,web_local_2)&&numeric.abs(number.add(web_local_1,web_local_2))<=9007199254740991f64))&&(is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64))&&(web_local_0>f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4685837082604601344)))&&(is_finite(web_local_2)&&trunc(web_local_2)==web_local_2&&numeric.abs(web_local_2)<=9007199254740991f64))&&(web_local_2>=f64_from_bits(0)))&&(web_local_2<=f64_from_bits(4710347945566797824)))&&(web_local_3>=f64_from_bits(4607182418800017408)))&&(web_local_3<=f64_from_bits(4634204016564240384)))&&(number.multiply(web_local_2,web_local_3)<=f64_from_bits(4710347945566797824)));
+}
+pub fn graph_pointSize(web_local_0:f64)->f64 {
+return choose((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4687829947429945344))),number.multiply(web_local_0,f64_from_bits(4613937818241073152)),number.negate(f64_from_bits(4607182418800017408)));
+}
+pub fn graph_worldOK(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->Bool {
+return ((((((((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>=f64_from_bits(0)))&&(is_finite(web_local_2)))&&(web_local_2>f64_from_bits(0)))&&(web_local_2<=f64_from_bits(4607182418800017408)))&&(is_finite(web_local_3)&&trunc(web_local_3)==web_local_3&&numeric.abs(web_local_3)<=9007199254740991f64))&&(web_local_3>=f64_from_bits(0)))&&(web_local_3<=number.add(web_local_1,f64_from_bits(4607182418800017408))))&&(web_local_4<=f64_from_bits(4681608360884174848)));
+}
+pub fn graph_renderOK(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return (((((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>f64_from_bits(0)))&&(is_finite(web_local_1)&&trunc(web_local_1)==web_local_1&&numeric.abs(web_local_1)<=9007199254740991f64))&&(web_local_1>f64_from_bits(0)))&&(web_local_2==number.multiply(number.multiply(web_local_0,web_local_1),f64_from_bits(4613937818241073152))));
+}
+pub fn graph_worldSize(web_local_0:f64,web_local_1:f64)->Bool {
+return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(0)))&&(web_local_1>=number.multiply(web_local_0,f64_from_bits(4625196817309499392))));
+}
+pub fn graph_meshCount(web_local_0:f64,web_local_1:f64)->f64 {
+return choose((((web_local_0>f64_from_bits(0))&&(number.remainder(web_local_0,f64_from_bits(4613937818241073152))==f64_from_bits(0)))&&(number.remainder(web_local_1,f64_from_bits(4613937818241073152))==f64_from_bits(0))),number.divide(web_local_0,f64_from_bits(4613937818241073152)),f64_from_bits(0));
+}
+
+pub fn graph_gridSize(shape:List<f64>,components:f64,n:f64)->Bool {
+    if !graph_bound(components,4f64)||!graph_check_count(n,2097152f64) {return false;}
+    var count:f64=components;
+    for side in shape {
+        count=if graph_bound(side,2097152f64) {count*side} else {0f64};
+    }
+    return count>0f64&&count==n;
+}
+// Numeric buffers are passed in bounded chunks. Four-channel chunks always
+// begin at a pixel boundary, so alpha is the fourth element in each group.
+fn sampleOK(n:f64,rule:String,limit:f64,i:u32)->Bool {
+        if !is_finite(n) {return false;}
+        if rule=="index"&&!graph_check_vertex(n,limit) {return false;}
+        if rule=="display"&&!graph_check_byteLevel(n) {return false;}
+        if rule=="byte"&&(!graph_check_byteLevel(n)||trunc(n)!=n) {return false;}
+        if rule=="alpha"&&i==3&&!graph_check_unit(n) {return false;}
+        if rule=="audio"&&(n< -1f64||n>1f64) {return false;}
+        if rule=="flag"&&n!=0f64&&n!=1f64 {return false;}
+        return true;
+}
+pub fn graph_bufferOK(values:List<f64>,rule:String,limit:f64)->Bool {
+    var i:u32=0;
+    var ok:Bool=true;
+    for n in values {
+        ok=ok&&sampleOK(n,rule,limit,i);
+        i=if i==3 {0} else {i+1};
+    }
+    return ok;
+}
+
 pub fn graph_validType(key:String)->Bool {
     if key=="number"||key=="integer"||key=="vec2"||key=="vec3"||key=="vec4"||key=="srgb"||key=="srgb-linear"||key=="unitScalar" { return true; }
     if key=="boolean"||key=="string" { return true; }
@@ -343,4 +455,96 @@ pub fn graph_hash(seed:f64,units:List<f64>)->f64 {
     var result:f64=seed;
     for c in units {result=graph_laneSeed(result,c);}
     return result;
+}
+pub fn graph_visualTable(key:String)->Bool {
+    if key=="solids"||key=="parts"||key=="groups"||key=="motion"||key=="effects"||key=="topologyMeshes" { return true; }
+    return false;
+}
+pub fn graph_worldTable(key:String)->Bool {
+    if key=="entities"||key=="systems" { return true; }
+    return false;
+}
+record Shape_graph_stageFacing_0 {mirror:Bool,facing:Bool,view:Bool,}
+pub fn graph_stageFacing(web_local_0:Shape_graph_stageFacing_0)->Bool {
+return ((((web_local_0).mirror==true)&&((web_local_0).facing==true))&&((web_local_0).view==false));
+}
+record Shape_graph_membership_0 {children:f64,survives:Bool,changed:Bool,existed:Bool,prior:Bool,tracked:Bool,next:Bool,}
+record Shape_graph_membership_1 {reason:String,status:String,}
+pub fn graph_membership(web_local_0:Shape_graph_membership_0)->Shape_graph_membership_1 {
+let web_local_1:Bool=((web_local_0).children>f64_from_bits(0));
+let web_local_2:Bool=(web_local_1&&((((web_local_0).survives==true)||((web_local_0).children<f64_from_bits(4611686018427387904)))||((web_local_0).changed==true)));
+let web_local_3:Bool=(((((web_local_0).existed==true)&&((web_local_0).survives==true))&&((web_local_0).prior==true))&&(((web_local_0).changed==true)||((web_local_0).tracked!=(web_local_0).next)));
+let web_local_4:String=choose(web_local_2,"A split needs multiple descendants in the same model and must retire the source ID",choose(web_local_3,"The existing ID now belongs to a different model or source",""));
+return Shape_graph_membership_1{reason:web_local_4,status:choose((web_local_2||web_local_3),"conflict",choose(web_local_1,"split",choose(((web_local_0).existed==true),choose(((web_local_0).survives==true),"retained","removed"),"added")))};
+}
+
+record PartIndex {batch:u32,index:u32,}
+pub fn graph_parts(sizes:List<u32>)->List<PartIndex> {
+    var batch:u32=0;
+    var rows:Buffer<PartIndex>=Buffer.empty();
+    for size in sizes {
+        let indices=buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(v)=>i);
+        for index in indices {rows=rows.push(PartIndex{batch:batch,index:index});}
+        batch=batch+1;
+    }
+    return rows.freeze();
+}
+pub fn graph_batchOK(sizes:List<f64>)->Bool {
+    var count:f64=0f64;
+    for size in sizes {count=count+size;}
+    return count<=10000f64;
+}
+// Compare accepts documents assembled outside the graph array budget.
+pub fn graph_modelOrder(keys:List<List<f64>>)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    for pass in 0..32 {
+        if width<length(keys) {
+            ids=mergeKeys(keys,ids,width,false);
+            width=width+width;
+        }
+    }
+    return ids;
+}
+record Member {existed:Bool,survives:Bool,tracked:Bool,next:Bool,parent:u32,}
+record Review {slot:u32,start:u32,stop:u32,status:String,reason:String,}
+record Section {rows:List<Review>,children:List<u32>,}
+fn member(rows:List<Member>,i:u32)->Member {
+    return rows.at_or(i,Member{existed:false,survives:false,tracked:false,next:false,parent:length(rows)});
+}
+// A prefix sum groups sorted children by parent in one contiguous buffer,
+// preserving name order even when the parent was authored outside the model.
+pub fn graph_review(rows:List<Member>,order:List<u32>,prior:Bool,changed:Bool)->Section {
+    let n=length(rows);
+    var counts:Buffer<u32>=buffer_fill(n,0);
+    for row in rows {
+        if row.parent<n&&member(rows,row.parent).existed {
+            let count=counts.at_or(row.parent,0);
+            counts=counts.set(row.parent,count+1);
+        }
+    }
+    var positions:Buffer<u32>=buffer_fill(n,0);
+    var start:u32=0;
+    var result:Buffer<Review>=Buffer.empty();
+    for slot in order {
+        let row=member(rows,slot);
+        let children=counts.at_or(slot,0);
+        if row.tracked||row.next||children>0 {
+            let status=graph_membership(Shape_graph_membership_0{children:f64_from_u32(children),survives:row.survives,
+                changed:changed,existed:row.existed,prior:prior,tracked:row.tracked,next:row.next});
+            positions=positions.set(slot,start);
+            result=result.push(Review{slot:slot,start:start,stop:start+children,status:status.status,reason:status.reason});
+            start=start+children;
+        }
+    }
+    var ids:Buffer<u32>=buffer_fill(start,0);
+    for slot in order {
+        let parent=member(rows,slot).parent;
+        if parent<n&&member(rows,parent).existed {
+            let at=positions.at_or(parent,0);
+            ids=ids.set(at,slot);
+            positions=positions.set(parent,at+1);
+        }
+    }
+    return Section{rows:result.freeze(),children:ids.freeze()};
 }

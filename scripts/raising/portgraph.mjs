@@ -194,8 +194,7 @@ fn alignedCells(sizes:List<u32>,mode:String,strides:List<f64>,count:u32,product:
 }`);
 writeFileSync(new URL('src/portgraph_core.ink',root),output.join('\n')+'\n');
 
-// The socket registry includes opaque handles. Extract their names, not
-// their host validators. The array contract only asks whether a type exists.
+// Socket metadata, handle services and typed numeric validation kernels.
 output.splice(0,output.length,output[0],'module StudioGraphGroups;',...output.slice(2,5));
 const ports=declarations('kit/pap-graph-types.js');
 function strings(list){
@@ -227,6 +226,117 @@ function allows(name,values){
   output.push('    return false;','}');
 }
 allows('known',ports('checks').properties.map(p=>p.name.text));
+{
+  const checks=ports('checks').properties;
+  // Direct opaque predicates resolve through the Studio linker. Extract their
+  // literal image intents alongside the service path, without executing JS.
+  const handles=[];
+  for(const p of checks){
+    const fn=p.initializer;
+    if(!fn||!ts.isArrowFunction(fn)||!ts.isCallExpression(fn.body))continue;
+    const call=fn.body,path=call.expression.getText();
+    if(!path.startsWith('K.'))continue;
+    if(call.arguments[0].getText()!==fn.parameters[0].name.text||call.arguments.length>2||
+        call.arguments.length===2&&!ts.isStringLiteral(call.arguments[1]))throw Error('Unexpected graph handle '+p.name.text);
+    handles.push([p.name.text,'KIT.'+path.slice(2),call.arguments[1]?.text??'']);
+  }
+  lookup('handle',handles,'""');
+  lookup('intent',handles.filter(row=>row[2]).map(([key,,intent])=>[key,intent]),'""');
+  // Lower graph calls on opaque handles. Input names, invocation order,
+  // argument spread and result wrapping are fixed by the authored JS.
+  output.push('record GraphCall {owner:String,method:String,inputs:List<String>,args:List<String>,output:String,spread:String,}');
+  function addCall(name,owner,method,inputs,args,socket,spread=''){
+    // Encode the registration name in the export so installers can enumerate
+    // it without instantiating any compiled code on the cold path.
+    const fields={owner,method,inputs,args,output:socket,spread};
+    const payload=Object.entries(fields).map(([k,v])=>k+':'+JSON.stringify(v)).join(',');
+    output.push('pub fn graph_call__'+name.replaceAll('.','__')+'()->GraphCall {return GraphCall{'+payload+'};}');
+  }
+  const textures=graph('operations').arguments[0].properties.filter(p=>p.initializer&&
+    ts.isCallExpression(p.initializer)&&p.initializer.expression.getText()==='sampleTexture');
+  if(textures.length!==2)throw Error('Review graph texture factory');
+  for(const p of textures){
+    const [type,method,result]=p.initializer.arguments;
+    if(![type,method,result].every(ts.isStringLiteral))throw Error('Unexpected texture method');
+    addCall(p.name.text,'KIT.procedural.graphImages.textureSampling',method.text,['source','uv'],
+      ['source','uv','options','cache'],'value');
+  }
+  const expected=new Set(['rasterLayer','materialSample','atlas.compile']);
+  function callNode(node){
+    let name,operation;
+    if(ts.isPropertyAssignment(node)){
+      name=node.name.text;
+      operation=node.initializer;
+    }else if(ts.isBinaryExpression(node)&&ts.isElementAccessExpression(node.left)&&node.left.expression.getText()==='operations'){
+      name=node.left.argumentExpression.text;
+      operation=node.right;
+    }
+    if(!expected.delete(name))return ts.forEachChild(node,callNode);
+    const fn=operation.properties.find(p=>p.name.text==='run');
+    if(fn.body.statements.length!==1||!ts.isReturnStatement(fn.body.statements[0]))throw Error('Unexpected graph call '+name);
+    const inputs=fn.parameters[0].name.elements.map(e=>e.name.text);
+    const result=fn.body.statements[0].expression;
+    const wrapped=ts.isObjectLiteralExpression(result)?result.properties[0]:null;
+    const call=wrapped?wrapped.initializer:result;
+    if(!ts.isCallExpression(call)||!ts.isPropertyAccessExpression(call.expression))throw Error('Unsupported graph call '+name);
+    const receiver=call.expression.expression.getText(),method=call.expression.name.text;
+    const args=call.arguments.map(a=>ts.isSpreadElement(a)?a.expression.text:a.text);
+    const spread=call.arguments.filter(ts.isSpreadElement);
+    if(spread.length>1||args.some(a=>!inputs.includes(a)&&a!=='time')||!['source','K.sprite'].includes(receiver))
+      throw Error('Unsupported graph arguments '+name);
+    addCall(name,receiver==='source'?'source':'KIT.sprite',method,inputs,args,wrapped?.name.text??'',spread[0]?.expression.text);
+  }
+  for(const file of ['par-graph-assets.js','par-graph-arrays.js']){
+    const source=readFileSync(new URL('node_modules/ink-studio/src/kit/'+file,root),'utf8');
+    callNode(ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS));
+  }
+  if(expected.size)throw Error('Missing graph calls '+[...expected]);
+  for(const key of ['vertex','unit','byteLevel','count'])raise('check_'+key,ports(key).getText());
+  raise('dimensionsOK','(w,h)=>Number.isSafeInteger(w)&&w>0&&Number.isSafeInteger(h)&&h>0&&Number.isSafeInteger(w*h)');
+  raise('rasterSize','(w,h,size,declared)=>{const c=declared===0?size/(w*h):declared;return Number.isSafeInteger(c)&&c>=1&&c<=4&&size===w*h*c?c:0;}');
+  raise('rateOK','(n,d)=>{const rate=n/d;return Number.isFinite(rate)&&rate>=.001&&rate<=1000;}');
+  raise('cameraOK','s=>Number.isFinite(s.tangent)&&s.tangent>0&&Number.isFinite(s.near)&&s.near>0&&Number.isFinite(s.far)&&s.far>s.near',
+    undefined,'{tangent:number,near:number,far:number}');
+  raise('atlasRect','(x,y,w,h,width,height)=>Number.isSafeInteger(x)&&Number.isSafeInteger(y)&&x>=0&&y>=0&&x+w<=width&&y+h<=height');
+  raise('audioOK','(rate,c,n)=>Number.isSafeInteger(rate)&&rate>0&&Number.isSafeInteger(c)&&c>0&&n<=32000000&&n%c===0');
+  raise('traceOK','(rate,start,frames,n)=>Number.isSafeInteger(start)&&start>=0&&Number.isSafeInteger(start+frames)&&Number.isSafeInteger(rate)&&rate>0&&rate<=192000&&Number.isSafeInteger(frames)&&frames>=0&&frames<=8000000&&n>=1&&n<=64&&frames*n<=8000000');
+  raise('pointSize','n=>Number.isSafeInteger(n)&&n>=0&&n<=250000?n*3:-1');
+  raise('worldOK','(seed,tick,dt,first,n)=>Number.isSafeInteger(seed)&&Number.isSafeInteger(tick)&&tick>=0&&Number.isFinite(dt)&&dt>0&&dt<=1&&Number.isSafeInteger(first)&&first>=0&&first<=tick+1&&n<=100000');
+  raise('renderOK','(w,h,n)=>Number.isSafeInteger(w)&&w>0&&Number.isSafeInteger(h)&&h>0&&n===w*h*3');
+  raise('worldSize','(count,n)=>Number.isSafeInteger(count)&&count>=0&&n>=count*16');
+  raise('meshCount','(n,i)=>n>0&&n%3===0&&i%3===0?n/3:0');
+  output.push(`
+pub fn graph_gridSize(shape:List<f64>,components:f64,n:f64)->Bool {
+    if !graph_bound(components,4f64)||!graph_check_count(n,2097152f64) {return false;}
+    var count:f64=components;
+    for side in shape {
+        count=if graph_bound(side,2097152f64) {count*side} else {0f64};
+    }
+    return count>0f64&&count==n;
+}
+// Numeric buffers are passed in bounded chunks. Four-channel chunks always
+// begin at a pixel boundary, so alpha is the fourth element in each group.
+fn sampleOK(n:f64,rule:String,limit:f64,i:u32)->Bool {
+        if !is_finite(n) {return false;}
+        if rule=="index"&&!graph_check_vertex(n,limit) {return false;}
+        if rule=="display"&&!graph_check_byteLevel(n) {return false;}
+        if rule=="byte"&&(!graph_check_byteLevel(n)||trunc(n)!=n) {return false;}
+        if rule=="alpha"&&i==3&&!graph_check_unit(n) {return false;}
+        if rule=="audio"&&(n< -1f64||n>1f64) {return false;}
+        if rule=="flag"&&n!=0f64&&n!=1f64 {return false;}
+        return true;
+}
+pub fn graph_bufferOK(values:List<f64>,rule:String,limit:f64)->Bool {
+    var i:u32=0;
+    var ok:Bool=true;
+    for n in values {
+        ok=ok&&sampleOK(n,rule,limit,i);
+        i=if i==3 {0} else {i+1};
+    }
+    return ok;
+}
+`);
+}
 allows('validType',valueTypes);
 allows('validResultType',[...valueTypes,'functionLocals','field']);
 allows('validInputType',[...valueTypes,'functionLocals','field','grayImage','colorImage','array<field>']);
@@ -353,7 +463,93 @@ pub fn graph_hash(seed:f64,units:List<f64>)->f64 {
 const orderTemplate=output.at(-1).split('fn mergeKeys')[1].split('pub fn graph_hash')[0];
 const exactOrder=('fn mergeKeys'+orderTemplate).replaceAll('List<List<f64>>','List<tc.Ratio>')
   .replaceAll('graph_sort','graph_timeOrder').replaceAll(',desc:Bool','').replaceAll(',desc)',')');
-writeFileSync(new URL('src/portgraph_groups.ink',root),output.join('\n')+'\n');
+{
+  const model=declarations('kit/p23-procedural-parts.js');
+  for(const kind of ['visual','world'])allows(kind+'Table',strings(model(kind)));
+  raise('stageFacing','s=>s.mirror===true&&s.facing===true&&s.view===false',undefined,
+    '{mirror:boolean,facing:boolean,view:boolean}');
+  raise('membership',`s=>{
+    const split=s.children>0;
+    const invalid=split&&(s.survives===true||s.children<2||s.changed===true);
+    const moved=s.existed===true&&s.survives===true&&s.prior===true&&(s.changed===true||s.tracked!==s.next);
+    const reason=invalid?'A split needs multiple descendants in the same model and must retire the source ID':
+      moved?'The existing ID now belongs to a different model or source':'';
+    return {reason,status:invalid||moved?'conflict':split?'split':s.existed===true?s.survives===true?'retained':'removed':'added'};
+  }`,['{children:number,survives:boolean,changed:boolean,existed:boolean,prior:boolean,tracked:boolean,next:boolean}']);
+  output.push(`
+record PartIndex {batch:u32,index:u32,}
+pub fn graph_parts(sizes:List<u32>)->List<PartIndex> {
+    var batch:u32=0;
+    var rows:Buffer<PartIndex>=Buffer.empty();
+    for size in sizes {
+        let indices=buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(v)=>i);
+        for index in indices {rows=rows.push(PartIndex{batch:batch,index:index});}
+        batch=batch+1;
+    }
+    return rows.freeze();
+}
+pub fn graph_batchOK(sizes:List<f64>)->Bool {
+    var count:f64=0f64;
+    for size in sizes {count=count+size;}
+    return count<=10000f64;
+}
+// Compare accepts documents assembled outside the graph array budget.
+pub fn graph_modelOrder(keys:List<List<f64>>)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    for pass in 0..32 {
+        if width<length(keys) {
+            ids=mergeKeys(keys,ids,width,false);
+            width=width+width;
+        }
+    }
+    return ids;
+}
+record Member {existed:Bool,survives:Bool,tracked:Bool,next:Bool,parent:u32,}
+record Review {slot:u32,start:u32,stop:u32,status:String,reason:String,}
+record Section {rows:List<Review>,children:List<u32>,}
+fn member(rows:List<Member>,i:u32)->Member {
+    return rows.at_or(i,Member{existed:false,survives:false,tracked:false,next:false,parent:length(rows)});
+}
+// A prefix sum groups sorted children by parent in one contiguous buffer,
+// preserving name order even when the parent was authored outside the model.
+pub fn graph_review(rows:List<Member>,order:List<u32>,prior:Bool,changed:Bool)->Section {
+    let n=length(rows);
+    var counts:Buffer<u32>=buffer_fill(n,0);
+    for row in rows {
+        if row.parent<n&&member(rows,row.parent).existed {
+            let count=counts.at_or(row.parent,0);
+            counts=counts.set(row.parent,count+1);
+        }
+    }
+    var positions:Buffer<u32>=buffer_fill(n,0);
+    var start:u32=0;
+    var result:Buffer<Review>=Buffer.empty();
+    for slot in order {
+        let row=member(rows,slot);
+        let children=counts.at_or(slot,0);
+        if row.tracked||row.next||children>0 {
+            let status=graph_membership(Shape_graph_membership_0{children:f64_from_u32(children),survives:row.survives,
+                changed:changed,existed:row.existed,prior:prior,tracked:row.tracked,next:row.next});
+            positions=positions.set(slot,start);
+            result=result.push(Review{slot:slot,start:start,stop:start+children,status:status.status,reason:status.reason});
+            start=start+children;
+        }
+    }
+    var ids:Buffer<u32>=buffer_fill(start,0);
+    for slot in order {
+        let parent=member(rows,slot).parent;
+        if parent<n&&member(rows,parent).existed {
+            let at=positions.at_or(parent,0);
+            ids=ids.set(at,slot);
+            positions=positions.set(parent,at+1);
+        }
+    }
+    return Section{rows:result.freeze(),children:ids.freeze()};
+}
+`);
+}
+writeFileSync(new URL('src/portgraph_groups.ink',root),output.join('\n').trimEnd()+'\n');
 
 // Columnar kernels for the graph's simulation output family. The JS boundary
 // validates foreign buffers and passes scalar layout records to these plans.
@@ -594,6 +790,72 @@ raise('barHeight',`(width,hd)=>Math.max(1,Math.round(width*(hd?9/16:3/4)))`,['nu
 raise('staticFrame','(time,rate)=>Math.floor(time*rate)');
 raise('grainMix','(luma,value,chroma)=>Math.fround(luma+(value-luma)*chroma)');
 raise('frameTick','(time,rate)=>Math.max(0,Math.floor(time*rate+1e-8))');
+raise('layerBudget','(w,h,count,written,frames)=>({size:w*h*4,written:written+w*h*4*count,frames:Math.max(frames,count)})');
+raise('visitBudget','(width,height,count,banks)=>width*height*Math.max(1,count)*(1+banks)<=64000000');
+raise('fragmentTime','(tick,start,loop,hold,offset,end)=>{const n=end-start;const p=tick+offset;return hold>=0?start+hold:start+(loop?((p%n)+n)%n:Math.max(0,Math.min(n-1,p)));}',
+  ['number','number','boolean','number','number','number']);
+raise('mouthLayout','(width,height,x,y,w,h)=>width*height<=2000000&&x+w<=width&&y+h<=height');
+raise('newSheet','s=>s.source===true||s.approval===true',undefined,'{source:boolean,approval:boolean}');
+raise('exposure','(start,end,next,frames)=>start===next&&Number.isSafeInteger(end)&&end>=next+1&&end<=frames');
+output.push(`
+// Label each parent walk with its origin. Each step either marks a new
+// layer or completes one walk, so two passes over the node count suffice.
+// Layer handles start at 1. Zero ends the chain and n+1 is a missing parent.
+pub fn graph_invalidLayer(parents:List<u32>)->u32 {
+    let n=length(parents);
+    var marked:Buffer<u32>=buffer_fill(n+1,0);
+    var root:u32=1;
+    var cursor:u32=1;
+    var bad:u32=0;
+    for pass in 0..2 {
+        for entry in parents {
+            if root<=n&&bad==0 {
+                let seen=marked.at_or(cursor,0);
+                if cursor>n||seen==root {
+                    bad=root;
+                } else {
+                    if cursor==0||seen!=0 {
+                        root=root+1;
+                        cursor=root;
+                    } else {
+                        marked=marked.set(cursor,root);
+                        cursor=parents.at_or(cursor-1,0);
+                    }
+                }
+            }
+        }
+    }
+    return bad;
+}
+// Half-open exposure lookup for at most 14400 ordered holds.
+pub fn graph_exposureAt(ends:List<f64>,frame:f64)->u32 {
+    var a:u32=0;
+    var b:u32=length(ends);
+    if frame<0f64 {return b;}
+    for pass in 0..14 {
+        if a<b {
+            let mid=number.uint32(floor(f64_from_u32(a+b)*0.5f64));
+            if ends.at_or(mid,0f64)<=frame {a=mid+1;} else {b=mid;}
+        }
+    }
+    return a;
+}
+record BankPlan {frames:List<f64>,indices:List<u32>,}
+pub fn graph_banks(frames:List<f64>,count:u32)->BankPlan {
+    var seen:Buffer<Bool>=buffer_fill(count,false);
+    var unique:Buffer<f64>=Buffer.empty();
+    var indices:Buffer<u32>=Buffer.empty();
+    for frame in frames {
+        let key=number.uint32(frame);
+        if !seen.at_or(key,false) {
+            seen=seen.set(key,true);
+            unique=unique.push(frame);
+        }
+        indices=indices.push(key);
+    }
+    return BankPlan{frames:unique.freeze(),indices:indices.freeze()};
+}
+`);
 raise('clipFrame',`(position,start,end,loop)=>{
   const n=end-start;
   return start+(loop?((position%n)+n)%n:Math.max(0,Math.min(n-1,position)));

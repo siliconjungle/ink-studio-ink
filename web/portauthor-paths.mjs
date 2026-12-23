@@ -54,10 +54,14 @@ export function installPaths(I,provide){
     }
     return Object.freeze({entries,bind});
   }
-  const routes=new Map(['scene','world'].map(name=>[name,I.routes(name)]));
+  let sceneRoutes,worldRoutes;
+  function routes(type){
+    if(type==='scene')return sceneRoutes??=I.routes(type);
+    if(type==='world')return worldRoutes??=I.routes(type);
+  }
   function visual(document,type,resolve){
     let result=document;
-    const route=routes.get(type);
+    const route=routes(type);
     if(!route)throw new TypeError('visualSlots[type] is not iterable');
     for(const [i,path] of route.paths.entries()){
       const ref=at(document,path);
@@ -66,7 +70,7 @@ export function installPaths(I,provide){
     return result;
   }
   function restoreScene(document,authored,resolved,equal){
-    for(const path of routes.get('scene').paths){
+    for(const path of routes('scene').paths){
       const ref=at(authored,path);
       if(isRef(ref)&&equal(at(document,path),at(resolved,path)))document=set(document,path,ref);
     }

@@ -20,7 +20,12 @@ const load=path=>{
   return get(path);
 };
 const api=new Map(),used=new Set();
-installNodes({ink:key=>({portgraph_nodes:I,portagents_motion:M})[key],original:get,load,
+const invoked=new Map();
+const tracked=module=>Object.fromEntries(Object.entries(module).map(([key,fn])=>[key,(...args)=>{
+  invoked.set(key,(invoked.get(key)??0)+1);
+  return fn(...args);
+}]));
+installNodes({ink:key=>tracked({portgraph_nodes:I,portagents_motion:M}[key]),original:get,load,
   provide(path,fn,{partial}){
     const key=path.split('.')[4].replaceAll('%2E','.');
     assert.equal(partial,!['attributeTable','attributeTransfer','attributeRemap','audio.soundMeasurements'].includes(key),key);
@@ -28,6 +33,7 @@ installNodes({ink:key=>({portgraph_nodes:I,portagents_motion:M})[key],original:g
     assert(!api.has(key));
     api.set(key,[get(path),fn]);
   }});
+assert.equal(invoked.size,0,'graph node installation must not call Ink');
 function compare(key,invoke,fail=false){
   const [ref,port]=api.get(key);
   if(fail){
@@ -180,5 +186,7 @@ compare('sim.liveWorld',make=>{
 });
 compare('sim.liveWorld',make=>make()({packet:{}}),true);
 assert.equal(api.size,17);
+for(const name of ['Elements','Transfer','Remap','Table','Mesh'])
+  assert.equal(invoked.get('graph_attribute'+name),1,'cached attribute plan '+name);
 assert.deepEqual(used,new Set(api.keys()));
 report();

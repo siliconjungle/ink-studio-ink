@@ -12,7 +12,9 @@ const label=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max;
 export function installCatalog(I,original,provide,{clone,merge}){
   const {freeze}=original('KIT').authoring.data;
   const namespaced=(id,pack)=>I.name(units(id,97),true,false)&&(pack===undefined||id.startsWith(pack+'/'));
-  const materials=I.materials(),layers=I.layers();
+  let materialKeys,layerKeys;
+  const materials=()=>materialKeys??=I.materials();
+  const layers=()=>layerKeys??=I.layers();
   const valid=(group,key,x,wet)=>I.property(group,key,...pair(x),typeof x!=='number',!!wet);
   const color=x=>I.color(units(x,7));
   const ramp=x=>Array.isArray(x)&&x.length>=1&&x.length<=16&&x.every(color);
@@ -34,14 +36,14 @@ export function installCatalog(I,original,provide,{clone,merge}){
     }
   }
   function definition(input,pack){
-    check(hasKeys(input,['id','label',...materials,'sounds','appearance','contactEffects'])&&
+    check(hasKeys(input,['id','label',...materials(),'sounds','appearance','contactEffects'])&&
       namespaced(input.id,pack)&&input.id.startsWith(pack+'/')&&label(input.label,100),
       'A physical material needs a name within its asset pack and a label');
-    for(const key of materials){
+    for(const key of materials()){
       if(!Object.hasOwn(input,key))continue;
       const value=input[key],fail='Invalid physical material '+input.id+' '+key;
       if(key==='fatigue'||key==='plastic')checkStructural(key,value);
-      else if(!layers.includes(key))check(valid(key,'',value,true),fail);
+      else if(!layers().includes(key))check(valid(key,'',value,true),fail);
       else{
         check(hasKeys(value,I.subfields(key))&&I.shape(key,Object.keys(value)),fail);
         for(const [field,x] of Object.entries(value))check(valid(key,field,x,true),fail+'.'+field);
@@ -61,8 +63,8 @@ export function installCatalog(I,original,provide,{clone,merge}){
     check(I.number(num(wetness),0,1),'Material wetness must be between 0 and 1');
     const {material,pack,revision}=entry,{id,label,sounds,appearance,contactEffects}=material;
     const result={id,label,pack,revision,wetness,...(sounds&&{sounds}),...(appearance&&{appearance}),...(contactEffects&&{contactEffects})};
-    const rows=materials.filter(key=>Object.hasOwn(material,key)).map(key=>{
-      const x=material[key],nested=layers.includes(key);
+    const rows=materials().filter(key=>Object.hasOwn(material,key)).map(key=>{
+      const x=material[key],nested=layers().includes(key);
       return {key,nested,entries:nested?Object.entries(x):[['',x]]};
     });
     const values=I.profile(rows.map(row=>row.entries.map(([,x])=>typeof x==='number'?
@@ -72,12 +74,13 @@ export function installCatalog(I,original,provide,{clone,merge}){
     });
     return result;
   }
-  const fields=I.fields(),look=I.lookFields();
+  let environmentKeys,lookKeys;
+  const fields=()=>environmentKeys??=I.fields();
   function rendererSettings(source){
-    return Object.fromEntries(I.selected(fields.map(k=>source?.[k]!==undefined)).map(k=>[k,source[k]]));
+    return Object.fromEntries(I.selected(fields().map(k=>source?.[k]!==undefined)).map(k=>[k,source[k]]));
   }
   function settings(source){
-    if(!claims(source,[...fields,'look'])||source.look!==undefined&&!claims(source.look,look))
+    if(!claims(source,[...fields(),'look'])||source.look!==undefined&&!claims(source.look,lookKeys??=I.lookFields()))
       throw new TypeError('Environment settings must use the portable environment or look fields');
     return source;
   }
