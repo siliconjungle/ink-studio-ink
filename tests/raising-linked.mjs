@@ -62,6 +62,11 @@ test('installed kernels match their public call sites including aliases and nume
         const sample=k=>j<edge.length?edge[(j+3*k)%edge.length]:
           Math.sin(j*19.3+k*11.71)*[.5,1,10,255,1e7,2**32][j%6];
         const args=types.map((type,k)=>{
+          if(type==='string')return ['','step','smooth','linear','increasing','decreasing','long','colorImage','grayImage',
+            'orthographic','perspective','unknown','🌿'][j%13];
+          if(type==='string[]')return ['surfaceMotion','surfaceMotionValid','strandMotion','strandMotionValid','other']
+            .filter((_,i)=>j&(1<<i));
+          if(type==='number[]')return Array.from({length:j%23},(_,i)=>sample(k+i));
           if(type==='boolean')return !(j%2);
           if(type==='number')return sample(k);
           return Array.from({length:+type.match(/\d+/)[0]},(_,i)=>sample(k+i));

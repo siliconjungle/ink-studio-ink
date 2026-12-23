@@ -51,7 +51,21 @@ export const linkedKernels=[
   ['spriteHidden',['KIT.sprite.reconstruction.hidden'],['number']],
   ['texturePixels',['KIT.stableDetail.texturePixels','StableDetail.texturePixels'],['number','number','number','number','number']],
   ['geometryPixels',['KIT.stableDetail.geometryPixels','StableDetail.geometryPixels'],['number','number','number','number']],
-  ['strokeEligible',['KIT.stableDetail.strokeEligible','StableDetail.strokeEligible'],['number']]
+  ['strokeEligible',['KIT.stableDetail.strokeEligible','StableDetail.strokeEligible'],['number']],
+  ['motionChannels',['ArtPasses.needsSurfaceMotion'],['string[]']],
+  ['strandChannels',['ArtPasses.needsStrandMotion'],['string[]']],
+  ['curveWeight',['ColorCurves.weight','KIT.procedural.materials.colorCurves.weight'],['string','number']],
+  ['harvestLift',['KIT.acts.harvestLift'],['number']],
+  ['impactKick',['KIT.acts.kick'],['number','number','number']],
+  ['noiseWave',['KIT.procedural.musicInstruments.noise'],['number','number']],
+  ['paletteAngle',['KIT.procedural.materials.perceptual.angle'],['number','number','string']],
+  ['compositionValid',['KIT.timeline.camera.composition.validate'],['number[]']],
+  ['projectionValid',['KIT.cameraRig.projectionOK'],['string']],
+  ['textureType',['KIT.procedural.graphFunctions.textureType'],['string']],
+  ['flowSum',['KIT.world.airTransport.total','KIT.world.enclosedFlow.total','KIT.world.powerDispatch.sum'],['number[]']],
+  ['effectHash',['KIT.renderGraph.effects.hash'],['number']],
+  ['spriteGeometry',['KIT.sprite.reconstruction.geometry'],['number','number','number']],
+  ['typeSmooth',['KIT.typography.smooth','Typography.smooth'],['number']]
 ];
 
 export function installLinked({ink,provide}){
@@ -62,6 +76,11 @@ export function installLinked({ink,provide}){
     const call=(...input)=>{
       const args=types.map((type,i)=>{
         const value=input[i];
+        if(type==='string')return typeof value==='string'&&value.isWellFormed()?value:'';
+        if(type==='string[]'){
+          if(!Array.isArray(value))throw TypeError('Expected a channel list for '+name);
+          return value.map(x=>typeof x==='string'&&x.isWellFormed()?x:'');
+        }
         if(type==='boolean')return !!value;
         if(type==='number')return domain==='validate'&&i===0&&typeof value!=='number'?NaN:Number(value);
         if(!Array.isArray(value)&&!ArrayBuffer.isView(value))throw TypeError('Expected vector for '+name);

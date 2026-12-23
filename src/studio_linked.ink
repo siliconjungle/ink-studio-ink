@@ -336,3 +336,116 @@ return number.divide(number.multiply(f64_from_bits(4611686018427387904),sqrt(num
 pub fn strokeEligible(web_local_0:f64)->Bool {
 return (number.bit_and(web_local_0,number.bit_or(number.bit_or(number.bit_or(number.bit_or(number.bit_or(number.bit_or(number.bit_or(f64_from_bits(4624633867356078080),f64_from_bits(4625196817309499392)),f64_from_bits(4629700416936869888)),f64_from_bits(4634204016564240384)),f64_from_bits(4638707616191610880)),f64_from_bits(4643211215818981376)),f64_from_bits(4656722014701092864)),f64_from_bits(4674736413210574848)))==f64_from_bits(4625196817309499392));
 }
+
+// ArtPasses.needsSurfaceMotion
+pub fn motionChannels(web_local_0:List<String>)->Bool {
+return (foldl(web_local_0,false,fn(web_local_1)=>fn(web_local_2)=>web_local_2||web_local_1=="surfaceMotion")||foldl(web_local_0,false,fn(web_local_3)=>fn(web_local_4)=>web_local_4||web_local_3=="surfaceMotionValid"));
+}
+
+// ArtPasses.needsStrandMotion
+pub fn strandChannels(web_local_0:List<String>)->Bool {
+return (foldl(web_local_0,false,fn(web_local_1)=>fn(web_local_2)=>web_local_2||web_local_1=="strandMotion")||foldl(web_local_0,false,fn(web_local_3)=>fn(web_local_4)=>web_local_4||web_local_3=="strandMotionValid"));
+}
+
+// ColorCurves.weight, KIT.procedural.materials.colorCurves.weight
+pub fn curveWeight(web_local_0:String,web_local_1:f64)->f64 {
+return choose((web_local_0=="step"),f64_from_bits(0),choose((web_local_0=="smooth"),number.multiply(number.multiply(web_local_1,web_local_1),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_1))),web_local_1));
+}
+
+// KIT.acts.harvestLift
+pub fn harvestLift_aux_3419_number(web_local_2:f64)->f64 {
+return choose((web_local_2<f64_from_bits(0)),f64_from_bits(0),choose((web_local_2>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_2));
+}
+pub fn harvestLift_aux_3466_number(web_local_1:f64)->f64 {
+let web_local_3:f64=harvestLift_aux_3419_number(web_local_1);
+return number.multiply(number.multiply(web_local_3,web_local_3),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_3)));
+}
+pub fn harvestLift(web_local_0:f64)->f64 {
+return number.subtract(number.subtract(number.add(number.multiply(f64_from_bits(4639305750517121024),harvestLift_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4603129179135383962)),f64_from_bits(4589348164275630244)))),number.multiply(f64_from_bits(4622945017495814144),harvestLift_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4603579539098121011)),f64_from_bits(4582862980812216730))))),number.multiply(f64_from_bits(4622945017495814144),harvestLift_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4604119971053405471)),f64_from_bits(4585925428558828667))))),number.multiply(f64_from_bits(4626885667169763328),harvestLift_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4604390187031047700)),f64_from_bits(4593851763903000740)))));
+}
+
+// KIT.acts.kick
+pub fn impactKick(web_local_0:f64,web_local_1:f64,web_local_2:f64)->List<f64> {
+let web_local_3:f64=(if number.truthy(web_local_2) {web_local_2} else {f64_from_bits(4589348164275630244)});
+if ((web_local_0<f64_from_bits(0))||(web_local_0>=web_local_3)) {
+return [f64_from_bits(0),f64_from_bits(0)];
+}
+let web_local_4:f64=numeric.pow(number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_0,web_local_3)),f64_from_bits(4611686018427387904));
+return [number.multiply(number.multiply(numeric.sin(number.multiply(web_local_0,f64_from_bits(4642296422144671744))),web_local_1),web_local_4),number.multiply(number.multiply(numeric.cos(number.multiply(web_local_0,f64_from_bits(4640185359819341824))),web_local_1),web_local_4)];
+}
+
+// KIT.procedural.musicInstruments.noise
+pub fn noiseWave(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=number.unsigned_right(number.bit_xor(web_local_0,web_local_1),f64_from_bits(0));
+let web_local_3:f64=numeric.imul(number.bit_xor(web_local_2,number.unsigned_right(web_local_2,f64_from_bits(4625196817309499392))),f64_from_bits(4738059853400899584));
+let web_local_4:f64=numeric.imul(number.bit_xor(web_local_3,number.unsigned_right(web_local_3,f64_from_bits(4624633867356078080))),f64_from_bits(4745904001537540096));
+return number.subtract(number.divide(number.unsigned_right(number.bit_xor(web_local_4,number.unsigned_right(web_local_4,f64_from_bits(4624633867356078080))),f64_from_bits(0)),f64_from_bits(4746794007248502784)),f64_from_bits(4607182418800017408));
+}
+
+// KIT.procedural.materials.perceptual.angle
+pub fn paletteAngle(web_local_0:f64,web_local_1:f64,web_local_2:String)->f64 {
+let web_local_3:f64=number.remainder(number.add(number.remainder(number.subtract(web_local_1,web_local_0),number.multiply(f64_from_bits(4611686018427387904),f64_from_bits(4614256656552045848))),number.multiply(f64_from_bits(4611686018427387904),f64_from_bits(4614256656552045848))),number.multiply(f64_from_bits(4611686018427387904),f64_from_bits(4614256656552045848)));
+let web_local_4:f64=number.subtract(web_local_3,number.multiply(f64_from_bits(4611686018427387904),f64_from_bits(4614256656552045848)));
+if (web_local_3<f64_from_bits(4487126258331716666)) {
+return f64_from_bits(0);
+}
+if (web_local_2=="increasing") {
+return web_local_3;
+}
+if (web_local_2=="decreasing") {
+return web_local_4;
+}
+if (web_local_2=="long") {
+return choose((web_local_3>=f64_from_bits(4614256656552045848)),web_local_3,web_local_4);
+}
+return choose((web_local_3<=f64_from_bits(4614256656552045848)),web_local_3,web_local_4);
+}
+
+// KIT.timeline.camera.composition.validate
+pub fn compositionValid(web_local_0:List<f64>)->Bool {
+return foldl((web_local_0).map_indexed(fn(web_local_2)=>fn(web_local_1)=>((web_local_1>=f64_from_bits(0))&&(web_local_1<=f64_from_bits(4607182418800017408)))),true,fn(web_local_3)=>fn(web_local_4)=>web_local_3 && web_local_4);
+}
+
+// KIT.cameraRig.projectionOK
+pub fn projectionValid(web_local_0:String)->Bool {
+return ((web_local_0=="perspective")||(web_local_0=="orthographic"));
+}
+
+// KIT.procedural.graphFunctions.textureType
+pub fn textureType(web_local_0:String)->Bool {
+return ((web_local_0=="colorImage")||(web_local_0=="grayImage"));
+}
+
+// KIT.world.airTransport.total, KIT.world.enclosedFlow.total, KIT.world.powerDispatch.sum
+pub fn flowSum(web_local_0:List<f64>)->f64 {
+return foldl(web_local_0,f64_from_bits(0),fn(web_local_1)=>fn(web_local_3)=>number.add(web_local_3,web_local_1));
+}
+
+// KIT.renderGraph.effects.hash
+pub fn effectHash(web_local_0:f64)->f64 {
+let web_local_1:f64=numeric.imul(number.bit_xor(web_local_0,number.unsigned_right(web_local_0,f64_from_bits(4625196817309499392))),f64_from_bits(4746788291909517312));
+let web_local_2:f64=numeric.imul(number.bit_xor(web_local_1,number.unsigned_right(web_local_1,f64_from_bits(4624633867356078080))),f64_from_bits(4746949677555908608));
+return number.unsigned_right(number.bit_xor(web_local_2,number.unsigned_right(web_local_2,f64_from_bits(4625196817309499392))),f64_from_bits(0));
+}
+
+// KIT.sprite.reconstruction.geometry
+pub fn spriteGeometry_aux_946_number_number(web_local_8:f64,web_local_9:f64)->f64 {
+return number.add(number.multiply(number.bit_and(number.bit_xor(web_local_8,web_local_9),f64_from_bits(4607182418800017408)),f64_from_bits(4611686018427387904)),number.bit_and(web_local_9,f64_from_bits(4607182418800017408)));
+}
+pub fn spriteGeometry_aux_987_number_number_number(web_local_3:f64,web_local_4:f64,web_local_5:f64)->f64 {
+let web_local_6:f64=number.bit_and(number.add(floor(web_local_3),number.bit_and(web_local_5,f64_from_bits(4619567317775286272))),f64_from_bits(4619567317775286272));
+let web_local_7:f64=number.bit_and(number.add(floor(web_local_4),number.right(web_local_5,f64_from_bits(4613937818241073152))),f64_from_bits(4619567317775286272));
+return number.add(number.add(number.multiply(f64_from_bits(4625196817309499392),spriteGeometry_aux_946_number_number(web_local_6,web_local_7)),number.multiply(f64_from_bits(4616189618054758400),spriteGeometry_aux_946_number_number(number.right(web_local_6,f64_from_bits(4607182418800017408)),number.right(web_local_7,f64_from_bits(4607182418800017408))))),spriteGeometry_aux_946_number_number(number.right(web_local_6,f64_from_bits(4611686018427387904)),number.right(web_local_7,f64_from_bits(4611686018427387904))));
+}
+pub fn spriteGeometry(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return (!(number.truthy(web_local_0))||(spriteGeometry_aux_987_number_number_number(web_local_1,web_local_2,number.bit_or(number.divide(number.subtract(web_local_0,f64_from_bits(4607182418800017408)),number.add(f64_from_bits(4634204016564240384),f64_from_bits(4607182418800017408))),f64_from_bits(0)))<number.remainder(number.subtract(web_local_0,f64_from_bits(4607182418800017408)),number.add(f64_from_bits(4634204016564240384),f64_from_bits(4607182418800017408)))));
+}
+
+// KIT.typography.smooth, Typography.smooth
+pub fn typeSmooth_aux_463_number(web_local_1:f64)->f64 {
+return numeric.max(f64_from_bits(0),numeric.min(f64_from_bits(4607182418800017408),web_local_1));
+}
+pub fn typeSmooth(web_local_0:f64)->f64 {
+let web_local_2:f64=typeSmooth_aux_463_number(web_local_0);
+return number.multiply(number.multiply(web_local_2,web_local_2),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_2)));
+}
