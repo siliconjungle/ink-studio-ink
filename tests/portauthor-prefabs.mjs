@@ -17,7 +17,7 @@ function compareFrame(a,b){
 installPrefabs(I,K,(path,fn,{partial})=>{
   const [,,domain,name]=path.split('.'),ref=K.authoring[domain][name];
   assert.equal(ref.length,fn.length,path);
-  assert.equal(partial,!['origin','placements','checkProvenance','read','orient','assetSocket'].includes(name));
+  assert.equal(partial,!['origin','placements','checkProvenance','read','orient','assetSocket','tilesetRequirements'].includes(name));
   (api[domain]??={})[name]=(...args)=>{
     let expected;
     try{expected=ref(...args)}
@@ -113,6 +113,11 @@ P.planReparent(mirrored,{}, {instance:'west',parent:null});
 for(const request of [{instances:['tower'],billboard:{}},{instances:['west'],billboard:{mode:'full'}},
   {instances:['tower','child'],billboard:null},{instances:['tower'],billboard:{mode:'bad'}}])B.plan(mirrored,{},request);
 P.tilesetRequirements({});
+for(const count of [1,2,3,4,5,7,8,9,17,33,65,129,256,513]){
+  const usesTilesets=Array.from({length:count},(_,i)=>'sheet-'+(i*97%523));
+  P.tilesetRequirements({usesTilesets});
+}
+P.tilesetRequirements({usesTilesets:['😀','\ue000','a','a','aa',undefined,1,'1','\ud800','']});
 const tile=name=>({domain:'faces',data:{format:'ink-studio/tileset-face-source',version:1,selection:{tileset:name}}});
 P.tilesetRequirements({usesTilesets:['night','brick']},{tower:{directionalUV:{tileset:'wood'},
   materials:[{texture:{tileset:'brick'}},{}],bindings:[tile('mortar'),{...tile('bad'),review:true},{...tile('other'),domain:'edges'}],

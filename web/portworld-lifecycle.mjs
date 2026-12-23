@@ -100,8 +100,9 @@ export function lifecycle(I,{record,check,id,safeKey,own,vector,copy,equal,freez
     function setLoaded(handle,loaded){
       guard();
       const group=resolve(handle);
-      if(group.loaded===loaded)return group;
-      if(loaded)assertAvailable(parts(group),authored(group.place));
+      const action=I.loading_action(group.loaded,loaded);
+      if(action==='keep')return group;
+      if(action==='check')assertAvailable(parts(group),authored(group.place));
       return replace(freeze({...group,loaded}));
     }
     function update(handle,edit){
@@ -141,7 +142,7 @@ export function lifecycle(I,{record,check,id,safeKey,own,vector,copy,equal,freez
       const handle=actor.entityHandle, from=link.from.place, to=link.to.place;
       const group=groups.get(handle?.id);
       const blocked=(reason,entity=handle?.id)=>freeze({status:'blocked',reason,...(id(entity)&&{entity})});
-      const current=!!group&&group.generation===handle.generation&&actor.id===group.id;
+      const current=!!group&&typeof handle.generation==='number'&&I.matches_handle(group.generation,handle.generation,actor.id===group.id);
       const available=current&&group.loaded&&group.place===from;
       const same=available&&arrival.id===group.id&&equal(arrival.entityHandle,handle);
       const collision=same?collisionOf(parts(group),destination):undefined;
@@ -161,7 +162,7 @@ export function lifecycle(I,{record,check,id,safeKey,own,vector,copy,equal,freez
       for(const row of saved.groups){
         check(record(row),'Invalid saved lifecycle group');
         const group=bundle(row,row.generation,row.loaded,placeExists), ids=parts(group);
-        check(group.generation<saved.nextGeneration&&!generations.has(group.generation)&&I.unique_members(names.size,ids.map(name=>names.has(name))),'Conflicting saved entity lifetimes');
+        check(I.restore_members(group.generation,saved.nextGeneration,generations.has(group.generation),names.size,ids.map(name=>names.has(name))),'Conflicting saved entity lifetimes');
         for(const name of ids)names.add(name);
         generations.add(group.generation);
         next.set(group.id,group);

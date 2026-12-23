@@ -396,6 +396,27 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// kn-frame-splats.js palette
+pub fn frame_color(web_local_0:List<f64>)->f64 {
+return number.add(number.add(vectors.atNumber(web_local_0,0),number.multiply(vectors.atNumber(web_local_0,1),f64_from_bits(4643211215818981376))),number.multiply(vectors.atNumber(web_local_0,2),f64_from_bits(4679240012837945344)));
+}
+
+// phe-motion-fx.js inRange
+pub fn fx_range(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=web_local_1))&&(web_local_0<=web_local_2));
+}
+
+// phg-animation-timeline.js mod
+pub fn timeline_mod(web_local_0:f64,web_local_1:f64)->f64 {
+let web_local_2:f64=number.remainder(web_local_0,web_local_1);
+return choose((web_local_2<f64_from_bits(0)),number.add(web_local_2,web_local_1),web_local_2);
+}
+
+// p80zz-hybrid-cage.js coordinate
+pub fn cage_coordinate(web_local_0:f64)->Bool {
+return ((is_finite(web_local_0))&&(numeric.abs(web_local_0)<=f64_from_bits(4666723172467343360)));
+}
+
 // kr-route-followers.js mod
 pub fn route_mod(web_local_0:f64,web_local_1:f64)->f64 {
 return number.remainder(number.add(number.remainder(web_local_0,web_local_1),web_local_1),web_local_1);

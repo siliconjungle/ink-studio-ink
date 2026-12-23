@@ -8,8 +8,9 @@ fn frame(basis:List<f64>,scale:f64,position:List<f64>)->Frame {
     return Frame{basis:basis,scale:scale,position:position,matrix:g.stretch(basis,scale)};
 }
 
-// The JS side interns sheet IDs once in native UTF-16 key order. One
-// sheet may have multiple independent uses, including reviewed bindings.
+// Intern by identity, select valid uses, then order the retained sheet IDs.
+// Multiple bindings can name the same sheet and carry distinct review flags.
+pub fn sheetOrder(keys:List<List<u32>>)->List<u32> {return records.orderedKeys(keys);}
 record SheetUse {slot:u32,explicit:Bool,review:Bool,face:Bool,format:String,version:Bool,}
 pub fn requirements(count:u32,uses:List<SheetUse>)->List<u32> {
     var present:Buffer<Bool>=buffer_fill(count,false);

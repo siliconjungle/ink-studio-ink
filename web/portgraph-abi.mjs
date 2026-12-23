@@ -15,22 +15,26 @@ function unwrap(value){
   return value.value;
 }
 // Object access and JSON Pointer escaping are part of the foreign record ABI.
+export function pointer(path){
+  if(typeof path==='string'){
+    check(path.startsWith('/')&&!/~(?![01])/u.test(path),'Expected a JSON Pointer or path array');
+    path=path.slice(1).split('/').map(k=>k.replace(/~1/g,'/').replace(/~0/g,'~'));
+  }
+  check(Array.isArray(path)&&path.length&&path.length<=64&&path.every(k=>
+    typeof k==='string'&&k.length&&!['__proto__','prototype','constructor'].includes(k)||
+    Number.isSafeInteger(k)&&k>=0),'Invalid edit path');
+  return path;
+}
+export function readPointer(value,path){
+  for(const key of path){
+    if(value==null||!Object.hasOwn(value,key)){value=undefined;break;}
+    value=value[key];
+  }
+  return value;
+}
 export function select(source,path){
   let value=unwrap(source);
-  if(path!==undefined){
-    if(typeof path==='string'){
-      check(path.startsWith('/')&&!/~(?![01])/u.test(path),'Expected a JSON Pointer or path array');
-      path=path.slice(1).split('/').map(k=>k.replace(/~1/g,'/').replace(/~0/g,'~'));
-    }
-    check(Array.isArray(path)&&path.length&&path.length<=64&&path.every(k=>
-      typeof k==='string'&&k.length&&!['__proto__','prototype','constructor'].includes(k)||
-      Number.isSafeInteger(k)&&k>=0),'Invalid edit path');
-    for(const key of path){
-      if(value==null||!Object.hasOwn(value,key)){value=undefined;break;}
-      value=value[key];
-    }
-    value=unwrap(value);
-  }
+  if(path!==undefined)value=unwrap(readPointer(value,pointer(path)));
   check(value!=null,'Simulation output path is unavailable');
   return value;
 }

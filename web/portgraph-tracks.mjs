@@ -1,4 +1,5 @@
 import {all, integer, record} from './portgraph-abi.mjs';
+import {numberValue} from './numeric-values.mjs';
 
 export const plain = value => record(value) && [Object.prototype,null].includes(Object.getPrototypeOf(value));
 export function keyTracks(K) {
@@ -9,9 +10,10 @@ export function keyTracks(K) {
   const orientation = v => Array.isArray(v) && v.length === 9 && all(v,Number.isFinite) && K.orientation(v);
   function normalize(q) {
     if (q?.length !== 4 || !all(q,Number.isFinite)) throw new TypeError('Quaternion: expected four finite components');
-    const n=K.magnitude(q);
+    const values=Array.from(q);
+    const n=numberValue(K.magnitude(values));
     if (!(n>1e-12 && Number.isFinite(n))) throw new TypeError('Quaternion: rotation must have nonzero finite norm');
-    return K.unit(q);
+    return K.unit(values);
   }
   function track(schema,keys) {
     if (!plain(schema) || !integer(Object.keys(schema).length,1,64) || !Array.isArray(keys) || !integer(keys.length,1,8192))
@@ -24,7 +26,7 @@ export function keyTracks(K) {
     if (!entries.length || entries.some(([name, mode]) => !name || typeof mode !== 'string' || !K.mode(mode)))
       throw Error('Invalid keyframe channel schema');
     const lengths = new Map();
-    const keys = Array.from(input, key => {
+    const snapshots = Array.from(input, key => {
       if (!record(key) || !Number.isFinite(key.time) || key.time < 0 || !record(key.value) ||
           Object.keys(key.value).length !== entries.length)
         throw Error('Each keyframe needs a nonnegative time and every channel');
@@ -47,7 +49,8 @@ export function keyTracks(K) {
       });
       return Object.freeze({ time: key.time, value: Object.freeze(Object.fromEntries(pairs)),
         ease:Array.isArray(ease) ? Object.freeze(ease.slice()) : ease });
-    }).sort((a, b) => a.time - b.time);
+    });
+    const keys=K.keyOrder(snapshots.map(key=>key.time)).map(i=>snapshots[i]);
     if (keys.some((key, i) => i > 0 && keys[i - 1].time === key.time))
       throw Error('Keyframe times must be unique');
 
@@ -59,6 +62,7 @@ export function keyTracks(K) {
     const duration = times.at(-1) ?? 0;
     function sample(time) {
       if (!Number.isFinite(time)) throw Error('Sample time must be finite');
+      if (!keys.length) return null;
       const {a:low, b:high, progress} = K.interval(times, time);
       const ease = keys[low].ease;
       const u = progress === 0 || progress === 1 ? progress :
@@ -66,9 +70,9 @@ export function keyTracks(K) {
       return Object.fromEntries(columns.map(({name, mode, values}) => {
         const start = values[low], end = values[high];
         if (mode === 'quaternion') return [name, K.slerp(start, end, u)];
-        if (mode === 'vector') return [name, K.mix(start, end, u)];
+        if (mode === 'vector') return [name, K.mix(start, end, u).map(numberValue)];
         if (mode === 'orientation') return [name, K.pose(start, end, u).slice()];
-        return [name, K.scalarValue(start, end, u, mode === 'positive')];
+        return [name, numberValue(K.scalarValue(start, end, u, mode === 'positive'))];
       }));
     }
     return Object.freeze({ keys: Object.freeze(keys), duration, sample });
@@ -101,5 +105,5 @@ export function keyTracks(K) {
     });
   }
 
-  return {track,cueTrack,orientation};
+  return {create,track,cueTrack,orientation};
 }

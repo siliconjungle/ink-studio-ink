@@ -6,7 +6,7 @@ import {numberValue} from './numeric-values.mjs';
 export function hierarchy(I,load){
   const frameOf=f=>({axes:axes(f.matrix),offset:vec(f.position)});
   const matrixOf=m=>rows(m).map(numberValue);
-  const {V,M,Q}=load('KIT'),freeze=load('KIT.procedural.data.freeze');
+  const {V,M}=load('KIT'),freeze=load('KIT.procedural.data.freeze');
   const check = (ok, message) => {
     if (!ok) throw new TypeError('Scene hierarchy: ' + message);
   };
@@ -34,17 +34,22 @@ export function hierarchy(I,load){
       );
       matrix = Array.from(raw.matrix);
     } else {
-      const rotation = raw.rotation ?? Q.id(),
+      const rotation = raw.rotation ?? [0,0,0,1],
         scale = raw.scale ?? 1,
         s = typeof scale === 'number' ? [scale, scale, scale] : scale;
       check(
         vector(s, 3) && Array.from(s).every(v => Math.abs(v) >= 1e-6 && Math.abs(v) <= 1e6),
         'scale must be finite and nonzero'
       );
-      matrix = matrixOf(I.scaled(axes(Q.toMatrix(rotation)),vec(s)));
+      if(rotation?.length!==4||!(Array.isArray(rotation)||ArrayBuffer.isView(rotation))||
+          !Array.from(rotation).every(Number.isFinite))
+        throw new TypeError('Quaternion: expected four finite components');
+      const n=numberValue(I.rotationLength(...rotation));
+      if(!(n>1e-12&&Number.isFinite(n)))throw new TypeError('Quaternion: rotation must have nonzero finite norm');
+      matrix=matrixOf(I.rotationAxes(vec(rotation),rotation[3],n,vec(s)));
     }
     check(I.invertible(axes(matrix)), 'transform is singular or ill-conditioned');
-    return freeze({ position: Array.from(position), matrix });
+    return Object.freeze({position:Object.freeze(Array.from(position)),matrix:Object.freeze(matrix)});
   }
   const identity = () => ({ position: [0, 0, 0], matrix: M.id() });
   const point=(frame,p)=>unpack(I.point(frameOf(frame),vec(p))).map(numberValue);
@@ -57,7 +62,7 @@ export function hierarchy(I,load){
     check(Number.isFinite(determinant) && determinant !== 0, 'frame cannot be inverted at numeric precision');
     const result=I.inverse(frameOf(frame)),matrix=matrixOf(result.axes),position=unpack(result.offset).map(numberValue);
     check([...matrix, ...position].every(Number.isFinite), 'inverse exceeds numeric precision');
-    return freeze({matrix,position});
+    return Object.freeze({matrix:Object.freeze(matrix),position:Object.freeze(position)});
   }
   function reference(raw) {
     if (raw === null || raw === undefined) return null;

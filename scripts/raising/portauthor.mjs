@@ -695,9 +695,10 @@ export function planners(I,services,{id,own,record,equal,clone,freeze,expand,obj
 
 // Read immutable route and channel tables as data. Reject expressions,
 // spreads and shorthand fields instead of evaluating Studio modules.
-function literalTable(file,name){
+function literalTable(file,name,bindings={}){
   const tree=parse(source(file));
   function read(node){
+    if(ts.isIdentifier(node)&&Object.hasOwn(bindings,node.text))return bindings[node.text];
     if(ts.isStringLiteral(node))return node.text;
     if(ts.isNumericLiteral(node))return Number(node.text);
     if(ts.isPrefixUnaryExpression(node)&&node.operator===ts.SyntaxKind.MinusToken&&ts.isNumericLiteral(node.operand))
@@ -1621,6 +1622,400 @@ const num=x=>typeof x==='number'?x:NaN;
 export function surfaceServices(I,K,A,original){
   const V=I,makeBuilder=(...args)=>original('makeBuilder')(...args),makeSculpt=(...args)=>original('makeSculpt')(...args);
 `+body+`  return {splat,world,field};
+}
+`);
+}
+
+// Generate fixed validation sets from array literals at their use sites,
+// including inline lists in revision editors and named channel tables.
+function declaredList(file,scope,start){
+  const tree=parse(source(file)),matches=[];
+  function visit(node){
+    if(ts.isArrayLiteralExpression(node)&&node.getText().startsWith(start)){
+      let parent=node;
+      while(parent&&!ts.isFunctionDeclaration(parent))parent=parent.parent;
+      if(parent?.name?.getText()===scope&&node.elements.every(ts.isStringLiteral))
+        matches.push(node.elements.map(e=>e.text));
+    }
+    ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  if(matches.length!==1)throw Error('Expected a unique list in '+scope+' at '+start);
+  return matches[0];
+}
+{
+  const pack='p90-asset-packs',look='p90-asset-looks',hybrid='p23-hybrid-ownership';
+  const fields={
+    family:declaredList(pack,'reviseFamily',"['label'"),look:declaredList(pack,'reviseLook',"['label'"),
+    environment:declaredList(pack,'reviseEnvironment',"['label'"),
+    definition:declaredList(look,'definition',"['id'"),binding:declaredList(look,'bind',"['asset'"),
+    finding:declaredList(look,'paletteFinding',"['id'"),stage:literalTable(look,'stageRuleFields')
+  };
+  const channels=literalTable(hybrid,'channels'),kinds=literalTable(hybrid,'sourceKinds'),required=literalTable(hybrid,'requiredFor');
+  const defaults=literalTable(hybrid,'inputsFor',{channels});
+  const shapeEntries=table=>Object.entries(table).map(([key,names])=>
+    '    if key=="'+key+'" {return '+JSON.stringify(names)+';}').join('\n');
+  catalog('Policies',[
+    ['channels','()=>'+JSON.stringify(channels),[]],
+    ['fraction','value=>Number.isFinite(value)&&value>=0&&value<=1',[n]],
+    ['revision','x=>Number.isSafeInteger(x)&&x>0',[n]],
+    ['positiveWeight','x=>Number.isFinite(x)&&x>=0',[n]],
+    ['increment','n=>n+1',[n]],
+    ['amount','(strength,amount)=>strength*amount',[n,n]],
+    ['integerColor','c=>Number.isSafeInteger(c)&&c>=0&&c<=0xffffff',[n]],
+    ['packed','a=>Math.round(a[0]*255)*65536+Math.round(a[1]*255)*256+Math.round(a[2]*255)',[v]],
+    ['limits','(f,l,m,e,i)=>l<=128&&m<=256&&e<=128&&i<=64&&(f+l+m+e+i)>0',[n,n,n,n,n]],
+    ['revisionAction',"(found,prior,next)=>!found?'added':next<prior?'keptNewer':next===prior?'unchanged':'updated'",[b,n,n]],
+    ['blend','(order,weight,driver)=>order||weight||driver',[b,b,b]],
+    ['hybridSize','(sources,parts)=>sources>0&&sources<=256&&parts>0&&parts<=128',[n,n]],
+    ['stable','x=>Number.isSafeInteger(x)&&x>=0',[n]],
+    ['bounded','(x,count)=>Number.isSafeInteger(x)&&x>=0&&x<count',[n,n]],
+    ['safe','key=>key!==""&&key!=="constructor"&&key!=="prototype"&&key!=="__proto__"',[s]],
+    ['choice','(hash,total)=>hash/4294967296*total',[n,n]]
+  ],`
+${Object.entries({fields,kinds,defaults,required}).map(([name,table])=>'pub fn '+name+'(key:String)->List<String> {\n'+shapeEntries(table)+'\n    return [];\n}').join('\n')}
+`);
+}
+
+// Rewrite disjoint regions within one pinned source section. Paired
+// delimiters include the first token and preserve the following boundary.
+function adapterSection(file,start,end,changes){
+  return rewrite(portion(file,start,end),changes.map(([key,replacement])=>[
+    Array.isArray(key)?portion(file,...key):key,replacement
+  ]));
+}
+{
+  const families=adapterSection('p89-asset-families','  const has =','})(KIT);',[
+    [["  const name =","  const snapshot ="],"  const name=x=>typeof x==='string'&&I.name(x);\n"],
+    [['  const vector =','  function family('],''],
+    ['!Number.isSafeInteger(f.version) || f.version < 1','!I.revision(num(f.version))'],
+    ['!vector(f.bounds.min) || !vector(f.bounds.max) || f.bounds.min.some((v, i) => v > f.bounds.max[i])',
+      '!I.bounds(numbers(f.bounds.min),numbers(f.bounds.max))'],
+    ['!vector(socket.p) || !vector(socket.dir) || Math.hypot(...socket.dir) < 1e-9',
+      '!I.socket(numbers(socket.p),numbers(socket.dir))'],
+    [['    const seen = new Set(); let weight', '    return f;'],
+      `    const ids=new Map();
+    const issue=I.variants(f.variants.map(v=>{
+      const valid=!!(object(v)&&name(v.id)&&object(v.recipe)&&name(v.recipe.type));
+      if(valid&&v.weight===undefined)v.weight=1;
+      return {valid,id:intern(ids,v?.id),weight:num(v?.weight)};
+    }));
+    if(issue.code===1)throw Error('Invalid or duplicate asset variant in '+f.id);
+    if(issue.code===2)throw Error('Invalid variant weight: '+f.variants[issue.index].id);
+    if(issue.code===3)throw Error('Asset family needs a positive variant weight');
+`],
+    ['  A.assets = initial =>','  const assets = initial =>'],
+    ['const selected = f.variants.find(v => v.id === variant);','const selected = f.variants[find(f.variants,variant)];'],
+    [['      let value = hash(', '    };\n    reg.compatible'],
+      '      return f.variants[I.weighted(f.variants.map(v=>v.weight),hash(String(key),seed))];\n'],
+    ['a.kind === b.kind && (a.compatibility || a.kind) === (b.compatibility || b.kind) && a.requiredSockets.every(id => has(b.sockets, id))',
+      'I.compatible(a.kind===b.kind,(a.compatibility||a.kind)===(b.compatibility||b.kind),a.requiredSockets,Object.keys(b.sockets))'],
+    ['map = env.assetReplacements || {}, seen = new Set();','map = env.assetReplacements || {};'],
+    ['    reg.resolve = (doc, id) => {','    const layouts=new WeakMap();\n    reg.resolve = (doc, id) => {'],
+    [['      while (has(map, id))', '      const f = reg.get(id);\n      if (!f) throw new Error(\'Unknown asset family: \' + id);\n      return f;'],
+      `      if(has(map,id)){
+        let layout=layouts.get(map);
+        if(!layout){
+          const keys=Object.keys(map),index=new Map(keys.map((name,i)=>[name,i]));
+          const targets=[...keys],links=keys.map(key=>{
+            const next=map[key];
+            if(!index.has(next)){index.set(next,targets.length);targets.push(next);}
+            return {next:index.get(next),valid:reg.compatible(key,next)};
+          });
+          layout={targets,links,index};
+          if(compiling.has(map))layouts.set(map,layout);
+        }
+        const {links,index,targets}=layout;
+        const {code,index:slot}=I.resolve(links,index.get(String(id)));
+        id=targets[slot];
+        if(code===1)throw Error('Incompatible asset replacement: '+id+' → '+map[id]);
+        if(code===2)throw Error('Cyclic asset replacement');
+      }
+`]
+  ]);
+  const packs=adapterSection('p90-asset-packs','  const format =','  A.assetPacks =',[
+    ['Object.keys(node).sort()', 'ordered(Object.keys(node))'],
+    [['  const identifier =','  const object ='],'  const identifier=x=>I.identifier(chars(x),false);\n'],
+    ['!Number.isSafeInteger(value.revision) || value.revision < 1','!I.revision(num(value.revision))'],
+    [['    if (!Array.isArray(sourceFamilies)', "      throw Error('An asset pack needs"],
+      `    const sections=[sourceFamilies,sourceLooks,sourceMaterials,sourceEnvironments,sourceImages];
+    if(!sections.every(Array.isArray)||!I.limits(...sections.map(rows=>rows.length)))
+`],
+    ...[['looks','look'],['materials','material'],['environments','environment'],['environmentImages','image']].map(([rows,x])=>
+      ['new Set('+rows+'.map('+x+' => '+x+'.id)).size !== '+rows+'.length','!unique('+rows+'.map(row=>row.id))']),
+    ['environmentImages.reduce((total,image) => total+image.width*image.height,0) > 2097152',
+      '!I.withinBudget(environmentImages.map(image=>[image.width,image.height]))'],
+    ['new Set(ids).size !== ids.length','!unique(ids)'],
+    [['    const include = new Set(', '    const owner = new Map()'],
+      `    const keys=[...index.keys()],slots=new Map(keys.map((id,i)=>[id,i]));
+    const selected=ids??keys;
+    if(!selected.length)throw Error('An asset bundle needs at least one pack');
+
+`],
+    [['    for (const id of include)', '  }\n\n  function merge('],
+      `    const packsInOrder=[...index.values()];
+    const refs=packsInOrder.map(pack=>(pack.environments??[]).flatMap(env=>A.environments.references(env.settings)));
+    const edges=packsInOrder.map((pack,i)=>[
+      ...Object.keys(pack.replacements).map(key=>slots.get(owner.get(key))??index.size),
+      ...refs[i].map(ref=>slots.get(images.get(ref.asset)?.pack)??index.size)
+    ]);
+    const result=I.bundle(selected.map(key=>slots.get(key)),edges);
+    for(const i of result.read)for(const ref of refs[i])A.environments.requireImage(artwork,ref);
+    return freeze({format:bundleFormat,version:1,packs:result.packs.map(i=>packsInOrder[i])});
+`],
+    [['      if (previous && next.revision <', '    }\n    return freeze({packs:'],
+      `      const action=I.revisionAction(!!previous,previous?.revision??0,next.revision);
+      if(action==='unchanged'&&canonical(previous)!==canonical(next))
+        throw Error('Conflicting content for '+next.id+' revision '+next.revision);
+      if(action==='added'||action==='updated')index.set(next.id,next);
+      ({added,updated,unchanged,keptNewer})[action].push(next.id);
+`],
+    ['pack.families.findIndex(f => f.id === id)','find(pack.families,id)'],
+    ['looks.findIndex(look => look.id === id)','find(looks,id)'],
+    ['environments.findIndex(environment => environment.id === id)','find(environments,id)'],
+    [['    const fields = [\'label\',\'tags\'', "      throw Error('Asset revision needs"],
+      "    if(!object(changes)||!I.fields('family',Object.keys(changes)))\n"],
+    ...[['look','Look revision needs'],['environment','Environment revision needs']].map(([kind,error],i)=>
+      [["    if (!object(changes) || Object.keys(changes).some(key => !['label',"+(i?"'settings'":" 'params'"),"      throw Error('"+error],
+        "    if(!object(changes)||!I.fields('"+kind+"',Object.keys(changes)))\n"]),
+    ['previous.version + 1','I.increment(previous.version)'],['pack.revision + 1','I.increment(pack.revision)'],
+    ['pack.revision+1','I.increment(pack.revision)'],
+    ['new Set(enabled).size !== enabled.length','!unique(enabled)'],
+    ['const missing = [], replacements = Object.create(null);','const missing = [], writes=[];'],
+    ['else Object.assign(replacements, pack.replacements);','else for(const row of Object.entries(pack.replacements))writes.push(row);'],
+    ['      const scene = { environment:',
+      `      const ids=new Map(),slots=writes.map(([key])=>intern(ids,key));
+      const replacements=Object.fromEntries(I.writers(slots,ids.size).map(i=>writes[i]));
+      compiling.add(replacements);
+      const scene = { environment:`],
+    ['family.variants.some(item => item.id === variant)','find(family.variants,variant)>=0']
+  ]);
+  writeFileSync('web/portauthor-packs.mjs',banner+`
+import {lookServices} from './portauthor-looks.mjs';
+import {styleResolver} from './portauthor-templates.mjs';
+const num=x=>typeof x==='number'?x:NaN;
+const numbers=x=>Array.isArray(x)?Array.from(x,num):[];
+const chars=x=>typeof x==='string'&&x.length<=97?Array.from(x,c=>c.charCodeAt(0)):[];
+function intern(index,key){
+  if(!index.has(key))index.set(key,index.size);
+  return index.get(key);
+}
+export function installPackages(I,original,provide,data,catalog){
+  const {clone,hash}=data,{freeze}=original('KIT').authoring.data;
+  const compiling=new WeakSet();
+  const ordered=keys=>I.orderedKeys(keys.map(k=>Array.from({length:k.length},(_,i)=>k.charCodeAt(i)))).map(i=>keys[i]);
+  const unique=rows=>{
+    const seen=new Map();
+    return I.distinct(Array.from(rows,key=>intern(seen,key)));
+  };
+  const find=(rows,id)=>{
+    const index=typeof id==='string'?I.lookup(rows.map(row=>row.id),id):rows.length;
+    return index===rows.length?-1:index;
+  };
+  const looks=lookServices(I,original,{clone,freeze,chars,unique,num,numbers});
+  function familyServices(){
+    const {merge}=data;
+`+families+`    return assets;
+  }
+  const assets=familyServices();
+  const A={assets,looks,physicalMaterials:catalog.physicalMaterials,environments:catalog.environments};
+`+packs+`  const assetPacks={create,manifest,bundle,merge,reviseFamily,reviseLook,reviseEnvironment,savePaletteLook};
+  provide('KIT.authoring.assets',assets,{partial:true});
+  provide('KIT.authoring.styles.resolve',styleResolver(I,original('KIT')),{partial:true});
+  for(const [domain,methods] of Object.entries({assetPacks,looks}))
+    for(const [name,fn] of Object.entries(methods))
+      provide('KIT.authoring.'+domain+'.'+name,fn,{partial:name!=='override'});
+  return {...A,assetPacks};
+}
+`);
+}
+
+{
+  const look=adapterSection('p90-asset-looks','  const record =','  A.looks =',[
+    [["  const fraction =", "  const active ="],
+      `  const fraction=x=>I.fraction(num(x));
+  const swatch=x=>I.swatch(chars(x),numbers(x));
+  const hasBlend=x=>I.blend(x?.order!==undefined,x?.weight!==undefined,!!x?.driver);
+`],
+    ...[['definition','id','value'],['binding','asset','value'],['finding','id','value']].map(([kind,key,arg])=>{
+      const fn={definition:'definition',binding:'bind',finding:'paletteFinding'}[kind];
+      const names=declaredList('p90-asset-looks',fn,"['"+key+"'");
+      const exact=source('p90-asset-looks').match(/fields\(value,\s*\[['a-zA-Z, ]+\]\)/g)
+        .find(call=>call.replaceAll(' ','')==='fields(value,'+JSON.stringify(names).replaceAll('"',"'")+')');
+      if(!exact)throw Error('Expected a look field check for '+kind);
+      return [exact,"(record("+arg+")&&I.fields('"+kind+"',Object.keys("+arg+")))"];
+    }),
+    ['  const { substitute } = LookInputs;', '  const substitute=(value,params)=>lookTemplate(I,value,params);'],
+    ['assetId.test(value.id)','I.identifier(chars(value.id),true)'],
+    ['assetId.test(value.asset)','I.identifier(chars(value.asset),true)'],
+    ['parameter.test(name)','I.parameter(chars(name))'],
+    ['!Number.isSafeInteger(value.revision) || value.revision < 1','!I.revision(num(value.revision))'],
+    ['strength * (stack.amount ?? 1)','I.amount(strength,stack.amount??1)'],
+    [['    if (changes === undefined)', '  }\n\n  function stageRules'],
+      `    const prior=typeof base==='string'?{asset:base}:base;
+    const action=I.override(changes===undefined,typeof changes==='string'||changes===false||base===undefined||base===false,
+      !!record(changes),changes?.asset!==undefined&&changes.asset!==prior?.asset,!!record(changes?.params),
+      !!record(changes?.inputs),!!record(changes?.inputs?.params));
+    if(action===0)return base;
+    if(action===1)return changes;
+    if(action===2)throw Error('Expected a look binding override');
+    const bits=action-3;
+    return {...prior,...changes,...(bits&1&&{params:{...prior.params,...changes.params}}),
+      ...(bits&2&&{inputs:{...prior.inputs,...changes.inputs,
+        ...(bits&4&&{params:{...prior.inputs?.params,...changes.inputs.params}})}})};
+`],
+    [['    const rules = [];\n    if (stage', '  }\n\n  function ruleBinding'],
+      `    return I.stages(true,bound.stage!==undefined,hasBlend(bound),!!paletteStage,fallback!==undefined,
+      stage==='palette',!!stack,!!palette).map(kind=>kind==='stack'?{...scope,stage,stack}:
+        {...scope,stage:paletteStage??'palette',palette});
+`],
+    ['!fields(rule, stageRuleFields)',"!record(rule)||!I.fields('stage',Object.keys(rule))"],
+    ['rows.flatMap((row,i)=>(row?.includedPixels ?? row?.pixels)>0 ? [i] : [])',
+      'I.included(Array.from(rows,row=>Number(row?.includedPixels??row?.pixels)))'],
+    ['!Array.from(indices).every(i=>Number.isSafeInteger(i) && i>=0 && i<rows.length)','!I.indices(numbers(indices),rows.length)'],
+    ['new Set(indices).size !== indices.length','!unique(indices)'],
+    ['!Array.from(indices).every(i=>Number.isSafeInteger(i) && i>=0 && i<approved.palette.length)',
+      '!I.indices(numbers(indices),approved.palette.length)'],
+    ['Number.isSafeInteger(color) && color>=0 && color<=0xffffff','I.integerColor(num(color))'],
+    [['      const packed = new Set(', '      PixelLook.preparePalette({ palette:'],
+      `      const fallback=I.fallback(reservedColors.map(x=>typeof x==='string'?parseInt(x.slice(1),16):I.packed(x)));
+`]
+  ]);
+  writeFileSync('web/portauthor-looks.mjs',banner+`
+import {lookTemplate} from './portauthor-templates.mjs';
+export function lookServices(I,original,{clone,freeze,chars,unique,num,numbers}){
+  const K=original('KIT'),LookInputs=original('LookInputs'),RenderStages=original('RenderStages');
+  const TargetSelectors=original('TargetSelectors'),SurfaceLook=original('SurfaceLook');
+  const ColorStack=original('ColorStack'),PixelLook=original('PixelLook'),SplatEffects=original('SplatEffects');
+`+look+`  return {definition,bind,override,scene,material,paletteFinding};
+}
+`);
+}
+
+{
+  const body=adapterSection('p23-hybrid-ownership','  const format =','  A.hybridOwnership =',[
+    [['  const channels =','  const compiled ='],'  const channels=I.channels();\n'],
+    ["TargetSelectors.name(id) && !['__proto__', 'constructor', 'prototype'].includes(id)","typeof id==='string'&&I.safe(id,id.length,!!id.trim())"],
+    [['  const sameTarget =','  const target ='],''],
+    [['  const intersects =','  function prepare('],''],
+    [['!record(raw.sources) || !Object.keys(raw.sources)', "      throw new TypeError('Use a version 1 Ink hybrid"],
+      '!record(raw.sources) || !Array.isArray(raw.parts) || !I.limits(Object.keys(raw.sources).length,raw.parts.length))\n'],
+    ['!Object.values(sourceKinds).some(kinds => kinds.includes(source.kind))','!I.source(text(source.kind))'],
+    ['!sourceKinds[channel].includes(source.kind)','!I.owner(channel,source.kind)'],
+    ['item && Object.hasOwn(inputsFor, item.kind) && inputsFor[item.kind]','I.defaults(text(item?.kind))'],
+    ['!defaults || item.target','!defaults.length || item.target'],
+    [['        const uses = item.uses', "          throw new RangeError('Invalid channels for derived"],
+      `        const selected=item.uses??defaults;
+        const uses=Array.isArray(selected)?I.uses(item.kind,Array.from(selected,text)):[];
+        if(!uses.length)
+`],
+    ['uses: channels.filter(channel => uses.includes(channel))','uses'],
+    [['    const affected = declaration.parts', '    return freeze({ ...address'],
+      `    const items=[],rows=[];
+    for(const part of declaration.parts)for(const item of part.derived){
+      rows.push({source:part.owners[address.channel].source,channels:item.uses});
+      items.push(item);
+    }
+    const affected=I.affected(rows,owner.source,address.channel).map(i=>items[i]);
+`],
+    [['    return declaration.parts.some(', '  }\n\n  const revisionId'],
+      `    const targets=[];
+    for(const part of declaration.parts){
+      targets.push(part);
+      for(const item of part.derived)if(item.target)targets.push(item.target);
+      for(const channel of channels)targets.push(declaration.sources[part.owners[channel].source].target);
+    }
+    const address=t=>({object:text(t.object),part:text(t.part),wildcard:t.part===undefined});
+    return I.manages(address(scope),targets.map(address));
+`],
+    ['Number.isSafeInteger(value) && value >= 0',"typeof value==='number'&&I.stable(value)"],
+    [['      const same = old?.kind', '    }));\n    return freeze({ format:'],
+      `      const keys=new Map();
+      const index=value=>{
+        if(!keys.has(value))keys.set(value,keys.size);
+        return keys.get(value);
+      };
+      const destinations=new Map();
+      const destination=t=>{
+        const value=t?JSON.stringify([index(t.object),index(t.part)]):t;
+        if(!destinations.has(value))destinations.set(value,destinations.size);
+        return destinations.get(value);
+      };
+      const layout=row=>({object:index(row?.object),part:index(row?.part),kind:index(row?.kind),target:destination(row?.target)});
+      const pin=row=>({channel:row.channel,id:index(row.source),kind:index(row.kind),
+        target:destination(row.target),revision:index(row.revision)});
+      const change=I.plan(layout({object,part,kind,target}),layout(old),!!old,inputs.map(pin),(old?.inputs??[]).map(pin));
+      return {object,part,id,kind,...(target&&{target}),inputs,...change};
+`]
+  ]);
+  writeFileSync('web/portauthor-hybrid.mjs',banner+`
+const text=x=>typeof x==='string'?x:'';
+export function installHybrid(I,original,provide){
+  const {freeze}=original('KIT').procedural.data;
+`+body+`  const api={prepare,route,manages,plan,create};
+  for(const [key,fn] of Object.entries(api))provide('KIT.authoring.hybridOwnership.'+key,fn,{partial:true});
+  return api;
+}
+`);
+}
+
+{
+  const array=adapterSection('p23-scene-prefab-array','  const unit =','  A.prefabInstanceArray =',[
+    [['  const spaces =','  const record ='],''],
+    [['    if (!vector(count', "      throw new RangeError('An array needs"],
+      "    if(!I.layout(numbers(count),numbers(spacing),text(space)))\n"],
+    [['          row.axes.some(', "        throw new TypeError('Invalid retained prefab array"],
+      '          !I.axes(row.axes))\n'],
+    [['  function* cells(', '  function position('],
+      `  function cells(count){
+    if(!I.layout(numbers(count),[1,1,1],'world'))throw new RangeError('Invalid retained array cell count');
+    return I.cells(...count);
+  }
+
+`],
+    ['axes.reduce((point,axis,i) => V.mad(point,axis,cell[i]*spacing[i]),origin)','I.position(origin,axes,cell,spacing)'],
+    ['cell.some((index,axis) => index>=prior.count[axis])','I.outside(cell,prior.count)'],
+    [['      if (existing?.mirror)', '      const original = existing ?? template;'],
+      `      const reason=I.status(validId(instance),instance===source.instance,outside(cell),!!existing,!!existing?.mirror);
+      if(reason){
+        if(reason==='missing')report.cells.push({cell,instance,status:reason});
+        else report.conflicts.push({reason,instance,...(existing?.mirror?{}:{cell})});
+        continue;
+      }
+`],
+    ['V.sub(', 'I.shift('],
+    [['      const local = carrier ?', '      instances[id] = {...entry'],
+      '      const translation=I.translated(entry.transform?.translation??[0,0,0],displacement,carrier?.basis??[],carrier?.scale??1);\n']
+  ]);
+  const stamp=adapterSection('p23-scene-prefab-stamp','  const fields =','  A.prefabStamp =',[
+    [['        !Number.isSafeInteger(count)', "      throw new TypeError('Stamp a named"],
+      `        step!==undefined&&!coordinates(step,2)||typeof snapGrid!=='boolean'||
+        !I.stamp(num(count),step!==undefined,step?.[0]??0,step?.[1]??0,text(orientation),num(angle),num(normalOffset),
+          snapGrid,rounding!==undefined,text(rounding)))
+`],
+    [['worldMagnitude = Math.max(', '    const definitions = scene.prefabs'],
+      "worldMagnitude=I.magnitude(frame.plane.origin,point??[]);\n    const basis=I.basis(frame.axes.flat(),orientation==='plane',angle);\n"],
+    ['first.map((value,axis) => value+index*spacing[axis])','I.address(first,spacing,index)'],
+    ['V.mad(plane.point(frame,gridAt),frame.axes[2],normalOffset)','I.stage(plane.point(frame,gridAt),frame.axes[2],normalOffset)'],
+    ['V.sub(stage,M.app(basis,local))','I.anchored(stage,basis,local)']
+  ]);
+  writeFileSync('web/portauthor-layout.mjs',banner+`
+import {numericKernels} from './portauthor-values.mjs';
+const num=x=>typeof x==='number'?x:NaN;
+const text=x=>typeof x==='string'?x:'';
+const numbers=x=>Array.isArray(x)?Array.from(x,num):[];
+function arrays(I,K,A,freeze){
+`+array+`  return {check,plan};
+}
+function stamping(I,K,A,freeze){
+`+stamp+`  return {plan};
+}
+export function installLayout(functions,K,provide,services=K.authoring){
+  const I=numericKernels(functions),{freeze}=K.procedural.data;
+  const prefabInstanceArray=arrays(I,K,services,freeze),prefabStamp=stamping(I,K,services,freeze);
+  for(const [domain,methods] of Object.entries({prefabInstanceArray,prefabStamp}))
+    for(const [name,fn] of Object.entries(methods))
+      provide('KIT.authoring.'+domain+'.'+name,fn,{partial:true});
 }
 `);
 }

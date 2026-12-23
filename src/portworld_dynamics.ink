@@ -389,3 +389,25 @@ pub fn surface_fields(revision:Bool,friction:Bool,temperature:Bool)->List<String
     if temperature {fields=fields.push("temperature");}
     return fields.freeze();
 }
+
+record EventTime {time:f64,fraction:f64,}
+pub fn timing(at:f64,sample:f64,rate:f64)->EventTime {
+    return EventTime{time:at/rate,fraction:clamp(at-sample)};
+}
+pub fn contact_seconds(sample:f64,rate:f64)->f64 {return sample/rate;}
+pub fn bow_coefficients(stiffness:f64,slip:f64,kinetic:f64,stat:f64)->Bool {
+    return positive(stiffness)&&positive(slip)&&nonnegative(kinetic)&&nonnegative(stat)&&kinetic<=stat;
+}
+pub fn scrape_coefficients(friction:f64,grain_size:f64,roughness:f64)->Bool {
+    return nonnegative(friction)&&positive(grain_size)&&bounded(roughness,0f64,1f64);
+}
+pub fn chatter_coefficients(spacing:f64,duty:f64)->Bool {return positive(spacing)&&positive(duty)&&duty<=1f64;}
+pub fn event_light_id(id:String,names:List<String>)->String {
+    let start=string_concat("event-fx-",id);
+    return repeat_until(length(names),start,fn(name)=>!foldl(names,false,fn(existing)=>fn(hit)=>hit||existing==name),
+        fn(i)=>fn(name)=>string_concat(name,"-fx"));
+}
+pub fn sample_effects(started:Bool,ended:Bool,past:Bool,wrong_world:Bool,wrong_branch:Bool)->String {
+    if !started {return "stop";}
+    return if ended||past||wrong_world||wrong_branch {"skip"} else {"sample"};
+}

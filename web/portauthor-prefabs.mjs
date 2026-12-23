@@ -210,9 +210,19 @@ export function prefabServices(I,K,services,records){
       }
       for(const bake of row.bakes??[])if(bake.maps.texture?.tileset)put(bake.maps.texture.tileset);
     }
-    const keys=[...new Set(uses.map(u=>u.name))].sort(),slots=new Map(keys.map((k,i)=>[k,i]));
+    const slots=new Map();
+    for(const {name} of uses)if(!slots.has(name))slots.set(name,slots.size);
+    const keys=[...slots.keys()];
     const selected=I.requirements(keys.length,uses.map(({name,...row})=>({slot:slots.get(name),...row})));
-    return selected.length?selected.map(i=>keys[i]):definition.usesTilesets;
+    if(!selected.length)return definition.usesTilesets;
+    const names=selected.map(i=>keys[i]);
+    if(names.length===1)return names;
+    const codes=names.map(name=>{
+      if(name===undefined)return [65536];
+      const value=`${name}`;
+      return Array.from({length:value.length},(_,i)=>value.charCodeAt(i));
+    });
+    return I.sheetOrder(codes).map(i=>names[i]);
   }
   function indexedTargets(scene,before,after,mapAddress=(instance,table,name)=>[instance,name]){
     if(scene.parameterBindings===undefined)return [];

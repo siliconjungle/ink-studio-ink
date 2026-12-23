@@ -5,6 +5,15 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / interrupted state fades',K=>{
+    const state=x=>({schema:{lift:'positive',yaw:'radians',pos:'vector'},loop:true,keys:[
+      {time:0,value:{lift:x,yaw:2.9,pos:zeros}},{time:.8,value:{lift:1,yaw:-2.9,pos:axis}}]});
+    const graph=K.anim.stateGraph.create({states:{a:state(2),b:state(.5)},initial:'a',
+      transitions:[{from:'a',to:'b',after:.3,blend:.4},{from:'b',to:'a',after:.3,blend:.4}]});
+    const player=graph.instantiate();
+    let t=0;
+    return ()=>{const {lift,yaw,pos}=player.advance(t+=dt).values;return lift+yaw+pos[1];};
+  },128));
   add(...setup('Animation / banked convoy with wheelbase',K=>{
     const route=K.anim.route({length:Math.PI*2,closed:true,
       at:d=>({p:[Math.sin(d),.12*Math.sin(2*d),Math.cos(d)]})},{

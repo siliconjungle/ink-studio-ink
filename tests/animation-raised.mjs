@@ -55,6 +55,11 @@ isolated.tree.amplitude=0;
 assert.equal(Math.abs(follow(.2)),0);
 for(const key of ['stretch','stretchX','Scale','scale','scale3','rot','show','scale🌳',''])near(a.multiplies(key),b.multiplies(key),key);
 for(const a0 of [0,-0,180,-180,Infinity,-Infinity,NaN,-721,1e86,-1e121,-1e-20,.125,1e-9,Number.MAX_VALUE]){
+  near(a0+3*256+197*65536,numberValue(raised.frame_color([a0,3,197])),'frame RGB',0);
+  near(Number.isFinite(a0)&&a0>=-.9&&a0<=4,raised.fx_range(a0,-.9,4),'motion FX bounds');
+  near(Number.isFinite(a0)&&Math.abs(a0)<=1e4,raised.cage_coordinate(a0),'cage coordinates');
+  const phase=a0%3.25;
+  near(phase<0?phase+3.25:phase,numberValue(raised.timeline_mod(a0,3.25)),'timeline wrap',0);
   near(Number.isFinite(a0)&&a0>0,raised.route_positive(a0),'route bound');
   near(((a0%2.5)+2.5)%2.5,numberValue(raised.route_mod(a0,2.5)),'route distance wrap',0);
   near(Number.isFinite(a0)&&a0>=0&&a0<=1e12,raised.domain_time(a0),'domain time budget');

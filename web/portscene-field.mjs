@@ -1,3 +1,4 @@
+import {sampledSDFTrace} from './geometry-sampled.mjs';
 import {point as vec,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 
@@ -146,7 +147,7 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
     const normal = new Float32Array(size * 3), position = new Float32Array(size * 3);
     const objectId = new Uint32Array(size), materialId = new Uint32Array(size);
 
-    const sampled = P.geometry.sampledSDFTrace?.(source);
+    const sampled = sampledSDFTrace(source) ?? P.geometry.sampledSDFTrace?.(source);
     const tiles = bounds === undefined && size >= 1024 ? sampled?.tileRanges(view,focal,width,height) : undefined;
     const intervalPlan = raySolver === 'intervals' ? P.geometry.csgIntervalTrace(source) : null;
     // A ray can visit two endpoints per leaf. Bound that extra traversal

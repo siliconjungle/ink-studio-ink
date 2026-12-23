@@ -9,6 +9,19 @@ fn mul(a:r.Point,b:r.Point)->r.Point {return r.point(a.x*b.x,a.y*b.y,a.z*b.z);}
 fn div(a:r.Point,d:f64)->r.Point {return r.point(a.x/d,a.y/d,a.z/d);}
 fn maxAbs(a:r.Point)->f64 {return math.max(math.abs(a.x),math.max(math.abs(a.y),math.abs(a.z)));}
 pub fn scaled(m:r.Matrix,s:r.Point)->r.Matrix {return r.axes(mul(m.x,s),mul(m.y,s),mul(m.z,s));}
+// Scene frames require exact normalization, including compensated summation
+// of all four squared quaternion components before converting to row axes.
+pub fn rotationLength(x:f64,y:f64,z:f64,w:f64)->f64 {return math.hypot_all([x,y,z,w]);}
+pub fn rotationAxes(v:r.Point,scalar:f64,n:f64,s:r.Point)->r.Matrix {
+    let x=v.x/n;
+    let y=v.y/n;
+    let z=v.z/n;
+    let w=scalar/n;
+    return scaled(r.axes(
+        r.point(1f64-2f64*(y*y+z*z),2f64*(x*y-z*w),2f64*(x*z+y*w)),
+        r.point(2f64*(x*y+z*w),1f64-2f64*(x*x+z*z),2f64*(y*z-x*w)),
+        r.point(2f64*(x*z-y*w),2f64*(y*z+x*w),1f64-2f64*(x*x+y*y))),s);
+}
 pub fn invertible(m:r.Matrix)->Bool {
     let d=math.max(maxAbs(m.x),math.max(maxAbs(m.y),maxAbs(m.z)));
     return d>0f64 && math.abs(geo.det(r.axes(div(m.x,d),div(m.y,d),div(m.z,d))))>1e-12f64;

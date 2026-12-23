@@ -745,3 +745,32 @@ pub fn wallCost(points:f64,triangles:f64)->f64 {return raised.wallCost(points,tr
 pub fn signalAmount(average:f64,dt:f64)->f64 {return raised.signalAmount(average,dt);}
 pub fn distributed(scale:f64,measure:f64)->f64 {return raised.distributed(scale,measure);}
 pub fn normalFlux(level:f64,divisor:f64)->f64 {return raised.normalFlux(level,divisor);}
+
+record FineGrid {size:List<f64>,spacing:List<f64>,}
+pub fn fine_grid(size:List<f64>,spacing:List<f64>,factor:f64)->FineGrid {
+    return FineGrid{size:size.map(fn(x)=>x*factor),spacing:spacing.map(fn(x)=>x/factor)};
+}
+pub fn adjacent(key:f64,p:List<f64>,size:List<f64>)->List<f64> {
+    let strides=[1f64,get(size,0),get(size,0)*get(size,1)];
+    var result:Buffer<f64>=Buffer.empty();
+    for i in 0..3 {
+        let stride=get(strides,i);
+        let axis=get(p,i);
+        result=result.push(if axis>0f64 {key-stride} else {-1f64});
+        result=result.push(if axis+1f64<get(size,i) {key+stride} else {-1f64});
+    }
+    return result.freeze();
+}
+pub fn unpack_cell(row:List<f64>,values:List<f64>,channel:u32,background:f64)->List<f64> {
+    var out:Buffer<f64>=buffer(row);
+    var index:u32=channel;
+    for value in values {
+        out=out.set(index,value-background);
+        index=index+1;
+    }
+    return out.freeze();
+}
+pub fn cell_field(row:List<f64>,channel:u32,ambient:f64)->List<f64> {
+    if channel==4 {return [get(row,4),get(row,5),get(row,6)];}
+    return [if channel==1 {get(row,1)+ambient} else {get(row,channel)}];
+}

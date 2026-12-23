@@ -153,11 +153,11 @@ export function effects(I,{load,check,fields,id,vector,record,copy,unpack}){
     function sample(time, { world, stream, branch, throughTick = Infinity } = {}) {
       const at = load('KIT.procedural.takeTime').read(time), active = [];
       for (const { row, spec, start, end } of rows) {
-        if (load('KIT.procedural.takeTime').compare(at, start) < 0) break;
-        const source = row.source;
-        if (load('KIT.procedural.takeTime').compare(at, end) >= 0 || source.tick > throughTick || (world !== undefined && source.world !== world) ||
-          (branch && source.branch !== branch) ||
-          (world !== undefined && source.branch !== load('KIT.world').committedEvents.branchAt(stream, source.tick))) continue;
+        const source=row.source;
+        const decision=I.sample_effects(load('KIT.procedural.takeTime').compare(at,start)>=0,load('KIT.procedural.takeTime').compare(at,end)>=0,source.tick>throughTick,
+          world!==undefined&&source.world!==world,!!branch&&source.branch!==branch);
+        if(decision==='stop')break;
+        if(decision==='skip'||(world!==undefined&&source.branch!==load('KIT.world').committedEvents.branchAt(stream,source.tick)))continue;
         const age = load('KIT.procedural.takeTime').seconds(load('KIT.procedural.takeTime').sub(at, start)), remaining = load('KIT.procedural.takeTime').seconds(load('KIT.procedural.takeTime').sub(end, at));
         const amount=I.effect_amount(spec.gain,spec.attack,spec.release,age,remaining);
         active.push({ id: row.id, kind: row.kind, target: row.target ?? 'main', beatId: row.beatId,
@@ -211,8 +211,7 @@ export function effects(I,{load,check,fields,id,vector,record,copy,unpack}){
     const authored = scene.areaLights || [];
     const names = new Set(authored.map(light => light.id));
     const lights = visible(value, 'light', 16 - authored.length).map(row => {
-      let id = 'event-fx-' + row.id;
-      while (names.has(id)) id += '-fx';
+      const id=I.event_light_id(String(row.id),[...names].filter(name=>typeof name==='string'));
       names.add(id);
       const light=I.light(row.radius,row.intensity,row.amount);
       return { id, shape: 'disk', at: row.at, normal: [0, -1, 0], size: [light.size, light.size],

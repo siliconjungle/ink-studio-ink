@@ -45,6 +45,10 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
+  ['kn-frame-splats.js','palette','frame_color',['number[3]'],'map'],
+  ['phe-motion-fx.js','inRange','fx_range',[N,N,N]],
+  ['phg-animation-timeline.js','mod','timeline_mod',[N,N]],
+  ['p80zz-hybrid-cage.js','coordinate','cage_coordinate',[N]],
   ['kr-route-followers.js','mod','route_mod',[N,N]],
   ['kr-route-followers.js','positive','route_positive',[N]],
   ['phc-clip-sequence.js','xz','sequence_xz',['number[3]','number[3]']],
@@ -192,15 +196,23 @@ export function generateAnimation(api,layouts={}){
   const frames=files.get('kj-acts.js').get(Function.prototype.toString.call(api.KIT.acts.frames));
   assert.ok(frames,'Unknown or ambiguous source for KIT.acts.frames');
   lines.push('// KIT.acts.frames',emitNumberTable(frames,{name:'FR',id:'act_rows',width:6}),'');
-  for(const [file,local,id,types] of privateKernels){
+  for(const [file,local,id,types,sourceKind] of privateKernels){
     const ast=ts.createSourceFile(file,readFileSync(join(kit,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
     assert.equal(ast.parseDiagnostics.length,0);
     const candidates=[];
     function inspect(node){
       if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.name.text===local&&
-         node.parent.flags&ts.NodeFlags.Const&&node.initializer&&ts.isArrowFunction(node.initializer))
-        candidates.push(node.initializer);
-      if(ts.isFunctionDeclaration(node)&&node.name?.text===local)candidates.push(node);
+         node.parent.flags&ts.NodeFlags.Const&&node.initializer){
+        const fn=node.initializer;
+        if(!sourceKind&&ts.isArrowFunction(fn))candidates.push(fn);
+        // A reviewed array mapper can also be used by a streaming or
+        // paged caller. Preserve its lexical scope and tuple bindings.
+        if(sourceKind==='map'&&ts.isCallExpression(fn)&&!fn.questionDotToken&&
+           ts.isPropertyAccessExpression(fn.expression)&&!fn.expression.questionDotToken&&
+           fn.expression.name.text==='map'&&fn.arguments.length===1&&ts.isArrowFunction(fn.arguments[0])&&
+           fn.arguments[0].parameters.length===1)candidates.push(fn.arguments[0]);
+      }
+      if(!sourceKind&&ts.isFunctionDeclaration(node)&&node.name?.text===local)candidates.push(node);
       ts.forEachChild(node,inspect);
     }
     inspect(ast);

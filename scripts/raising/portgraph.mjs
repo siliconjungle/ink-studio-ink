@@ -999,7 +999,7 @@ pub fn graph_interval(times:List<f64>,time:f64)->Interval {
     var a:u32=0;
     var b:u32=length(times)-1;
     let t=numeric.max(at(times,0),numeric.min(at(times,b),time));
-    for pass in 0..14 {
+    for pass in 0..32 {
         if b-a>1 {
             let mid=number.uint32(floor(f64_from_u32(a+b)*0.5f64));
             if at(times,mid)<=t {a=mid;} else {b=mid;}
@@ -1129,6 +1129,13 @@ fn leftFirst(keys:List<tc.Ratio>,ids:List<u32>,left:u32,right:u32)->Bool {
     return tc.compare(a,b)<=0f64;
 }
 ${exactOrder}
+fn keyFirst(keys:List<f64>,ids:List<u32>,left:u32,right:u32)->Bool {
+    return at(keys,ids.at_or(left,0))<=at(keys,ids.at_or(right,0));
+}
+${exactOrder.replaceAll('tc.Ratio','f64').replaceAll('mergeKeys','mergeTimes')
+  .replaceAll('leftFirst','keyFirst').replace('graph_timeOrder','graph_keyOrder')
+  .replace('Graph array inputs are limited to 100000 elements.','Public tracks can exceed graph array limits.')
+  .replace('0..17','0..32').replace('width=width+width;','if width<length(keys) {width=width+width;}')}
 record Segment {at:tc.Ratio,rate:tc.Ratio,phase:tc.Ratio,cut:u32,}
 record Cue {at:tc.Ratio,rate:tc.Ratio,change:Bool,seek:tc.Ratio,jump:Bool,parent:Bool,}
 record Schedule {first:Segment,span:tc.Ratio,source:tc.Ratio,period:tc.Ratio,mode:String,reverse:Bool,}
@@ -1180,4 +1187,210 @@ pub fn graph_at(s:Schedule,segments:List<Segment>,time:tc.Ratio)->Sample {
 }
 `);
 writeFileSync(new URL('src/portgraph_timeline.ink',root),output.join('\n').trimEnd()+'\n');
+}
+
+// Raise service expressions to ordered calls on opaque port handles. The JS
+// bridge owns the actual values, including field closures and typed arrays.
+{
+output.splice(0,output.length,output[0],'module StudioGraphNodes;',...output.slice(2,5));
+output.push(`
+record Call {service:String,args:List<String>,dest:List<String>,}
+record Plan {inputs:List<String>,calls:List<Call>,keys:List<String>,values:List<String>,}
+pub fn graph_columns(present:List<Bool>)->List<u32> {
+    var i:u32=0;
+    var slots:Buffer<u32>=Buffer.empty();
+    for valid in present {
+        if valid {slots=slots.push(i);}
+        i=i+1;
+    }
+    return slots.freeze();
+}
+`);
+const file='kit/par-graph-assets.js',quote=JSON.stringify;
+const tree=ts.createSourceFile(file,readFileSync(new URL('node_modules/ink-studio/src/'+file,root),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const wanted=new Set(['Elements','Table','Transfer','Remap','Lineage','Mesh'].map(x=>'attribute'+x));
+function visit(node){
+  if(!ts.isPropertyAssignment(node)||!wanted.delete(node.name.text))return ts.forEachChild(node,visit);
+  const name=node.name.text,fn=node.initializer.properties.find(p=>p.name.text==='run');
+  const inputs=fn.parameters[0].name.elements.map(e=>e.name.text);
+  const steps=[],keys=[],values=[],scope=new Set(inputs);
+  function lower(expr,dest){
+    if(ts.isIdentifier(expr)&&scope.has(expr.text)&&!dest)return expr.text;
+    if(!ts.isCallExpression(expr)||!['P.attributes','A'].includes(expr.expression.expression?.getText()))
+      throw Error('Unknown attribute operation '+expr.getText());
+    const args=expr.arguments.map(arg=>{
+      if(name==='attributeMesh'&&arg.getText()==='{...options,...columns}')return 'merged';
+      return lower(arg);
+    });
+    dest??=['slot'+steps.length];
+    steps.push('Call{service:'+quote(expr.expression.name.text)+',args:'+quote(args)+',dest:'+quote(dest)+'}');
+    dest.forEach(key=>scope.add(key));
+    return dest[0];
+  }
+  function plan(){
+    return 'Plan{inputs:'+quote(inputs)+',calls:['+steps.join(',')+'],keys:'+quote(keys)+',values:'+quote(values)+'}';
+  }
+  const branches=[];
+  for(const statement of fn.body.statements){
+    if(ts.isVariableStatement(statement)){
+      for(const {name:binding,initializer:init} of statement.declarationList.declarations){
+        if(binding.text==='columns'&&init.getText()==='Object.fromEntries(Object.entries(domains).filter(([,value])=>value!==null))')continue;
+        if(binding.text==='A'&&init.getText()==='P.attributes')continue;
+        let expr=init;
+        while(ts.isConditionalExpression(expr)){
+          if(expr.condition.left.text!=='domain'||expr.condition.operatorToken.kind!==ts.SyntaxKind.EqualsEqualsEqualsToken||
+            !ts.isStringLiteral(expr.condition.right))throw Error('Unsupported lineage predicate');
+          lower(expr.whenTrue,[binding.text]);
+          branches.push({domain:expr.condition.right.text,call:steps.pop()});
+          expr=expr.whenFalse;
+        }
+        lower(expr,ts.isIdentifier(binding)?[binding.text]:binding.elements.map(e=>e.name.text));
+      }
+    }else if(ts.isReturnStatement(statement)){
+      for(const p of statement.expression.properties){
+        keys.push(p.name.text);
+        values.push(lower(p.initializer??p.name));
+      }
+    }else throw Error('Unsupported graph statement '+statement.getText());
+  }
+  const fallback=plan();
+  output.push('pub fn graph_'+name+'('+(branches.length?'domain:String':'')+')->Plan {');
+  for(const branch of branches){
+    steps[0]=branch.call;
+    output.push('    if domain=='+quote(branch.domain)+' {return '+plan()+';}');
+  }
+  output.push('    return '+fallback+';','}');
+}
+visit(tree);
+if(wanted.size)throw Error('Missing graph operations '+[...wanted]);
+raise('kernelTick','(time,dt)=>Math.floor(time/dt+1e-10)');
+raise('rebuild','s=>s.absent===true||s.config===true||s.commands===true||s.dt===true||s.seed===true||s.block===true||s.checkpoint===true',
+  undefined,'{absent:boolean,config:boolean,commands:boolean,dt:boolean,seed:boolean,block:boolean,checkpoint:boolean}');
+raise('rate','(raw,previous,wrap,elapsed)=>{const d=raw-previous;return (wrap>0?d-wrap*Math.floor(d/wrap+.5):d)/elapsed;}');
+raise('derive','s=>s.rate===true&&s.cut===false&&s.current===true&&s.previous===true',
+  undefined,'{rate:boolean,cut:boolean,current:boolean,previous:boolean}');
+output.push(`
+pub fn graph_ports(names:List<String>)->List<String> {
+    var ports:Buffer<String>=Buffer.empty();
+    for key in names {ports=ports.push(string_concat("solver/",key));}
+    return ports.freeze();
+}
+pub fn graph_magnitude(v:List<f64>)->f64 {return numeric.hypot_all(v);}
+pub fn graph_axis(v:List<f64>,length:f64)->List<f64> {
+    var axis:Buffer<f64>=Buffer.empty();
+    for x in v {axis=axis.push(number.divide(x,length));}
+    return axis.freeze();
+}
+pub fn graph_dot(axis:List<f64>,v:List<f64>)->f64 {
+    var i:u32=0;
+    var total:f64=0f64;
+    for x in axis {
+        total=number.add(total,number.multiply(x,v.at_or(i,0f64)));
+        i=i+1;
+    }
+    return total;
+}
+`);
+const render=declarations('kit/puim-render-sound-measurements.js');
+const channels=render('channels').arguments[0].properties;
+output.push('record Pass {size:u32,unit:String,depth:Bool,correspondence:Bool,}',
+  'pub fn graph_pass(name:String)->Pass {');
+for(const prop of channels){
+  const key=prop.name.text,[size,unit]=prop.initializer.elements.map(x=>x.text);
+  const depth=['normal','position','objectPosition'].includes(key);
+  output.push('    if name=='+quote(key)+' {return Pass{size:'+size+',unit:'+quote(unit)+',depth:'+depth+
+    ',correspondence:'+(size==='2'||key==='previousDepth')+'};}');
+}
+output.push('    return Pass{size:0,unit:"",depth:false,correspondence:false};','}');
+raise('canMeasure','s=>(s.correspondence===false||s.cut===false)&&(s.perSecond===false||s.interval===true)',
+  undefined,'{correspondence:boolean,cut:boolean,perSecond:boolean,interval:boolean}');
+raise('waveClock','(start,end,rate,steps)=>({dt:1/rate,time:start/rate,final:end/rate,steps:steps+(end-start)})');
+raise('gestureState','s=>s.score===true||s.checkpoint===true',undefined,'{score:boolean,checkpoint:boolean}');
+raise('gestureSeek','(tick,start,current)=>({allowed:tick>=start,rewind:tick<current})');
+raise('controllerRequest','s=>({valid:s.count>=1&&s.count<=4096&&(s.defaulted===true||s.dt>0),restore:s.keys>0})',
+  undefined,'{count:number,defaulted:boolean,dt:number,keys:number}');
+raise('aligned',declarations('kit/puii-sensor-recorders.js')('aligned').getText().replace('Number.EPSILON',String(Number.EPSILON)));
+output.push(`
+record Stats {min:f64,max:f64,peak:f64,rms:f64,}
+pub fn graph_stats(samples:List<f64>)->Stats {
+    var low:f64=samples.at_or(0,0f64);
+    var high:f64=low;
+    var scale:f64=0f64;
+    var squares:f64=0f64;
+    for v in samples {
+        low=numeric.min(low,v);
+        high=numeric.max(high,v);
+        let a=numeric.abs(v);
+        if a>scale {
+            let ratio=scale/a;
+            squares=squares*(ratio*ratio)+1f64;
+            scale=a;
+        } else {
+            if scale>0f64 {
+                let ratio=a/scale;
+                squares=squares+ratio*ratio;
+            }
+        }
+    }
+    return Stats{min:low,max:high,peak:scale,rms:scale*sqrt(squares/f64_from_u32(length(samples)))};
+}
+record Region {x:u32,y:u32,width:u32,height:u32,stride:u32,size:u32,}
+record Reduction {mode:String,above:f64,interval:f64,can:Bool,correspondence:Bool,projection:String,axis:List<f64>,component:u32,}
+record Reading {eligible:u32,used:u32,available:Bool,value:f64,}
+fn series(n:u32)->List<u32> {return buffer_fill(n,0).freeze().map_indexed(fn(i)=>fn(v)=>i);}
+fn project(values:List<f64>,at:u32,size:u32,r:Reduction)->f64 {
+    let missing=f64_from_bits(9221120237041090560);
+    if size==1&&r.projection=="scalar" {return values.at_or(at,missing);}
+    if size==1||r.projection=="scalar" {return missing;}
+    if r.projection=="component" {
+        if r.component>=size {return missing;}
+        return values.at_or(at+r.component,missing);
+    }
+    let a=values.at_or(at,missing);
+    let b=values.at_or(at+1,missing);
+    let v=if size==2 {[a,b]} else {[a,b,values.at_or(at+2,missing)]};
+    if r.projection=="magnitude" {return graph_magnitude(v);}
+    if length(r.axis)!=size {return missing;}
+    return graph_dot(r.axis,v);
+}
+record Acc {eligible:u32,used:u32,mass:f64,total:f64,low:f64,high:f64,peak:f64,}
+fn collect(s:Acc,r:Reduction,valid:Bool,amount:f64,raw:f64)->Acc {
+    if !valid||!is_finite(amount)||amount<=0f64||!is_finite(raw) {
+        return Acc{eligible:s.eligible+1,used:s.used,mass:s.mass,total:s.total,low:s.low,high:s.high,peak:s.peak};
+    }
+    let v=raw/r.interval;
+    let low=if s.used==0 {v} else {numeric.min(s.low,v)};
+    let high=if s.used==0 {v} else {numeric.max(s.high,v)};
+    let term=if r.mode=="fraction" {if v>=r.above {1f64} else {0f64}}
+        else {if r.mode=="rms" {v*v} else {v}};
+    return Acc{eligible:s.eligible+1,used:s.used+1,mass:s.mass+amount,total:s.total+term*amount,
+        low:low,high:high,peak:numeric.max(s.peak,numeric.abs(v))};
+}
+pub fn graph_render(g:Region,r:Reduction,values:List<f64>,scope:List<Bool>,valid:List<Bool>,weights:List<f64>)->Reading {
+    var s:Acc=Acc{eligible:0,used:0,mass:0f64,total:0f64,low:0f64,high:0f64,peak:0f64};
+    let xs=series(g.width);
+    for j in series(g.height) {
+        for i in xs {
+            let p=(j+g.y)*g.stride+i+g.x;
+            if scope.at_or(p,true) {
+                let validPixel=r.can&&valid.at_or(p,true);
+                let raw=if validPixel {project(values,p*g.size,g.size,r)} else {0f64};
+                s=collect(s,r,validPixel,weights.at_or(p,1f64),raw);
+            }
+        }
+    }
+    let available=r.can&&(s.used>0||r.mode=="fraction"&&!r.correspondence);
+    var value:f64=0f64;
+    if available {
+        if r.mode=="fraction" {value=s.total/f64_from_u32(g.width*g.height);}
+        if r.mode=="mean" {value=s.total/s.mass;}
+        if r.mode=="peak" {value=s.peak;}
+        if r.mode=="min" {value=s.low;}
+        if r.mode=="max" {value=s.high;}
+        if r.mode=="rms" {value=sqrt(s.total/s.mass);}
+    }
+    return Reading{eligible:s.eligible,used:s.used,available:available,value:value};
+}
+`);
+writeFileSync(new URL('src/portgraph_nodes.ink',root),output.join('\n').trimEnd()+'\n');
 }

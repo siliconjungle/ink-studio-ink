@@ -156,8 +156,8 @@ pub fn resolve(rows:List<Layer>)->List<Choice> {
     return out.freeze();
 }
 // Sort interned property names by UTF-16 code units, as Array.sort does.
-// Property schemas have at most 256 keys. Slots point into the caller's
-// property tables, so neither the first value nor a conflict gets cloned.
+// Return slots into the caller's tables, preserving identity and the input
+// order of distinct values with identical string representations.
 fn earlier(a:List<u32>,b:List<u32>)->Bool {
     let n=if length(a)<length(b) {length(a)} else {length(b)};
     let start:u32=0;
@@ -165,18 +165,41 @@ fn earlier(a:List<u32>,b:List<u32>)->Bool {
     if i==n {return length(a)<length(b);}
     return a.at_or(i,0)<b.at_or(i,0);
 }
-pub fn orderedKeys(keys:List<List<u32>>)->List<u32> {
-    var order:Buffer<u32>=buffer_fill(length(keys),0);
+record Runs {width:u32,order:List<u32>,}
+fn mergePass(keys:List<List<u32>>,runs:Runs)->Runs {
+    let n=length(keys);
+    let width=runs.width;
+    var start:u32=0;
+    var left:u32=0;
+    var right:u32=width;
+    var out:Buffer<u32>=Buffer.empty();
     var i:u32=0;
-    for key in keys {
-        var rank:u32=0;
-        for other in keys {
-            if earlier(other,key) {rank=rank+1;}
+    for unused in keys {
+        if i>=start+2*width {
+            start=i;
+            left=start;
+            right=start+width;
         }
-        order=order.set(rank,i);
+        let a=runs.order.at_or(left,n);
+        let b=runs.order.at_or(right,n);
+        if left>=start+width || (right<start+2*width && right<n && earlier(keys.at_or(b,[]),keys.at_or(a,[]))) {
+            out=out.push(b);
+            right=right+1;
+        } else {
+            out=out.push(a);
+            left=left+1;
+        }
         i=i+1;
     }
-    return order.freeze();
+    return Runs{width:2*width,order:out.freeze()};
+}
+pub fn orderedKeys(keys:List<List<u32>>)->List<u32> {
+    var order:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for unused in keys {order=order.push(i);i=i+1;}
+    let initial=Runs{width:1,order:order.freeze()};
+    let result=repeat_until(32,initial,fn(state)=>state.width>=length(keys),fn(step)=>fn(state)=>mergePass(keys,state));
+    return result.order;
 }
 // The adapter exposes property slots and JS identity. For object pairs,
 // the child slots have matching names unless a field is missing on the right.

@@ -185,7 +185,42 @@ for(const fps of [24,ratio(30000,1001)]){
     assert.deepEqual(ink({options},{time:0,take:current.at(frame)}),old({options},{time:0,take:legacy.at(frame)}));
   }
 }
-assert.equal(paths.size,18);
+for(const matrix of [identity,rotated,identity.slice(1),identity.map(n=>-n),
+  new Float32Array(identity),new Array(9),[...identity.slice(0,8),Infinity],null])
+  compare('orientation',fn=>fn(matrix));
+compare('create',fn=>{
+  const empty=fn({x:'number'});
+  assert.throws(()=>empty.sample(NaN),/Sample time must be finite/);
+  return [empty.duration,empty.keys,empty.sample(1)];
+});
+compare('create',fn=>{
+  const ease=[.3,1,.6,.9],v=base.v.slice();
+  const track=fn(channels,[{time:1,value:end},{time:0,value:{...base,v},ease}]);
+  const key=track.keys[0];
+  for(const value of [track,track.keys,key,key.value,key.value.v,key.ease])assert(Object.isFrozen(value));
+  v[0]=123;
+  ease[0]=.5;
+  assert.notEqual(track.sample(0).m,key.value.m);
+  assert.notEqual(track.sample(0).v,track.sample(0).v);
+  return [track.duration,track.keys,times.map(t=>track.sample(t))];
+});
+for(const args of [[{}],[null],[channels,null],[channels,[{time:0,value:base},{time:0,value:end}]]])
+  compare('create',fn=>fn(...args));
+compare('create',fn=>{
+  const track=fn({q:'quaternion'},[{time:0,value:{q:new Float32Array([0,0,0,3])}}]);
+  return [track.keys,track.sample(1)];
+});
+compare('create',fn=>fn({q:'quaternion'},[{time:0,value:{q:[1e308,1e308,1e308,1e308]}}]));
+compare('create',fn=>fn({x:'number',v:'vector'},[
+  {time:0,value:{x:-1e308,v:[-1e308]},ease:[.5,16,.5,16]},
+  {time:1,value:{x:1e308,v:[1e308]}}
+]).sample(.5));
+const long=Array.from({length:16388},(_,i)=>({time:16388-i,value:{x:i}}));
+compare('create',fn=>{
+  const track=fn({x:'number'},long);
+  return [track.duration,track.sample(16387.25),track.sample(2.2)];
+});
+assert.equal(paths.size,20);
 assert.equal(aliases,9);
 assert.equal(partials,0);
 assert.deepEqual(used,new Set(paths.keys()));

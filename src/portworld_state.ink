@@ -298,3 +298,20 @@ record Limits {rateLimited:Bool,rangeLimited:Bool,integralLimited:Bool,}
 pub fn limited(rows:List<Limits>)->Bool {
     return foldl(rows,false,fn(row)=>fn(found)=>found||row.rateLimited||row.rangeLimited||row.integralLimited);
 }
+
+record Axis {params:Params,previous:Prior,input:Input,}
+pub fn controller_step(mode:String,relay:Relay,axes:List<Axis>,dt:f64)->List<Step> {
+    return axes.map(fn(axis)=>step_axis(mode,axis.params,relay,axis.previous,axis.input,dt));
+}
+pub fn controller_bounds(lo:f64,hi:f64,imin:f64,imax:f64)->Bool {
+    return lo<=hi&&imin<=0f64&&imax>=0f64;
+}
+pub fn restore_members(generation:f64,next:f64,seen:Bool,count:u32,duplicates:List<Bool>)->Bool {
+    return generation<next&&!seen&&unique_members(count,duplicates);
+}
+pub fn loading_action(before:Bool,after:Bool)->String {
+    return if before==after {"keep"} else {if after {"check"} else {"unload"}};
+}
+pub fn matches_handle(generation:f64,requested:f64,same:Bool)->Bool {
+    return same&&generation==requested;
+}

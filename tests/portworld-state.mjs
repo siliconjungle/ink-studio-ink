@@ -53,13 +53,17 @@ function lifecycle(create){
   const args={actor,arrival,link:{from:{place:'a'},to:{place:'b'}},authored:{}};
   for(const patch of [{actor:{}},{actor:{...actor,id:'stale'}},{arrival:{...arrival,id:'wrong'}},{authored:{child:{}}}])
     out.push(store.planTravel({...args,...patch}));
-  api.unload(handle);
+  const unloaded=api.unload(handle);
+  assert.equal(api.unload(handle),unloaded);
   out.push(api.scene('a'),store.planTravel(args));
   api.restoreEntity(handle);
   const travel=store.planTravel(args);
   assert.equal(api.get('root').place,'a');
   out.push(travel.status,travel.entity,travel.commit(),api.scene('a'),api.scene('b'));
   const saved=api.checkpoint(),plan=store.planRestore(saved);
+  const duplicate={...saved,groups:[...saved.groups,saved.groups[0]]};
+  out.push(outcome(()=>store.planRestore(duplicate)));
+  assert.equal(api.get(handle.id),saved.groups[0]);
   out.push(api.despawn(handle),plan.view.scene('b'),api.scene('b'));
   out.push(outcome(()=>api.actor(handle)));
   plan.commit();

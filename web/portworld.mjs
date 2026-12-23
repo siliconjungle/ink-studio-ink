@@ -11,6 +11,7 @@ import {simulation} from './portworld-forecast.mjs';
 import {installPhysics} from './portworld-physics.mjs';
 import {installState} from './portworld-state.mjs';
 import {installDynamics} from './portworld-dynamics.mjs';
+import {installReview} from './portworld-review.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -22,6 +23,7 @@ export function install(studio){
   installPhysics(studio);
   installState(studio);
   installDynamics(studio);
+  installReview(studio);
 }
 
 export function installCore({ink,provide,original}){

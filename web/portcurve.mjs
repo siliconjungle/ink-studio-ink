@@ -3,6 +3,10 @@ import {installCellular} from './portcurve-cellular.mjs';
 import {filters} from './portcurve-filters.mjs';
 import {cells} from './portcurve-cells.mjs';
 import {plants} from './portcurve-plants.mjs';
+import {props} from './portcurve-props.mjs';
+import {visibility} from './portcurve-visibility.mjs';
+import {paper} from './portcurve-paper.mjs';
+import {competitive} from './portcurve-competitive.mjs';
 import {paths} from './portcurve-paths.mjs';
 import {lattice} from './portcurve-lattice.mjs';
 import {cultures} from './portcurve-cultures.mjs';
@@ -287,6 +291,10 @@ export function install(studio){
   installRetained(studio);
   installPipe(studio);
   installPlants(studio);
+  installProps(studio);
+  installVisibility(studio);
+  installPaper(studio);
+  installCompetitive(studio);
   installLattice(studio);
   installCultures(studio);
   installEcology(studio);
@@ -320,6 +328,30 @@ export function installCultures({ink,provide,load}){
 
 export function installLattice({ink,provide,load}){
   provide('KIT.procedural.growth.aggregate',lattice(ink('portcurve_lattice'),load).aggregate);
+}
+
+export function installVisibility({ink,provide,load}){
+  const api=visibility({...ink('portcurve_visibility'),...ink('portcurve_bands')},load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.procedural.routes.'+key,fn,{partial:key!=='fitHeightBands'});
+}
+
+export function installCompetitive({ink,provide,load}){
+  provide('KIT.procedural.growth.competitive',competitive(ink('portcurve_competitive'),load),{partial:true});
+}
+
+export function installPaper({ink,provide,load}){
+  for(const [key,fn] of Object.entries(paper(ink('portcurve_paper'),load)))
+    provide('KIT.paper.'+key,fn,{partial:key!=='finish'});
+}
+
+export function installProps({ink,provide,load}){
+  const {starter,...api}=props(ink('portcurve_props'),load);
+  for(const [key,fn] of Object.entries(api))provide('KIT.props.'+key,fn,{partial:true});
+  for(const key of ['with','only'])provide('KIT.props.starter.'+key,starter[key],{partial:true});
+  const partial=new Set(['stones','mushrooms','stump','litter','pot','log']);
+  for(const [key,prop] of Object.entries(starter.props))
+    provide('KIT.props.starter.props.'+key+'.make',prop.make,{partial:partial.has(key)});
 }
 
 export function installPlants({ink,provide,load}){

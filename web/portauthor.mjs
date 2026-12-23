@@ -1,3 +1,6 @@
+import {installLayout} from './portauthor-layout.mjs';
+import {installHybrid} from './portauthor-hybrid.mjs';
+import {installPackages} from './portauthor-packs.mjs';
 import {installMeshes} from './portauthor-meshes.mjs';
 import {installRevisions} from './portauthor-revisions.mjs';
 import {installCatalog} from './portauthor-catalog.mjs';
@@ -19,7 +22,9 @@ export function install({ink,provide,original}){
   const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
   installMeshes(ink('portauthor_pixels'),K,provide,records.data,original);
   installRevisions(ink('portauthor_revisions'),K,provide);
-  installCatalog(ink('portauthor_catalog'),original,provide,records.data);
+  const catalog=installCatalog(ink('portauthor_catalog'),original,provide,records.data);
+  installHybrid(ink('portauthor_hybrid'),original,provide);
+  installPackages(ink('portauthor_packages'),original,provide,records.data,catalog);
   installCache(ink('portauthor_cache'),provide);
   installGroups(ink('portauthor_groups'),K.authoring,records.data,provide);
   const paths=installPaths(ink('portauthor_paths'),provide);
@@ -34,14 +39,14 @@ export function install({ink,provide,original}){
   const localKit={authoring:K.authoring,procedural:K.procedural,meshTopology:K.meshTopology,sceneGraph:K.sceneGraph,
     world:{data:records.world},diorama:{solidBounds:K.diorama.solidBounds,solidFrames:{inverse:prefabs.inverse}}};
   Object.assign(services,installCore({ink,provide,original},sheets,prefabs,localKit),{tilesets:sheets});
+  installLayout(ink('portauthor_layout'),K,provide,services);
   services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provide,services);
 }
 
 export function installPrefabs(I,K,provide,services=K.authoring,records={world:K.world.data,data:K.procedural.data}){
   const api=prefabServices(I,K,services,records);
-  // Requirements still order and intern sheet names in JS. Scene review,
-  // import resolution, and edit reports also use the host's model services.
-  const full=new Set(['origin','placements','checkProvenance','read','orient','assetSocket']);
+  // Scene review, import resolution and edit reports use host model services.
+  const full=new Set(['origin','placements','checkProvenance','read','orient','assetSocket','tilesetRequirements']);
   for(const domain of ['scenePrefabs','prefabBillboards','sceneInstances'])
     for(const [key,fn] of Object.entries(api[domain]))
       provide('KIT.authoring.'+domain+'.'+key,fn,{partial:!full.has(key)});

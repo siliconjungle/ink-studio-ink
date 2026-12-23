@@ -158,10 +158,11 @@ near(...pair(prepare).map(fn=>{
   assert.equal(test(fx+'paint',{P:palette,renderSdfSources:()=>[far]},value,palette).marks[0].samples,0);
   near(...pair(fx+'optics').map(fn=>{
     const row=value.active.find(row=>row.kind==='light');
-    const scene={areaLights:[{id:'event-fx-'+row.id}]};
+    const scene={areaLights:[{id:'event-fx-'+row.id},{id:'event-fx-'+row.id+'-fx'}]};
     fn(scene,value);
     const {shapedAtmosphere,...rest}=scene;
     assert.equal(shapedAtmosphere.length,1);
+    assert.equal(scene.areaLights.at(-1).id,'event-fx-'+row.id+'-fx-fx');
     return [rest,Object.keys(shapedAtmosphere[0])];
   }),'lights and fog');
   const recording=original.KIT.world.runtime.create({id:'town'}).recording();

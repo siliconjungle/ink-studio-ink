@@ -16,7 +16,7 @@ export function installServices({ink,provide,load}){
     }
   }
   group('KIT.sceneGraph',hierarchy,
-    ['transform','compose','inverse','point','reference','create','attach','fromRig','fromDiorama'],['point','reference']);
+    ['transform','compose','inverse','point','reference','create','attach','fromRig','fromDiorama'],['transform','compose','inverse','point','reference']);
   group('KIT.procedural.sectionMeshes',sections,
     ['create','compile','plan','sweep','loft','revolve','revision','anchor']);
   group('KIT.procedural.sparseVolume',sparse,

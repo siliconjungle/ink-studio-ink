@@ -33,7 +33,10 @@ function fail([ref,fn],...args){
   assert.throws(()=>fn(...args),{name:error.name,message:error.message});
 }
 const base=same(G('transform'),{position:new Float32Array([1,2,3]),rotation:[.1,.2,.3,.9],scale:[1,-2,.5]});
-assert.ok(Object.isFrozen(base.matrix));
+assert.ok(Object.isFrozen(base)&&Object.isFrozen(base.position)&&Object.isFrozen(base.matrix));
+for(const rotation of [[0,0,0,0],[1,2,3],[1e-12,0,0,0],[Infinity,0,0,1],Array(4).fill(Number.MAX_VALUE)])
+  fail(G('transform'),{rotation});
+same(G('transform'),{rotation:new Float64Array([1e300,-1e299,1e298,1e300])});
 const shear=same(G('transform'),{matrix:[1,.2,.4,0,1,.5,.3,0,1]});
 for(const frame of [base,shear,same(G('transform'))]){
   same(G('point'),frame,vec());
@@ -226,7 +229,7 @@ same(T('bind').map((fn,i)=>()=>{
 }));
 assert.equal(entries.size,41);
 assert.equal(tested.size,entries.size);
-assert.deepEqual(full,new Set(['KIT.sceneGraph.point','KIT.sceneGraph.reference',
+assert.deepEqual(full,new Set(['KIT.sceneGraph.transform','KIT.sceneGraph.compose','KIT.sceneGraph.inverse','KIT.sceneGraph.point','KIT.sceneGraph.reference',
   ...['ramp','valueOf','correspondence','editBounds','window','into','isUv'].map(k=>'KIT.procedural.surfaceState.'+k)]));
 console.log('Compared',tested.size,'paths,',full.size,'fully converted,',entries.size-full.size,'partial');
 report();

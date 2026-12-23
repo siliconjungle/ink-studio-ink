@@ -340,4 +340,23 @@ export function workloads(add){
       return hit.distance+hit.point[0];
     };
   },{minSamples:32});
+  add('geometry/multi-source mesh paths',({KIT:{procedural:{geometry}}})=>{
+    const points=Array.from({length:256},(_,i)=>[i%16,Math.sin(i*.2),i>>4]),faces=[];
+    for(let i=0;i<240;i++)if(i%16!==15)faces.push([i,i+1,i+17,i+16]);
+    return i=>{
+      const paths=geometry.meshPaths({points,faces},{sources:[i&15,255]});
+      return paths.distances[120]+paths.path(98).indices.length;
+    };
+  },{minSamples:8});
+  add('geometry/blend joint influences',({KIT:{procedural:{geometry}}})=>{
+    const points=Array.from({length:64},(_,i)=>[i%8,i>>3,0]),faces=[];
+    for(let i=0;i<56;i++)if(i%8!==7)faces.push([i,i+1,i+9],[i,i+9,i+8]);
+    const partTags=points.map(([x])=>x<4?'forearm':'hand');
+    const weights=partTags.map(part=>[[part,1]]);
+    const zones=[{a:'forearm',b:'hand',center:[3.5,3.5,0],radius:2}];
+    return i=>{
+      const skin=geometry.modelSkin.blend({points,faces,partTags},weights,zones,2+i%3);
+      return skin[27][0][1]+skin[28][1][1];
+    };
+  },{minSamples:8});
 }

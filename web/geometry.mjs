@@ -26,6 +26,8 @@ import {triangulation} from './geometry-delaunay.mjs';
 import {patchSampling} from './geometry-patch.mjs';
 import {plans} from './geometry-plans.mjs';
 import {sampledFields} from './geometry-sampled.mjs';
+import {indexedPaths} from './geometry-paths.mjs';
+import {modelParts} from './geometry-model.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -224,6 +226,14 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const clipping={...planeClipping(ink('geometry_planes')),...meshClipping(ink('geometry_trim'),procedures.builder)};
   const planar={...triangulation(ink('geometry_delaunay'),data),...footprints.geometry};
   const sampled=sampledFields(ink('geometry_sampled'),ink('geometry_sampled_trace'),ink('geometry_sampled_tiles'));
+  const indexed=indexedPaths(ink('geometry_paths'),load);
+  provide('KIT.procedural.geometry.topology',indexed.topology);
+  // distanceAt samples through the shared mesh attribute service.
+  provide('KIT.procedural.geometry.meshPaths',indexed.meshPaths,{partial:true});
+  const details=modelParts(ink('geometry_skin'),ink('geometry_guides'),ink('geometry_parts'));
+  for(const [name,fn] of Object.entries(details.modelSkin))provide('KIT.procedural.geometry.modelSkin.'+name,fn);
+  provide('KIT.procedural.geometry.guideModelTopology',details.guideModelTopology);
+  provide('KIT.procedural.geometry.analyticModelPart',details.analyticModelPart);
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);

@@ -11,7 +11,9 @@ export function installTimeline({ink,provide,load}) {
     .map(([key,fn])=>[key.slice(6),fn]));
   const expose=(name,fn,partial=false)=>provide('KIT.procedural.animationGraph.'+name,fn,{partial});
   const operation=(name,kind,fn,partial=false)=>provide('KIT.procedural.graph.operations.anim%2E'+name+'.'+kind,fn,{partial});
-  const {track,cueTrack,orientation}=keyTracks(K);
+  const {create,track,cueTrack,orientation}=keyTracks(K);
+  provide('KIT.anim.keyframeTrack.create',create,{partial:false});
+  provide('KIT.anim.keyframeTrack.orientation',orientation,{partial:false});
   const T=timeServices(load);
   const validRate = rate => rate === 0 || range(rate, 1e-5, 1e5);
   function compileCues(cues,phase,rate,delay) {

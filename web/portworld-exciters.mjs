@@ -15,6 +15,7 @@ export function exciters(I,{load,check,record,id,own,vector,fields,equal,integer
   const hash=(...args)=>load('KIT.procedural.data.hash')(...args);
   const C={sample:(...args)=>load('KIT.world.contactSamples.sample')(...args),
     tangent:(v,n)=>unpack(I.tangent(pack(v),pack(n)))};
+  const n=v=>typeof v==='number'?v:NaN;
   const lengthOf=v=>num(I.magnitude(pack(v)));
   const scale=(v,k)=>unpack(I.scaled(pack(v),k));
   function compile(plan){
@@ -65,16 +66,15 @@ export function exciters(I,{load,check,record,id,own,vector,fields,equal,integer
       if(track.keys[0]?.at!==start)track.keys.unshift({...defaults,load,at:start});
       if(kind==='bow'){
         const {stiffness=22000,staticFriction=.9,kineticFriction=.34,slipScale=.14}=row;
-        check(positive(stiffness)&&positive(slipScale)&&nonnegative(kineticFriction)&&nonnegative(staticFriction)&&
-          kineticFriction<=staticFriction,'Invalid bow coefficients on '+name);
+        check(I.bow_coefficients(n(stiffness),n(slipScale),n(kineticFriction),n(staticFriction)),'Invalid bow coefficients on '+name);
         Object.assign(track,{stiffness,staticFriction,kineticFriction,slipScale});
       }else if(kind==='scrape'){
         const {friction=.44,grain=.0015,roughness=.65}=row;
-        check(nonnegative(friction)&&positive(grain)&&nonnegative(roughness)&&roughness<=1,'Invalid scrape coefficients on '+name);
+        check(I.scrape_coefficients(n(friction),n(grain),n(roughness)),'Invalid scrape coefficients on '+name);
         Object.assign(track,{friction,grain,roughness});
       }else{
         const {spacing=.003,duty=.18}=row;
-        check(positive(spacing)&&positive(duty)&&duty<=1,'Invalid chatter spacing or duty on '+name);
+        check(I.chatter_coefficients(n(spacing),n(duty)),'Invalid chatter spacing or duty on '+name);
         Object.assign(track,{spacing,duty});
       }
       return track;
@@ -121,7 +121,7 @@ export function exciters(I,{load,check,record,id,own,vector,fields,equal,integer
     function view(){
       const values=Object.fromEntries(tracks.map(({name,kind,index,normal})=>[name,{kind,active:active[index]===1,
         normal:normal.slice(),...Object.fromEntries(signals.map(key=>[key,Array.from(last[key].subarray(index*3,index*3+3))]))}]));
-      return {sample:cursor,time:cursor/sampleRate,tracks:values};
+      return {sample:cursor,time:I.contact_seconds(cursor,sampleRate),tracks:values};
     }
 
     function process(count,{collect=true,collectEvents=true,controls={}}={}){
@@ -149,7 +149,7 @@ export function exciters(I,{load,check,record,id,own,vector,fields,equal,integer
         if(!collectEvents)return;
         check(events.length<8192,'Contact block exceeded its event budget; split the block');
         events.push(C.sample({kind:track.kind,track:track.name,phase,point:shape.point,slip:shape.slip,
-          normal:track.normal,interval,impulse},{time:at/sampleRate,sample,fraction:Math.max(0,Math.min(1,at-sample))}));
+          normal:track.normal,interval,impulse},{...I.timing(at,sample,sampleRate),sample}));
       }
 
       function drive(track,index){

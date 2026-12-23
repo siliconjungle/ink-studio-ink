@@ -142,7 +142,7 @@ pub fn graph_interval(times:List<f64>,time:f64)->Interval {
     var a:u32=0;
     var b:u32=length(times)-1;
     let t=numeric.max(at(times,0),numeric.min(at(times,b),time));
-    for pass in 0..14 {
+    for pass in 0..32 {
         if b-a>1 {
             let mid=number.uint32(floor(f64_from_u32(a+b)*0.5f64));
             if at(times,mid)<=t {a=mid;} else {b=mid;}
@@ -303,6 +303,45 @@ pub fn graph_timeOrder(keys:List<tc.Ratio>)->List<u32> {
     for pass in 0..17 {
         if width<length(keys) {ids=mergeKeys(keys,ids,width);}
         width=width+width;
+    }
+    return ids;
+}
+
+fn keyFirst(keys:List<f64>,ids:List<u32>,left:u32,right:u32)->Bool {
+    return at(keys,ids.at_or(left,0))<=at(keys,ids.at_or(right,0));
+}
+fn mergeTimes(keys:List<f64>,ids:List<u32>,width:u32)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var left:u32=0;
+    var right:u32=width;
+    var middle:u32=width;
+    var end:u32=width+width;
+    var at:u32=0;
+    for unused in ids {
+        if at==end {
+            left=at;
+            right=at+width;
+            middle=right;
+            end=middle+width;
+        }
+        if left<middle&&(right>=end||right>=length(ids)||keyFirst(keys,ids,left,right)) {
+            out=out.push(ids.at_or(left,0));
+            left=left+1;
+        } else {
+            out=out.push(ids.at_or(right,0));
+            right=right+1;
+        }
+        at=at+1;
+    }
+    return out.freeze();
+}
+pub fn graph_keyOrder(keys:List<f64>)->List<u32> {
+    var ids:List<u32>=keys.map_indexed(fn(i)=>fn(v)=>i);
+    var width:u32=1;
+    // Public tracks can exceed graph array limits.
+    for pass in 0..32 {
+        if width<length(keys) {ids=mergeTimes(keys,ids,width);}
+        if width<length(keys) {width=width+width;}
     }
     return ids;
 }

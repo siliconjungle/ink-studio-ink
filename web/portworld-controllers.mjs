@@ -40,7 +40,7 @@ export function controllers(I,{check,id,record,copy,equal,own,fields,finite,inte
     const imin=values(settings.integralMin,-Infinity,'integral minimum'),imax=values(settings.integralMax,Infinity,'integral maximum');
     const start=values(definition.initial,undefined,'initial output');
     for(let i=0;i<size;i++){
-      check(min[i]<=max[i]&&imin[i]<=0&&imax[i]>=0,'Controller bounds must be ordered and integral limits must cover zero');
+      check(I.controller_bounds(min[i],max[i],imin[i],imax[i]),'Controller bounds must be ordered and integral limits must cover zero');
       if(start[i]===undefined)start[i]=I.start_value(mode,active,{low,high,on,off},min[i],max[i]);
       check(start[i]>=min[i]&&start[i]<=max[i],'Initial controller output is outside its bounds');
     }
@@ -83,15 +83,17 @@ export function controllers(I,{check,id,record,copy,equal,own,fields,finite,inte
       'Controller step needs a positive interval and finite inputs matching its ports');
       const goal=parts(input.target,size), measured=input.measurement===undefined?null:parts(input.measurement,size);
       const feed=parts(input.feedForward??zero,size);
-      const axes=state.axes.map((prior,i)=>{
+      const axes=I.controller_step(mode,{low,high,on,off},state.axes.map((prior,i)=>{
         const target=goal[i],measurement=measured?.[i]??null,feedForward=feed[i];
         const params={lo:min[i],hi:max[i],rise:rise[i],fall:fall[i],constant:timeConstant[i],
           kp:kp[i],ki:ki[i],kd:kd[i],bias:bias[i],tau:tau[i],imin:imin[i],imax:imax[i]};
         const previous={value:prior.value,integral:prior.integral,derivative:prior.derivative,active:prior.active,
           observed:prior.measurement!==null,measurement:prior.measurement??0};
         const input={target,measurement:measurement??0,feed:feedForward,observed:measurement!==null};
-        const {status,value,raw,error,proportional,integral,derivative,active,rateLimited,rangeLimited,integralLimited}=
-          I.step_axis(mode,params,{low,high,on,off},previous,input,dt);
+        return {params,previous,input};
+      }),dt).map((step,i)=>{
+        const target=goal[i],measurement=measured?.[i]??null,feedForward=feed[i];
+        const {status,value,raw,error,proportional,integral,derivative,active,rateLimited,rangeLimited,integralLimited}=step;
         check(status!==1,'Controller PID exceeded numeric range on axis '+i);
         check(status===0,'Controller exceeded numeric range on axis '+i);
         return {value,raw,target,measurement,error,proportional,integral,derivative,feedForward,active,

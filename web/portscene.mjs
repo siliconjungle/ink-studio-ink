@@ -1,3 +1,4 @@
+import {installConstruction} from './portscene-construction.mjs';
 import {installServices} from './portscene-services.mjs';
 import {scene} from './portscene-mesh.mjs';
 import {raster} from './portscene-raster.mjs';
@@ -11,6 +12,7 @@ import {paperNodes} from './portscene-paper.mjs';
 import {textileNodes} from './portscene-textile.mjs';
 
 export function install({ink,provide,original,load}){
+  installConstruction({ink,provide,load,original});
   installServices({ink,provide,load});
   const I=ink('portscene_core');
   const host={load,KIT:original('KIT'),AreaLights:{prepare:(...args)=>load('AreaLights.prepare')(...args)}};
