@@ -249,6 +249,9 @@ lift('pixelGreen','(c>>8)&255','c',2);
 lift('pixelBlue','c&255','c',2);
 lowermip();
 streamMip();
+// Keep the conversion table local to the first texture that needs it.
+replace('const linearByte=Float32Array.from({length:256},(_,n)=>linear(numberValue(I.byteScale(n))));','let linearByte;');
+replace('value => linearByte[value]', 'value => (linearByte??=Float32Array.from({length:256},(_,n)=>linear(numberValue(I.byteScale(n)))))[value]');
 finish('mip','build,settings,texture,scanFrame,filterNormal,fromSRGBByte,levelAt,sample,shade');
 select('look-inputs','record fields text type matches clamp substitute validateDriver validate readQuery sample session resolve');
 replace("Object.keys(value).length !== 1 || typeof name !== 'string'","invalidParameter(Object.keys(value).length,typeof name)");

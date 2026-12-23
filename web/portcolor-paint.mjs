@@ -1,6 +1,8 @@
 // Retained row ownership, scene records and spatial Map follow Studio paint-corrections.js.
 export function paint(I,colors) {
-  const linear = colors.prepare('srgb', 'srgb-linear'), display = colors.prepare('srgb-linear', 'srgb');
+  let decode,encode;
+  const linear=rgb=>(decode??=colors.prepare('srgb','srgb-linear'))(rgb);
+  const display=(rgb,out)=>(encode??=colors.prepare('srgb-linear','srgb'))(rgb,out);
   const marker = -1618033; // Reserved range slot on stationary correction splats.
   const idOK=id=>typeof id==='string'&&id.length<=64&&I.identifier(Array.from(id,c=>c.charCodeAt(0)));
   const record = value => value && typeof value === 'object' && !Array.isArray(value);

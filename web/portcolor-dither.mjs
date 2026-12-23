@@ -22,7 +22,8 @@ export function noiseFactory(I){
 
 export function dithering(I,P,ColorSpace,freeze,load,noise) {
   const blueNoise=noiseFactory(noise);
-  const linear = ColorSpace.prepare('srgb', 'srgb-linear');
+  let convert;
+  const linear = rgb => (convert??=ColorSpace.prepare('srgb','srgb-linear'))(rgb);
   const lab = ColorSpace.toOKLab;
   const hex=rgb=>'#'+I.pack(...rgb.map(n=>I.sat(n))).toString(16).padStart(6,'0');
   const distance=P.delta;

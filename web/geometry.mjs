@@ -77,7 +77,7 @@ export function math(I){
     },
     turnOf:(m,start,n)=>rows(I.turnOf(axes(m),start?axes(start):I.id(),Math.max(0,Math.ceil(n||8))))
   };
-  let state=I.seed(0);
+  let state,tau;
   const ease={};
   for(const name of ['linear','smooth','in','out','in3','out3','inout3','back','elastic','bounce','step'])
     ease[name]=x=>I.ease(name,x);
@@ -112,10 +112,10 @@ export function math(I){
     return body;
   }
   return {
-    V,M,clamp:I.clamp,frac:I.frac,mix:I.mix,TAU:I.tau(),ease,kf,spring,
+    V,M,clamp:I.clamp,frac:I.frac,mix:I.mix,get TAU(){return tau??=I.tau();},ease,kf,spring,
     settle:(age,duration,speed,damping)=>numberValue(I.settle(age,duration,speed,damping)),
     seed(n){state=I.seed(n>>>0);},
-    rnd(){const draw=I.rnd(state);state=draw.state;return draw.value;},
+    rnd(){const draw=I.rnd(state??I.seed(0));state=draw.state;return draw.value;},
     hash:(a,b,c)=>numberValue(I.hash(a===undefined?NaN:a,b||0,c||0)),
     wobble:(t,cycles=2)=>numberValue(I.wobble(t,cycles))
   };
@@ -269,7 +269,11 @@ export function install({ink,compiledModule,provide:register,original,load}){
     ['KIT.procedural.spatial',space],
     ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])
     for(const [key,fn] of Object.entries(set))provide(path+'.'+key,fn);
-  for(const [name,field] of Object.entries(kit)){
+  for(const name of Object.keys(kit)){
+    // The original constant is already exposed. Enumerating its getter
+    // would load the math runtime before any geometry was requested.
+    if(name==='TAU')continue;
+    const field=kit[name];
     if(typeof field==='function')provide('KIT.'+name,field);
     else if(typeof field==='object')for(const [key,fn] of Object.entries(field))provide('KIT.'+name+'.'+key,fn);
   }

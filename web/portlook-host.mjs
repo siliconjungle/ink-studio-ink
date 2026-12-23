@@ -1331,13 +1331,13 @@ const mip=(()=>{
   const bound=(n,lo,hi)=>numberValue(I.bound(hi,lo,n));
   const linear=n=>numberValue(I.linear(n));
   const display=n=>numberValue(I.display(n));
-  const linearByte=Float32Array.from({length:256},(_,n)=>linear(numberValue(I.byteScale(n))));
+  let linearByte;
   const toByte=n=>numberValue(I.toByte(n));
   const normalized=(n,fallback)=>{
     const len=hypot(...n);
     return len>1e-8?n.map(x=>numberValue(I.normalized(x,len))):fallback;
   };
-  const fromSRGBByte = value => linearByte[value];
+  const fromSRGBByte = value => (linearByte??=Float32Array.from({length:256},(_,n)=>linear(numberValue(I.byteScale(n)))))[value];
   const toSRGBByte = value => toByte(display(value));
   function filterNormal(mean, roughnessSquared, variance = 1) {
     const length = hypot(...mean);

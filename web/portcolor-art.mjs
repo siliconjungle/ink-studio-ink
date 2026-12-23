@@ -82,12 +82,12 @@ function direction(I){
 }
 
 function passes(I,{channels,surfaceKinds}){
-  const surface=Object.freeze(I.surface());
+  let surface;
   const ownsSurface=(alpha,writesDepth,depth,nearest)=>writesDepth&&I.owns(+alpha,true,+depth,+nearest);
   const needsPartMotion=selected=>I.part(selected.filter(value=>typeof value==='string'));
   function select(request) {
     if (!request) return [];
-    if (request === true) return surface;
+    if (request === true) return surface??=Object.freeze(I.surface());
     if (!Array.isArray(request) || request.some(channel => !['environment', 'part-motion', 'strands', 'opaque-surface', 'depth-proxy'].includes(channel) && !channels.includes(channel)))
       throw new RangeError('Unknown art pass. Available passes: ' + channels.join(', '));
     // ABI conversion skips sparse holes, as the original flatMap does.

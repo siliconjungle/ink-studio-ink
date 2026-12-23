@@ -112,7 +112,7 @@ export function clouds(I,load){
     if (!Number.isInteger(steps) || steps<1 || steps>16) throw new RangeError('Cloud self-shadow steps must be 1–16');
     return { strength, distance:distance ?? Infinity, steps };
   }
-  const defaultLight = prepareLight({});
+  let defaultLight;
   function compile(value) {
     if (value?.[brand] === true) return value;
     if (typeof value === 'string') {
@@ -240,7 +240,7 @@ export function clouds(I,load){
           };
         }
       }
-      const volumeStyle = style ?? (shadowEnabled && lighting!==false ? defaultLight : null);
+      const volumeStyle = style ?? (shadowEnabled && lighting!==false ? (defaultLight??=prepareLight({})) : null);
       const sun = volumeStyle ? volumeStyle.sun ?? light : [0,0,0];
       const direction=I.unit(point(sun)),[lx,ly,lz]=xyz(direction);
       const daylight=I.day(ly),probe=I.probe(grid);

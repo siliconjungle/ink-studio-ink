@@ -14,10 +14,11 @@ function coords(at){
   return uv(at);
 }
 
-export function surfaces(I,{V,M,TAU},T,data,grid){
+export function surfaces(I,kit,T,data,grid){
+  const {V,M}=kit;
   const {clone,freeze}=data;
   const {point:world}=T;
-  const id=pose(T.local());
+  let identity,strip,tube,patch,loop;
   const cylinders=new WeakMap(),joinData=new WeakMap();
   const mesh=sample=>(settings={})=>grid({segments:[96,32],...settings,point:(u,v)=>sample([u,v]).p});
 
@@ -41,6 +42,7 @@ export function surfaces(I,{V,M,TAU},T,data,grid){
   }
 
   function cylinderShape(d){
+    const {TAU}=kit;
     const radii=d.radii||[d.radius,d.radius],axis=d.axis||[0,1,0],reference=d.reference||[1,0,0];
     if(!vector(radii,2)||!radii.every(n=>n>0)||!vector(axis)||!vector(reference)||V.len(axis)<1e-8)
       throw Error('Invalid cylinder axes or radii');
@@ -60,7 +62,7 @@ export function surfaces(I,{V,M,TAU},T,data,grid){
     const sample=at=>frame(I.cylinderFrame(shape,coords(at)));
     const samplePointNormal=at=>position(I.cylinderFrame(shape,coords(at)));
     const project=p=>pair(I.cylinderProject(shape,point(p)));
-    const closest=p=>sample(pair(I.cylinderClosest(shape,point(p),id,false)));
+    const closest=p=>sample(pair(I.cylinderClosest(shape,point(p),identity??=pose(T.local()),false)));
     function raycast(origin,dir,max){
       const hit=I.cylinderRay(shape,point(origin),point(dir),Number(max));
       return hit.found?{...sample(pair(hit.uv)),distance:hit.distance}:null;
@@ -90,8 +92,6 @@ export function surfaces(I,{V,M,TAU},T,data,grid){
     joinData.set(out,j);
     return out;
   }
-  const strip=topology({u:'flip-v'}),tube=topology({u:'flip-v',v:'periodic'});
-  const patch=topology(),loop=topology({u:'periodic'});
   function chart(kind,options,joins,span,turns=0){
     const {origin=[0,0,0],id=kind,radius}=options;
     const why='invalid id, origin, or spatial extent';
@@ -112,21 +112,21 @@ export function surfaces(I,{V,M,TAU},T,data,grid){
     check(within(radius,1e-4,1e5)&&within(halfWidth,1e-5,radius*.95)&&Number.isInteger(halfTwists)&&
       Math.abs(halfTwists)<=9&&Math.abs(halfTwists)%2===1,
     'Möbius needs positive radius, a smaller half-width, and an odd number of half-twists');
-    return chart('mobius',{origin,id,radius,halfWidth,halfTwists},strip,halfWidth,halfTwists);
+    return chart('mobius',{origin,id,radius,halfWidth,halfTwists},strip??=topology({u:'flip-v'}),halfWidth,halfTwists);
   }
   function kleinBottle({origin,id,radius=1.45,tube:thickness=.55}={}){
     check(within(radius,1e-4,1e5)&&within(thickness,1e-5,.67*radius),
       'Klein immersion needs a positive radius and a smaller tube scale');
-    return chart('klein',{origin,id,radius,tube:thickness},tube,thickness);
+    return chart('klein',{origin,id,radius,tube:thickness},tube??=topology({u:'flip-v',v:'periodic'}),thickness);
   }
   function helicoid({origin,id,radius=1.65,pitch=1.5,turns=2}={}){
     check(within(radius,1e-5,1e5)&&Number.isFinite(pitch)&&within(Math.abs(pitch),1e-5,1e5)&&within(turns,.01,48),
       'helicoid needs a positive radius and turn count and a nonzero signed pitch');
-    return chart('helicoid',{origin,id,radius,pitch,turns},patch,pitch,turns);
+    return chart('helicoid',{origin,id,radius,pitch,turns},patch??=topology(),pitch,turns);
   }
   function catenoid({origin,id,radius=.9,height=2.7}={}){
     check(within(radius,1e-5,1e5)&&within(height,1e-5,2e5),'catenoid needs positive waist radius and height');
-    return chart('catenoid',{origin,id,radius,height},loop,height);
+    return chart('catenoid',{origin,id,radius,height},loop??=topology({u:'periodic'}),height);
   }
 
   function transform(surface,placement){

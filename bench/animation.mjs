@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / retargeted shoulder and root',K=>{
+    const rig=size=>({puppet:{parts:{root:{pivot:zeros},arm:{pivot:axis},hand:{pivot:[size,1,.2]}}}});
+    const profile={root:'root',roles:{root:{},arm:{aim:'hand'},hand:{marker:true}},scaleChains:[['root','arm','hand']]};
+    const clip=K.anim.clip({dur:1,tracks:{'root.pos':[[0,zeros],[1,[1,0,.2]]],'arm.rot':[[0,zeros],[1,[70,120,220]]]}});
+    const motion=K.anim.retarget.create({profile,source:rig(.7),target:rig(.85),clip});
+    return i=>{const pose=motion.sample((i%60)*dt);return pose.arm.rot[1]+pose.root.pos[0];};
+  },128));
   add(...setup('Animation / looped timeline scrub',K=>{
     const world={anim:{},cam:{yaw:0,target:zeros}},puppet={anim:world.anim,parts:{body:{}},setPoseSampler(){}};
     const clip=K.anim.clip({dur:1,tracks:{'body.pos':[[0,zeros],[.25,axis],[.75,zeros],[1,axis]]}});
