@@ -167,4 +167,13 @@ export function workloads(add){
       return tree.leaves.length+tree.work.samples+tree.at(0,0,0);
     };
   },{minSamples:4});
+  add('geometry/stitch adaptive voxel levels',({KIT:{procedural:{geometry}}})=>{
+    const tree=geometry.octree((x,y,z)=>x-.1+.15*y+.05*z,bounds([0,0,0],1),{
+      maxDepth:3,minDepth:1,normal:()=>[1,.15,.05],surfaceDepth:([x,y,z])=>x>0&&y<0&&z<0?3:1
+    });
+    return i=>{
+      const mesh=geometry.stitchVoxelLevels(tree,{method:i&1?'dualContour':'surfaceNets'});
+      return mesh.work.transitionFaces+mesh.triangles.length+mesh.errors[0];
+    };
+  },{minSamples:4});
 }
