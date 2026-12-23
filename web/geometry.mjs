@@ -5,6 +5,7 @@ import {masks} from './geometry-masks.mjs';
 import {surfaceMasks} from './geometry-paint.mjs';
 import {fields} from './geometry-fields.mjs';
 import {routes} from './geometry-routes.mjs';
+import {contours} from './geometry-contours.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -167,6 +168,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
   const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
+  provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
   for(const [key,fn] of Object.entries(routes(compiledModule('geometry_routes'),data)))
     provide('KIT.procedural.routes.'+key,fn);
   // Named streams, nearest-path queries and chart sampling are separate
