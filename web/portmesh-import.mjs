@@ -148,5 +148,5 @@ export function importedRepair(I,topology,freeze){
     return freeze({ document: before, report });
   }
 
-  return clean;
+  return {clean,featureIds};
 }

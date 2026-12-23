@@ -93,3 +93,22 @@ saveModel();
 const random=read('kit/p04ec-seeded-transforms'),savePatch=destination('patch');
 raise('snapInteger',extract(random,/const integerAtPrecision = (value => \{[^}]+\});/).replace('Number.EPSILON',String(Number.EPSILON)),[n]);
 savePatch();
+
+// Lift each live field property into a capture. The adapter reads it on every
+// sample so edits to a shape invalidate neither the closure nor its identity.
+import {emitClosureInk} from './closures.mjs';
+const fields=read('kit/k5-fields'),saveSolids=destination('solids');
+function distanceClosure(name,properties){
+  const block=fields.split('    '+name+': ')[1].split('      return s;')[0];
+  const body=extract(block,/sd: (\(x, y, z\) => [\s\S]+?)(?:,\n        get reach|\n      \};)/).replaceAll('s.','');
+  const program='function factory('+Object.keys(properties).join(',')+'){return '+body+';}';
+  const file=ts.createSourceFile('distance.js',program,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error('Invalid '+name+' distance closure');
+  const fn=file.statements[0].body.statements[0].expression;
+  out.push(emitClosureInk(fn,name,{types:[n,n,n],environment:properties}).source);
+}
+distanceClosure('sphere',{c:v,r:n});
+distanceClosure('box',{c:v,h:v,rd:n});
+distanceClosure('plane',{n:v,d:n});
+raise('allDistance','()=>'+extract(fields,/all: .*?sd: \(\) => ([^,]+)/),[]);
+saveSolids();

@@ -575,7 +575,7 @@ export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes,audit){
       operations: clone(request.operations), steps, changes } });
   }
 
-  return planRepair;
+  return {planRepair,prepareTriangleJoin,incidence};
 }
 
 export function windingConflicts(I,docs,doc,ids){

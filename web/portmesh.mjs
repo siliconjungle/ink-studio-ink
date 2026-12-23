@@ -1,3 +1,7 @@
+import {remeshAPI} from './portmesh-remesh.mjs';
+import {attachments} from './portmesh-attachments.mjs';
+import {facets} from './portmesh-facets.mjs';
+import {shapes as mutableShapes,pieces} from './portmesh-solids.mjs';
 import {modelAPI} from './portmesh-model.mjs';
 import {turntable} from './portmesh-turntable.mjs';
 import {componentEdits} from './portmesh-transform.mjs';
@@ -19,6 +23,19 @@ import {scene} from './portmesh-scene.mjs';
 import {topology} from './portmesh-topology.mjs';
 
 export function install({ink,provide,original,load=original}){
+  let fields,solids,faceted;
+  for(const key of ['fromMesh','fromSdf','appearance','toMesh','draw'])provide('KIT.facets.'+key,(...args)=>{
+    faceted??=facets(ink('portmesh_solids'),load);
+    return faceted[key](...args);
+  },{partial:!['fromMesh','appearance'].includes(key)});
+  for(const key of ['all','sphere','box','capsule','plane','cone'])provide('KIT.shape.'+key,(...args)=>{
+    fields??=mutableShapes(ink('portmesh_solids'));
+    return fields[key](...args);
+  });
+  for(const key of ['box','convex','beam','uprightSpan','tube','union'])provide('KIT.procedural.pieces.'+key,(...args)=>{
+    solids??=pieces(ink('portmesh_solids'),load,original('KIT.procedural.pieces.boxFaces'));
+    return solids[key](...args);
+  },{partial:true});
   let volume;
   for(const key of ['fromSdf','camera','perspectiveCamera','observe','silhouette','fit','proxy']){
     provide('KIT.turntableShape.'+key,(...args)=>{
@@ -44,6 +61,11 @@ export function install({ink,provide,original,load=original}){
   for(const [key,fn] of Object.entries(skin))provide('KIT.meshTopology.skin.'+key,fn,{partial:!['normalizer','inspect'].includes(key)});
   const T=topology(I,retained,original('KIT.procedural.data.freeze'),uv,docs,meshes);
   Object.assign(T,selection(I,retained,docs.read),edits(I,retained,original('KIT.procedural.data'),docs));
+  let mounts;
+  for(const key of ['create','bind'])provide('KIT.meshTopology.attachments.'+key,(...args)=>{
+    mounts??=attachments(ink('portmesh_patch'),docs,retained,meshes,load);
+    return mounts[key](...args);
+  },{partial:true});
   let models;
   for(const key of ['fromMesh','fromTopology','fromSdf','fromSculpt','fromPuppet','fromCreature','sampleClips','cageSource','mapModelMeshes']){
     provide('KIT.model.'+key,(...args)=>{
@@ -55,7 +77,8 @@ export function install({ink,provide,original,load=original}){
   const spatial=Object.fromEntries(['pointIndex','expand','boxOf','overlap'].map(key=>[key,(...args)=>load('KIT.procedural.spatial.'+key)(...args)]));
   retained.reviewOverlaps=T.reviewOverlaps=overlapAPI(docs,retained,()=>ink('portmesh_audit'));
   retained.health=T.health=healthAPI(I,docs,retained,()=>ink('portmesh_audit'));
-  retained.repairImported=T.repairImported=importedRepair(I,retained,original('KIT.procedural.data.freeze'));
+  const imported=importedRepair(I,retained,original('KIT.procedural.data.freeze'));
+  retained.repairImported=T.repairImported=imported.clean;
   let component;
   T.planTransform=(...args)=>{
     component??=componentEdits(ink('portmesh_patch'),I,retained,docs,load,original('KIT.procedural.data.freeze'),
@@ -87,8 +110,14 @@ export function install({ink,provide,original,load=original}){
   const shapes=shapeKeys(I,retained,meshes,docs.read,original('KIT.procedural.data'),
     (...args)=>load('KIT.procedural.motion.geometryMorph')(...args));
   for(const [key,fn] of Object.entries(shapes))provide('KIT.meshTopology.shapeKeys.'+key,fn,{partial:key!=='status'});
-  T.planRepair=repairAPI(I,retained,docs,original('KIT.procedural.data'),
+  const repairs=repairAPI(I,retained,docs,original('KIT.procedural.data'),
     ()=>ink('portmesh_patch'),facingChanges(I),()=>ink('portmesh_audit'));
+  T.planRepair=repairs.planRepair;
+  let remesh;
+  T.remeshImported=(...args)=>{
+    remesh??=remeshAPI(ink('portmesh_solids'),retained,imported,repairs,spatial);
+    return remesh(...args);
+  };
   Object.assign(T,modifiers(I,retained,meshes,original('KIT'),docs.read));
   for(const [key,fn] of Object.entries(T))provide('KIT.meshTopology.'+key,fn,{partial:!['planPivot','reviewOverlaps','health','uv.inspect','select','inspect','revision','tintRemapSettings'].includes(key)});
 }

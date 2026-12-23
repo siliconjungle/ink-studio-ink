@@ -62,6 +62,36 @@ for(let i=0;i<5;i++){
   const test=T.fromIndexed({id:'random',positions:ps,indices:Array.from({length:60},(_,i)=>i)});
   check('health',test,{maxPairs:64,limit:7,duplicateDistance:.25,sliverQuality:.5});
 }
+// A retained document reuses geometry, but every request gets fresh classifications.
+let scans=0;
+modules.portmesh_audit={...portmesh_audit,analyze(...args){scans++;return portmesh_audit.analyze(...args);}};
+const retained=A.create(doc);
+const testHealth=(input,config)=>{
+  const result=A.health(input,config);
+  near(T.health(input,config),result);
+  return result;
+};
+const first=testHealth(retained,{limit:32});
+assert.notStrictEqual(first,testHealth(retained,{limit:32}));
+testHealth(retained,{limit:1,sliverQuality:.99});
+assert.equal(scans,1);
+testHealth(retained,{selection:middle});
+testHealth(retained,{duplicateDistance:2});
+testHealth(retained,{duplicateDistance:2,maxPairs:2});
+testHealth(retained,{duplicateDistance:2,maxPairs:2,intersectionTolerance:.001});
+assert.equal(scans,5);
+const changed=T.edit(doc,{vertices:[{id:'v0',position:[0,0,.1]}]});
+testHealth(changed,{});
+assert.equal(scans,6);
+const grid=A.create({id:'grid',
+  vertices:Array.from({length:121},(_,i)=>({id:'v'+i,position:[i%11,Math.floor(i/11),0]})),
+  faces:Array.from({length:100},(_,i)=>({id:'f'+i,corners:[0,1,12,11].map((d,j)=>({
+    id:'k'+i+'/'+j,vertex:'v'+(i+Math.floor(i/10)+d)}))}))});
+testHealth(grid);
+testHealth(grid,{limit:1,sliverQuality:1});
+testHealth(grid);
+assert.equal(scans,7);
+modules.portmesh_audit=portmesh_audit;
 const review='reviewOverlaps';
 for(const selection of [all,one,edge,middle,undefined])check(review,doc,{selection});
 for(const settings of [null,{limit:0},{maxPairs:.4},{tolerance:-1},{unknown:1}])fails(review,doc,settings);
@@ -123,4 +153,26 @@ compare(middle,seeded,{falloff:{radius:2.5}});
 compare(T.select(doc,{domain:'vertices',ids:['v1','v7','v11']}),{...seeded,mode:'individual'});
 for(const operation of [{...seeded,seed:-1},{...seeded,translation:{x:{min:.1,max:.13,step:1}}},
   {kind:'replay-randomize'},{kind:'randomize',seed:0}])fails(key,doc,{operation,selection:all});
+const triangle=T.triangulate(doc).triangleSources[0];
+const anchor={face:triangle.face,corners:triangle.corners.toReversed(),weights:[.3,.5,.2]};
+const mounts=[{id:'root',kind:'curve-root',anchor,tangent:[0,1,0],offset:[.1,.02,-.4]},
+  {id:'link',kind:'socket',anchor,node:'arm',socket:'tip'}];
+const manifest=T.attachments.create(doc,mounts);
+near(manifest,A['attachments.create'](doc,mounts));
+const rendered=T.toSceneMesh(doc,{frame});
+function evaluateMounts(api){
+  const live=api(rendered,manifest),events=[];
+  const graph={frame:()=>({position:[0,0,0],matrix:[1,0,0,0,1,0,0,0,1]}),node:()=>({}),
+    setSocket:(...args)=>events.push(args)};
+  return {frame:live.frame('root'),root:live.root('root'),none:live.frame('bad'),wrong:live.root('link'),
+    revision:live.revision(),count:live.poseSockets(graph),events};
+}
+near(evaluateMounts(T.attachments.bind),evaluateMounts(A['attachments.bind']));
+for(const [key,args] of [['create',[doc,[...mounts,...mounts]]],['bind',[{},manifest]],
+  ['bind',[rendered,{...manifest,revision:'bad'}]],['create',[doc,[{...mounts[0],anchor:{...anchor,weights:[1,1,1]}}]]]]){
+  assert.throws(()=>T.attachments[key](...args),e=>{
+    assert.throws(()=>A['attachments.'+key](...args),{message:e.message});
+    return true;
+  });
+}
 report();

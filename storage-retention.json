@@ -7372,6 +7372,154 @@
     {
       "path": "web/portsocial-sensors.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmesh_solids.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_reports.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_resample.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portmusic_scene.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portscene_assets.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portscene_blocks.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portscene_sculpt.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portworld_compare.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portworld_compare_math.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmesh-solids.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-reports.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portmusic-scene.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portscene-assets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portscene-blocks.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portscene-sculpt.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portworld-compare.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmesh-attachments.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmesh-facets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmesh-remesh.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmesh-solids.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-reports.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portmusic-scene.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portscene-cutaway.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portscene-derived.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portscene-protection.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portscene-sculpt.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-compare.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-evidence.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-graph-catalog.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-graph-diff.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-graph-host.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-material-parameters.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-material-presets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-material-subgraphs.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-observations.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-playback.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portworld-tracing.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

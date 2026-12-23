@@ -1,5 +1,5 @@
+import {splatWorld as presentation} from './portscene-derived.mjs';
 import {box,xyz} from './geometry-values.mjs';
-import {numberValue} from './numeric-values.mjs';
 
 export function brickMeshes(I,load,original){
   const native=original('KIT.procedural.brickMeshes');
@@ -57,13 +57,7 @@ export function brickMeshes(I,load,original){
     });
     return I.layers(tables.map(t=>t.length)).map(({row,index})=>tables[row][index]);
   }
-  function splatWorld(snapshot,options={}){
-    if(!snapshot?.assets?.splats)throw new TypeError('Enable derived splats before building their presentation world');
-    const parts=snapshot.assets.splats;
-    const {pal,bg,fog,outline,seed}=parts[0]??load('makeBuilder')(1,undefined,{initialCapacity:1}).finish({},{consumePendingPaint:false});
-    return load('SplatProvenance.join')(parts,{id:snapshot.objectId,pal,bg,fog,outline,seed,dither:0,
-      radius:numberValue(I.radius(box(snapshot.bounds))),...options,brickSnapshot:snapshot});
-  }
+  const splatWorld=(snapshot,options)=>presentation(I,load,snapshot,options);
   function fullView(revision){
     if(!revisions.has(revision))return native.fullView(revision);
     if(!I.select(!!revision.sculpt,!!revision.sculpt?.visibilityActive,false))return revision;

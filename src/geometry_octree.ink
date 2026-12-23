@@ -9,7 +9,10 @@ record Grid {lo:r.Point,hi:r.Point,spacing:r.Point,edge:f64,lattice:u32,depth:u3
 record Cell {origin:r.Point,width:f64,depth:u32,}
 record Sample {key:u32,point:r.Point,}
 record Probes {corners:List<Sample>,center:Sample,}
+record Branch {cell:Cell,probes:Probes,}
+record Reading {corners:List<f64>,center:f64,}
 record State {bits:u32,complete:Bool,uniform:Bool,}
+record Review {values:List<f64>,centerValue:f64,state:State,}
 record Plan {split:Bool,edges:List<h.Edge>,}
 fn flag(i:u32)->u32 {return wrapping_shl(1,i);}
 pub fn grid(lo:r.Point,hi:r.Point,depth:u32)->Grid {
@@ -34,17 +37,26 @@ fn sample(g:Grid,p:r.Point)->Sample {
     let i=m.unsigned(2f64*p.x)+g.lattice*(m.unsigned(2f64*p.y)+g.lattice*m.unsigned(2f64*p.z));
     return Sample{key:i,point:world(g,p)};
 }
-pub fn probes(g:Grid,cell:Cell)->Probes {
+fn probesAt(g:Grid,cell:Cell,units:List<r.Point>)->Probes {
     let center=m.mad(cell.origin,r.point(1f64,1f64,1f64),cell.width/2f64);
-    let values=corners().map(fn(p)=>sample(g,m.mad(cell.origin,p,cell.width)));
+    let values=units.map(fn(p)=>sample(g,m.mad(cell.origin,p,cell.width)));
     return Probes{corners:values,center:sample(g,center)};
 }
+pub fn probes(g:Grid,cell:Cell)->Probes {return probesAt(g,cell,corners());}
 fn child(cell:Cell,p:r.Point)->Cell {
     let w=cell.width*0.5f64;
     return Cell{origin:m.mad(cell.origin,p,w),width:w,depth:cell.depth+1};
 }
-pub fn children(cell:Cell)->List<Cell> {return corners().map(fn(p)=>child(cell,p));}
-pub fn normalize(value:f64,zero:f64)->f64 {return if m.abs(value)<=zero {0f64} else {value};}
+pub fn branches(g:Grid,cell:Cell)->List<Branch> {
+    let units=corners();
+    var out:Buffer<Branch>=Buffer.empty();
+    for unit in units {
+        let sub=child(cell,unit);
+        out=out.push(Branch{cell:sub,probes:probesAt(g,sub,units)});
+    }
+    return out.freeze();
+}
+pub fn normalize(value:f64,zero:f64)->f64 {return if value>=-zero&&value<=zero {0f64} else {value};}
 fn mask(values:List<f64>)->u32 {
     var bits:u32=0;
     var i:u32=0;
@@ -71,13 +83,19 @@ fn connected(bits:u32,edges:List<h.Edge>)->Bool {
     }
     return visited==bits;
 }
-pub fn inspect(g:Grid,cell:Cell,values:List<f64>,center:f64,lipschitz:f64)->State {
+fn review(g:Grid,cell:Cell,row:Reading,lipschitz:f64)->Review {
+    let values=row.corners.map(fn(v)=>normalize(v,g.zero));
+    let center=normalize(row.center,g.zero);
     let bits=mask(values);
     let uniform=bits==0||bits==255;
-    let radius=m.len(g.spacing)*cell.width/2f64;
     let complete=cell.depth==g.depth||
-        (uniform&&lipschitz!=0f64&&m.abs(center)>lipschitz*radius&&((center<0f64)==(bits==255)));
-    return State{bits:bits,complete:complete,uniform:uniform};
+        (uniform&&lipschitz!=0f64&&m.abs(center)>lipschitz*(m.len(g.spacing)*cell.width/2f64)&&((center<0f64)==(bits==255)));
+    return Review{values:values,centerValue:center,state:State{bits:bits,complete:complete,uniform:uniform}};
+}
+// Only terminal siblings can be read together without reordering authored
+// field or depth callbacks. They share the same width and depth.
+pub fn inspect(g:Grid,cell:Cell,rows:List<Reading>,lipschitz:f64)->List<Review> {
+    return rows.map(fn(row)=>review(g,cell,row,lipschitz));
 }
 pub fn plan(s:State,depth:u32,minimum:u32,requested:u32)->Plan {
     if s.uniform||depth<minimum||depth<requested {return Plan{split:true,edges:[]};}
@@ -150,9 +168,32 @@ fn position(cell:Cell,step:r.Point)->r.Point {
     return r.point(offset(p.x,step.x,w),offset(p.y,step.y,w),offset(p.z,step.z,w));
 }
 record Balance {used:u32,coarse:List<u32>,}
+record Levels {used:u32,minimum:u32,maximum:u32,}
+// Breadth-first children form a contiguous block at each depth. A tree
+// spanning one or two levels already satisfies the neighbor constraint.
+// Count those probes against the public budget even when no lookup runs.
+fn levels(links:List<u32>)->Levels {
+    var index:u32=0;
+    var depth:u32=0;
+    var end:u32=1;
+    var next:u32=1;
+    var used:u32=0;
+    var minimum:u32=10;
+    var maximum:u32=0;
+    for first in links {
+        if index==end {depth=depth+1;end=next;}
+        if first>0 {next=first+8;} else {
+            if depth<minimum {minimum=depth;}
+            maximum=depth;
+            if depth>=3 {used=used+26;}
+        }
+        index=index+1;
+    }
+    return Levels{used:used,minimum:minimum,maximum:maximum};
+}
 // One breadth-first child index per node is enough to reconstruct its
 // bounds and look up every neighbor. Keep the first-seen split order.
-fn deepLeaves(links:List<u32>,edge:f64)->List<Cell> {
+fn deepLeaves(links:List<u32>,edge:f64,minimum:u32)->List<Cell> {
     let root=Cell{origin:r.zero(),width:edge,depth:0};
     let units=corners();
     var queue:Buffer<Cell>=Buffer.empty();
@@ -164,18 +205,19 @@ fn deepLeaves(links:List<u32>,edge:f64)->List<Cell> {
         if first>0 {
             for unit in units {queue=queue.push(child(cell,unit));}
         } else {
-            if cell.depth>=3 {leaves=leaves.push(cell);}
+            if cell.depth>minimum+1&&cell.depth>=3 {leaves=leaves.push(cell);}
         }
         index=index+1;
     }
     return leaves.freeze();
 }
 pub fn balance(links:List<u32>,edge:f64,budget:u32)->Balance {
+    let stats=levels(links);
+    let used=stats.used;
+    if used>budget||stats.maximum<=stats.minimum+1 {return Balance{used:used,coarse:[]};}
     let directions=offsets();
     let size=length(links);
-    let leaves=deepLeaves(links,edge);
-    let used=length(leaves)*26;
-    if used>budget {return Balance{used:used,coarse:[]};}
+    let leaves=deepLeaves(links,edge,stats.minimum);
     var seen:Buffer<Bool>=buffer_fill(size,false);
     var coarse:Buffer<u32>=Buffer.empty();
     for cell in leaves {

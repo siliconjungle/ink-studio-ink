@@ -16,5 +16,18 @@ pub fn accepts(family:String,mode:String,keys:List<String>)->Bool {
     if family=="Vector"&&mode=="reimport" {return core.allowed(keys,["kind","id"]);}
     if family=="Vector"&&mode=="replace" {return core.allowed(keys,["kind","id","definition"]);}
     if family=="Vector"&&mode=="edit" {return core.allowed(keys,["kind","id","edits"]);}
+    if family=="Preset"&&mode=="save" {return core.allowed(keys,["kind","id","label","instance","controls","values"]);}
+    if family=="Preset"&&mode=="rename" {return core.allowed(keys,["kind","id","label"]);}
+    if family=="Preset"&&mode=="copy" {return core.allowed(keys,["kind","id","to","label"]);}
+    if family=="Preset"&&mode=="apply" {return core.allowed(keys,["kind","id","instance"]);}
+    if family=="Preset"&&mode=="import" {return core.allowed(keys,["kind","bundle","replace"]);}
+    if family=="Parameter"&&mode=="expose" {return core.allowed(keys,["kind","parameters"]);}
+    if family=="Parameter"&&mode=="set" {return core.allowed(keys,["kind","instance","values"]);}
+    if family=="Parameter"&&mode=="reset" {return core.allowed(keys,["kind","instance","controls"]);}
+    if family=="Subgraph"&&mode=="publish" {return core.allowed(keys,["kind","scope","group","graph","reference"]);}
+    if family=="Subgraph"&&mode=="insert" {return core.allowed(keys,["kind","scope","node","group","overrides","connections"]);}
+    if family=="Subgraph"&&mode=="override" {return core.allowed(keys,["kind","scope","node","overrides"]);}
+    if family=="Subgraph"&&mode=="reset" {return core.allowed(keys,["kind","scope","node","ports"]);}
+    if family=="Subgraph"&&mode=="replace" {return core.allowed(keys,["kind","scope","node","group"]);}
     return false;
 }

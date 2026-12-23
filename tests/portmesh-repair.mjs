@@ -1,3 +1,4 @@
+import {functions as solids} from '../build/portmesh/solids.mjs';
 import {functions as project} from '../build/portmesh/project.mjs';
 import {functions as audit} from '../build/portmesh/audit.mjs';
 import {functions as patch} from '../build/portmesh/patch.mjs';
@@ -8,7 +9,7 @@ import {install} from '../web/portmesh.mjs';
 
 const {near,random,report}=suite('Mesh health and repair');
 const T=original.KIT.meshTopology,A={};
-install({ink:key=>{if(key==='portmesh_project')return project;if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
+install({ink:key=>{if(key==='portmesh_solids')return solids;if(key==='portmesh_project')return project;if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
   original:key=>key.split('.').reduce((v,k)=>v[k],original),
   provide:(key,fn)=>{if(key.startsWith('KIT.meshTopology.'))A[key.slice(17)]=fn;}});
 function check(name,...args){
@@ -71,6 +72,13 @@ check('repairImported',{id:'twist',positions:Array.from({length:18},()=>random()
   indices:[0,1,2,2,1,3,2,3,4,4,3,5,4,5,1,1,5,0]});
 const target=T.create({id:'patch',vertices:[],faces:[]});
 const reference=mesh([...base,[1,1,0]],[[0,1,2],[2,1,3]]);
+const remesh='remeshImported';
+assert.equal(check(remesh,reference).report.quads,1);
+for(const opts of [{quads:false},{protected:{faces:[0]}},{symmetry:{axis:'x',plane:.5}},
+  {symmetry:{axis:'z'},maxChecks:1},{maxEdgeRatio:1}])check(remesh,reference,opts);
+check(remesh,{id:'import',positions:[...base,[1,1,0]].flat(),indices:[0,1,2,2,1,3]});
+fails(remesh,reference,{symmetry:{axis:'w'}});
+fails(remesh,reference,{maxChecks:0});
 const request={id:'p',revision:T.revision(target),size:[3,2],material:'stone',
   rails:{bottom:{points:[[0,0,.03],[.6,0,.01],[1,0,.03]]},top:{points:[[0,1,.08],[1,1,.02]]}},
   projection:{maxDistance:.2},surface:{kind:'mesh',document:reference}};

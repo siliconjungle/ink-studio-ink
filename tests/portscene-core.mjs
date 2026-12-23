@@ -1,3 +1,4 @@
+import {functions as blocksInk} from '../build/portscene/blocks.mjs';
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portscene/core.mjs';
@@ -27,7 +28,7 @@ function load(path){
   assert.ok(linked.has(path.replace(/^KIT\.procedural\./,'')),path);
   return lookup(path);
 }
-install({original:lookup,load,ink(name){assert.equal(name,'portscene_core');return I;},
+install({original:lookup,load,ink(name){if(name==='portscene_blocks')return blocksInk;assert.equal(name,'portscene_core');return I;},
   provide(path,fn,opts){
     if(!path.startsWith(prefix))return; // Covered by portscene-services.
     const name=path.slice(prefix.length);

@@ -45,6 +45,7 @@ function compare(sdf,options,box=bounds){
   return b.state;
 }
 compare(()=>1e3,{minDepth:0,maxDepth:9});
+compare(sphere,{maxDepth:3,iso:.023});
 compare(sphere,{maxDepth:3,iso:.04,normal:(x,y,z)=>[x,y,z],refine:3});
 compare((x,y,z)=>x*y*z+.01,{maxDepth:3,minDepth:0,variation:1.9,tolerance:.5,refine:0});
 compare((x,y,z)=>x+.3*y-.1*z,{maxDepth:3,minDepth:2,lipschitz:0,variation:.3},
@@ -52,6 +53,24 @@ compare((x,y,z)=>x+.3*y-.1*z,{maxDepth:3,minDepth:2,lipschitz:0,variation:.3},
 const adaptive={maxDepth:4,minDepth:1,variation:2,tolerance:1,
   normal:()=>[1,0,0],surfaceDepth:([x,y,z])=>x>0&&y<0&&z<0?4:1};
 assert.ok(compare(x=>x-.112,adaptive).work.splits>0);
+
+// A full level-three tree needs one branch call per internal node and
+// one classification per set of eight terminal siblings. The accelerated
+// balance pass must preserve the externally visible 26-way work count.
+const uniform={minDepth:3,maxDepth:3,lipschitz:0,maxBalance:512*26};
+{
+  const calls={};
+  const native=new Proxy({}, {get(_,name){
+    return (...args)=>{calls[name]=(calls[name]??0)+1;return I[name](...args);};
+  }});
+  const tree=octree(native,hermite(H),P.data,spatial(S))(sphere,bounds,uniform);
+  near(A(sphere,bounds,uniform).work,tree.work,'balanced budget',0);
+  assert.equal(tree.work.balance,512*26);
+  assert.equal(calls.branches,73);
+  assert.equal(calls.inspect,137);
+  assert.equal(calls.normalize,undefined);
+  assert.equal(calls.balance,1);
+}
 
 function reject(field,options){
   function invoke(api){
@@ -68,4 +87,7 @@ for(const options of [{minDepth:4,maxDepth:2},{maxDepth:0},{maxDepth:10},{variat
   {maxDepth:3,minDepth:3,maxBalance:2},{surfaceDepth:()=>99},{maxDepth:3,normal:()=>[NaN,0,0],minDepth:1}])
   reject(sphere,options);
 reject(()=>NaN,{});
+reject(sphere,{...uniform,maxBalance:uniform.maxBalance-1});
+reject(sphere,{...uniform,maxNodes:551});
+reject(sphere,{...uniform,maxSamples:300});
 report();

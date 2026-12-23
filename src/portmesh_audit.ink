@@ -99,12 +99,12 @@ fn scan(q:Query)->Findings {
     }
     return finish(c,q.limit);
 }
-fn slivers(planes:List<core.HealthPlane>,scope:List<Bool>,cfg:Settings)->Findings {
+fn slivers(planes:List<f64>,scope:List<Bool>,cfg:Settings)->Findings {
     var c:Collection=initial();
     var i:u32=0;
     for plane in planes {
-        if scope.at_or(i,true) && plane.quality<cfg.slivers {
-            c=collect(c,Hit{a:i,b:0,kind:0,p:r.zero(),distance:plane.quality},cfg.limit);
+        if scope.at_or(i,true) && plane<cfg.slivers {
+            c=collect(c,Hit{a:i,b:0,kind:0,p:r.zero(),distance:plane},cfg.limit);
         }
         i=i+1;
     }
@@ -120,7 +120,8 @@ fn edgeFindings(flags:List<u32>,code:u32,limit:u32)->Findings {
     return finish(c,limit);
 }
 record Report {duplicates:Findings,slivers:Findings,contacts:Findings,winding:Findings,nonManifold:Findings,complete:Bool,}
-pub fn audit(mesh:Mesh,edges:List<core.EdgeCheck>,domain:u32,selected:List<Bool>,cfg:Settings)->Report {
+record Analysis {flags:List<u32>,qualities:List<f64>,scope:List<Bool>,duplicates:Findings,contacts:Findings,}
+pub fn analyze(mesh:Mesh,edges:List<core.EdgeCheck>,domain:u32,selected:List<Bool>,cfg:Settings)->Analysis {
     let flags=core.edgeIssues(edges,domain,selected);
     let points=mesh.positions.map(fn(p)=>s.Box{min:p,max:p});
     let duplicates=scan(Query{boxes:points,planes:[],scope:mesh.vertices,owners:[],eps:cfg.duplicates,cap:cfg.cap,limit:cfg.limit});
@@ -130,7 +131,16 @@ pub fn audit(mesh:Mesh,edges:List<core.EdgeCheck>,domain:u32,selected:List<Bool>
     let scope=owners.map(fn(f)=>mesh.faces.at_or(f,true));
     let contacts=scan(Query{boxes:planes.map(fn(t)=>s.boxOf(t.points)),planes:planes,scope:scope,owners:owners,
         eps:cfg.intersections,cap:cfg.cap,limit:cfg.limit});
-    return Report{duplicates:duplicates,slivers:slivers(planes,scope,cfg),contacts:contacts,
+    return Analysis{flags:flags,qualities:planes.map(fn(t)=>t.quality),scope:scope,duplicates:duplicates,contacts:contacts};
+}
+fn restrict(f:Findings,n:u32)->Findings {
+    return Findings{..f,hits:if length(f.hits)>n {f.hits.take(n)} else {f.hits},truncated:f.total>n};
+}
+pub fn classify(a:Analysis,cfg:Settings)->Report {
+    let duplicates=restrict(a.duplicates,cfg.limit);
+    let contacts=restrict(a.contacts,cfg.limit);
+    let flags=a.flags;
+    return Report{duplicates:duplicates,slivers:slivers(a.qualities,a.scope,cfg),contacts:contacts,
         winding:edgeFindings(flags,2,cfg.limit),nonManifold:edgeFindings(flags,1,cfg.limit),complete:contacts.complete && duplicates.complete};
 }
 

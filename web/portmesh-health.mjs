@@ -2,20 +2,11 @@ import {point,xyz} from './geometry-values.mjs';
 import {record,pair} from './portmesh-subdivision.mjs';
 
 export function healthAPI(I,docs,topology,kernel){
-  return function health(source,options={}){
-    if(!record(options,['selection','duplicateDistance','sliverQuality','intersectionTolerance','maxPairs','limit']))
-      throw new TypeError('Use mesh health settings');
-    const {selection,duplicateDistance=1e-6,sliverQuality=.02,intersectionTolerance=1e-8,maxPairs=250000,limit=512}=options;
-    if(!Number.isFinite(duplicateDistance)||duplicateDistance<0||!Number.isFinite(intersectionTolerance)||
-       intersectionTolerance<=0||!Number.isFinite(sliverQuality)||!I.unit(sliverQuality)||
-       !Number.isSafeInteger(maxPairs)||maxPairs<1||maxPairs>2000000||
-       !Number.isSafeInteger(limit)||limit<1||limit>20000)
-      throw new RangeError('Use bounded mesh health distances, sliver quality, and work limits');
-
-    const doc=docs.read(source),edges=docs.inspect(doc).edges;
-    const scoped=domain=>selection===undefined?null:new Set(topology.select(doc,{from:selection,convert:domain}).ids);
-    const vertices=scoped('vertices'),faces=scoped('faces'),domain=selection?.domain;
-    const selected=domain==='edges'?scoped('edges'):domain==='faces'?faces:vertices;
+  // Retained documents are immutable. Edits get a new document identity.
+  // Keep one packed incidence table and at most one unscoped pair scan per document.
+  const states=new WeakMap();
+  function prepare(doc){
+    const edges=docs.inspect(doc).edges;
     const index=rows=>new Map(rows.map(({id},i)=>[id,i]));
     // Preserve Studio's UTF-16 order for arbitrary authored names.
     const sorted=doc.vertices.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
@@ -31,12 +22,40 @@ export function healthAPI(I,docs,topology,kernel){
       triangles.push({face:fs.get(face.id),corners:local,ids:ring.map(c=>vs.get(c.vertex))});
       sources.push({face:face.id,corners:ring.map(c=>c.id)});
     }
+    const state={edges,sorted,rings,positions:sorted.map(v=>point(v.position)),triangles,checks,sources,
+      revision:topology.revision(doc)};
+    states.set(doc,state);
+    return state;
+  }
+  return function health(source,options={}){
+    if(!record(options,['selection','duplicateDistance','sliverQuality','intersectionTolerance','maxPairs','limit']))
+      throw new TypeError('Use mesh health settings');
+    const {selection,duplicateDistance=1e-6,sliverQuality=.02,intersectionTolerance=1e-8,maxPairs=250000,limit=512}=options;
+    if(!Number.isFinite(duplicateDistance)||duplicateDistance<0||!Number.isFinite(intersectionTolerance)||
+       intersectionTolerance<=0||!Number.isFinite(sliverQuality)||!I.unit(sliverQuality)||
+       !Number.isSafeInteger(maxPairs)||maxPairs<1||maxPairs>2000000||
+       !Number.isSafeInteger(limit)||limit<1||limit>20000)
+      throw new RangeError('Use bounded mesh health distances, sliver quality, and work limits');
+
+    const doc=docs.read(source),state=states.get(doc)??prepare(doc);
+    const scoped=domain=>selection===undefined?null:new Set(topology.select(doc,{from:selection,convert:domain}).ids);
+    const vertices=scoped('vertices'),faces=scoped('faces'),domain=selection?.domain;
+    const selected=domain==='edges'?scoped('edges'):domain==='faces'?faces:vertices;
+    const {edges,sorted,rings,positions,triangles,checks,sources,revision}=state;
     const mask=(rows,scope)=>scope?rows.map(row=>scope.has(row.id)):[];
-    const mesh={rings,triangles,positions:sorted.map(v=>point(v.position)),
-      vertices:mask(sorted,vertices),faces:mask(doc.faces,faces)};
-    const result=kernel().audit(mesh,checks,['vertices','edges','faces',undefined].indexOf(domain),
-      domain==='vertices'?mesh.vertices:mask(doc[domain],selected),
-      {duplicates:duplicateDistance,intersections:intersectionTolerance,slivers:sliverQuality,cap:maxPairs,limit});
+    const cfg={duplicates:duplicateDistance,intersections:intersectionTolerance,slivers:sliverQuality,cap:maxPairs,limit};
+    const prior=selection===undefined&&state.scan;
+    let analysis;
+    if(prior&&prior.cfg.duplicates===duplicateDistance&&prior.cfg.intersections===intersectionTolerance&&
+       prior.cfg.cap===maxPairs&&prior.cfg.limit>=limit){
+      analysis=prior.analysis;
+    }else{
+      const mesh={rings,triangles,positions,vertices:mask(sorted,vertices),faces:mask(doc.faces,faces)};
+      analysis=kernel().analyze(mesh,checks,['vertices','edges','faces',undefined].indexOf(domain),
+        domain==='vertices'?mesh.vertices:mask(doc[domain],selected),cfg);
+      if(selection===undefined)state.scan={analysis,cfg};
+    }
+    const result=kernel().classify(analysis,cfg);
     const edge=({a})=>{
       const e=edges[a];
       return {edge:e.id,vertices:e.vertices,faces:e.uses.map(u=>u.face).sort()};
@@ -51,7 +70,7 @@ export function healthAPI(I,docs,topology,kernel){
     const counts=Object.fromEntries(Object.keys(findings).map(k=>[k,groups[k].total]));
     const work={duplicatePairs:result.duplicates.checked,trianglePairs:result.contacts.checked,
       duplicatesComplete:result.duplicates.complete,intersectionsComplete:result.contacts.complete};
-    return freeze({format:'ink-studio/mesh-health',version:1,mesh:doc.id,revision:topology.revision(doc),
+    return freeze({format:'ink-studio/mesh-health',version:1,mesh:doc.id,revision,
       scope:selection===undefined?null:topology.select(doc,{from:selection}),findings,counts,work,
       complete:result.complete,truncated:Object.keys(counts).filter(k=>groups[k].truncated)});
   };

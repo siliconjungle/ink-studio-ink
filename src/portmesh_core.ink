@@ -1302,13 +1302,15 @@ fn sideOffset(t:HealthPlane,p:r.Point,i:u32)->f64 {
 fn clipHealth(a:r.Point,b:r.Point,t:HealthPlane,pad:f64)->List<r.Point> {
     var lo:f64=0f64;
     var hi:f64=1f64;
-    for i in profile.indices(3) {
-        let u=sideOffset(t,a,i);
-        let v=sideOffset(t,b,i);
-        if u < -pad && v < -pad {hi= -1f64;}
-        else {
-            if u < -pad {lo=r.max(lo,(-pad-u)/(v-u));}
-            if v < -pad {hi=r.min(hi,(-pad-u)/(v-u));}
+    for i in 0..3 {
+        if lo<=hi {
+            let u=sideOffset(t,a,i);
+            let v=sideOffset(t,b,i);
+            if u < -pad && v < -pad {hi= -1f64;}
+            else {
+                if u < -pad {lo=r.max(lo,(-pad-u)/(v-u));}
+                if v < -pad {hi=r.min(hi,(-pad-u)/(v-u));}
+            }
         }
     }
     return if lo>hi {[]} else {[m.lerp(a,b,lo),m.lerp(a,b,hi)]};
@@ -1316,7 +1318,7 @@ fn clipHealth(a:r.Point,b:r.Point,t:HealthPlane,pad:f64)->List<r.Point> {
 fn contacts(a:HealthPlane,b:HealthPlane,eps:f64,pad:f64)->List<r.Point> {
     let ds=a.points.map(fn(p)=>signedDistance(p,hp(b.points,0),b.normal));
     var hits:List<r.Point>=[];
-    for i in profile.indices(3) {
+    for i in 0..3 {
         let j=nextSlot(i,3);
         let p=hp(a.points,i);
         let q=hp(a.points,j);
@@ -1339,13 +1341,17 @@ fn closeSegment(p:r.Point,a:r.Point,b:r.Point,tolerance:f64)->Bool {
     let t=r.sat(r.dot(r.sub(p,a),d)/r.dot(d,d));
     return m.len(r.sub(p,m.mad(a,d,t)))<=tolerance;
 }
+// Triangle membership is a fixed three-way test in this inner loop.
+fn includes3(ids:List<u32>,id:u32)->Bool {
+    return ids.at_or(0,0)==id || ids.at_or(1,0)==id || ids.at_or(2,0)==id;
+}
 fn onBoundary(p:r.Point,a:HealthPlane,b:HealthPlane,tolerance:f64)->Bool {
     var ok:Bool=false;
-    for i in profile.indices(3) {
+    for i in 0..3 {
         let u=hp(a.points,i);
-        if hasSlot(b.ids,a.ids.at_or(i,0)) && m.len(r.sub(p,u))<=tolerance {ok=true;}
+        if !ok && includes3(b.ids,a.ids.at_or(i,0)) && m.len(r.sub(p,u))<=tolerance {ok=true;}
         let edge=a.edges.at_or(i,0);
-        if edge!=0 && hasSlot(b.edges,edge) && closeSegment(p,u,hp(a.points,nextSlot(i,3)),tolerance) {ok=true;}
+        if !ok && edge!=0 && includes3(b.edges,edge) && closeSegment(p,u,hp(a.points,nextSlot(i,3)),tolerance) {ok=true;}
     }
     return ok;
 }
@@ -1353,7 +1359,8 @@ record Contact {kind:u32,point:r.Point,}
 pub fn crossing(a:HealthPlane,b:HealthPlane,eps:f64)->Contact {
     let none=Contact{kind:0,point:r.zero()};
     if a.area==0f64 || b.area==0f64 {return none;}
-    let shared=foldl(a.ids,false,fn(id)=>fn(ok)=>ok || hasSlot(b.ids,id));
+    let shared=includes3(b.ids,a.ids.at_or(0,0)) || includes3(b.ids,a.ids.at_or(1,0)) ||
+        includes3(b.ids,a.ids.at_or(2,0));
     let pad=if shared {eps*0.001f64} else {eps};
     let hits=contacts(a,b,eps,pad).concat(contacts(b,a,eps,pad));
     if length(hits)==0 {return none;}

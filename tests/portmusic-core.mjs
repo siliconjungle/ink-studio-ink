@@ -19,8 +19,8 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,223);
-const expectedPartial=new Set(['studio.decodeWav','studio.readWav']);
+assert.equal(registered.size,232);
+const expectedPartial=new Set(['studio.createSceneAudio','studio.decodeWav','studio.readWav']);
 for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])
   for(const key of ['makePhrase','compose','reference','revise','locks','audition','analyze','suggest'])
     expectedPartial.add(name+'.'+key);
@@ -30,9 +30,9 @@ for(const name of ['KIT.music.composer.motif','KIT.procedural.musicComposer.moti
   for(const fn of ['motif','inspect','vary','generate'])expectedPartial.add(name+'.'+fn);
 for(const name of ['KIT.music.production','KIT.procedural.musicProduction'])
   for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay',
-    'scoreStrip','renderCompiled','render','renderSessionSource','mapGroove','revise','suggest','analyze','audition'])
+    'scoreStrip','renderCompiled','render','renderSessionSource','mapGroove','inspect','mapCue','planPerformances','revise','suggest','analyze','audition'])
     expectedPartial.add(name+'.'+fn);
-for(const key of ['LiveStreams.open','ComparisonPCM.mix','WholeForm.brief','WholeForm.round','CompositionMoves.round','ArrangementLocks.round',
+for(const key of ['CueMap.report','Gestures.score','LiveStreams.open','ComparisonPCM.mix','WholeForm.brief','WholeForm.round','CompositionMoves.round','ArrangementLocks.round',
   'TimingEdits.address','TimingEdits.key','PhraseRoutes.create','PhraseRoutes.signature','PhraseRoutes.sharesGrid',
   'PhrasePerformance.compile','PhrasePerformance.comp','MotifRecall.history','MotifRecall.realize','Phrasing.apply','Phrasing.releases','CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
   'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',

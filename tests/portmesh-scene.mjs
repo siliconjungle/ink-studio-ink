@@ -12,7 +12,7 @@ install({ink(name){assert.equal(name,'portmesh_core');return I;},original:lookup
   assert(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(entries.size,125);
+assert.equal(entries.size,145);
 const geometryInspect='KIT.procedural.geometry.inspectUV';
 assert.strictEqual(entries.get(geometryInspect),entries.get('MeshUV.inspect'));
 for(const path of ['MeshUV.inspect',geometryInspect]){
@@ -26,7 +26,7 @@ for(const path of ['MeshUV.inspect',geometryInspect]){
     return true;
   });
 }
-assert.equal(partialPaths.size,63);
+assert.equal(partialPaths.size,75);
 const branch=name=>Object.fromEntries([...entries].filter(([key])=>key.startsWith(name+'.')).map(([key,fn])=>[key.slice(name.length+1),fn]));
 const K=original.KIT,T=K.meshTopology,A=branch('KIT.meshTopology');
 const indexed={id:'sheet',positions:[0,0,0,1,0,0,0,1,0,1,1,0],indices:[0,1,2,1,3,2],uvs:[0,0,1,0,0,1,1,1]};

@@ -45,7 +45,7 @@ export function install({ink,provide,original,load}){
     provide(path(name)+'run',fn,{partial:!['geo','rig','scene'].includes(group)||!complete.has(direct)});
   }
   const value=(name,fn)=>run(name,(inputs,ctx)=>({value:fn(inputs,ctx)}));
-  voxelNodes(I,host,adapters,value);
+  voxelNodes(I,host,adapters,value,{provide,ink});
   paperNodes(I,host,adapters,value);
   textileNodes(I,host,value);
   value('scene.diorama',({definition,parameters},{time,seed})=>{

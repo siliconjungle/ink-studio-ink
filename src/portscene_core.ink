@@ -400,10 +400,13 @@ pub fn rotation(c:r.Point,s:r.Point)->r.Matrix {
 pub fn localAxes(c:r.Point,s:r.Point,size:r.Point)->r.Matrix {
     return r.multiply(rotation(c,s),r.diagonal(size.x,size.y,size.z));
 }
-pub fn eulerAxes(a:r.Point,size:r.Point)->r.Matrix {
+pub fn rotationAngles(a:r.Point)->r.Matrix {
     let c=r.point(math.cos(a.x),math.cos(a.y),math.cos(a.z));
     let s=r.point(math.sin(a.x),math.sin(a.y),math.sin(a.z));
-    return localAxes(c,s,size);
+    return rotation(c,s);
+}
+pub fn eulerAxes(a:r.Point,size:r.Point)->r.Matrix {
+    return r.multiply(rotationAngles(a),r.diagonal(size.x,size.y,size.z));
 }
 pub fn fieldOfView(focal:f64,sensor:f64)->f64 {return predicates.fieldOfView(focal,sensor);}
 pub fn focalLength(fov:f64,sensor:f64)->f64 {return predicates.focalLength(fov,sensor);}

@@ -70,19 +70,28 @@ export function octree(I,H,data,space){
       return d;
     }
     function sample({key,point:p}){
-      if(!cache.has(key))cache.set(key,numberValue(I.normalize(evaluate(...coords(p)),g.zero)));
-      return cache.get(key);
+      const cached=cache.get(key);
+      if(cached!==undefined)return cached;
+      const value=evaluate(numberValue(p.x),numberValue(p.y),numberValue(p.z));
+      cache.set(key,value);
+      return value;
     }
-    function subdivide(node){
-      node.children=I.children(compact(node)).map((cell,i)=>build(cell,node.key+'/'+i));
-    }
-    function build(cell,key){
+    function read({probes}){
       if(work.nodes>=maxNodes)throw Error('Signed octree exceeds its node budget');
       work.nodes++;
+      return {corners:probes.corners.map(sample),center:sample(probes.center)};
+    }
+    function subdivide(node){
+      const branches=I.branches(g,compact(node));
+      const terminal=branches[0].cell.depth===maxDepth;
+      const reviews=terminal?I.inspect(g,branches[0].cell,branches.map(read),lipschitz):null;
+      node.children=branches.map((branch,i)=>build(branch,node.key+'/'+i,reviews?.[i]));
+    }
+    function build(branch,key,review){
+      const {cell,probes:{corners,center}}=branch;
       const {depth}=cell,width=numberValue(cell.width);
-      const {corners,center}=I.probes(g,cell);
-      const values=corners.map(sample),centerValue=sample(center);
-      const state=I.inspect(g,cell,values,centerValue,lipschitz),{bits}=state;
+      const result=review??I.inspect(g,cell,[read(branch)],lipschitz)[0];
+      const {state}=result,{bits}=state,values=result.values.map(numberValue),centerValue=numberValue(result.centerValue);
       const node={origin:coords(cell.origin),width,depth,key,values,bits,centerValue};
       if(state.complete)return node;
       const requested=surfaceDepth?surfaceDepth(coords(center.point),{depth,width,bits}):minDepth;
@@ -97,7 +106,8 @@ export function octree(I,H,data,space){
           I.outside(evaluate(...fit.point),tolerance))subdivide(node);
       return node;
     }
-    const root=build({origin:point([0,0,0]),width:g.edge,depth:0},'root');
+    const cell={origin:point([0,0,0]),width:g.edge,depth:0};
+    const root=build({cell,probes:I.probes(g,cell)},'root');
     for(;;){
       const {nodes,links,leaves}=gather(root);
       const {used,coarse}=I.balance(links,g.edge,maxBalance-work.balance);
