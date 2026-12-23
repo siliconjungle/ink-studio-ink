@@ -11,7 +11,7 @@ const sphere=p=>({center:point(p.bc),radius:p.br,blend:p.k??0});
 // lists so nested recipes can move geometry without cloning user callbacks.
 export function bindMetadata(I,S,positive,negative,measure){
   const ghosts=[];
-  const {add,vox,terrain,ground}=S;
+  const {add,vox}=S;
   const keep=(item,o)=>{
     if(!S.collide&&!o?.hold&&(o?.ghost||o?.paintOverlay))ghosts.push(item);
     return item;
@@ -23,14 +23,12 @@ export function bindMetadata(I,S,positive,negative,measure){
     }
     return keep(add(item,mat,o),o);
   };
-  // These renderer primitives register through its private add callback.
+  // Voxel models register through the renderer's private add callback.
   S.vox=(spec,o)=>{
     const solids=vox(spec,o);
     if(o?.ghost)for(const item of solids)keep(item,o);
     return solids;
   };
-  S.terrain=(mat,o)=>keep(terrain(mat,o),o);
-  S.ground=(mat,o)=>keep(ground(mat,o),o);
   S.pick=(ramp,t)=>ramp[numberValue(I.rampIndex(ramp.length,t))];
   S.solid=(center,radius,distance,sample,mat,o)=>{
     const axes=o?.ax;

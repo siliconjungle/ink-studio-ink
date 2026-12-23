@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {math} from '../web/geometry.mjs';
 import {makeSculpt} from '../web/geometry-sdf.mjs';
+import {functions as ground} from '../build/geometry/ground.mjs';
 import {functions as m} from '../build/geometry/math.mjs';
 import {functions as I} from '../build/geometry/sdf.mjs';
 import {functions as M} from '../build/geometry/metadata.mjs';
 
 const {near,vec,report}=suite('Sculpt export, retained cutouts, paint overlays and material ownership');
-const factories=[original.makeSculpt,makeSculpt(I,M,math(m),original.makeSculpt)];
+const factories=[original.makeSculpt,makeSculpt(I,M,math(m),original.makeSculpt,ground)];
 const sites=[[0,0,0],[.2,.1,0],[.32,0,0],[-.2,0,0],[0,.5,0],[.7,.1,.1],[.4,.8,.1],[1,0,-1],
   [1e3,2,1e3],...Array.from({length:58},()=>vec(3,1.4))];
 function probe(S){

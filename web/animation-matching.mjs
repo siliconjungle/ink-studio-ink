@@ -1,4 +1,5 @@
 import {point,xyz} from './geometry-values.mjs';
+import {numberValue} from './numeric-values.mjs';
 const vec=([x,z])=>({x,z});
 const pair=({x,z})=>[x,z];
 const vector=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
@@ -22,8 +23,9 @@ export function motionMatching(I){
       Number.isInteger(phaseSamples)&&phaseSamples>=3&&phaseSamples<=16,'invalid heading or phase samples');
     const count=feet.length;
     const rig=I.rig(feet.map(f=>vec(f.home)),time,reach,lift,lead,speeds.at(-1));
-    const swings=I.bake(rig,speeds,headings.map(x=>x*Math.PI/180),phaseSamples);
-    const starts=swings.filter(r=>r.phase===0);
+    const bands=speeds.slice(),angles=headings.map(x=>x*Math.PI/180);
+    const swings=I.bake(bands,angles,phaseSamples);
+    const starts=I.bake(bands,angles,1);
     function search({phase=0,feet,eligible,velocity,goal,heading}){
       check(Number.isFinite(phase)&&phase>=0&&phase<1&&Array.isArray(feet)&&feet.length===count&&
         Array.from(feet).every(p=>vector(p,3))&&vector(velocity,2)&&vector(goal,2)&&Number.isFinite(heading)&&
@@ -32,9 +34,9 @@ export function motionMatching(I){
       const answer=I.search(rig,phase===0?starts:swings,{
         phase,feet:feet.map(point),eligible,velocity:vec(velocity),goal:vec(goal),heading
       });
-      return {...answer,landing:pair(answer.landing)};
+      return {...answer,score:numberValue(answer.score),landing:pair(answer.landing)};
     }
-    return Object.freeze({size:swings.length*count,search});
+    return Object.freeze({size:swings.size*count,search});
   }
   function bind({feet,time=.24,reach=.34,lift=.26,lead=.58,ground=()=>0,lifted,planted,motionMatching}={}){
     const options=motionMatching===true?{}:motionMatching;

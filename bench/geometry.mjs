@@ -421,4 +421,14 @@ export function workloads(add){
       return frame.stats.iterations+frame.sample('potential',.5,.4);
     };
   },{minSamples:8});
+  add('sculpt/sample adjacent terrain patches',kit=>{
+    const scene=kit.makeSculpt(kit.makeBuilder(184));
+    const terrain=[-1,0].map(x0=>scene.terrain([1],{x0,x1:x0+1,z0:-1,z1:1,res:.1,
+      h:(x,z)=>Math.sin(x*.4)+Math.cos(z*.6)}));
+    return i=>{
+      let sum=0;
+      terrain[i%2].sample((x,y,z)=>{sum+=x+y+z;});
+      return sum;
+    };
+  },{minSamples:8});
 }

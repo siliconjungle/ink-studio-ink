@@ -23,8 +23,11 @@ export function install({ink,provide,load}){
   register('KIT',matter(ink('physics_matter'),()=>load('KIT.rnd')()));
   const solver=xpbd(ink('physics_xpbd'));
   const numeric=math(ink('geometry_math'));
-  const kit={...numeric,get world(){return load('KIT.world');},get procedural(){return load('KIT.procedural');}};
-  const stage={...numeric,xpbd:solver,get grow(){return load('KIT.grow');},get curveSplats(){return load('KIT.curveSplats');}};
+  // Retain deferred constants such as TAU when adding host services. A
+  // spread here initializes the math runtime just to enumerate its getters.
+  const context=services=>Object.create(numeric,Object.getOwnPropertyDescriptors(services));
+  const kit=context({get world(){return load('KIT.world');},get procedural(){return load('KIT.procedural');}});
+  const stage=context({xpbd:solver,get grow(){return load('KIT.grow');},get curveSplats(){return load('KIT.curveSplats');}});
   const {cloth,hair,...attachments}=stageAttachments(ink('physics_xpbd'),ink('physics_matter'),stage,
     (...args)=>load('ArtDirection.time')(...args));
   register('KIT.xpbd',{...solver,...attachments});
@@ -36,8 +39,8 @@ export function install({ink,provide,load}){
   provide('KIT.noise3',air.noise3);
   register('KIT.flow',air.flow);
   register('KIT.particleImpacts',impacts);
-  provide('KIT.particles',particles(fluid,{...numeric,particleImpacts:impacts,
-    get procedural(){return load('KIT.procedural');},rnd:()=>load('KIT.rnd')()}));
+  provide('KIT.particles',particles(fluid,context({particleImpacts:impacts,
+    get procedural(){return load('KIT.procedural');},rnd:()=>load('KIT.rnd')()})));
   const world=ink('physics_world');
   provide('KIT.grow.dice',seed=>dice(world,seed));
   // Build after all installers have run. Otherwise the factory would retain

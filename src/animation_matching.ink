@@ -1,19 +1,21 @@
 module StudioAnimationMatching;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
+import "js_math.ink" as math;
 
 record V {x:f64,z:f64,}
 record Rig {homes:List<V>,time:f64,reach:f64,lift:f64,lead:f64,speedScale:f64,poseScale:f64,}
-record Row {
-    phase:f64,heading:f64,velocity:V,goal:V,slide:f64,offset:r.Point,travel:V,
-}
+record Index {speeds:List<f64>,angles:List<f64>,samples:List<f64>,components:List<f64>,size:u32,}
+record Direction {yaw:f64,axis:V,base:u32,cost:f64,}
+record Goal {turn:Direction,speed:f64,velocity:V,cost:f64,}
+record SampleCost {phase:f64,lift:f64,ease:f64,index:u32,cost:f64,}
+record Winner {found:Bool,foot:u32,phase:f64,heading:f64,velocity:V,goal:V,score:f64,}
 record Query {phase:f64,feet:List<r.Point>,eligible:List<u32>,velocity:V,goal:V,heading:f64,}
 record Match {foot:u32,phase:f64,heading:f64,landing:V,score:f64,}
 fn v(x:f64,z:f64)->V {return V{x:x,z:z};}
 fn add(a:V,b:V)->V {return v(a.x+b.x,a.z+b.z);}
 fn sub(a:V,b:V)->V {return v(a.x-b.x,a.z-b.z);}
 fn scale(a:V,k:f64)->V {return v(a.x*k,a.z*k);}
-fn direction(yaw:f64,speed:f64)->V {return v(m.sin(yaw)*speed,m.cos(yaw)*speed);}
 pub fn rotate(p:V,yaw:f64)->V {
     let c=m.cos(yaw);
     let s=m.sin(yaw);
@@ -27,69 +29,101 @@ pub fn rig(homes:List<V>,time:f64,reach:f64,lift:f64,lead:f64,maximum:f64)->Rig 
     return Rig{homes:homes,time:time,reach:reach,lift:lift,lead:lead,speedScale:pace*pace,
         poseScale:0.75f64*(width*width)/f64_from_u32(length(homes))};
 }
-// The index encodes the moving leg's offset and the planted legs' slide.
-// Phases are shared across all feet. Do not duplicate every possible
-// world-space pose for every eligible leg.
-fn entry(a:Rig,speed:f64,goalSpeed:f64,yaw:f64,t:f64)->Row {
-    let left=1f64-t;
-    let velocity=direction(yaw*t*0.35f64,speed);
-    let goal=direction(yaw,goalSpeed);
-    let room=speed*a.time*0.48f64;
-    let swing=direction(yaw*t*0.55f64,(room+goalSpeed*a.time*0.53f64)*m.ease("smooth",t));
-    let shape=4f64*t*left;
-    let carry=add(scale(velocity,0.30f64),scale(goal,0.70f64));
-    return Row{phase:t,heading:yaw,velocity:velocity,goal:goal,slide:room*(0.65f64-1.5f64*t),
-        offset:r.point(swing.x,a.lift*(shape*shape),-room+swing.z),
-        travel:add(scale(carry,a.time*left),scale(goal,a.time*a.lead))};
-}
-pub fn bake(a:Rig,speeds:List<f64>,angles:List<f64>,phases:u32)->List<Row> {
-    var rows:Buffer<Row>=Buffer.empty();
-    for speed in speeds {
-        for target in speeds {
-            for turn in angles {
-                for i in 0..16 {
-                    if i<phases {
-                        let phase=f64_from_u32(i)/f64_from_u32(phases);
-                        rows=rows.push(entry(a,speed,target,turn,phase));
-                    }
-                }
-            }
+// A direction is shared by every speed pair and every foot. Bake just its
+// goal axis and each phase's velocity and swing axes. Crossing the host ABI
+// with all speed pairs expanded would copy thousands of poses every turn.
+pub fn bake(speeds:List<f64>,angles:List<f64>,phases:u32)->Index {
+    let samples=buffer_fill(phases,0f64).freeze().map_indexed(fn(i)=>fn(x)=>f64_from_u32(i)/f64_from_u32(phases));
+    var axes:Buffer<f64>=Buffer.empty();
+    for yaw in angles {
+        axes=axes.push(m.sin(yaw)).push(m.cos(yaw));
+        for t in samples {
+            let velocity=yaw*t*0.35f64;
+            let swing=yaw*t*0.55f64;
+            axes=axes.push(m.sin(velocity)).push(m.cos(velocity)).push(m.sin(swing)).push(m.cos(swing));
         }
     }
-    return rows.freeze();
+    return Index{speeds:speeds,angles:angles,samples:samples,components:axes.freeze(),
+        size:length(speeds)*length(speeds)*length(angles)*phases};
 }
-fn score_pose(a:Rig,row:Row,q:Query,foot:u32,error:f64)->f64 {
+fn axis_at(axes:List<f64>,i:u32)->V {
+    return v(axes.at_or(i,0f64),axes.at_or(i+1,0f64));
+}
+fn direction(index:Index,heading:f64,i:u32,yaw:f64)->Direction {
+    let base=i*(2+length(index.samples)*4);
+    return Direction{yaw:yaw,axis:axis_at(index.components,base),base:base+2,cost:(1f64-m.cos(yaw-heading))*3.5f64};
+}
+fn goals(index:Index,q:Query,scaleFactor:f64)->List<Goal> {
+    let turns=index.angles.map_indexed(fn(i)=>fn(yaw)=>direction(index,q.heading,i,yaw));
+    var out:Buffer<Goal>=Buffer.empty();
+    for speed in index.speeds {
+        for turn in turns {
+            let velocity=scale(turn.axis,speed);
+            let cost=norm2(sub(velocity,q.goal))*12f64*scaleFactor;
+            out=out.push(Goal{turn:turn,speed:speed,velocity:velocity,cost:cost});
+        }
+    }
+    return out.freeze();
+}
+fn sample_cost(t:f64,phase:f64,lift:f64,i:u32)->SampleCost {
+    let delta=t-phase;
+    let shape=4f64*t*(1f64-t);
+    return SampleCost{phase:t,lift:lift*(shape*shape),ease:r.smooth(t),index:i*4,cost:delta*delta*15f64};
+}
+fn score_pose(a:Rig,q:Query,foot:u32,error:f64,room:f64,swing:V,t:SampleCost)->f64 {
+    let slide=room*(0.65f64-1.5f64*t.phase);
     var total:f64=error;
     var i:u32=0;
     for home in a.homes {
-        let p=r.point(home.x,0f64,home.z);
-        let expect=if i==foot {r.add(p,row.offset)} else {r.point(home.x,0f64,home.z+row.slide)};
+        let expect=if i==foot {r.point(home.x+swing.x,t.lift,home.z-room+swing.z)}
+            else {r.point(home.x,0f64,home.z+slide)};
         let delta=r.sub(expect,q.feet.at_or(i,r.zero()));
         total=total+r.dot(delta,delta)*a.poseScale*(if i==foot {1f64} else {0.65f64});
         i=i+1;
     }
     return total;
 }
-pub fn search(a:Rig,rows:List<Row>,q:Query)->Match {
-    var first:Bool=true;
-    var best:Match=Match{foot:0,phase:0f64,heading:0f64,landing:v(0f64,0f64),score:0f64};
-    for i in q.eligible {
-        for row in rows {
-            let dt=row.phase-q.phase;
-            let error=dt*dt*15f64+norm2(sub(row.velocity,q.velocity))*a.speedScale+
-                norm2(sub(row.goal,q.goal))*12f64*a.speedScale+(1f64-m.cos(row.heading-q.heading))*3.5f64;
-            if first || error<best.score {
-                let score=score_pose(a,row,q,i,error);
-                if first || score<best.score {
-                    let home=a.homes.at_or(i,v(0f64,0f64));
-                    let landing=add(rotate(home,row.heading*0.84f64),row.travel);
-                    best=Match{foot:i,phase:row.phase,heading:row.heading,landing:landing,score:score};
-                    first=false;
+fn scan(a:Rig,axes:List<f64>,q:Query,foot:u32,speed:f64,goal:Goal,samples:List<SampleCost>,start:Winner)->Winner {
+    let room=speed*a.time*0.48f64;
+    let reach=room+goal.speed*a.time*0.53f64;
+    var best:Winner=start;
+    for t in samples {
+        if !best.found || t.cost+goal.cost+goal.turn.cost<best.score {
+            let base=goal.turn.base+t.index;
+            let velocity=scale(axis_at(axes,base),speed);
+            let error=t.cost+norm2(sub(velocity,q.velocity))*a.speedScale+goal.cost+goal.turn.cost;
+            if !best.found || error<best.score {
+                let swing=scale(axis_at(axes,base+2),reach*t.ease);
+                let score=score_pose(a,q,foot,error,room,swing,t);
+                if !best.found || score<best.score {
+                    best=Winner{found:true,foot:foot,phase:t.phase,heading:goal.turn.yaw,
+                        velocity:velocity,goal:goal.velocity,score:score};
                 }
             }
         }
     }
     return best;
+}
+pub fn search(a:Rig,index:Index,q:Query)->Match {
+    let targets=goals(index,q,a.speedScale);
+    let samples=index.samples.map_indexed(fn(i)=>fn(t)=>sample_cost(t,q.phase,a.lift,i));
+    var best:Winner=Winner{found:false,foot:0,phase:0f64,heading:0f64,velocity:v(0f64,0f64),goal:v(0f64,0f64),score:0f64};
+    // All omitted terms are nonnegative. Keep the reference scan order and
+    // addition order so exact ties still select the first eligible row.
+    for i in q.eligible {
+        for speed in index.speeds {
+            for goal in targets {
+                if !best.found || goal.cost+goal.turn.cost<best.score {
+                    best=scan(a,index.components,q,i,speed,goal,samples,best);
+                }
+            }
+        }
+    }
+    let home=a.homes.at_or(best.foot,v(0f64,0f64));
+    let carry=add(scale(best.velocity,0.30f64),scale(best.goal,0.70f64));
+    let travel=add(scale(carry,a.time*(1f64-best.phase)),scale(best.goal,a.time*a.lead));
+    let landing=add(rotate(home,best.heading*0.84f64),travel);
+    return Match{foot:best.foot,phase:best.phase,heading:best.heading,score:best.score,landing:landing};
 }
 pub fn landing(origin:V,at:V,goal:V,yaw:f64,time:f64,entry:f64,phase:f64)->V {
     let delta=scale(rotate(goal,-yaw),time*(entry-phase)*0.70f64);
@@ -118,7 +152,7 @@ pub fn advance(step:Flight,from:r.Point,to:r.Point,elapsed:f64,dt:f64)->Sample {
         velocity:r.point(v.x,v.y+step.height*8f64*shape*(1f64-2f64*t)/d,v.z)};
 }
 pub fn changed(heading:f64,previous:f64,goal:V,last:V,turn:f64,speed:f64)->Bool {
-    return m.abs(signed(heading-previous))>=turn || sqrt(norm2(sub(goal,last)))>=speed;
+    return m.abs(signed(heading-previous))>=turn || math.hypot(goal.x-last.x,goal.z-last.z)>=speed;
 }
 pub fn eligible(offsets:List<f64>,reach:f64,changed:Bool,previous:f64)->List<u32> {
     var far:f64=0f64;

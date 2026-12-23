@@ -1,5 +1,6 @@
 import {point,xyz,bounds} from './geometry-values.mjs';
 import {bindMetadata} from './geometry-metadata.mjs';
+import {bindGround} from './geometry-ground.mjs';
 
 const at=(x,y,z)=>({x,y,z});
 const frame=o=>o?.ax?{Some:{x:point(o.ax[0]),y:point(o.ax[1]),z:point(o.ax[2])}}:{None:null};
@@ -18,12 +19,13 @@ function maxRadius(sample){
 
 // Materials, draw submission and arbitrary user callbacks remain with the
 // renderer. The same native model drives sampling and distance evaluation.
-export function makeSculpt(I,metadata,math,create){
+export function makeSculpt(I,metadata,math,create,ground){
   return function build(B,options){
     const positive=options?.positive||[],negative=options?.negative||[];
     const S=create(B,{...options,positive,negative});
     const measure=options?.measureBounds===true;
     const ghosts=bindMetadata(metadata,S,positive,negative,measure);
+    bindGround(ground,S,B.fbm);
     function solid(model,mat,o,half,ellipsoid=false){
       const item={
         bc:xyz(model.center),br:model.bound,
