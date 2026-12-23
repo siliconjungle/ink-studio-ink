@@ -1,4 +1,5 @@
 module StudioAnimationDeform;
+import "animation_raised.ink" as raised;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
 import "js_math.ink" as js;
@@ -131,10 +132,7 @@ pub fn euler(a:r.Point)->r.Matrix {
     return r.multiply(x,r.multiply(y,z));
 }
 pub fn short_angle(a:f64,b:f64)->f64 {
-    let x=b-a+540f64;
-    let first=x-360f64*floor(x/360f64);
-    let again=first+360f64;
-    return again-360f64*floor(again/360f64)-180f64;
+    return raised.short_angle(a,b);
 }
 fn closest(a:r.Point,b:r.Point)->r.Point {
     return r.add(a,r.point(short_angle(a.x,b.x),short_angle(a.y,b.y),short_angle(a.z,b.z)));
@@ -150,4 +148,61 @@ pub fn angles(q:r.Matrix,near:r.Point,use:Bool)->r.Point {
     let first=closest(near,primary);
     let second=closest(near,r.point(primary.x+180f64,180f64-primary.y,primary.z+180f64));
     return if m.dist(near,first)<=m.dist(near,second) {first} else {second};
+}
+
+pub fn emote_field(motion:String,x:f64,y:f64,t:f64,intensity:f64)->List<f64> {
+    return raised.emote_field(motion,x,y,t,intensity);
+}
+record Emote {center:r.Point,right:r.Point,up:r.Point,width:f64,height:f64,
+    motion:String,time:f64,speed:f64,intensity:f64,}
+pub fn emote(p:r.Point,frame:Emote)->r.Point {
+    let delta=r.sub(p,frame.center);
+    let x=r.dot(delta,frame.right)/frame.width;
+    let y=m.clamp(r.dot(delta,frame.up)/frame.height,-0.5f64,0.5f64);
+    let f=emote_field(frame.motion,x,y,frame.time*frame.speed,frame.intensity);
+    let across=r.scale(r.scale(frame.right,f.at_or(0,0f64)),frame.width);
+    let along=r.scale(r.scale(frame.up,f.at_or(1,0f64)),frame.height);
+    return r.add(p,r.add(across,along));
+}
+record Plant {kind:String,height:f64,width:f64,time:f64,phase:f64,wind:f64,bx:f64,bz:f64,impact:f64,}
+fn grass(q:r.Point,h:f64,t:f64,o:Plant)->r.Point {
+    let wind=js.sin(o.time*1.1f64+o.phase)*0.055f64+js.sin(o.time*1.83f64+o.phase*0.7f64)*0.022f64;
+    let w=t*t;
+    let lower=r.min(h*0.34f64,js.hypot(o.bx,o.bz)*0.28f64);
+    return r.point(q.x+(wind*h*o.wind+o.bx)*w,q.y-lower*w,q.z+o.bz*w);
+}
+fn bush(q:r.Point,h:f64,t:f64,o:Plant)->r.Point {
+    let angle=m.clamp(-o.bx/h*0.9f64,-0.55f64,0.55f64)+js.sin(o.time*1.2f64+o.phase)*0.012f64*o.wind;
+    let w=t*(2f64-t);
+    let c=js.cos(angle);
+    let s=js.sin(angle);
+    let x=r.mix(q.x,q.x*c-q.y*s,w);
+    let y=r.mix(q.y,q.x*s+q.y*c,w)-m.clamp(o.bz*0.55f64,-h*0.22f64,h*0.3f64)*w;
+    return r.point(x,y,q.z+o.bz*w);
+}
+fn weight(x:f64,y:f64)->f64 {
+    return js.exp(-(x*x/0.009f64+y*y/0.009f64));
+}
+fn tree(q:r.Point,h:f64,o:Plant)->r.Point {
+    let x=q.x/o.width+0.5f64;
+    let y=q.y/h;
+    let canopy=r.smooth((y-0.44f64)/0.34f64);
+    let left=weight(x-0.23f64,y-0.43f64);
+    let right=weight(x-0.75f64,y-0.5f64);
+    let gust=0.82f64+0.18f64*js.sin(o.time*0.37f64+o.phase*0.3f64);
+    let breeze=(js.sin(o.time*0.83f64+o.phase)*0.65f64+js.sin(o.time*1.31f64+o.phase*0.6f64)*0.35f64)*gust*o.wind;
+    let branch=left*js.sin(o.time*1.8f64+o.phase)*0.024f64*o.wind;
+    let branch2=right*js.sin(o.time*1.6f64+o.phase+1f64)*0.024f64*o.wind;
+    let dx=h*(canopy*breeze*0.052f64+branch+branch2);
+    let dy=h*canopy*js.sin(o.time*1.12f64+o.phase+x*3f64)*0.014f64*o.wind;
+    return r.point(q.x+dx+h*o.impact*(canopy+left*0.28f64+right*0.18f64),
+        q.y+dy-h*m.abs(o.impact)*canopy*0.16f64,q.z);
+}
+pub fn foliage(f:r.Matrix,base:r.Point,p:r.Point,o:Plant)->r.Point {
+    let q=local(f,base,p);
+    let h=o.height;
+    let t=r.sat(q.y/h);
+    let value=if o.kind=="grass" {grass(q,h,t,o)}
+        else {if o.kind=="bush" {bush(q,h,t,o)} else {tree(q,h,o)}};
+    return world(f,base,value);
 }

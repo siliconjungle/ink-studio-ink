@@ -1,4 +1,5 @@
 module StudioAnimationTiming;
+import "animation_raised.ink" as raised;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
 import "js_math.ink" as js;
@@ -63,9 +64,10 @@ pub fn timed(age:f64,duration:f64,ping:Bool,name:String)->f64 {
     return ease(x,name,[]);
 }
 pub fn wave(age:f64,duration:f64,speed:f64,damping:f64)->f64 {
-    let u=age/duration;
-    if age<0f64 || u>=1f64 {return 0f64;}
-    return m.cos(age*speed*r.tau())*js.exp(-u*damping)*(1f64-u);
+    return raised.wave(age,duration,speed,damping);
+}
+pub fn multiplies(name:String)->Bool {
+    return raised.multiplies(name);
 }
 pub fn channel(value:f64,scale:Bool,w:f64)->f64 {
     return if scale {r.max(0.01f64,1f64+value*w)} else {value*w};

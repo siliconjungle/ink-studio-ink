@@ -1,0 +1,53 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {original,suite} from './geometry-reference.mjs';
+import {functions as G} from '../build/geometry/math.mjs';
+import {functions as D} from '../build/animation/deform.mjs';
+import {functions as T} from '../build/animation/timing.mjs';
+import {timing} from '../web/animation-timing.mjs';
+import {math} from '../web/geometry.mjs';
+import {deformation} from '../web/animation-deform.mjs';
+import {generateAnimation} from '../scripts/raising/animation.mjs';
+
+const src=new URL('../src/animation_raised.ink',import.meta.url);
+assert.equal(readFileSync(src,'utf8'),generateAnimation(original),'Regenerate via node scripts/raising/animation.mjs');
+const {near,vec,number,random,report}=suite('Raised reaction fields, secondary foliage motion and angle wrapping');
+const A=original.KIT.deform,B=deformation(D,math(G)),a=original.KIT.anim,b=timing(T,D);
+for(const key of ['stretch','stretchX','Scale','scale','scale3','rot','show','scale🌳',''])near(a.multiplies(key),b.multiplies(key),key);
+for(const a0 of [0,-0,180,-180,Infinity,-Infinity,NaN,-721,1e86,-1e121,-1e-20,.125,1e-9,Number.MAX_VALUE]){
+  for(const a1 of [0,-0,180,-180,Infinity,-Infinity,NaN,-1,1.5,540,123.5,1e140,-1e220]){
+    near(a.shortAngle(a0,a1),b.shortAngle(a0,a1),'short angle',0);
+    near(a.wave(a0,a1,5,2),b.wave(a0,a1,5,2),'wave');
+  }
+}
+for(const motion of [...A.EMOTES,'unknown','',null]){
+  for(let i=0;i<128;i++){
+    const x=number(),y=number(),time=number(3),k=number(1.5);
+    near(A.emoteField(motion,x,y,time,k),B.emoteField(motion,x,y,time,k),motion||'none');
+    const o=i%3?{motion,right:vec(),up:vec(),center:vec(),width:.1+random(),height:.1+random(),k,speed:number(2)}:{motion};
+    const left=A.emote(o),right=B.emote(o);
+    left.t=right.t=time;
+    const p=vec();
+    near(left(p),right(p),'reaction '+motion);
+    if(i%4===0){
+      left.k=right.k=0;
+      assert.notEqual(right(p),p);
+      near(left(p),right(p),'disabled',0);
+    }
+  }
+}
+for(const kind of ['grass','bush','tree','unknown']){
+  for(let i=0;i<48;i++){
+    const o=i%5?{kind,side:vec(),up:vec(),width:.4+random(),height:.3+random(),phase:number(4),wind:number(2)}:{kind};
+    const left=A.foliage(o),right=B.foliage(o);
+    for(let j=0;j<24;j++){
+      left.t=right.t=number(12);
+      left.bend=right.bend=vec(2,.25);
+      left.impact=right.impact=number(.3);
+      const p=vec();
+      near(left(p),right(p),kind);
+      if(j===2)near(A.jac(left,p),B.jac(right,p),kind+' Jacobian');
+    }
+  }
+}
+report();

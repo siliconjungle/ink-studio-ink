@@ -1,3 +1,4 @@
+import {numberValue} from './numeric-values.mjs';
 import {point,xyz,axes,rows} from './geometry-values.mjs';
 
 const origin=[0,0,0],up=[0,1,0],east=[1,0,0];
@@ -53,6 +54,25 @@ export function deformation(I,K){
       return {point:xyz(b.point),scale:b.scale};
     };
     return map;
+  };
+  D.emoteField=(motion,x,y,t,intensity)=>I.emote_field(typeof motion==='string'?motion:'',x,y,t,intensity).map(numberValue);
+  D.emote=o=>{
+    const right=point(V.norm(o.right||east)),upAxis=point(V.norm(o.up||up));
+    const map=p=>!map.motion||!map.k?p.slice():xyz(I.emote(point(p),{
+      center:point(map.center),right,up:upAxis,width:map.width,height:map.height,
+      motion:typeof map.motion==='string'?map.motion:'',time:map.t,speed:map.speed,intensity:map.k
+    })).map(numberValue);
+    return Object.assign(map,{center:o.center||[0,0,0],width:o.width||1,height:o.height||1,
+      motion:o.motion||null,t:0,k:value(o.k,1),speed:value(o.speed,1)});
+  };
+  D.foliage=o=>{
+    const f=frame(o);
+    const map=p=>xyz(I.foliage(f,point(map.base),point(p),{
+      kind:map.kind,height:map.height,width:map.width,time:map.t,phase:map.phase,
+      wind:map.wind,bx:map.bend[0],bz:map.bend[1],impact:map.impact
+    }));
+    return Object.assign(map,{kind:o.kind||'grass',base:o.base||[0,0,0],height:o.height||1,
+      width:o.width||o.height||1,phase:o.phase||0,wind:value(o.wind,1),t:0,bend:[0,0],impact:0});
   };
   D.boil=o=>{
     o=o||{};

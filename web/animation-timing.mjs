@@ -28,7 +28,8 @@ export function timing(I,deform) {
     return Array.isArray(left)?I.lerp(left,right,u):I.lerp([left],[right],u)[0];
   };
   A.param=(value,t,fallback=0)=>Array.isArray(value)?A.keys(value,t,fallback):typeof value==='number'?value:fallback;
-  A.shortAngle=(a,b)=>deform.short_angle(a,b);
+  A.multiplies=ch=>typeof ch==='string'?I.multiplies(ch):ch.startsWith('scale');
+  A.shortAngle=(a,b)=>numberValue(deform.short_angle(a,b));
   A.path=(points,options)=>{
     const o=options||{},closed=!!o.closed,curve=o.curve===undefined?1:o.curve,steps=o.steps||8,n=points.length;
     const at=i=>closed?points[((i%n)+n)%n]:points[Math.max(0,Math.min(n-1,i))];
@@ -59,7 +60,7 @@ export function timing(I,deform) {
     for(let i=1;i<keys.length;i++)if(time<=keys[i][0]){a=keys[i-1];b=keys[i];break;}
     return I.pose(time,a,b);
   };
-  A.wave=(age,dur,speed,damp)=>I.wave(age,dur,speed,damp);
+  A.wave=(age,dur,speed,damp)=>numberValue(I.wave(age,dur,speed,damp));
   A.dynamic=(m,time)=>{
     const out={x:0,y:0,rotation:0,scaleX:1,scaleY:1,skewX:0,skewY:0};
     if(!m||m.enabled===false||time<(m.delay||0))return out;
