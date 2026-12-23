@@ -25,19 +25,22 @@ function record(fields,read){
   }
   return value;
 }
-export function installEvaluation({ink,load,register}){
+export function installEvaluation({ink,load,register,local={}}){
   const bind=(name,fn)=>register(pathFor(name),fn,true);
   for(const [name,abi] of Object.entries(evaluators)){
+    if(Object.hasOwn(local,name)){register(pathFor(name),local[name],false);continue;}
     function evaluate(input,context){
+      abi.validate?.(input);
       const kernel=ink('portmedia_evaluation'),{slot,read}=table();
       function unpack(port){
         const x=port.fields.length?record(port.fields,f=>read(f.slot)):read(port.slot);
+        if(port.service.startsWith('field:'))return x.map(row=>row[port.service.slice(6)]);
         return port.service?load(port.service)(x):x;
       }
       const request=kernel['request_'+name](abi.inputs(input,context).map(slot));
       const receiver=load(request.service)(...request.args.map(unpack));
       const result=request.method?receiver[request.method](...request.params.map(unpack)):receiver;
-      const ports=kernel['output_'+name](abi.result(result).map(slot));
+      const ports=kernel['output_'+name](abi.result(result,input).map(slot));
       return ports.length?record(ports,unpack):result;
     }
     bind(name,abi.inputs.length===2?evaluate:input=>evaluate(input));

@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portmedia/core.mjs';
+import {builderPaths} from '../web/portmedia-builder.mjs';
+import {workshopPaths} from '../web/portmedia-workshop.mjs';
+import {productionPaths} from '../web/portmedia-production.mjs';
+import {ballotPaths} from '../web/portmedia-ballot.mjs';
+import {postPaths} from '../web/portmedia-post.mjs';
+import {auditionPaths} from '../web/portmedia-audition.mjs';
+import {editorialPaths} from '../web/portmedia-editorial.mjs';
+import {mixPaths} from '../web/portmedia-mix.mjs';
+import {jamPaths} from '../web/portmedia-jam.mjs';
 import {evaluationPaths} from '../web/portmedia-evaluation.mjs';
 import {install} from '../web/portmedia.mjs';
 
 const {near,report,vec}=suite('mediaGraph');
 const lookup=path=>path.split('.').reduce((obj,key)=>obj[key.replaceAll('%2E','.')],original);
 const base='KIT.procedural.mediaGraph.',ports=new Map(),tested=new Set();
-const partial=new Set(['timbreEvolution.analyze','clock','audioWindow','analyze','fft','series','inputReplay','stemControls','editMusicalEvents',
+const partial=new Set(['instrumentFit.fit','operations.audio%2EfitInstrument.run','timbreEvolution.plan','operations.music%2EplanTimbreEvolution.run','timbreComposition.project','timbreComposition.plan','timbreComposition.audition','clock','audioWindow','analyze','fft','series','inputReplay','stemControls','editMusicalEvents',
   'operations.audio%2EstemControls.instantiate','operations.input%2Ereplay.instantiate',
   ...['window','analyze','fft','series','editEvents'].map(key=>'operations.audio%2E'+key+'.run')]);
 const samplePaths=/sampleEdit\.|sampleCatalog\.|audioPrint\.|%2E(print|captureSample|searchSamples|proposeSampleSlices|editSample|renderSampleEdit|auditionSampleEdit)\./;
@@ -20,10 +29,15 @@ const rhythmPaths=new Set(['padPattern.perform','padPattern.capture','padPattern
   'operations.music%2Eclock.instantiate','operations.music%2Escore.instantiate',
   ...['programPads','capturePadPerformance','editPadPerformance','projectRhythm','composeSlices','timbrePalette','fitGroove']
     .map(k=>'operations.music%2E'+k+'.run')]);
+for(const path of [...builderPaths,...workshopPaths,...productionPaths,...editorialPaths,...auditionPaths,...postPaths.slice(2)])partial.add(path);
+for(const path of mixPaths)if(path!=='atmosphere.reference')partial.add(path);
+for(const path of jamPaths)if(path!=='audioRack.state')partial.add(path);
 for(const path of rhythmPaths)partial.add(path);
 rhythmPaths.add('sampleKit.route');
 rhythmPaths.add('operations.music%2ErouteSampleKit.run');
-for(const path of evaluationPaths)partial.add(path);
+for(const path of evaluationPaths)if(!/recordListeningRound|recordPerformanceBallot|atmosphereReference|extractTimbreGesture|measureTimbreEvolution|matchTimbreGesture/.test(path))partial.add(path);
+const externalSuites=new Set(['instrumentFit.fit','operations.audio%2EfitInstrument.run',...workshopPaths,...ballotPaths,...postPaths,...auditionPaths,...editorialPaths,...mixPaths,
+  ...jamPaths,...evaluationPaths,...rhythmPaths,'timbreEvolution.analyze','timbreEvolution.plan']);
 const services=new Set();
 let active='';
 function guarded(path){
@@ -37,7 +51,8 @@ install({ink:name=>{assert.equal(name,'portmedia_core');return I;},original:guar
   assert.ok(path.startsWith(base)&&!ports.has(path));
   assert.equal(typeof lookup(path),'function');
   assert.equal(flags.partial,partial.has(path.slice(base.length)),path);
-  if(path!==base+'timbreEvolution.analyze'&&!evaluationPaths.includes(path.slice(base.length))&&!rhythmPaths.has(path.slice(base.length))&&!/instrumentSession\.|InstrumentSession|prepareImpulseResponse/.test(path)&&!samplePaths.test(path)&&!path.startsWith(base+'operations.music%2E')&&!/[sS]oundRecipe|gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples|harmonicPercussive|separateHarmonic|separateEditorial|warp|shapeInstrumentSample|sampleInstrument\.audition|auditionInstrumentRange/.test(path))ports.set(path,fn);
+  if(!externalSuites.has(path.slice(base.length))&&!path.startsWith(base+'timbreComposition.')&&
+    !/instrumentSession\.|InstrumentSession|prepareImpulseResponse/.test(path)&&!samplePaths.test(path)&&!path.startsWith(base+'operations.music%2E')&&!/[sS]oundRecipe|gestureBank\.|[Gg]esture|sampleInstrument\.analyze|analyzeInstrumentSamples|harmonicPercussive|separateHarmonic|separateEditorial|warp|shapeInstrumentSample|sampleInstrument\.audition|auditionInstrumentRange/.test(path))ports.set(path,fn);
 }});
 function compare(name,args,invoke=fn=>fn(...args)){
   active=name;
@@ -327,7 +342,8 @@ for(const invoke of [f=>f({now:1}),f=>f({origin:1}).write([],0),f=>f({origin:0})
 const isolated=new Map();
 install({ink:()=>I,original(path){assert.fail('Unexpected service '+path);},
   provide(path,fn){isolated.set(path.slice(base.length),fn);}});
-assert.equal(isolated.size,196);
+assert.equal(isolated.size,266);
+assert.equal(partial.size,179);
 const offline=(name,...args)=>isolated.get(name)(...args);
 for(const name of ['audioWindow','analyze','fft','series']){
   const options={fps,channel:'mix',offset:.001};

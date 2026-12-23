@@ -12,7 +12,8 @@ const music=('analyzeProduction archiveListeningBallot arrangePerformance atmosp
   'inspectEditSession inspectInstrumentGraph keepLockedArrangement keepPlayableSound keepSessionExperiment listeningEvidence '+
   'matchTimbreGesture measureTimbreEvolution noteClip performanceBallot planAtmosphere planCritique planProducer planSampleMotif '+
   'projectTimbreGesture recallListeningPreferences recordListeningRound recordPerformanceBallot rememberListeningPreference '+
-  'renderSampleMotif resolve reviseProduction runListeningRound scoreAudio traceEditSession').split(' ');
+  'renderSampleMotif resolve reviseProduction runListeningRound scoreAudio traceEditSession compareCritiqueEdits inspectCritiqueAudio '+
+  'planTimbreOrchestration renderEditSession suggestProduction').split(' ');
 const expected=new Set([...audio.map(n=>'audio.'+n),...music.map(n=>'music.'+n)]);
 installEvaluation({
   ink(name){assert.equal(name,'portmedia_evaluation');return I;},
@@ -74,6 +75,17 @@ const session={format:'ink-studio/music-edit-session',version:1,id:'take',sample
 for(const name of ['inspectEditSession','traceEditSession','handoffEditSession']){
   assert.ok(compare('music.'+name,{source:session,assets:{},options:{}},{}),name);
 }
+const request={sampleRate:8000,range:{from:{samples:0},to:{samples:1200}}};
+const preview=compare('music.inspectCritiqueAudio',{source:production,assets:{},request});
+assert.equal(preview.clip,preview.audio[preview.value.clips[0].id]);
+const comparison=compare('music.compareCritiqueEdits',{source:production,assets:{},request:{...request,candidates:[]}});
+assert.equal(comparison.candidate,comparison.original);
+assert.ok(compare('music.renderEditSession',{source:session,assets:{},options:{}}));
+compare('music.renderEditSession',{source:session,assets:{},options:{unsupported:true}});
+assert.ok(compare('music.suggestProduction',{source:production,assets:{},options:{}}));
+const orchestration=compare('music.planTimbreOrchestration',{source,production,assets:{},
+  settings:{placements:[{section:'main'}],takes:[{id:'test',contour:{part:'lead'}}]}});
+assert.equal(orchestration.value.variants,orchestration.variants);
 // Check routing and override precedence without invoking a host.
 const slots=[4,5,6,7];
 const bind=I.request_composeInSession(slots);

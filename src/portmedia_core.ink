@@ -1112,3 +1112,195 @@ pub fn texture(r:Recording,start:f64,end:f64,track:List<Periodicity>)->List<Text
     }
     return rows.freeze();
 }
+
+// Gesture envelopes retain the measured sample grid through projection and
+// ranking. All published measurements follow the six-place decimal ABI.
+record Measure {fromSample:f64,toSample:f64,rms:f64,brightness:f64,}
+record Envelope {timeline:List<Measure>,hop:f64,peak:f64,start:f64,end:f64,}
+fn six(x:f64)->f64 {return decimal(x,1000000f64);}
+pub fn pitch_ceiling(rate:f64,probe_rate:f64)->f64 {
+    return m.min(4800f64,m.min(rate*0.4f64,probe_rate*0.4f64));
+}
+record EnvelopeBand {left:f64,right:f64,power:f64,high:f64,}
+fn envelope_band(r:Recording,first:u32,count:u32,weight:f64,prior:EnvelopeBand)->EnvelopeBand {
+    var left:f64=prior.left;
+    var right:f64=prior.right;
+    var power:f64=0f64;
+    var high:f64=0f64;
+    for i in indices(count) {
+        let x=r.samples.at_or(first+i,0f64);
+        let second=r.channels==2 && i!=wrapping_shr(i,1)*2;
+        let last=if second {right} else {left};
+        let next=last+(x-last)*weight;
+        if second {right=next;} else {left=next;}
+        power=power+x*x;
+        high=high+(x-next)*(x-next);
+    }
+    return EnvelopeBand{left:left,right:right,power:power,high:high};
+}
+pub fn measured_envelope(r:Recording,db:f64)->Envelope {
+    let hop=m.max(1f64,m.max(num.round(r.rate*0.006f64),ceil(r.frames/256f64)));
+    let weight=1f64-m.exp(-2f64*3.141592653589793f64*1500f64/r.rate);
+    var state:EnvelopeBand=EnvelopeBand{left:0f64,right:0f64,power:0f64,high:0f64};
+    var timeline:Buffer<Measure>=Buffer.empty();
+    var peak:f64=0f64;
+    for k in indices(idx(ceil(r.frames/hop))) {
+        let start=f64_from_u32(k)*hop;
+        let end=m.min(r.frames,start+hop);
+        let count=(end-start)*f64_from_u32(r.channels);
+        state=envelope_band(r,idx(start)*r.channels,idx(count),weight,state);
+        let rms=sqrt(state.power/count);
+        peak=m.max(peak,rms);
+        let brightness=if state.power==0f64 {0f64} else {m.min(1f64,sqrt(state.high/state.power))};
+        timeline=timeline.push(Measure{fromSample:start,toSample:end,rms:six(rms),brightness:six(brightness)});
+    }
+    let rows=timeline.freeze();
+    let threshold=peak*gain(db);
+    var first:f64=r.frames;
+    var last:f64=0f64;
+    for row in rows {
+        if row.rms>=threshold {first=m.min(first,row.fromSample);last=row.toSample;}
+    }
+    return Envelope{timeline:rows,hop:hop,peak:if peak>0.000001f64 {six(peak)} else {0f64},start:first,end:last};
+}
+record Contour {sample:f64,midi:f64,confidence:f64,}
+fn miditone(hz:f64)->f64 {return 69f64+12f64*m.log2(hz/440f64);}
+fn middle_hz(x:f64,before:f64,after:f64,a:Bool,b:Bool)->f64 {
+    if a && b {return m.min(m.max(before,after),m.max(m.min(before,after),x));}
+    if a {return m.max(x,before);}
+    return if b {m.max(x,after)} else {x};
+}
+fn smooth_track(rows:List<Track>,rate:f64)->List<Contour> {
+    var out:Buffer<Contour>=Buffer.empty();
+    var index:u32=0;
+    for x in rows {
+        let before=rows.at_or(if index>0 {index-1} else {index},x);
+        let after=rows.at_or(index+1,x);
+        let left=x.sample-before.sample;
+        let right=after.sample-x.sample;
+        if (index>0 && left<=rate*0.13f64) || (index+1<length(rows) && right<=rate*0.13f64) {
+            let actual=middle_hz(x.hz,before.hz,after.hz,index>0 && left<=rate*0.11f64,index+1<length(rows) && right<=rate*0.11f64);
+            out=out.push(Contour{sample:x.sample,midi:six(miditone(actual)),confidence:x.confidence});
+        }
+        index=index+1;
+    }
+    return out.freeze();
+}
+fn timbre_order(values:List<f64>,keys:List<u32>)->List<u32> {
+    let entries=keys.map(fn(i)=>Entry{id:[i],values:[],fields:[]});
+    let rows=values.map_indexed(fn(i)=>fn(x)=>Score{index:i,distance:x,distances:[]});
+    let one:u32=1;
+    let sorted=repeat_until(13,rows,fn(v)=>false,fn(k)=>fn(v)=>if wrapping_shl(one,k)<length(rows) {
+        merge_scores(v,entries,wrapping_shl(one,k))} else {v});
+    return sorted.map(fn(x)=>x.index);
+}
+record Interval {fromSample:f64,toSample:f64,}
+record Accent {sample:f64,strength:f64,range:Interval,}
+record Features {pitchTrack:List<Contour>,attacks:List<Accent>,tail:f64,midi:f64,}
+pub fn features(e:Envelope,rate:f64,confidence:f64,track:List<Track>,hits:List<Detected>,override_tail:Bool,tail:f64)->Features {
+    var adjacent:Buffer<Track>=Buffer.empty();
+    for x in track {
+        if x.sample>=e.start && x.sample<e.end && x.confidence>=confidence {adjacent=adjacent.push(x);}
+    }
+    let pitches=smooth_track(adjacent.freeze(),rate);
+    let attacks=accents(e,rate,hits);
+    let start=if override_tail {tail} else {decay_start(e,attacks)};
+    var sum:f64=0f64;
+    var n:f64=0f64;
+    for x in pitches {if x.sample>=start {sum=sum+x.midi;n=n+1f64;}}
+    return Features{pitchTrack:pitches,attacks:attacks,tail:start,midi:if n>=2f64 {six(sum/n)} else {-1f64}};
+}
+fn accents(e:Envelope,rate:f64,hits:List<Detected>)->List<Accent> {
+    var window:Buffer<Detected>=Buffer.empty();
+    for x in hits {
+        if x.sample>=m.max(0f64,e.start-e.hop) && x.sample<e.end-1f64 {window=window.push(x);}
+    }
+    let eligible=window.freeze();
+    let empty=Detected{sample:e.start,strength:0f64};
+    let by_power=timbre_order(eligible.map(fn(x)=>-x.strength),eligible.map(fn(x)=>idx(x.sample)));
+    let count=if length(eligible)<24 {length(eligible)} else {24};
+    let strongest=indices(count).map(fn(i)=>eligible.at_or(by_power.at_or(i,0),empty));
+    let chronological=timbre_order(strongest.map(fn(x)=>x.sample),indices(count));
+    let first=strongest.at_or(chronological.at_or(0,0),empty);
+    var selected:Buffer<Detected>=Buffer.empty();
+    if count==0 || first.sample-e.start>num.round(0.035f64*rate) {selected=selected.push(empty);}
+    for i in chronological {selected=selected.push(strongest.at_or(i,empty));}
+    let chosen=selected.freeze();
+    let peak=m.max(0.000001f64,strongest.at_or(0,empty).strength);
+    return accent_rows(chosen,peak,rate,e.end);
+}
+fn accent_rows(chosen:List<Detected>,peak:f64,rate:f64,end:f64)->List<Accent> {
+    let attacks=chosen.map_indexed(fn(i)=>fn(x)=>Accent{sample:x.sample,strength:six(x.strength/peak),
+        range:Interval{fromSample:x.sample,toSample:m.max(x.sample+1f64,m.min(end,m.min(x.sample+num.round(rate*0.063f64),
+            chosen.at_or(i+1,Detected{sample:end,strength:0f64}).sample)))}});
+    return attacks;
+}
+fn decay_start(e:Envelope,attacks:List<Accent>)->f64 {
+    let empty=Accent{sample:e.start,strength:0f64,range:Interval{fromSample:e.start,toSample:e.end}};
+    let earliest=m.max(e.start,attacks.at_or(length(attacks)-1,empty).sample);
+    let target=earliest+num.round((e.end-earliest)*0.51f64);
+    var rms:f64=-1f64;
+    var at:f64=target;
+    for x in e.timeline {
+        if x.toSample>earliest && x.fromSample<e.end && x.rms>rms {rms=x.rms;at=x.fromSample;}
+    }
+    var faded:f64=e.end;
+    for x in e.timeline {
+        if x.fromSample>=m.max(target,at) && x.fromSample<e.end-e.hop && x.rms<0.68f64*rms {
+            faded=m.min(faded,x.fromSample);
+        }
+    }
+    return m.min(e.end-1f64,m.max(e.start,if faded<e.end {faded} else {target}));
+}
+
+record Signature {timeline:List<Measure>,start:f64,end:f64,attack:f64,tail:f64,peak:f64,}
+record Mark {level:f64,tone:f64,}
+fn measure_at(rows:List<Measure>,sample:f64)->Measure {
+    let last=length(rows)-1;
+    let blank=Measure{fromSample:0f64,toSample:0f64,rms:0f64,brightness:0f64};
+    let i=repeat_until(last,last,fn(pos)=>pos<last,fn(j)=>fn(pos)=>if rows.at_or(j,blank).toSample>sample {j} else {last});
+    return rows.at_or(i,blank);
+}
+fn marks(p:Signature)->List<Mark> {
+    let edge=m.min(p.tail,m.min(p.attack,p.start+(p.end-p.start)*0.28f64));
+    let points=[p.start,edge,p.tail,p.end];
+    var result:Buffer<Mark>=Buffer.empty();
+    for i in indices(3) {
+        let start=points.at_or(i,0f64);
+        let span=points.at_or(i+1,0f64)-start;
+        for t in [0f64,0.25f64,0.5f64,0.75f64,1f64] {
+            let x=measure_at(p.timeline,start+span*t);
+            result=result.push(Mark{level:m.min(1f64,x.rms/p.peak),tone:x.brightness});
+        }
+    }
+    return result.freeze();
+}
+record Match {index:u32,distance:f64,attack:f64,body:f64,tail:f64,}
+fn match_phase(actual:List<Mark>,b:List<Mark>,start:u32,gain_weight:f64,tone_weight:f64)->f64 {
+    var sum:f64=0f64;
+    let empty=Mark{level:0f64,tone:0f64};
+    for j in indices(5) {
+        let x=actual.at_or(start+j,empty);
+        let y=b.at_or(start+j,empty);
+        let delta=x.level-y.level;
+        let tone=x.tone-y.tone;
+        sum=sum+sqrt((gain_weight*(delta*delta)+tone_weight*(tone*tone))/(gain_weight+tone_weight));
+    }
+    return six(sum/5f64);
+}
+pub fn match_gestures(target:Signature,others:List<Signature>,keys:List<u32>,loud:f64,tone:f64)->List<Match> {
+    let wanted=marks(target);
+    var rows:Buffer<Match>=Buffer.empty();
+    var i:u32=0;
+    for p in others {
+        let actual=marks(p);
+        let attack=match_phase(actual,wanted,0,loud,tone);
+        let body=match_phase(actual,wanted,5,loud,tone);
+        let tail=match_phase(actual,wanted,10,loud,tone);
+        rows=rows.push(Match{index:i,distance:six((attack+body+tail)/3f64),attack:attack,body:body,tail:tail});
+        i=i+1;
+    }
+    let scores=rows.freeze();
+    let order=timbre_order(scores.map(fn(x)=>x.distance),keys);
+    return order.map(fn(k)=>scores.at_or(k,Match{index:0,distance:0f64,attack:0f64,body:0f64,tail:0f64}));
+}

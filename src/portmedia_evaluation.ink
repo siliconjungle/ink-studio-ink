@@ -883,6 +883,72 @@ pub fn output_traceEditSession(values:List<u32>)->List<Port> {
         Port{key:"value",slot:read(values,0),fields:[],service:""}
     ];
 }
+pub fn request_compareCritiqueEdits(values:List<u32>)->Call {
+    return Call{service:"KIT.procedural.musicProduction.critique.openAudio",args:[
+        Port{key:"",slot:read(values,0),fields:[],service:""},
+        Port{key:"",slot:read(values,2),fields:[],service:""}
+    ],method:"compare",params:[Port{key:"",slot:read(values,1),fields:[],service:""}]};
+}
+pub fn output_compareCritiqueEdits(values:List<u32>)->List<Port> {
+    return [
+        Port{key:"value",slot:read(values,0),fields:[],service:""},
+        Port{key:"original",slot:read(values,3),fields:[],service:""},
+        Port{key:"candidate",slot:fallback(read(values,4),read(values,3)),fields:[],service:""},
+        Port{key:"audio",slot:read(values,1),fields:[],service:""},
+        Port{key:"key",slot:read(values,2),fields:[],service:""},
+        Port{key:"token",slot:read(values,5),fields:[],service:""}
+    ];
+}
+pub fn request_inspectCritiqueAudio(values:List<u32>)->Call {
+    return Call{service:"KIT.procedural.musicProduction.critique.openAudio",args:[
+        Port{key:"",slot:read(values,0),fields:[],service:""},
+        Port{key:"",slot:read(values,2),fields:[],service:""}
+    ],method:"inspect",params:[Port{key:"",slot:read(values,1),fields:[],service:""}]};
+}
+pub fn output_inspectCritiqueAudio(values:List<u32>)->List<Port> {
+    return [
+        Port{key:"value",slot:read(values,0),fields:[],service:""},
+        Port{key:"clip",slot:read(values,2),fields:[],service:""},
+        Port{key:"audio",slot:read(values,1),fields:[],service:""}
+    ];
+}
+pub fn request_planTimbreOrchestration(values:List<u32>)->Call {
+    return Call{service:"KIT.procedural.mediaGraph.timbreComposition.plan",args:[
+        Port{key:"",slot:read(values,0),fields:[],service:""},
+        Port{key:"",slot:read(values,1),fields:[],service:""},
+        Port{key:"",slot:read(values,2),fields:[],service:""},
+        Port{key:"",slot:read(values,3),fields:[],service:""}
+    ],method:"",params:[]};
+}
+pub fn output_planTimbreOrchestration(values:List<u32>)->List<Port> {
+    return [
+        Port{key:"value",slot:read(values,1),fields:[],service:""},
+        Port{key:"variants",slot:read(values,3),fields:[],service:""},
+        Port{key:"assets",slot:0,fields:[Field{key:"",slot:read(values,2)},Field{key:"",slot:read(values,0)}],service:""},
+        Port{key:"report",slot:read(values,4),fields:[],service:""}
+    ];
+}
+pub fn request_renderEditSession(values:List<u32>)->Call {
+    return Call{service:"KIT.procedural.mediaGraph.musicSession.create",args:[
+        Port{key:"",slot:read(values,1),fields:[],service:""}
+    ],method:"render",params:[Port{key:"",slot:read(values,0),fields:[],service:""},Port{key:"",slot:read(values,3),fields:[],service:""}]};
+}
+pub fn output_renderEditSession(values:List<u32>)->List<Port> {
+    return [];
+}
+pub fn request_suggestProduction(values:List<u32>)->Call {
+    return Call{service:"KIT.procedural.musicProduction.suggest",args:[
+        Port{key:"",slot:read(values,0),fields:[],service:""},
+        Port{key:"",slot:read(values,2),fields:[],service:""},
+        Port{key:"",slot:read(values,1),fields:[],service:""}
+    ],method:"",params:[]};
+}
+pub fn output_suggestProduction(values:List<u32>)->List<Port> {
+    return [
+        Port{key:"value",slot:read(values,0),fields:[],service:""},
+        Port{key:"variants",slot:read(values,1),fields:[],service:"field:revision"}
+    ];
+}
 pub fn request_auditionInstrumentFit(values:List<u32>)->Call {
     return Call{service:"KIT.procedural.mediaGraph.instrumentFit.audition",args:[
         Port{key:"",slot:read(values,0),fields:[],service:""},

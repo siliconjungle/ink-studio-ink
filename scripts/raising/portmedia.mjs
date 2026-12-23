@@ -624,7 +624,8 @@ const musicPrograms=('analyzeProduction archiveListeningBallot arrangePerformanc
   'inspectEditSession inspectInstrumentGraph keepLockedArrangement keepPlayableSound keepSessionExperiment listeningEvidence '+
   'matchTimbreGesture measureTimbreEvolution noteClip performanceBallot planAtmosphere planCritique planProducer planSampleMotif '+
   'projectTimbreGesture recallListeningPreferences recordListeningRound recordPerformanceBallot rememberListeningPreference '+
-  'renderSampleMotif resolve reviseProduction runListeningRound scoreAudio traceEditSession').split(' ');
+  'renderSampleMotif resolve reviseProduction runListeningRound scoreAudio traceEditSession compareCritiqueEdits inspectCritiqueAudio '+
+  'planTimbreOrchestration renderEditSession suggestProduction').split(' ');
 const evaluationInk=[header,'module StudioMediaEvaluation;',
   'record Field {key:String,slot:u32,}',
   'record Port {key:String,slot:u32,fields:List<Field>,service:String,}',
@@ -647,7 +648,9 @@ for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
     ![1,2].includes(statements.length)||!ts.isReturnStatement(end))fail();
   const inputs=run.parameters.flatMap(p=>p.name.elements.map(x=>x.getText()));
   if(!inputs.every(x=>/^\w+$/.test(x)))fail();
-  const direct=statements.length===1;
+  const guard=name==='renderEditSession';
+  if(guard&&begin.getText()!=="if (Object.keys(options).some(key=>key!=='preview')) throw new RangeError('Unknown session render option');")fail();
+  const direct=statements.length===1||guard;
   const raw=ts.isCallExpression(end.expression);
   if(!raw&&!ts.isObjectLiteralExpression(end.expression))fail();
   if(!direct&&(raw||!ts.isVariableStatement(begin)||begin.declarationList.declarations.length!==1))fail();
@@ -657,7 +660,9 @@ for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
   if(!ts.isCallExpression(outer))fail();
   const chain=ts.isPropertyAccessExpression(outer.expression)&&ts.isCallExpression(outer.expression.expression);
   const call=chain?outer.expression.expression:outer;
-  const resultNames=direct?['value']:ts.isObjectBindingPattern(def.name)?def.name.elements.map(x=>x.getText()):[def.name.getText()];
+  const merge=name==='planTimbreOrchestration';
+  if(merge&&def.name.getText()!=='{assets:derived,...value}')fail();
+  const resultNames=direct?['value']:merge?['derived','value','assets']:ts.isObjectBindingPattern(def.name)?def.name.elements.map(x=>x.getText()):[def.name.getText()];
   if(!resultNames.every(x=>/^\w+$/.test(x)))throw Error('Changed result ABI '+name);
   function stage(values,known){
     function scalar(node){
@@ -666,7 +671,9 @@ for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
       const path=node.getText();
       if(path==='{}')return '2';
       if(path==="''")return '3';
-      if(!/^\w+(?:\??\.\w+)*$/.test(path)||!known.includes(path.split(/[?.]/)[0]))throw Error('Unsupported operand '+path);
+      const indexed=['audio[report.clips[0].id]','audio[report.takes[1]?.id]'].includes(path)&&
+        known.includes('audio')&&known.includes('report');
+      if(!indexed&&(!/^\w+(?:\??\.\w+)*$/.test(path)||!known.includes(path.split(/[?.]/)[0])))throw Error('Unsupported operand '+path);
       if(!values.includes(path))values.push(path);
       return 'read(values,'+values.indexOf(path)+')';
     }
@@ -684,6 +691,15 @@ for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
         parts=fields(node,(k,x)=>'Field{key:'+JSON.stringify(k)+',slot:'+scalar(x)+'}');
         if(!parts.length)throw Error('Empty projected record '+name);
       }else if(ts.isCallExpression(node)){
+        // A property-only map projects one opaque field per returned row.
+        if(ts.isPropertyAccessExpression(node.expression)&&node.expression.name.text==='map'){
+          const [fn]=node.arguments;
+          if(node.arguments.length!==1||!ts.isArrowFunction(fn)||fn.parameters.length!==1||
+            !ts.isIdentifier(fn.parameters[0].name)||!ts.isPropertyAccessExpression(fn.body)||
+            fn.body.expression.getText()!==fn.parameters[0].name.text||fn.body.questionDotToken)fail();
+          const input=scalar(node.expression.expression);
+          return 'Port{key:'+JSON.stringify(key)+',slot:'+input+',fields:[],service:"field:'+fn.body.name.text+'"}';
+        }
         if(node.arguments.length!==1)throw Error('Expected a unary follow-up service');
         service=serviceName(node.expression);
         slot=scalar(node.arguments[0]);
@@ -702,8 +718,217 @@ for(const name of [...evaluationNames,...musicPrograms,...audioPrograms]){
     '    return Call{service:'+serviceName(call.expression)+',args:[','        '+argsInk.join(',\n        '), '    ],method:'+method+',params:['+params.join(',')+']};','}',
     'pub fn output_'+name+'(values:List<u32>)->List<Port> {',outputs.length?'    return [\n        '+outputs.join(',\n        ')+'\n    ];':'    return [];','}');
   evaluationABI.push('  '+name+':{family:'+JSON.stringify(family)+',inputs:('+run.parameters.map(p=>p.getText()).join(',')+')=>['+operands.join(',')+'],',
-    '    result:('+(direct?'value':def.name.getText())+')=>['+result.join(',')+']},');
+    '    result:('+(direct?'value':def.name.getText())+(merge?',{assets}':'')+')=>['+result.join(',')+']'+
+      (guard?',validate:({options})=>{'+begin.getText()+'}':'')+'},');
 }
 evaluationABI.push('};');
 writeFileSync(new URL('src/portmedia_evaluation.ink',root),evaluationInk.join('\n')+'\n');
 writeFileSync(new URL('web/portmedia-evaluators.mjs',root),evaluationABI.join('\n')+'\n');
+
+// Preserve shared catalog identity. Lower property reads and nested calls to
+// a sequence of loads/calls with opaque slots, where slot 0 means undefined.
+const programs=[header,'module StudioMediaDispatch;',
+  'record Step {path:String,invoke:Bool,args:List<u32>,}',
+  'record Plan {steps:List<Step>,field:String,}'];
+for(const name of ['instrumentLibrary','instrumentPresets','renderProduction']){
+  const run=get(get(ops,'music.'+name).initializer,'run');
+  if(run.body.statements.length!==1||!ts.isReturnStatement(run.body.statements[0]))throw Error(name);
+  let expression=run.body.statements[0].expression,field='',slots=['undefined'];
+  if(ts.isObjectLiteralExpression(expression)){
+    if(run.parameters.length||expression.properties.length!==1)throw Error(name);
+    const p=expression.properties[0];
+    field=p.name.text;
+    expression=p.initializer;
+  }else{
+    if(run.parameters[0].getText()!=='{source,assets,options}'||expression.getText()!=='P.musicProduction.render(source,assets,options)')throw Error(name);
+    slots.push('source','assets','options');
+    const body=functionBody(parse('p06h-music-production.js'),'render');
+    if(body.statements.length!==1||!ts.isReturnStatement(body.statements[0]))throw Error(name);
+    expression=body.statements[0].expression;
+  }
+  const steps=[];
+  function lower(node){
+    if(ts.isIdentifier(node)){
+      if(node.text==='host')return 0;
+      if(!slots.includes(node.text))throw Error(node.text);
+      return slots.indexOf(node.text);
+    }
+    const invoke=ts.isCallExpression(node);
+    const key=invoke?node.expression.getText():node.getText().replace(/^P\.musicProduction\./,'');
+    if(!['compile','renderCompiled','instrumentLibrary','instrumentPresets'].includes(key))throw Error(key);
+    const args=invoke?node.arguments.map(lower):[];
+    steps.push('Step{path:"KIT.procedural.musicProduction.'+key+'",invoke:'+invoke+',args:['+args.join(',')+']}');
+    return slots.length+steps.length-1;
+  }
+  lower(expression);
+  programs.push('pub fn '+name+'()->Plan {return Plan{steps:['+steps.join(',')+'],field:'+JSON.stringify(field)+'};}');
+}
+writeFileSync(new URL('src/portmedia_dispatch.ink',root),programs.join('\n')+'\n');
+
+// Keep the workshop's open-ended authoring records, graph nodes, guards and
+// host instrument calls at the ABI. Substitute Ink for the closed numeric
+// regions. Each expected statement boundary must occur exactly once.
+const playable=parse('par-audio-playable-sound.js');
+function region(text,start,stop,replacement){
+  const a=text.indexOf(start),b=text.indexOf(stop,a+start.length);
+  if(a<0||b<0||text.lastIndexOf(start)!==a)throw Error('Changed media region '+start);
+  return text.slice(0,a)+replacement+text.slice(b);
+}
+const workshop=[header,'export function workshopABI({P,A,S,K,measure,scale,layout,feature,metric,renderSignal}){',
+  '  const I=P.musicInstruments,H=P.musicHarmony;',
+  '  const {fields,record,check,finite,integer,id}=I;'];
+const hostFn=(tree,key)=>functionBody(tree,key).parent.getText();
+for(const name of ['format','performance','diagnostic','families','defaults','own','midi','pcm'])
+  workshop.push('  const '+name+'='+expr(playable,name)+';');
+for(const name of ['scoreProbe','patchAssets','validate','keep'])
+  workshop.push('  '+hostFn(playable,name));
+let handoff=hostFn(playable,'handoff');
+handoff=region(handoff,'phase,width,level','const tailShape',
+  "plan) {\n    const fade=key=>({type:'curve',points:plan.rows.map(row=>[row.at,row[key]])});\n    ");
+workshop.push('  '+handoff.replace("voice==='wire' ? .43 : .65","plan.sustain")
+  .replace('Math.max(.61,patch.tail)','plan.tail').replace('db(level)','plan.amount')
+  .replace('fade(true)',"fade('tail')").replace('fade(false)',"fade('body')"));
+workshop.push('  '+region(hostFn(playable,'withMotion'),'const pitch=','}}};',
+  'const pitch=patch.nodes.pitch, values=K.motion(pitch.points.map(p=>p[1]),Number(strength));\n    '+
+  'return {...patch,nodes:{...patch.nodes,pitch:{...pitch,points:pitch.points.map(([phase],i)=>[phase,values[i]])'));
+let build=hostFn(playable,'build');
+build=region(build,'const track=','const pitchTrack=',
+  'const track=K.stable(profile.pitchTrack,source.sampleRate).map(i=>profile.pitchTrack[i]);\n    ');
+build=region(build,'const measuredPhase=','const variants=','');
+build=region(build,'const attackSeconds=','patch=withMotion(',
+  'const [start,attackSeconds]=K.attack(fitted.report.particulars.attackSamples,fitted.report.sampleRate);\n        ');
+build=region(build,'const center=','\n      }\n      I.compile',
+  "const voice=row.tail ?? 'breath',width=row.blend ?? .18;\n"+
+  "        const plan=K.handoff(active.fromSample,active.toSample,tail.fromSample,row.phase??0,width,voice==='wire',row.tailDb??0,patches.synth.tail);\n"+
+  '        phase={at:plan.center,width,voice,levelDb:plan.level};\n        patch=handoff(withMotion(patches.synth,motion),voice,plan);');
+workshop.push('  '+build);
+let print=hostFn(playable,'probePrint');
+print=region(print,'const {tempo}=','const source=',
+  'const {tempo}=probe,plan=K.probe(probe.notes,key,velocity,tempo,frames,rate),{bars}=plan;\n'+
+  '    const notes=probe.notes.map(({transpose,velocity:accent,...note},i)=>({...note,midi:plan.midi[i],velocity:plan.velocity[i]}));\n    ');
+print=region(print,'const events=','return {value:result.value,events}',
+  'const timings=K.times(compiled.events.voice.map(x=>({start:x.start??x.time,duration:x.gate})),rate);\n'+
+  '    const events=compiled.events.voice.map((row,i)=>({id:row.note,midi:row.midi,velocity:row.velocity,kind:row.performance.kind,...timings[i]}));\n    ');
+workshop.push('  '+print.replace('length:4*bars','length:plan.length'));
+workshop.push('  '+region(hostFn(playable,'trigger'),'const frames=','\n  }',
+  'return renderSignal(sound,rate,channels);'));
+workshop.push('  const pitchSpan=p=>p?metric(K.span(feature(p))):null;',
+  '  const motionError=(a,b)=>metric(K.error_cents(feature(a),feature(b)));');
+let listenABI=hostFn(playable,'audition');
+listenABI=region(listenABI,'const names=','for (const name of names)',
+  "const names=settings.candidates ?? Object.keys(candidates);\n"+
+  "    const {cells,anchor,frames}=layout(probe,settings,root,names,candidates,source);\n"+
+  "    const raws={},summaries=[],profiles=[],peaks=[];\n"+
+  "    const sourceLevel=measure(source,match,targetRmsDb),sourceGain=sourceLevel.gain;\n"+
+  "    peaks.push(sourceLevel.peak*sourceGain);\n    ");
+listenABI=region(listenABI,'const gain=levelGain','raws[name]=',
+  'const gain=measure(reference.value,match,targetRmsDb).gain;\n      for(const cell of rendered)peaks.push(cell.peak*gain);\n      ');
+listenABI=region(listenABI,'const headroom=','const clips=', 'const headroom=K.headroom(peaks);\n    ');
+workshop.push('  '+listenABI.replace('isolatedLevel.rms>1e-5 && isolatedLevel.peak>2e-5','isolatedLevel.audible')
+  .replace('return {...cell,value,events,...measure(value)};','const {peak,rms}=measure(value); return {...cell,value,events,peak,rms};'));
+workshop.push('  return {build,audition,keep,performance,diagnostic,scoreProbe,patchAssets,probePrint,midi};','}');
+writeFileSync(new URL('web/portmedia-workshop-abi.mjs',root),workshop.join('\n')+'\n');
+
+const discovery=parse('par-audio-playable-sources.js');
+const bankABI=[header,'export function discoveryABI({P,A,S,T,K,measure,scale,discoveryLayout}){',
+  '  const I=P.musicInstruments;',
+  '  const {fields,record,check,finite,integer,id}=I;'];
+for(const name of ['format','pcm','text','audioSlice','isCell','compile'])bankABI.push('  const '+name+'='+expr(discovery,name)+';');
+let heldABI=hostFn(discovery,'held');
+heldABI=region(heldABI,'const tempo=','const probe=',
+  'const tempo=60,{beats,frames}=K.held(gate,K.release_time(patch?.tail??0,patch?.env?.release??0,0),rate);\n    ');
+heldABI=region(heldABI,'Math.ceil((gate+','seed);','frames,');
+heldABI=region(heldABI,'const {samples,channels}=','\n  }',
+  'const level=measure(value);\n    return scale(audioSlice(value,0,K.trim(Array.from(value.samples),gate,rate,level.peak)),level.normal);');
+bankABI.push('  '+heldABI,'  '+hostFn(discovery,'prepare'));
+let discoveryListen=hostFn(discovery,'audition');
+discoveryListen=region(discoveryListen,'const cells=','const rows=[],',
+  'const {cells,anchor,frames}=discoveryLayout(performance,keys,velocities,settings,spec.candidates);\n    ');
+discoveryListen=region(discoveryListen,'const last=result.events','return {...cell,pcm',
+  'const tail=P.musicProduction.meters(audioSlice(result.value,K.tail_start(result.events,frames),frames));\n        ');
+discoveryListen=region(discoveryListen,'const peak=Math.max','rows.push(',
+  'const headroomDb=K.ceiling_db(takes.map(cell=>cell.truePeak),ceiling);\n      ').replace('headroomDb:Math.min(18,max)','headroomDb');
+discoveryListen=region(discoveryListen,'const audible=','clips[row.id]=',
+  'const {levels,common,audible}=K.playback(rows.map(x=>({silent:x.anchorLufs===null,lufs:x.anchorLufs??0,headroom:x.headroomDb})),target);\n'+
+  "    check(audible,'No candidate sounds at the common audition anchor');\n"+
+  '    const clips={},candidates={};\n'+
+  '    const report=rows.map(({takes,anchorLufs,headroomDb,patch,...row},index)=>{\n'+
+  '      const {db:gainDb,gain,reported}=levels[index];\n      ');
+bankABI.push('  '+discoveryListen.replaceAll('round(common)','common').replace('round(gainDb)','reported')
+  .replace('round(cell.lufs+gainDb)','K.lufs(cell.lufs,gainDb)').replace('Math.max(-12,ceiling)','ceiling')
+  .replace('keys.every(key=>performance.notes.every(note=>integer(key+note.transpose,0,127)))','keys.every(key=>K.fits(performance.notes,key))'));
+let discoverKeep=hostFn(discovery,'keep');
+discoverKeep=region(discoverKeep,'integer(fromSample,0,bank.frames-1)','\n      \'Choose an audition cell',
+  'Number.isSafeInteger(fromSample) && Number.isSafeInteger(toSample) && K.cut(fromSample,toSample,rate,bank.frames),');
+bankABI.push('  '+discoverKeep.replace('db(row.gainDb)','K.gain(row.gainDb)')
+  .replace('performance.notes.every(note=>integer(played.key+note.transpose,0,127))','K.fits(performance.notes,played.key)'),
+  '  return {audition,keep};','}');
+writeFileSync(new URL('web/portmedia-discovery-abi.mjs',root),bankABI.join('\n')+'\n');
+
+const sessionTree=parse('par-audio-instrument-session.js');
+const sessionABI=[header,'export function buildABI({P,A,S,K,reshape,normalize,clock,proposals}){',
+  '  const {check,fields,record,id,integer,finite}=P.musicInstruments;',
+  '  const median=K.median,distance=(a,b)=>K.distance(a.key,a.velocity,b.key,b.velocity);',
+  '  const format='+expr(sessionTree,'format')+';',
+  '  const positions=names=>names.map((name,i)=>({name,position:K.position(i,names.length)}));'];
+sessionABI.push('  '+hostFn(sessionTree,'recordedPerspectives')
+  .replace('Math.max(take.fromSample,take.onsetSample-Math.round(rate*.006))','K.start(take.fromSample,take.onsetSample,rate)')
+  .replace('[(i-1)/(names.length-1),i/(names.length-1)]','[K.position(i-1,names.length),K.position(i,names.length)]'));
+let sessionBuild=hostFn(sessionTree,'build');
+sessionBuild=region(sessionBuild,'return keep(name,source,(x,i)=>','\n    }',
+  'const samples=reshape(source.samples,(data,i)=>K.bake(data,source.channels,i,n,fadeIn,fadeOut));\n'+
+  '      return keep(name,{...source,samples});');
+sessionBuild=region(sessionBuild,'Math.abs(a.bodyRms-center)','|| a.id.localeCompare',
+  'K.order(a.bodyRms,b.bodyRms,a.brightness,b.brightness,center,brightness) ');
+sessionBuild=region(sessionBuild,'const take=marks.get(representative.id)','const stereo=model',
+  'const take=marks.get(representative.id);\n      ');
+sessionBuild=region(sessionBuild,'const attackSeconds=','let nodes,',
+  'const plan=K.body(take.fromSample,take.toSample,take.onsetSample,take.attackEndSample,\n'+
+  '        take.releaseSample??take.toSample,take.loop?.[0]??take.attackEndSample,widths,rate);\n      ');
+sessionBuild=region(sessionBuild,'const end=Math.max(take.onsetSample','const zone=',
+  "const source=bake(id+'-sustain',plan.start,plan.end,plan.rise,plan.fall);\n"+
+  '        loop=take.loop&&K.marker(take.loop,plan.start,rate);\n'+
+  '        const loopFade=loop&&K.loop_fade(loop);\n'+
+  '        const root=K.key(representative.root?.suggestedNote??-1,representative.root?.midi??0,cell.key);\n        ');
+sessionBuild=region(sessionBuild,'const releaseTail=Math.max','const layout=',
+  'const releaseTail=K.tail(releases.map(name=>rendered[name].samples.length/rendered[name].channels),rate);\n      ');
+sessionBuild=region(sessionBuild,'let sharedGain=1;','const patch={type:',
+  'const sharedGain=perspectives?normalize(rendered):1;\n    ');
+sessionABI.push('  '+sessionBuild
+  .replace('first,Math.min(audioEnd,first+Math.floor(rate*5.9))','plan.first,plan.last')
+  .replace('Math.round(rate*.001),Math.round(Math.min(rate*.020,(attackEndSample-onsetSample)*.55))','...K.edges(rate,attackEndSample-onsetSample,false)')
+  .replace('Math.round(rate*.0015),Math.round(rate*.013)','...K.edges(rate,0,true)')
+  .replace('round(count/rate,6)','plan.onset').replace('round(attackSeconds,6)','plan.fade')
+  .replace('round(bodyFade*.25,8)','plan.quarter').replace('round(releaseTail,6)','releaseTail')
+  .replace('bounded(brightness*1.15,.12,.80)','K.breath(brightness)'),'  return build;','}');
+if(/\b(?:round|bounded|noteRange)\(/.test(sessionABI.join('\n')))throw Error('Unexpected session timing primitive');
+writeFileSync(new URL('web/portmedia-builder-abi.mjs',root),sessionABI.join('\n')+'\n');
+
+// The spectrum, envelope, attack, modal decay regression, harmonic bins and
+// residual-band integrals are portable. Preserve native patch constructors.
+const fitSource=parse('par-audio-instrument-fit.js'),measureSource=parse('par-audio-instrument-fit-analysis.js');
+const fitABI=[header,'export function fitABI({K,P,S}){',
+  '  const I=P.musicInstruments,H=P.musicHarmony;',
+  '  const {fields,integer,finite,check,clamp,id}=I;',
+  '  const scans=K.scans,localPeak=K.local_peak,decay=(levels,duration)=>K.decay(levels,duration)||null;',
+  '  function isolate({samples,channels,sampleRate}){',
+  '    const {audible,...result}=K.isolate(Array.from(samples),channels,sampleRate);',
+  "    check(audible,'Instrument fitting needs an audible recording');",
+  '    return {...result,sampleRate};','  }'];
+for(const name of ['round','max','midi','bounded','bands'])fitABI.push('  const '+name+'='+expr(measureSource,name)+';');
+for(const name of ['format','curve','gain','mod','envelope','patch'])fitABI.push('  const '+name+'='+expr(fitSource,name)+';');
+fitABI.push('  '+region(hostFn(measureSource,'stableModes'),'const average=','const top=',
+  'const average=K.average(rows,rows[0].spectrum.length);\n    '));
+fitABI.push('  '+hostFn(measureSource,'pitchedFrames'));
+fitABI.push('  '+region(hostFn(measureSource,'harmonics'),'const index=','\n    });',
+  'return K.harmonic(rows,trajectory,step,i+1,evidence??[]);'));
+fitABI.push('  '+region(hostFn(measureSource,'noiseBands'),'let power=','\n      });',
+  'return K.band(spectrum,step,low,high,peaks);'));
+fitABI.push('  '+region(hostFn(measureSource,'measure'),'const amplitude=','const maxLevel=',
+  'const amplitude=rows.map(({phase,amplitude})=>[phase,amplitude]);\n    '));
+for(const name of ['spectral','resonant','layered','presence'])fitABI.push('  '+hostFn(fitSource,name));
+let fitting=region(hostFn(fitSource,'fit'),'attackFrames=Math.min','const original=',
+  '{frames:attackFrames,time:attackTime,samples}=K.attack(signal,sampleRate,Number(attackMs));\n    ');
+fitting=region(fitting,'samples:Float64Array.from(signal','const picks=','samples:Float64Array.from(samples)};\n    ');
+fitABI.push('  '+fitting,'  return fit;','}');
+writeFileSync(new URL('web/portmedia-fit-abi.mjs',root),fitABI.join('\n')+'\n');

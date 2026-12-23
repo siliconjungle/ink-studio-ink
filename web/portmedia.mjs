@@ -1,3 +1,14 @@
+import {fitABI} from './portmedia-fit-abi.mjs';
+import {installBuilder} from './portmedia-builder.mjs';
+import {installWorkshop} from './portmedia-workshop.mjs';
+import {installProduction} from './portmedia-production.mjs';
+import {installEvolution} from './portmedia-evolution.mjs';
+import {installBallots} from './portmedia-ballot.mjs';
+import {installPost} from './portmedia-post.mjs';
+import {installEditorial} from './portmedia-editorial.mjs';
+import {installMix} from './portmedia-mix.mjs';
+import {installJam} from './portmedia-jam.mjs';
+import {installTimbre} from './portmedia-timbre.mjs';
 import {installEvaluation} from './portmedia-evaluation.mjs';
 import {installRhythm} from './portmedia-rhythm.mjs';
 import {installSession} from './portmedia-session.mjs';
@@ -275,17 +286,25 @@ export function install({ink,provide,original,load}){
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   const {midi,stepsFor}=installMusic(op,()=>ink('portmedia_music'));
-  register('timbreEvolution.analyze',(source,settings={})=>{
-    const service=load??original;
-    const pcm=audio(source);
-    const gesture=service(base+'timbreComposition.extract')(pcm,settings);
-    const {sampleRate:rate,channels,samples}=pcm;
-    const texture=I.texture({rate,channels,frames:samples.length/channels,samples:Array.from(samples)},
-      gesture.active.fromSample,gesture.active.toSample,gesture.pitchTrack);
-    if(!texture.length)fail('An evolving gesture needs at least 15 ms of active sound');
-    return service('KIT.procedural.data.freeze')({format:'ink-studio/timbre-evolution',version:1,gesture,texture});
-  },true);
-  installEvaluation({ink,load:load??original,register});
+  installJam({kernels:()=>ink('portmedia_jam'),load:load??original,T,plain,int,range,id:bank.takeId,register});
+  const ballot=installBallots({kernels:()=>ink('portmedia_ballot'),plain,id:bank.takeId,int,range,register,audio});
+  installPost({kernels:()=>ink('portmedia_post'),load:load??original,T,plain,id:bank.takeId,int,range,register,audio});
+  installEditorial({kernels:()=>ink('portmedia_editorial'),load:load??original,plain,id:bank.takeId,int,range,register});
+  const {local,validate}=installTimbre({I,bank,plain,int,range,register,kernels:()=>ink('portmedia_projection'),load:load??original});
+  function fit(source,settings={}){
+    const service=key=>(load??original)('KIT.procedural.'+key);
+    const P={musicInstruments:service('musicInstruments'),musicHarmony:service('musicHarmony')};
+    const S={instrumentAudio:bank.input,analyzeInstrumentBank:bank.analyze};
+    return fitABI({K:ink('portmedia_fit'),P,S})(source,settings);
+  }
+  register('instrumentFit.fit',fit,true);
+  register('operations.audio%2EfitInstrument.run',({source,options})=>fit(source,options),true);
+  installBuilder({kernels:()=>ink('portmedia_builder'),session:instrumentSession,register,load:load??original,audio});
+  installWorkshop({ink,register,load:load??original,validate,bank,range,int});
+  installProduction({ink,register,load:load??original,plain,id:bank.takeId,range,T});
+  installEvolution({kernels:()=>ink('portmedia_evolution'),load:load??original,validate,plain,id:bank.takeId,int,range,register});
+  const mix=installMix({kernels:()=>ink('portmedia_mix'),load:load??original,T,plain,int,range,id:bank.takeId,register,audio,bank,validate});
+  installEvaluation({ink,load:load??original,register,local:{...local,...mix,...ballot}});
   installRhythm({kernels:()=>ink('portmedia_rhythm'),load,original,register,plain,id:bank.takeId,int,range,T,midi,stepsFor,bank,events,audio});
   installSamples({kernels:()=>ink('portmedia_samples'),bank,register,plain,int,audio,original,midi,normalize});
   installStems({I,T,register,mediaTime,plain,range,int,fail,audio,layout,setup,windowData,events});

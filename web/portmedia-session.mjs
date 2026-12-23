@@ -164,5 +164,5 @@ export function installSession({kernels,register,plain,int,range,audio,id}){
   const api={analyze,align,auditionTakes};
   for(const [key,fn] of Object.entries(api))register('instrumentSession.'+key,fn,false);
   register('prepareImpulseResponse',prepareImpulseResponse,false);
-  return api;
+  return {...api,validate:clock};
 }

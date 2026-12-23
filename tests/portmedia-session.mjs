@@ -10,6 +10,7 @@ install({ink(name){
   assert.ok(['portmedia_core','portmedia_session'].includes(name),name);
   return I;
 },original:path=>assert.fail('Unexpected service '+path),provide(path,fn,{partial}){
+  if(/instrumentSession\.build$|buildInstrumentSession\.run$|instrumentSession\.audition$|auditionInstrumentSession\.run$/.test(path))return;
   if(!/instrumentSession\.|InstrumentSession|prepareImpulseResponse/.test(path))return;
   const key=path.slice(prefix.length);
   assert.ok(path.startsWith(prefix)&&!partial&&!ports.has(key));
