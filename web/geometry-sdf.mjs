@@ -1,4 +1,5 @@
 import {point,xyz,bounds} from './geometry-values.mjs';
+import {bindMetadata} from './geometry-metadata.mjs';
 
 const at=(x,y,z)=>({x,y,z});
 const frame=o=>o?.ax?{Some:{x:point(o.ax[0]),y:point(o.ax[1]),z:point(o.ax[2])}}:{None:null};
@@ -17,11 +18,12 @@ function maxRadius(sample){
 
 // Materials, draw submission and arbitrary user callbacks remain with the
 // renderer. The same native model drives sampling and distance evaluation.
-export function makeSculpt(I,math,create){
+export function makeSculpt(I,metadata,math,create){
   return function build(B,options){
     const positive=options?.positive||[],negative=options?.negative||[];
     const S=create(B,{...options,positive,negative});
     const measure=options?.measureBounds===true;
+    const ghosts=bindMetadata(metadata,S,positive,negative,measure);
     function solid(model,mat,o,half,ellipsoid=false){
       const item={
         bc:xyz(model.center),br:model.bound,
@@ -87,13 +89,13 @@ export function makeSculpt(I,math,create){
       if(measure&&path.segments.length)item.geometryBounds=bounds(I.tubeBounds(model));
       return S.add(item,mat,o);
     };
-    bindField(I,S,B,positive,negative);
+    bindField(I,S,B,positive,negative,ghosts);
     return S;
   };
 }
 
-function bindField(I,S,B,positive,negative){
-  const {ready,bake,sdf,shadowSdf,proxySdf,surfaceAt,heightAt}=S;
+function bindField(I,S,B,positive,negative,ghosts){
+  const {ready,bake,freeze,sdf,shadowSdf,proxySdf,surfaceAt,heightAt}=S;
   let grid,rows,always,byCell;
   S.ready=()=>{
     // The retained renderer and its material passes keep their own grid.
@@ -113,11 +115,15 @@ function bindField(I,S,B,positive,negative){
       return row;
     });
   };
-  S.bake=(...args)=>{
+  function consume(fn){
     // A bake may consume the entire live list and retain its cutouts.
     grid=rows=always=byCell=null;
-    return bake(...args);
-  };
+    const result=fn();
+    ghosts.length=0;
+    return result;
+  }
+  S.bake=()=>consume(bake);
+  S.freeze=()=>consume(freeze);
   S.psd=(solid,x,y,z)=>{
     const d=solid.sd(x,y,z);
     if(!solid.bump)return d;

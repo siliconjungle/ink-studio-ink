@@ -66,6 +66,15 @@ export function workloads(add){
       return result.positions.length+result.positions[0]+result.normals[2];
     };
   },{minSamples:8});
+  add('sculpt/measure primitive and export bounds',kit=>{
+    const S=kit.makeSculpt(kit.makeBuilder(184),{measureBounds:true});
+    const points=inputs();
+    for(let i=0;i<16;i++)S.ball(points[i],[.5,.2,.3],{r:[1]},{ax:i%2?S.AX:S.AZ,k:.2,bump:[.08,1]});
+    return i=>{
+      const tight=S.geometryBounds(),model=S.modelBounds((i&7)*.025);
+      return tight.max[0]+tight.min[2]+model.min[1];
+    };
+  },{minSamples:8});
   add('mesh/distance field on a tetrahedron',({KIT:{mesh}})=>{
     const shape=mesh.make([0,0,0,1,0,0,.1,1,0,.3,.2,1],[0,1,2,0,2,3,1,2,3,0,1,3]);
     const field=mesh.field(shape,{cells:9}),points=inputs();

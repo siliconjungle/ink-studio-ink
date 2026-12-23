@@ -8,7 +8,10 @@ const methods=new Map();
 installMotif(I,(path,fn,options)=>{
   assert.equal(options.partial,true);
   methods.set(path,fn);
-},lookup);
+},path=>{
+  assert.equal(path,'KIT.procedural.data.freeze');
+  return lookup(path);
+});
 assert.equal(methods.size,14);
 function call(fn,args){
   try{return {value:fn(...structuredClone(args))};}

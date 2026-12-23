@@ -1,3 +1,5 @@
+import {installReferences} from './portmusic-references.mjs';
+import {installEvidence} from './portmusic-evidence.mjs';
 import {installClips} from './portmusic-clips.mjs';
 import {installLive} from './portmusic-live.mjs';
 import {installClock} from './portmusic-clock.mjs';
@@ -167,6 +169,8 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installReferences(ink('portmusic_references'),provide);
+  installEvidence(ink('portmusic_evidence'),provide,load);
   installClips(ink('portmusic_clips'),provide,load,original);
   installClock(ink('portmusic_clock'),provide,original);
   installLive(ink('portmusic_live'),provide,original);

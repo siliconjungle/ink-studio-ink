@@ -1,27 +1,28 @@
+export function json(value, path) {
+  path = path || '$';
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return Array.from(value, (v, i) => json(v, path + '[' + i + ']'));
+  if (
+    value &&
+    typeof value === 'object' &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  ) {
+    const out = {};
+    for (const key of Object.keys(value)) {
+      if (['__proto__', 'prototype', 'constructor'].includes(key)) throw new Error(path + ': unsafe key ' + key);
+      out[key] = json(value[key], path + '.' + key);
+    }
+    return out;
+  }
+  throw new Error(path + ': expected finite JSON data');
+}
+
 // Authored JSON contracts, branded APIs and world-grade ownership follow
 // p71-palette-recipes.js. Snapshot validation follows p00-procedural.js.
 export function recipes(I,P,perception,ColorCurves,freeze){
   const C={...perception,toHex:rgb=>I.pack(...rgb)};
   const clamp=(x,lo=0,hi=1)=>I.bound(x,lo,hi),mix=I.blend;
-  function json(value, path) {
-    path = path || '$';
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-    if (Array.isArray(value)) return Array.from(value, (v, i) => json(v, path + '[' + i + ']'));
-    if (
-      value &&
-      typeof value === 'object' &&
-      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
-    ) {
-      const out = {};
-      for (const key of Object.keys(value)) {
-        if (['__proto__', 'prototype', 'constructor'].includes(key)) throw new Error(path + ': unsafe key ' + key);
-        out[key] = json(value[key], path + '.' + key);
-      }
-      return out;
-    }
-    throw new Error(path + ': expected finite JSON data');
-  }
   const clone=json;
   const record = v =>
     v &&

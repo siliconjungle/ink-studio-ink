@@ -1,3 +1,4 @@
+import {mediaTimecode} from './portmedia-time.mjs';
 import {controls,expressionValidator} from './portmusic-expression.mjs';
 import {numberValue} from './numeric-values.mjs';
 
@@ -15,12 +16,8 @@ const playFields=[...Object.keys(ranges),'retrigger','articulation','curves'];
 const pack=events=>events.map(({beat,duration,degree,velocity})=>({beat,duration,degree,velocity}));
 
 export function installMotif(I,provide,original){
-  // Timecode decoding accepts arbitrarily precise decimal rationals. Studio
-  // also owns the WeakSet behind data.isImmutable. Keep both boundaries live.
-  const real=value=>{
-    const T=original('KIT.procedural.takeTime');
-    return T.seconds(T.read(value));
-  };
+  const T=mediaTimecode(I,original);
+  const real=value=>T.seconds(T.read(value));
   const validate=expressionValidator(I);
   const key=parts=>I.seed(Array.from(JSON.stringify(parts),ch=>ch.charCodeAt(0)));
   function play(raw){

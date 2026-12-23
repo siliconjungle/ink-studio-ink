@@ -4,9 +4,10 @@ import {math} from '../web/geometry.mjs';
 import {makeSculpt} from '../web/geometry-sdf.mjs';
 import {functions as m} from '../build/geometry/math.mjs';
 import {functions as I} from '../build/geometry/sdf.mjs';
+import {functions as metadata} from '../build/geometry/metadata.mjs';
 
 const {near,number,vec,report}=suite('Sculpt solids, samples and field queries');
-const build=makeSculpt(I,math(m),original.makeSculpt);
+const build=makeSculpt(I,metadata,math(m),original.makeSculpt);
 function scene(create){
   const B=original.makeBuilder(184),S=create(B,{measureBounds:true});
   S.res=.31;

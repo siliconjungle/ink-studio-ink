@@ -32,3 +32,8 @@ pub fn edited(beat:f64,pitch:f64,delay:f64,offset:f64)->Bool {
     return beat>=0f64 && beat<=65536f64 && pitch>=0f64 && pitch<=127f64 && floor(pitch)==pitch &&
         delay>=-0.25f64 && delay<=0.25f64 && offset>=0f64 && offset<=5f64;
 }
+
+pub fn valid_ratio(n:f64,d:f64)->Bool {
+    return n>=-9007199254740991f64 && n<=9007199254740991f64 && floor(n)==n &&
+        d>=1f64 && d<=9007199254740991f64 && floor(d)==d;
+}

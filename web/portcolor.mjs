@@ -1,3 +1,4 @@
+import {installMaterial} from './portcolor-material.mjs';
 import {effects} from './portcolor-effects.mjs';
 import {stability} from './portcolor-stability.mjs';
 import {installArt} from './portcolor-art.mjs';
@@ -67,16 +68,13 @@ export function install(studio){
   provide('ColorClusters.history',tracker.history,{partial:true});
   installPalette(studio,core);
   installArt(studio);
+  installMaterial(studio);
   for(const [key,fn] of Object.entries(effects(ink('portcolor_effects')))){
-    // apply still schedules layers on the host. paletteUse combines counts
-    // across chunks in a JS Map to preserve arbitrary palette key identity.
-    provide('ArtEffects.'+key,fn,{partial:key==='apply'||key==='paletteUse'});
+    provide('ArtEffects.'+key,fn);
   }
   for(const [key,fn] of Object.entries(stability(ink('portcolor_stability')))){
-    // resolve still sequences palette callbacks, votes and trace capture.
-    const partial=key==='resolve';
-    provide('ArtStability.'+key,fn,{partial});
-    provide('KIT.artStability.'+key,fn,{partial});
+    provide('ArtStability.'+key,fn);
+    provide('KIT.artStability.'+key,fn);
   }
 }
 

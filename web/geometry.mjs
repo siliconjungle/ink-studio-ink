@@ -174,7 +174,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   for(const [path,fn] of compiled)register(path,fn);
   const kit=math(ink('geometry_math'));
   kit.Q=quaternion(ink('geometry_quaternion'),kit.V);
-  provide('makeSculpt',makeSculpt(ink('geometry_sdf'),kit,original('makeSculpt')),{partial:true});
+  provide('makeSculpt',makeSculpt(ink('geometry_sdf'),ink('geometry_metadata'),kit,original('makeSculpt')),{partial:true});
   const profile=ink('geometry_profile');
   const {poly2,JOIN,geometry,revolvePoint}=profiles(profile,d=>load('KIT.svgPath')(d));
   provide('KIT.revolvePoint',revolvePoint);

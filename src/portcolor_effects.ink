@@ -30,8 +30,8 @@ pub fn previous(times:List<f64>,matching:List<Bool>,time:f64)->List<u32> {
     }
     return indices.freeze();
 }
-pub fn count_slots(slots:List<u32>,count:u32)->List<u32> {
-    var counts:Buffer<u32>=buffer_fill(count,0);
+pub fn count_slots(slots:List<u32>,prior:List<u32>)->List<u32> {
+    var counts:Buffer<u32>=buffer(prior);
     for index in slots {let old=counts.at_or(index,0);counts=counts.set(index,old+1);}
     return counts.freeze();
 }
@@ -98,3 +98,62 @@ pub fn halo(ring:f64,bands:f64,radius:f64)->f64 {
     return (bands-m.max(0f64,band)-0.5f64)/bands;
 }
 pub fn glow(old:f64,level:f64)->f64 {return m.max(old,n.round((0.2f64+level*0.46f64)*255f64));}
+
+// Plan ordered effect passes independently of frame storage and history handles.
+// Stage 0 is history capture. Other stage numbers are Studio's effect mask IDs.
+// A smear uses the same mask ID as a trail but samples the current frame.
+record Stage {kind:String,index:u32,age:f64,mask:u32,}
+fn stage(kind:String,index:u32,age:f64,mask:u32)->Stage {
+    return Stage{kind:kind,index:index,age:age,mask:mask};
+}
+record Options {
+    trail:u32,trailDuration:f64,smear:u32,smearDuration:f64,
+    haze:Bool,halo:Bool,emitter:Bool,cycles:List<f64>,
+}
+pub fn schedule(o:Options,prior:List<f64>,time:f64)->List<Stage> {
+    var actions:Buffer<Stage>=Buffer.empty();
+    let count=length(prior);
+    var i:u32=0;
+    for then in prior {
+        if i+o.trail>=count {
+            let elapsed=age(time,then,o.trailDuration);
+            if elapsed<1f64 {actions=actions.push(stage("trail",i,elapsed,3));}
+        }
+        i=i+1;
+    }
+    if o.smear>0&&count>0 {
+        let j=if count>o.smear {count-o.smear} else {0};
+        let elapsed=age(time,prior.at_or(j,0f64),o.smearDuration);
+        if elapsed<1f64 {actions=actions.push(stage("smear",j,elapsed,3));}
+    }
+    if o.trail>0||o.smear>0 {actions=actions.push(stage("capture",0,0f64,0));}
+    if o.haze {actions=actions.push(stage("haze",0,0f64,2));}
+    if o.halo {actions=actions.push(stage("halo",0,0f64,1));}
+    if o.emitter {actions=actions.push(stage("emitter",0,0f64,4));}
+    var j:u32=0;
+    for shift in o.cycles {
+        if n.truthy(shift) {actions=actions.push(stage("cycle",j,0f64,5));}
+        j=j+1;
+    }
+    return actions.freeze();
+}
+pub fn pixel(x:f64,y:f64,w:f64,h:f64)->f64 {
+    return if x<0f64||x>=w||y<0f64||y>=h {-1f64} else {y*w+x};
+}
+pub fn haze_source(p:f64,w:f64,score:f64,emission:f64,threshold:f64,tick:f64,pixels:f64)->f64 {
+    if !n.truthy(score)||emission>=threshold {return -1f64;}
+    let q=haze(p,w,tick,pixels);
+    return if q==p {-1f64} else {q};
+}
+pub fn halo_level(score:f64,emission:f64,threshold:f64,ring:f64,bands:f64,radius:f64)->f64 {
+    return if !n.truthy(score)||emission>=threshold {-1f64} else {halo(ring,bands,radius)};
+}
+pub fn cycle_index(mask:u32,filtered:Bool,required:String,actual:String,color:u32,colors:List<u32>,shift:f64)->f64 {
+    if mask!=0||(filtered&&required!=actual) {return -1f64;}
+    var index:f64= -1f64;var i:f64=0f64;
+    for swatch in colors {
+        if swatch==color {index=i;}
+        i=i+1f64;
+    }
+    return if index<0f64 {-1f64} else {shifted(index,shift,i)};
+}

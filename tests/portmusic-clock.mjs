@@ -9,7 +9,10 @@ installClock(I,(path,f,opts)=>{
   const key=path.includes('Edits')?'edits':path.split('.').at(-1);
   assert.equal(!!opts?.partial,key!=='isPosition');
   api[key]=f;
-},read);
+},path=>{
+  assert.equal(path,'KIT.procedural.takeTime.requireFrame');
+  return read(path);
+});
 const {musicTiming:ref,musicTimingEdits,takeTime}=original.KIT.procedural;
 function outcome(fn){try{return {result:fn()};}catch(e){return {error:e.name,message:e.message};}}
 function compare(a,b,args=[]){

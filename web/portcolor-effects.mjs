@@ -125,70 +125,77 @@ export function effects(I){
     const { halo, haze, emitter, cycles, trail, smear } = settings;
     const size = w * h, mask = new Uint8Array(size);
     const earlier = context.history && (trail || smear) ? context.history.previous(time, w, h, context.world) : [];
-    if (trail || smear) {
-      const visible = new Float32Array(size);
-      const put = (x, y, z, value, layer, age) => {
-        if (x < 0 || x >= w || y < 0 || y >= h) return;
-        const p = y * w + x;
-        const weight=I.feedback(strength(emission,p),depth[p],layer.depthBias,z,value,age,visible[p]);
-        if(!weight)return;
-        visible[p] = weight;
-        mask[p] = 3;
-        if (alpha) alpha[p] = I.alpha(alpha[p],weight);
-        write(rgb, p, ranked(layer, weight, time));
-      };
-      if (trail) for (const prior of earlier.slice(-trail.frames)) {
-        const age = I.age(time,prior.time,trail.duration);
-        if (age >= 1) continue;
-        walkSources(prior.passes, trail.threshold, (x, y, v, z) => put(x, y, z, v, trail, age));
-      }
-      if (smear && earlier.length) {
-        const last = earlier[Math.max(0, earlier.length - smear.frames)];
-        const age = I.age(time,last.time,smear.duration);
-        if (age < 1) walkSources(passes, smear.threshold, (x, y, v, z, p) => {
-          const dx = passes.emissionMotion?.[p * 2] || 0, dy = passes.emissionMotion?.[p * 2 + 1] || 0;
+    const shifts=cycles.map(rule=>phase(rule,time));
+    const actions=I.schedule({
+      trail:trail?.frames??0,trailDuration:trail?.duration??1,
+      smear:smear?.frames??0,smearDuration:smear?.duration??1,
+      haze:!!haze,halo:!!halo,emitter:!!emitter,cycles:shifts
+    },earlier.map(f=>f.time),time);
+    const visible=(trail||smear)&&new Float32Array(size);
+    function put(x,y,z,value,layer,age,tag){
+      const p=I.pixel(x,y,w,h);
+      if(p<0)return;
+      const weight=I.feedback(strength(emission,p),depth[p],layer.depthBias,z,value,age,visible[p]);
+      if(!weight)return;
+      visible[p]=weight;
+      mask[p]=tag;
+      if(alpha)alpha[p]=I.alpha(alpha[p],weight);
+      write(rgb,p,ranked(layer,weight,time));
+    }
+    // The Ink schedule owns layer order, frame selection and feedback lifetime.
+    // The host dispatches visits against mutable typed arrays and callbacks.
+    for(const {kind,index,age,mask:tag} of actions)switch(kind){
+      case 'trail':
+        walkSources(earlier[index].passes,trail.threshold,(x,y,v,z)=>put(x,y,z,v,trail,age,tag));
+        break;
+      case 'smear':
+        walkSources(passes,smear.threshold,(x,y,v,z,p)=>{
+          const dx=passes.emissionMotion?.[p*2]||0,dy=passes.emissionMotion?.[p*2+1]||0;
           const path=I.smear(x,y,dx,dy,smear.reach,smear.steps,age);
-          for(let i=0;i<path.length;i+=3)put(path[i],path[i+1],z,v,smear,path[i+2]);
+          for(let i=0;i<path.length;i+=3)put(path[i],path[i+1],z,v,smear,path[i+2],tag);
         });
+        break;
+      case 'capture':
+        context.history?.push({time,w,h,passes:{w,h,emission,emissionDepth},
+          motionReference:context.motionReference,world:context.world});
+        break;
+      case 'haze': {
+        const spread=sourceSpread(passes,haze,haze.up),source=rgb.slice(),tick=phase(haze,time);
+        for(let p=0;p<size;p++){
+          const q=I.haze_source(p,w,spread.scores[p],strength(emission,p),haze.threshold,tick,haze.pixels);
+          if(q<0||!I.closer(depth[q],haze.depthBias,spread.sourceDepth[p],1,0))continue;
+          write(rgb,p,packed(source,q));
+          mask[p]=tag;
+        }
+        break;
       }
-      context.history?.push({ time, w, h, passes: { w, h, emission, emissionDepth },
-        motionReference: context.motionReference, world: context.world });
-    }
-    if (haze) {
-      const spread = sourceSpread(passes, haze, haze.up), source = rgb.slice(), tick = phase(haze, time);
-      for (let p = 0; p < size; p++) {
-        if (!spread.scores[p] || strength(emission, p) >= haze.threshold) continue;
-        const q=I.haze(p,w,tick,haze.pixels);
-        if(q===p||!I.closer(depth[q],haze.depthBias,spread.sourceDepth[p],1,0))continue;
-        write(rgb, p, packed(source, q));
-        mask[p] = 2;
+      case 'halo': {
+        const spread=sourceSpread(passes,halo,0,context.haloSource);
+        for(let p=0;p<size;p++){
+          const level=I.halo_level(spread.scores[p],strength(emission,p),halo.threshold,spread.rings[p],halo.bands,halo.radius);
+          if(level<0)continue;
+          write(rgb,p,ranked(halo,level,time));
+          if(alpha)alpha[p]=I.glow(alpha[p],level);
+          mask[p]=tag;
+        }
+        break;
       }
-    }
-    if (halo) {
-      const spread = sourceSpread(passes, halo, 0, context.haloSource);
-      for (let p = 0; p < size; p++) {
-        if (!spread.scores[p] || strength(emission, p) >= halo.threshold) continue;
-        const level=I.halo(spread.rings[p],halo.bands,halo.radius);
-        const color = ranked(halo, level, time);
-        write(rgb, p, color);
-        if (alpha) alpha[p] = I.glow(alpha[p],level);
-        mask[p] = 1;
-      }
-    }
-    if (emitter) walkSources(passes, emitter.threshold, (x, y, amount, z, p) => {
-      write(rgb, p, ranked(emitter, amount, time));
-      mask[p] = 4;
-    });
-    for (const rule of cycles) {
-      const shift = phase(rule, time), indices = new Map(rule.colors.map((value, i) => [value, i]));
-      if (!shift) continue;
-      for (let p = 0; p < size; p++) {
-        if (mask[p] || (rule.material !== null && String(materials[materialId[p]] ?? materialId[p]) !== rule.material)) continue;
-        const i = indices.get(packed(rgb, p));
-        if (i === undefined) continue;
-        const color = rule.colors[I.shifted(i,shift,rule.colors.length)];
-        write(rgb, p, color);
-        mask[p] = 5;
+      case 'emitter':
+        walkSources(passes,emitter.threshold,(x,y,amount,z,p)=>{
+          write(rgb,p,ranked(emitter,amount,time));
+          mask[p]=tag;
+        });
+        break;
+      case 'cycle': {
+        const rule=cycles[index];
+        for(let p=0;p<size;p++){
+          const actual=rule.material===null||mask[p]?'':String(materials[materialId[p]]??materialId[p]);
+          const slot=I.cycle_index(mask[p],rule.material!==null,rule.material??'',actual,packed(rgb,p),rule.colors,shifts[index]);
+          if(slot<0)continue;
+          write(rgb,p,rule.colors[slot]);
+          mask[p]=tag;
+        }
+        break;
       }
     }
     return paletteUse({ ...frame, effectsMask: mask }, context.palette);
@@ -208,12 +215,13 @@ export function effects(I){
         if(!ids.has(color))ids.set(color,ids.size);
         slots.push(ids.get(color));
       }
-      const totals=I.count_slots(slots,ids.size);
-      for(const [color,index] of ids){
+      const destinations=[];
+      for(const color of ids.keys()){
         if(!palette.has(color))palette.set(color,palette.size);
-        const id=palette.get(color);
-        counts[id]=(counts[id]??0)+totals[index];
+        destinations.push(palette.get(color));
       }
+      const totals=I.count_slots(slots,destinations.map(i=>counts[i]??0));
+      destinations.forEach((id,i)=>{counts[id]=totals[i];});
     }
     const use=new Uint32Array(palette.size);
     use.set(counts);

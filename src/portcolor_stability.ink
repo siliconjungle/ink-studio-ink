@@ -93,13 +93,14 @@ pub fn shade(r:f64,g:f64,b:f64,bias:f64)->List<f64> {
 fn votes(keys:List<u32>,weights:List<f64>,id:u32)->f64 {
     var total:f64=0f64;var i:u32=0;
     for key in keys {
-        if key==id {total=total+weights.at_or(i,0f64);}
+        if key==id {total=(if n.truthy(total) {total} else {0f64})+weights.at_or(i,0f64);}
         i=i+1;
     }
     return total;
 }
 pub fn winner(keys:List<u32>,weights:List<f64>,native:u32)->u32 {
-    var chosen:u32=native;var best:f64=votes(keys,weights,native);
+    var chosen:u32=native;let initial=votes(keys,weights,native);
+    var best:f64=if n.truthy(initial) {initial} else {0f64};
     for key in keys {
         let total=votes(keys,weights,key);
         if total>best {chosen=key;best=total;}
@@ -118,3 +119,36 @@ pub fn buffer_source(dither:String,has_rest:Bool)->u32 {
     return 3;
 }
 pub fn eligible(weight:f64)->Bool {return !(weight<0.06f64);}
+
+record Lookup {sample:Bool,offset:f64,weight:f64,allow:Bool,}
+pub fn lookups(mode:u32,positions:List<f64>,weights:List<f64>,sw:f64,sh:f64,locked:Bool)->List<Lookup> {
+    var calls:Buffer<Lookup>=Buffer.empty();
+    if mode==2 {
+        var i:u32=0;
+        for pos in positions {
+            let weight=weights.at_or(i,0f64);
+            if eligible(weight) {
+                calls=calls.push(Lookup{sample:true,offset:sample_offset(pos,sw,sh),weight:weight,allow:true});
+            }
+            i=i+1;
+        }
+    }
+    if mode==1||mode==2 {
+        calls=calls.push(Lookup{sample:false,offset:0f64,weight:0f64,allow:!locked});
+    }
+    return calls.freeze();
+}
+
+record Decision {chosen:u32,source:u32,method:String,ordered:Bool,offset:u32,}
+pub fn decision(mode:u32,keys:List<u32>,weights:List<f64>,native:u32,tone:Bool,dither:Bool)->Decision {
+    let chosen=winner(keys,weights,native);
+    // Repeated votes retain the last shade and dither trace for the winning key.
+    var source:u32=0;
+    var i:u32=0;
+    for key in keys {
+        i=i+1;
+        if key==chosen&&chosen!=native {source=i;}
+    }
+    let method=if mode==0 {"coverage-background"} else {if source>0 {"coverage-vote"} else {""}};
+    return Decision{chosen:chosen,source:source,method:method,ordered:mode!=0&&!tone&&dither,offset:chosen*3};
+}

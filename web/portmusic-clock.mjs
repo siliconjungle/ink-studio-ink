@@ -1,3 +1,4 @@
+import {mediaTimecode} from './portmedia-time.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const record=x=>x!==null&&typeof x==='object'&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -16,10 +17,11 @@ export function installClock(I,provide,original){
     const {tempo=120,beatsPerBar=4,barsPerPhrase=4,swing=.5,origin=0,changes=[]}=map;
     if(!integer(beatsPerBar,1,32)||!integer(barsPerPhrase,1,64)||!Array.isArray(changes)||changes.length>512)
       throw new RangeError('Invalid musical meter or tempo map length');
-    // Take identity and arbitrary-precision fraction operations belong to
-    // Studio's timecode domain. Ink chooses segments and meter coordinates.
-    const T=original('KIT.procedural.takeTime');
-    const {read,seconds,compare,add,sub,mul,div,roundDown}=T;
+    // Only issued take frames require Studio's private registry. Segment
+    // durations and both swing factors are strictly positive divisors.
+    const T=mediaTimecode(I,original);
+    const {read,seconds,compare,add,sub,mul,roundDown}=T;
+    const div=(a,[n,d])=>mul(a,[d,n]);
     const zero=read(0),one=read(1),half=read(.5),two=read(2),minute=read(60);
     function checked(value,lo,hi,label){
       const x=read(value);

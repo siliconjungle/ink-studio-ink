@@ -5,6 +5,7 @@ import {makeSculpt} from '../web/geometry-sdf.mjs';
 import {profiles,shapeExtensions} from '../web/geometry-profile.mjs';
 import {functions as m} from '../build/geometry/math.mjs';
 import {functions as f} from '../build/geometry/sdf.mjs';
+import {functions as metadata} from '../build/geometry/metadata.mjs';
 import {functions as I} from '../build/geometry/profile.mjs';
 
 const {near,number,vec,report,calls}=suite('Profiles, signed fields, convex solids and clipping');
@@ -39,7 +40,7 @@ for(const input of [null,[],[[0,1],[2,3],[Infinity,0]],[[0,0],[0,0],[0,0]],[[1e2
   for(const name of ['profileDistance','triangulate2D'])
     near(outcome(()=>G[name](input)),outcome(()=>P.geometry[name](input)),'reject '+name);
 }
-const create=makeSculpt(f,math(m),original.makeSculpt);
+const create=makeSculpt(f,metadata,math(m),original.makeSculpt);
 const extend=shapeExtensions(I,K.sculpt);
 function scene(build,install){
   const S=install(build(original.makeBuilder(32)));

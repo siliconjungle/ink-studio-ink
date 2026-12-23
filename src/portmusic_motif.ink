@@ -2,8 +2,10 @@ module StudioMusicMotif;
 import "js_math.ink" as m;
 import "js_number.ink" as number;
 import "noise.ink" as noise;
+import "portmusic_clock.ink" as clock;
 import "portmusic_expression.ink" as expression;
 
+pub fn valid_ratio(n:f64,d:f64)->Bool {return clock.valid_ratio(n,d);}
 record Note {beat:f64,duration:f64,degree:f64,velocity:f64,}
 fn blank()->Note {return Note{beat:0f64,duration:0f64,degree:1f64,velocity:0f64};}
 fn index(x:f64)->u32 {return u32_from_f64(floor(x)).fold(fn(i)=>i,fn(unit)=>0);}

@@ -146,37 +146,29 @@ export function stability(I){
         rgb.set(I.unpack(packed>>>0),q);
         continue;
       }
-      let chosen=0,selectedShade=nativeShade;
-      if(mode){
-        const keys=[],votes=[],voteChoices=trace&&new Map();
-        if(mode===2)for(const pos of [a,b,j,k]){
-          const weight=weights[pos];
-          if(!I.eligible(weight))continue;
-          const offset=I.sample_offset(pos,sw,samples.h);
-          const shade=palette[0].map((bg,i)=>numberValue(I.foreground(samples.color[offset+i],bg,weight,bias,!!samples.alpha)));
-          const vote=trace&&{};
-          const index=tone?pixelLook.toneIndex(tone,...shade,dx,dy,vote):pixelLook.nearest(shade,palette,true);
-          keys.push(index);votes.push(weight);
-          voteChoices?.set(index,{shade,trace:vote});
-        }
-        const nativeChoice=tone?pixelLook.toneIndex(tone,...nativeShade,dx,dy,trace):
-          pixelLook.nearest(numbers(I.shade(color[c],color[c+1],color[c+2],bias)),palette,!detail[p]);
-        chosen=I.winner(keys,votes,nativeChoice);
-        if (trace && chosen !== nativeChoice) {
-          const vote = voteChoices.get(chosen);
-          selectedShade = vote.shade;
-          trace.dither = vote.trace.dither;
-          trace.method = 'coverage-vote';
-        }
-        if (trace && !tone && dither) trace.dither = {mode:'ordered-bias',pattern:'bayer',
-          coordinates:[dx,dy],rank,strength:dither,bias};
-      } else if (trace) trace.method = 'coverage-background';
-      if (trace) {
-        inspect.scene(selectedShade,
-          inspect.colors,chosen,trace.method,trace);
+      const keys=[],votes=[],choices=trace&&[null],points=[a,b,j,k];
+      let nativeChoice=0;
+      for(const {sample,offset,weight,allow} of I.lookups(mode,points,points.map(i=>weights[i]),sw,samples.h,!!detail[p])){
+        const shade=sample
+          ?palette[0].map((bg,i)=>numberValue(I.foreground(samples.color[offset+i],bg,weight,bias,!!samples.alpha)))
+          :tone?nativeShade:numbers(I.shade(color[c],color[c+1],color[c+2],bias));
+        const log=sample?trace&&{}:trace;
+        const index=tone?pixelLook.toneIndex(tone,...shade,dx,dy,log):pixelLook.nearest(shade,palette,allow);
+        if(sample){
+          keys.push(index);
+          votes.push(weight);
+          choices?.push({shade,trace:log});
+        }else nativeChoice=index;
+      }
+      const {chosen,source,method,ordered,offset}=I.decision(mode,keys,votes,nativeChoice,!!tone,!!dither);
+      if(trace){
+        const vote=choices[source];
+        if(vote)trace.dither=vote.trace.dither;
+        if(method)trace.method=method;
+        if(ordered)trace.dither={mode:'ordered-bias',pattern:'bayer',coordinates:[dx,dy],rank,strength:dither,bias};
+        inspect.scene(vote?.shade??nativeShade,inspect.colors,chosen,trace.method,trace);
       }
       use[chosen]++;
-      const offset=chosen*3;
       const values=grade?[grade[offset],grade[offset+1],grade[offset+2]]:palette[chosen];
       rgb.set(numbers(I.bytes(values[0],values[1],values[2])),q);
     }

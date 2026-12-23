@@ -70,6 +70,20 @@ for(const before of [original.ArtStability,original.KIT.artStability]){
       return [out,traces];
     });
   }
+  for(const indices of [[1,2,1,2,3],[1,2,1,2,2],[1,2,2,2,1]])compare('resolve',fn=>{
+    const log=[];
+    const look={...original.PixelLook,toneIndex:(_t,r,g,b,x,y,trace)=>{
+      trace.dither={call:log.length};
+      log.push([r,g,b,x,y]);
+      return indices[log.length-1];
+    }};
+    const inspect={pixel:0,scene:(...args)=>log.push(args)};
+    const out=fn({w:1,h:1,color:native.color,passes:{}},
+      {w:2,h:2,color:samples.color,passes:{coverage:[.5,.5,.5,.5]}},
+      {...config,resolve:'coverage',dither:'screen',protect:new Set()},palette,look,0,{inspect,tone:{palette}});
+    assert.equal(log.length,6);
+    return [out,log];
+  });
   assert.equal(covered.size,12);
 }
 report();
