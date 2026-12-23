@@ -5172,6 +5172,18 @@
     {
       "path": "web/portscene-surface.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_review.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/animation-review.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-review.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

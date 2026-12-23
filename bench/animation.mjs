@@ -5,6 +5,12 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / motion review findings',K=>{
+    const probe={id:'foot',part:'foot',point:zeros,foot:true};
+    const puppet={pose:{},parts:{foot:{P:K.M.id(),frame:[]}},solve(){return this;},point(){return this.pose.foot.pos;}};
+    const clip=K.anim.clip({dur:1,loop:true,tracks:{'foot.pos':[[0,zeros],[1,[.08,0,0],'linear']]}});
+    return ()=>K.anim.motionReview.create({height:1,puppet,probes:[probe],clip}).findings.length;
+  }));
   add(...setup('Animation / mirrored pose blending',K=>{
     const shelf=K.anim.poseShelf.create({pairs:[['left','right']]});
     shelf.save('reach',{left:{pos:[.1,.7,.05],rot:[-171,24,40],scale:[.9,1,1]},body:{stretch:.9}});
