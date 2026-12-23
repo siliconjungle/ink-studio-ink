@@ -1,4 +1,7 @@
 module StudioMeshSurface;
+import "js_math.ink" as numeric;
+import "js_number.ink" as number;
+import "js_vectors.ink" as vectors;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
 
@@ -294,4 +297,219 @@ pub fn tint(rgb:r.Point,base:r.Point,coverage:f64,alpha:f64,replace:Bool)->r.Poi
     if replace { return r.scale(rgb,coverage*alpha); }
     if coverage==1f64 { return rgb; }
     return r.add(base,r.scale(r.sub(rgb,base),coverage));
+}
+
+// Shelf packing runs on at most 64 used materials, tallest first.
+pub fn atlasWidth(tiles:List<UV>)->f64 {
+    var width:f64=foldl(tiles,1f64,fn(tile)=>fn(w)=>r.max(w,tile.x));
+    var done:Bool=false;
+    for candidate in buffer_fill(11,false).freeze() {
+      if !done && width<2048f64 {
+        var x:f64=0f64;
+        var y:f64=0f64;
+        var shelf:f64=0f64;
+        for tile in tiles {
+            if x+tile.x>width {x=0f64; y=y+shelf; shelf=0f64;}
+            x=x+tile.x;
+            shelf=r.max(shelf,tile.y);
+        }
+        done=y+shelf<=2048f64;
+        if !done {width=r.min(2048f64,width*2f64);}
+      }
+    }
+    return width;
+}
+pub fn unitNormal(p:r.Point)->r.Point { return normal(p); }
+pub fn faceNormal(points:List<r.Point>,origin:r.Point)->r.Point {
+    var scale:f64=0f64;
+    for p in points { scale=r.max(scale,m.largest(r.sub(p,origin))); }
+    var local:Buffer<r.Point>=Buffer.empty();
+    for p in points { local=local.push(m.divide(r.sub(p,origin),scale)); }
+    return normal(polygon(local.freeze(),r.zero()));
+}
+pub fn crease(a:r.Point,b:r.Point,lo:f64,hi:f64)->Bool {
+    let angle=m.acos(r.dot(a,b))*180f64/3.141592653589793f64;
+    return angle+1e-8f64>=lo && angle-1e-8f64<=hi;
+}
+pub fn sceneSize(rows:List<r.Point>)->Bool {
+    var faces:f64=0f64;
+    var texels:f64=0f64;
+    for row in rows {
+        faces=faces+row.x;
+        texels=texels+row.y*row.z;
+    }
+    return faces<=500000f64 && texels<=16777216f64;
+}
+
+
+// Bipartite traversal visits each connector once. Queue order preserves the
+// input seed order and native incidence order, including open rims.
+record Visit { queue:Buffer<u32>, seen:Buffer<Bool>, used:Buffer<Bool>, count:u32, cursor:u32, stop:u32, depth:u32, }
+fn step(state:Visit,via:List<List<u32>>,rows:List<List<u32>>,allowed:List<Bool>)->Visit {
+    let node=state.queue.at_or(state.cursor,0);
+    var queue:Buffer<u32>=state.queue;
+    var seen:Buffer<Bool>=state.seen;
+    var used:Buffer<Bool>=state.used;
+    var count:u32=state.count;
+    for edge in via.at_or(node,[]) {
+        if !used.at_or(edge,true) {
+            used=used.set(edge,true);
+            for next in rows.at_or(edge,[]) {
+                if !seen.at_or(next,true) && allowed.at_or(next,false) {
+                    seen=seen.set(next,true);
+                    queue=queue.push(next);
+                    count=count+1;
+                }
+            }
+        }
+    }
+    let cursor=state.cursor+1;
+    let complete=cursor==state.stop;
+    return Visit{queue:queue,seen:seen,used:used,count:count,cursor:cursor,
+        stop:if complete {count} else {state.stop},depth:if complete {state.depth+1} else {state.depth}};
+}
+pub fn traverse(via:List<List<u32>>,rows:List<List<u32>>,seeds:List<u32>,allowed:List<Bool>,levels:u32)->List<u32> {
+    var seen:Buffer<Bool>=buffer_fill(length(via),false);
+    for seed in seeds { seen=seen.set(seed,true); }
+    let start=Visit{queue:buffer(seeds),seen:seen,used:buffer_fill(length(rows),false),
+        count:length(seeds),cursor:0,stop:length(seeds),depth:0};
+    let end=repeat_until(length(via),start,fn(v)=>v.cursor==v.count || v.depth>=levels,
+        fn(i)=>fn(v)=>step(v,via,rows,allowed));
+    return end.queue.freeze();
+}
+pub fn opposite(a:f64,b:f64,c:f64,d:f64,uses:f64)->Bool {
+    return uses<=2f64 && c!=a && c!=b && d!=a && d!=b;
+}
+
+
+record Contribution { slot:u32, weight:f64, factor:f64, }
+pub fn stencil(count:u32,terms:List<Contribution>)->List<f64> {
+    var values:Buffer<f64>=buffer_fill(count,0f64);
+    for t in terms {
+        let old=values.at_or(t.slot,0f64);
+        values=values.set(t.slot,old+t.weight*t.factor);
+    }
+    return values.freeze();
+}
+record Sample { p:r.Point, weight:f64, }
+pub fn weightedPoint(samples:List<Sample>)->r.Point {
+    return foldl(samples,r.zero(),fn(s)=>fn(v)=>r.add(v,r.scale(s.p,s.weight)));
+}
+pub fn channel(samples:List<UV>,total:f64)->f64 {
+    if total==0f64 {return 0f64;}
+    return foldl(samples,0f64,fn(s)=>fn(v)=>v+s.x*s.y/total);
+}
+pub fn distanceToPlane(p:r.Point,origin:r.Point,axis:r.Point)->f64 {return r.dot(r.sub(p,origin),axis);}
+pub fn reflected(p:r.Point,axis:r.Point,reverse:Bool)->r.Point {
+    return r.scale(r.add(p,r.scale(axis,-2f64*r.dot(p,axis))),if reverse {1f64} else {-1f64});
+}
+pub fn convex(first:r.Point,second:r.Point,a:r.Point,b:r.Point)->Bool {
+    let fallback=r.point(0f64,1f64,0f64);
+    let axis=m.norm(r.sub(b,a),fallback);
+    return r.dot(m.norm(first,fallback),r.cross(axis,m.norm(second,fallback)))< -1e-6f64;
+}
+
+
+record Revision { first:u32, second:u32, }
+pub fn revisionChunk(codes:List<u32>,start:Revision)->Revision {
+    return foldl(codes,start,fn(c)=>fn(h)=>Revision{
+        first:(h.first^c)*16777619,second:(h.second^c)*16777619});
+}
+
+pub fn registration(codes:List<u32>,start:u32)->u32 {
+    return foldl(codes,start,fn(code)=>fn(h)=>(h^code)*16777619);
+}
+
+// BEGIN raised mesh expressions
+// Generated by scripts/raising/portmesh.mjs
+pub fn validDegrees(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4640537203540230144)));
+}
+pub fn positiveValue(web_local_0:f64)->Bool {
+return ((is_finite(web_local_0))&&(web_local_0>f64_from_bits(0)));
+}
+pub fn validCount(web_local_0:f64,web_local_1:f64)->Bool {
+return (((is_finite(web_local_0)&&trunc(web_local_0)==web_local_0&&numeric.abs(web_local_0)<=9007199254740991f64)&&(web_local_0>=f64_from_bits(4607182418800017408)))&&(web_local_0<=web_local_1));
+}
+pub fn copyLimit(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
+return ((number.multiply(web_local_0,web_local_2)>f64_from_bits(4687829947429945344))||(number.multiply(web_local_1,web_local_2)>f64_from_bits(4694689663036686336)));
+}
+pub fn cellIndex(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+return number.add(number.round(number.multiply(web_local_0,number.subtract(web_local_2,f64_from_bits(4607182418800017408)))),number.multiply(number.round(number.multiply(web_local_1,number.subtract(web_local_3,f64_from_bits(4607182418800017408)))),web_local_2));
+}
+pub fn nearAxis(web_local_0:f64,web_local_1:f64)->Bool {
+return (web_local_0>=number.subtract(web_local_1,number.multiply(f64_from_bits(4625196817309499392),f64_from_bits(4372995238176751616))));
+}
+pub fn separated(web_local_0:f64,web_local_1:f64)->Bool {
+return (numeric.abs(number.subtract(web_local_0,web_local_1))>f64_from_bits(4517329193108106637));
+}
+pub fn inRect(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->Bool {
+return !(((((((web_local_0<f64_from_bits(0))||(web_local_1<f64_from_bits(0)))||(web_local_2<f64_from_bits(4607182418800017408)))||(web_local_3<f64_from_bits(4607182418800017408)))||(web_local_2>number.subtract(web_local_4,web_local_0)))||(web_local_3>number.subtract(web_local_5,web_local_1))));
+}
+pub fn advance(web_local_0:List<f64>,web_local_1:List<f64>,web_local_2:f64)->List<f64> {
+return [number.add(vectors.atNumber(web_local_0,0),number.multiply(vectors.atNumber(web_local_1,0),web_local_2)),number.add(vectors.atNumber(web_local_0,1),number.multiply(vectors.atNumber(web_local_1,1),web_local_2)),number.add(vectors.atNumber(web_local_0,2),number.multiply(vectors.atNumber(web_local_1,2),web_local_2))];
+}
+pub fn axisDot(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
+return number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.multiply(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1))),number.multiply(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2)));
+}
+pub fn axisCos(web_local_0:f64)->f64 {
+return numeric.cos(number.divide(number.multiply(web_local_0,f64_from_bits(4614256656552045848)),f64_from_bits(4640537203540230144)));
+}
+pub fn colorProduct(web_local_0:f64,web_local_1:f64)->f64 {
+return number.round(number.divide(number.multiply(web_local_0,web_local_1),f64_from_bits(4643176031446892544)));
+}
+record Shape_budget_0 {area:f64,mips:f64,}
+pub fn budget(web_local_0:f64,web_local_1:f64,web_local_2:Bool)->Shape_budget_0 {
+return Shape_budget_0{area:number.multiply(web_local_0,web_local_1),mips:choose(web_local_2,number.multiply(web_local_0,web_local_1),f64_from_bits(0))};
+}
+record Shape_validSize_0 {width:f64,height:f64,}
+pub fn validSize(web_local_0:Shape_validSize_0)->Bool {
+return (((((web_local_0).width>=f64_from_bits(4607182418800017408))&&((web_local_0).height>=f64_from_bits(4607182418800017408)))&&((web_local_0).width<=f64_from_bits(4656722014701092864)))&&((web_local_0).height<=f64_from_bits(4656722014701092864)));
+}
+pub fn validView(web_local_0:f64,web_local_1:f64)->Bool {
+return (((web_local_0>f64_from_bits(0))&&(web_local_1>f64_from_bits(0)))&&(number.multiply(web_local_0,web_local_1)<=f64_from_bits(4705844345939427328)));
+}
+pub fn withinRange(web_local_0:f64,web_local_1:f64)->Bool {
+return ((web_local_0>=f64_from_bits(0))&&(web_local_0<web_local_1));
+}
+pub fn projectEpsilon(web_local_0:f64)->f64 {
+return numeric.min(f64_from_bits(4517329193108106637),number.multiply(web_local_0,f64_from_bits(4547007122018943789)));
+}
+record Shape_smoothMask_0 {face:f64,neighbors:f64,center:f64,}
+pub fn smoothMask(web_local_0:f64)->Shape_smoothMask_0 {
+return Shape_smoothMask_0{face:number.divide(f64_from_bits(4607182418800017408),web_local_0),neighbors:number.divide(f64_from_bits(4611686018427387904),web_local_0),center:number.divide(number.subtract(web_local_0,f64_from_bits(4613937818241073152)),web_local_0)};
+}
+record Shape_sharpMask_0 {smooth:f64,crease:f64,corner:f64,}
+pub fn sharpMask(web_local_0:f64,web_local_1:f64)->Shape_sharpMask_0 {
+return Shape_sharpMask_0{smooth:number.subtract(f64_from_bits(4607182418800017408),web_local_0),crease:number.subtract(web_local_0,web_local_1),corner:web_local_1};
+}
+pub fn coverageFactor(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.multiply(number.multiply(web_local_0,web_local_1),web_local_2);
+}
+record Shape_scanSettings_0 {daylight:Bool,appearance:f64,}
+pub fn scanSettings(web_local_0:Bool,web_local_1:f64)->Shape_scanSettings_0 {
+return Shape_scanSettings_0{daylight:web_local_0,appearance:web_local_1};
+}
+pub fn finishByte(web_local_0:f64)->f64 {
+return number.round(number.multiply(web_local_0,f64_from_bits(4643176031446892544)));
+}
+pub fn normalByte(web_local_0:f64,web_local_1:f64)->f64 {
+return number.add(f64_from_bits(4638707616191610880),number.round(number.divide(number.multiply(f64_from_bits(4638637247447433216),web_local_0),web_local_1)));
+}
+record Shape_tile_0 {start:f64,size:f64,scale:f64,phase:f64,}
+pub fn tile(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->Shape_tile_0 {
+return Shape_tile_0{start:web_local_0,size:web_local_1,scale:choose((web_local_1==f64_from_bits(4607182418800017408)),f64_from_bits(0),number.divide(number.multiply(web_local_1,web_local_2),number.subtract(web_local_1,f64_from_bits(4607182418800017408)))),phase:number.multiply(web_local_1,web_local_3)};
+}
+record Shape_wrapFits_0 {x:f64,y:f64,width:f64,height:f64,}
+pub fn wrapFits(web_local_0:Shape_wrapFits_0,web_local_1:f64,web_local_2:f64)->Bool {
+return ((number.add((web_local_0).x,(web_local_0).width)<=web_local_1)&&(number.add((web_local_0).y,(web_local_0).height)<=web_local_2));
+}
+pub fn sampleTile(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->f64 {
+let web_local_6:f64=number.subtract(floor(number.add(number.add(web_local_1,number.multiply(number.subtract(number.subtract(web_local_0,web_local_1),f64_from_bits(4602678819172646912)),web_local_3)),web_local_4)),web_local_1);
+if (web_local_5==f64_from_bits(0)) {
+return number.add(web_local_1,numeric.min(number.subtract(web_local_2,f64_from_bits(4607182418800017408)),numeric.max(f64_from_bits(0),web_local_6)));
+}
+let web_local_7:f64=choose((web_local_5==f64_from_bits(4611686018427387904)),web_local_2,number.multiply(f64_from_bits(4611686018427387904),web_local_2));
+let web_local_8:f64=number.remainder(number.add(number.remainder(web_local_6,web_local_7),web_local_7),web_local_7);
+return number.add(web_local_1,choose((web_local_8<web_local_2),web_local_8,number.subtract(number.subtract(web_local_7,f64_from_bits(4607182418800017408)),web_local_8)));
 }

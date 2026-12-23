@@ -1,7 +1,8 @@
+import {creation} from './portmesh-create.mjs';
 import {point,xyz} from './geometry-values.mjs';
 import {pair} from './portmesh-surface.mjs';
 
-export function scene(I,api,Sprite){
+export function scene(I,api,Sprite,Mips,simulation){
   const rayQueries=new WeakMap();
   const state=Symbol.for('ink-studio.sceneMesh');
   const channels = ['pigment','normal','metallicRoughness','emission','decal','bake','masks'];
@@ -205,8 +206,8 @@ export function scene(I,api,Sprite){
   function pigmentAt(layer,region,uv,wrap) {
     const s=I.atlas(region.x,region.width,uv[0]), t=I.atlas(region.y,region.height,uv[1]);
     if (wrap) {
-      const [u,v]=Sprite.tileWrapPoint(wrap,s,t).map((value,k)=>
-        Sprite.tileWrapIndex(Math.floor(value),wrap.start[k],wrap.size[k],wrap.modes[k]));
+      const [u,v]=[s,t].map((value,k)=>
+        I.sampleTile(value,wrap.start[k],wrap.size[k],wrap.scale[k],wrap.phase[k],wrap.modes[k]));
       return (v*layer.width+u)*4;
     }
     const x=Math.floor(s), y=Math.floor(t);
@@ -395,5 +396,6 @@ export function scene(I,api,Sprite){
     return {anchors, points:Float32Array.from(points), uvs:Float32Array.from(texture), triangles:Uint32Array.from(triangles)};
   }
 
-  return {uvAnchors,inspectUV,channelUV,clipUV,sampleProjection,pose,withPose,skin,trianglePigment,intersect,projector,rayQuery};
+  const build=creation(I,{Sprite,Mips,simulation,pose,read,state,array,every,name,unit,positionsOf,bounds,resolve,layout,channel});
+  return {...build,uvAnchors,inspectUV,channelUV,clipUV,sampleProjection,pose,withPose,skin,trianglePigment,intersect,projector,rayQuery};
 }
