@@ -1,5 +1,6 @@
 module StudioSky;
 import "portsky_raised.ink" as sky;
+import "portsky_order.ink" as stable;
 import "rig.ink" as r;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
@@ -290,3 +291,73 @@ pub fn unpackVolumeColor(value:f64)->r.Point {
         channel(f64_from_u32(wrapping_shr(bits,8)&255)),channel(f64_from_u32(bits&255)));
 }
 pub fn lengthOf(v:r.Point)->f64 {return m.hypot_all([v.x,v.y,v.z]);}
+
+// Only the two coordinate draws are committed before the ground callback.
+// A rejected particle consumes no palette, animation, or orientation draws.
+record Candidate {state:f64,x:f64,z:f64,outside:Bool,}
+pub fn candidate(state:f64,box:List<f64>,radial:Bool,radius:f64)->Candidate {
+    let a=advance(state);
+    let b=advance(a);
+    let x=mix(box.at_or(0,0f64),box.at_or(1,0f64),randomValue(a));
+    let z=mix(box.at_or(2,0f64),box.at_or(3,0f64),randomValue(b));
+    return Candidate{state:b,x:x,z:z,outside:radial&&m.hypot_all([x,z])>radius};
+}
+fn weatherAxis(v:r.Point)->List<f64> {
+    let components=[v.x,v.y,v.z];
+    let magnitude=m.hypot_all(components);
+    let scale=if magnitude>0f64 {magnitude} else {1f64};
+    return components.map(fn(x)=>x/scale);
+}
+record Drop {state:f64,color:f64,phase:f64,velocity:f64,extent:f64,axis:List<f64>,}
+pub fn drop(state:f64,colors:f64,kind:String,base:f64,drift:f64,windX:f64,windZ:f64,upright:Bool)->Drop {
+    let c=advance(state);
+    let p=advance(c);
+    let v=advance(p);
+    let streak=kind=="rain";
+    let e=if streak {v} else {advance(v)};
+    let tilt=advance(e);
+    let roll=advance(tilt);
+    let foliage=kind=="leaf";
+    let axis=if foliage {weatherAxis(leaf(randomValue(tilt),randomValue(roll)))} else {
+        if streak {
+            if upright {[0f64,-1f64,0f64]} else {weatherAxis(rain(windX,windZ,base))}
+        } else {[0f64,0f64,1f64]}
+    };
+    return Drop{state:if foliage {roll} else {e},color:index(randomValue(c),colors),phase:randomValue(p),
+        velocity:speed(base,streak,randomValue(v)),extent:if streak {0f64} else {sway(drift,randomValue(e))},axis:axis};
+}
+
+pub fn hitOrder(times:List<f64>)->List<u32> {
+    return stable.sortedIndices(times,times.map_indexed(fn(i)=>fn(v)=>i));
+}
+pub fn clipBox(low:f64,high:f64,o:r.Point,d:r.Point,a:r.Point,b:r.Point)->Span {
+    let x=slab(low,high,o.x,d.x,a.x,b.x);
+    if !x.valid {return x;}
+    let y=slab(x.lo,x.hi,o.y,d.y,a.y,b.y);
+    if !y.valid {return y;}
+    return slab(y.lo,y.hi,o.z,d.z,a.z,b.z);
+}
+record Hit {time:f64,density:f64,sign:f64,rgb:r.Point,}
+record Medium {last:f64,density:f64,rgb:r.Point,color:r.Point,through:f64,segments:u32,}
+pub fn segment(s:Medium,h:Hit,scale:f64,extinction:Bool)->Medium {
+    let active=s.density>1e-10f64&&h.time>s.last;
+    let a=if active {alpha(s.density,h.time,s.last,scale)} else {0f64};
+    let color=if active&&!extinction {
+        r.point(scatter(s.color.x,s.through,a,s.rgb.x,s.density),
+                scatter(s.color.y,s.through,a,s.rgb.y,s.density),
+                scatter(s.color.z,s.through,a,s.rgb.z,s.density))
+    } else {s.color};
+    let rgb=if extinction {s.rgb} else {
+        r.point(accumulate(s.rgb.x,h.rgb.x,h.density,h.sign),
+                accumulate(s.rgb.y,h.rgb.y,h.density,h.sign),
+                accumulate(s.rgb.z,h.rgb.z,h.density,h.sign))
+    };
+    return Medium{last:h.time,density:accumulate(s.density,1f64,h.density,h.sign),rgb:rgb,color:color,
+        through:transmit(s.through,a),segments:if active {s.segments+1} else {s.segments}};
+}
+pub fn integrate(hits:List<Hit>,scale:f64,extinction:Bool)->Medium {
+    let zero=r.point(0f64,0f64,0f64);
+    var s:Medium=Medium{last:0f64,density:0f64,rgb:zero,color:zero,through:1f64,segments:0};
+    for h in hits {s=segment(s,h,scale,extinction);}
+    return s;
+}

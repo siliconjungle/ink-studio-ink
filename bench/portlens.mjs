@@ -44,4 +44,31 @@ export function workloads(add){
       return r.transmission+r.contributions.length;
     };
   },{minSamples:64});
+  add('Camera / damped rig handoff',({KIT})=>{
+    const c=KIT.cameraRig.control(t=>({target:[t,0,0],yaw:t,dist:8}),{handoff:.35,damping:10});
+    return i=>{
+      if(i%64===0)c.input({pitch:.15,pan:[.1,.2],dolly:-.1});
+      if(i%64===32)c.release();
+      const {camera,weight}=c.update(1/60,i/60);
+      return camera.yaw+camera.dist+weight;
+    };
+  },{minSamples:64});
+  add('Render graph / keyed scanline distortion',({KIT})=>{
+    const keys=[0,.33,.67,1].map(at=>({at,values:[4*at,2,1,1,16,0,-8*at,0]}));
+    const edits=[{mode:'skip',start:8,count:3},{mode:'repeat',start:18,source:12,count:6}];
+    return i=>{
+      keys[1].values[0]=i%7;
+      const table=KIT.renderGraph.rowTable(keys,320,180,i/60,edits);
+      return table[8*55]+table[8*18+7]+table[8*120+6];
+    };
+  },{minSamples:16});
+  add('Volume lighting / overlapping fog intervals',({VolumeLight})=>{
+    const a={type:'fog',density:.3,rgb:[.4,.3,.7]},b={...a,density:.7,rgb:[.6,.4,.2]};
+    const segments=[[0,a,1],[.5,b,1],[1,a,-1],[2,b,-1]],out=new Float64Array(4);
+    return i=>{
+      segments[1][0]=.25+(i%16)/32;
+      VolumeLight.integrate(segments,[0,0,0],[1,0,0],2,out);
+      return out[0]+out[1]+out[2]+out[3];
+    };
+  },{minSamples:128});
 }

@@ -38,6 +38,11 @@ export function subdivision(I,topology,readDocument){
   }
   function stream(row,mode){
     const tint=read(row),blank=mode==='midpoint'?midpoint:neutral;
+    if(mode==='replace'||mode==='alpha-blend'){
+      if(!tint)return [0,0,0,0];
+      const alpha=mode==='alpha-blend'?tint[3]??1:1,weight=coverage(row,tint);
+      return [...xyz(I.tint(pack(tint),pack(blank),weight,alpha,true)),I.coverageFactor(1,weight,alpha)];
+    }
     if(!tint)return blank;
     return [...xyz(I.tint(pack(tint),pack(blank),coverage(row,tint),1,false)),tint[3]??1];
   }
@@ -197,5 +202,5 @@ export function subdivision(I,topology,readDocument){
     return doc;
   }
 
-  return {subdivide,run};
+  return {subdivide,run,generic,sample,stream,point,cornerData,corners,requireWinding};
 }

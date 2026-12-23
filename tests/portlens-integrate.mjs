@@ -27,6 +27,10 @@ function compare(segments,opts){
 compare([],{});
 for(const extinctionOnly of [true,false]){
   compare(make(base),{extinctionOnly});
+  const a={...base,density:.125},b={...base,density:.9,rgb:[.8,.1,.3]},c={...base,density:0};
+  compare([[0,a,1],[0,b,1],[.2,a,1],[.4,a,-1],[.5,a,1],[1,c,1],[1,a,-1],[1.5,b,-1],[2,c,-1]],
+    {extinctionOnly,fogScale:1.23});
+  compare([[0,b,1],[.25,b,-1],[.5,a,1],[1,a,-1],[1.7,b,1],[2,b,-1]],{extinctionOnly});
   compare(make(base),{extinctionOnly,cloudShadow:x=>x*.4,exposure:{fogDistance:(o,d,a,b)=>(b-a)*.6}});
   compare(make(field),{media,extinctionOnly,scatteringStride:3,scatteringSeed:329857});
   compare(make({...field,bands:{sample:v=>v>.6?{at:.3,rgb:[0,1,0]}:null},

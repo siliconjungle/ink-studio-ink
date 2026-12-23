@@ -1,4 +1,5 @@
 module StudioEcology;
+import "portsky_order.ink" as stable;
 import "rig.ink" as r;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
@@ -180,3 +181,27 @@ pub fn revision(first:f64,last:f64,requested:f64,current:f64)->Bool {
 pub fn due(time:f64,step:f64)->Bool {return time+1e-10f64>=step;}
 pub fn advance(time:f64,step:f64)->f64 {return m.max(0f64,time-step);}
 pub fn ready(at:f64,time:f64,step:f64)->Bool {return at<=time+step+1e-9f64;}
+
+pub fn contacts(times:List<f64>,time:f64,step:f64)->List<u32> {
+    let order:List<u32>=indices(f64_from_u32(length(times))).filter(fn(i)=>ready(times.at_or(i,0f64),time,step));
+    return stable.sortedIndices(times,order);
+}
+pub fn centers(g:Grid,first:f64,count:f64)->List<r.Point> {
+    return indices(count).map(fn(i)=>center(g,first+f64_from_u32(i)));
+}
+record Channel {before:List<f64>,after:List<f64>,}
+pub fn edits(first:u32,count:u32,fields:List<Channel>)->List<u32> {
+    var mask:Buffer<Bool>=buffer_fill(count,false);
+    for field in fields {
+        var i:u32=0;
+        for value in field.before {
+            if value!=field.after.at_or(i,0f64) {mask=mask.set(i,true);}
+            i=i+1;
+        }
+    }
+    let flags=mask.freeze();
+    return indices(f64_from_u32(count)).filter(fn(i)=>flags.at_or(i,false)).map(fn(i)=>first+i);
+}
+pub fn revisions(values:List<f64>,since:f64)->List<u32> {
+    return indices(f64_from_u32(length(values))).filter(fn(i)=>values.at_or(i,0f64)>since);
+}

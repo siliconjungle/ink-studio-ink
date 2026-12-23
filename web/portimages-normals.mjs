@@ -5,7 +5,6 @@ export function makeNormals({I,chunk,slice,requireImage,declare,descriptor,wrap,
   const point=v=>({x:v[0],y:v[1],z:v[2]});
   const tuple3=({x,y,z})=>[x,y,z];
   const length=v=>I.length3(point(v));
-  const rotate=(matrix,v)=>tuple3(I.rotate(matrix,point(v)));
   const flat = [0, 0, 1], tangentX = [1, 0, 0], origin = ['tangent', 'world'], conventions = ['opengl', 'directx'];
   const finite = Number.isFinite;
   const bounded = n => finite(n) && Math.abs(n) <= 1e6;
@@ -49,19 +48,6 @@ export function makeNormals({I,chunk,slice,requireImage,declare,descriptor,wrap,
       if (policy === 'error' && Math.abs(n) > 1) throw new RangeError('Normal component exceeds its signed unit range');
       data[i+c] = pack(I.normalWrite(n,gain,!!integer),target,false,policy);
     }
-  }
-
-  function apply(image, overrides, operation, policy) {
-    const { raster: grid, descriptor: spec } = image;
-    const target = descriptor(grid, { ...spec, ...overrides, domain: undefined });
-    const { width, height, channels } = grid, count = width * height;
-    const data = new storage[target.precision](count * channels), src = [0, 0, 0], read = reader(image);
-    for (let p = 0; p < count; p++) {
-      const fourth = read(p, src);
-      const vector = operation(src, p, spec.alpha === 'none' ? 1 : fourth);
-      encode(target, data, p, vector, fourth, policy);
-    }
-    return wrap({ ...grid, data }, target);
   }
 
   const empty={data:[],stride:3,scale:1,sign:1,premul:false,alpha:false};
@@ -189,33 +175,19 @@ export function makeNormals({I,chunk,slice,requireImage,declare,descriptor,wrap,
     return batch(base,{precision},{op:4,method:['rnm','whiteout','lerp'].indexOf(method),amount},detail,weights(base,mask));
   }
 
-  function basis(normal, tangent, handedness) {
-    const n = normalize(normal), orthogonal = tuple3(I.orthogonal(point(n),point(tangent)));
-    if (length(normal) <= 1e-9 || length(orthogonal) <= 1e-9)
-      throw new RangeError('Tangent frame needs a nonzero normal and an independent tangent');
-    return I.basis(point(n),point(normalize(orthogonal)),handedness);
-  }
-
   function frameReader(primary, source, label) {
-    const value = requireImage(source), { raster: { channels, data }, descriptor: spec } = value;
+    const value = requireImage(source), { raster: { channels }, descriptor: spec } = value;
     if (!alignedGrid(primary, value, true) || spec.units !== 'unitless' ||
         !(spec.intent === 'normal' && spaceOf(spec) === 'world' || spec.intent === 'data' && channels === 3 &&
           spec.alpha === 'none' && !integerMax(spec.precision)))
       throw new TypeError(label + ' needs an aligned world normal or float XYZ data map');
-    if (spec.intent === 'normal') {
-      const read = reader(value);
-      return (p, out) => {
-        if (!read(p, out) && spec.alpha !== 'none') throw new RangeError(label + ' needs coverage at every visible sample');
-      };
-    }
-    return (p, out) => {
-      for (let c = 0; c < 3; c++) {
-        const value = data[3 * p + c];
-        if (!bounded(value)) throw new RangeError(label + ' components exceed the frame range');
-        out[c] = value;
-      }
-    };
+    return value;
   }
+
+  const frameErrors=[null,'Normal unassociation exceeds its numeric range',
+    'Surface normal needs coverage at every visible sample','Surface normal components exceed the frame range',
+    'Surface tangent needs coverage at every visible sample','Surface tangent components exceed the frame range',
+    'Handedness data samples must be signed -1 or +1','Tangent frame needs a nonzero normal and an independent tangent'];
 
   function normalSpace(source, options = {}, surface = null, tangentMap = null, handednessMap = null) {
     settings(options, ['to', 'orientation', 'precision', 'frame']);
@@ -230,31 +202,33 @@ export function makeNormals({I,chunk,slice,requireImage,declare,descriptor,wrap,
       throw new TypeError('Normal frame needs finite XYZ axes and a handedness of -1 or +1');
     const target = { normalSpace: to, normalOrientation: to === 'tangent' ?
       orientation ?? (from === 'tangent' ? orientationOf(spec) : 'opengl') : undefined, precision };
-    if (to === from) return apply(image, target, v => v);
-    const fromFrame = matrix => to === 'world' ? matrix : I.transpose(matrix);
-    let signAt = () => handedness;
-    if (handednessMap !== null) {
-      const input = requireImage(handednessMap), { descriptor: hs, raster: { channels, data } } = input;
-      if (!alignedGrid(image, input, true) || channels !== 1 || hs.units !== 'unitless' || !['mask', 'data'].includes(hs.intent))
+    if(to===from)return batch(image,target);
+    let signs=null,mask=false,scale=1;
+    if(handednessMap!==null){
+      const input=requireImage(handednessMap),{descriptor:hs,raster:{channels,data}}=input;
+      if(!alignedGrid(image,input,true)||channels!==1||hs.units!=='unitless'||!['mask','data'].includes(hs.intent))
         throw new TypeError('Handedness needs an aligned scalar sign image');
-      signAt = p => {
-        const value = data[p];
-        if (hs.intent === 'mask') return value < (integerMax(hs.precision) || 1) / 2 ? -1 : 1;
-        if (![-1, 1].includes(value) || integerMax(hs.precision))
-          throw new RangeError('Handedness data samples must be signed -1 or +1');
-        return value;
-      };
+      signs=data;
+      mask=hs.intent==='mask';
+      scale=integerMax(hs.precision)||1;
     }
-    const readN = surface === null ? null : frameReader(image, surface, 'Surface normal');
-    const readT = tangentMap === null ? null : frameReader(image, tangentMap, 'Surface tangent');
-    const constant = !readN && handednessMap === null ? fromFrame(basis(normal, tangent, handedness)) : null;
-    const n = normal.slice(), t = tangent.slice();
-    return apply(image, target, (vector, p, coverage) => {
-      if (!coverage) return flat;
-      if (readN) { readN(p, n); readT(p, t); }
-      const matrix = constant ?? fromFrame(basis(n, t, signAt(p)));
-      return rotate(matrix, normalize(vector));
-    });
+    const n=surface===null?null:frameReader(image,surface,'Surface normal');
+    const t=tangentMap===null?null:frameReader(image,tangentMap,'Surface tangent');
+    const output=descriptor(image.raster,{...spec,...target,domain:undefined});
+    const data=new storage[precision](image.raster.data.length),size=image.raster.width*image.raster.height;
+    for(let start=0;start<size;start+=chunk){
+      const count=Math.min(chunk,size-start);
+      const axis=(map,v)=>({plane:nativePlane(map,start,count),raw:map?.descriptor.intent==='data',axis:point(v)});
+      const frame={n:axis(n,normal),t:axis(t,tangent),signs:signs?slice(signs,start,count):[],
+        hand:handedness,scale,mask,world:to==='world'};
+      const pixels=I.normalFrames(nativePlane(image,start,count),frame,count);
+      for(let i=0;i<pixels.length;i++){
+        const {v,w,error}=pixels[i];
+        if(error)throw new RangeError(frameErrors[error]);
+        encode(output,data,start+i,tuple3(v),w);
+      }
+    }
+    return wrap({...image.raster,data},output);
   }
 
   function heightBlend(baseSource, layerSource, options = {}, mask = null) {

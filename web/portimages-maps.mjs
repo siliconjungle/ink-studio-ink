@@ -38,7 +38,8 @@ export function makeMaps(I) {
         !tuple(factors, 2, n => finite(n) && Math.abs(n) >= 1e-9) || !tuple(pivot, 2) || !tuple(offset, 2))
       throw new RangeError('Image transform needs a 2 by 3 affine matrix, finite rotation, nonzero scale, pivot and offset');
     const matrixUV=I.affine(point(matrix[0]),point(matrix[1]),...factors,...pivot,...offset,sx,sy,rotation);
-    return {map:matrixMap(inverse(matrixUV)),linear:[matrixUV.x.x,matrixUV.x.y,matrixUV.y.x,matrixUV.y.y]};
+    const projection=inverse(matrixUV);
+    return {projection,map:matrixMap(projection),linear:[matrixUV.x.x,matrixUV.x.y,matrixUV.y.x,matrixUV.y.y]};
   }
 
   function crop(grid, options) {

@@ -155,6 +155,40 @@ pub fn resolve(rows:List<Layer>)->List<Choice> {
     }
     return out.freeze();
 }
+// Sort interned property names by UTF-16 code units, as Array.sort does.
+// Property schemas have at most 256 keys. Slots point into the caller's
+// property tables, so neither the first value nor a conflict gets cloned.
+fn earlier(a:List<u32>,b:List<u32>)->Bool {
+    let n=if length(a)<length(b) {length(a)} else {length(b)};
+    let start:u32=0;
+    let i=repeat_until(n,start,fn(k)=>a.at_or(k,0)!=b.at_or(k,0),fn(j)=>fn(k)=>k+1);
+    if i==n {return length(a)<length(b);}
+    return a.at_or(i,0)<b.at_or(i,0);
+}
+pub fn orderedKeys(keys:List<List<u32>>)->List<u32> {
+    var order:Buffer<u32>=buffer_fill(length(keys),0);
+    var i:u32=0;
+    for key in keys {
+        var rank:u32=0;
+        for other in keys {
+            if earlier(other,key) {rank=rank+1;}
+        }
+        order=order.set(rank,i);
+        i=i+1;
+    }
+    return order.freeze();
+}
+// The adapter exposes property slots and JS identity. For object pairs,
+// the child slots have matching names unless a field is missing on the right.
+record Pair {identical:Bool,present:Bool,left:u32,right:u32,leftSize:u32,rightSize:u32,}
+pub fn sameValue(rows:List<Pair>)->Bool {
+    var ok:Bool=true;
+    for row in rows {
+        ok=ok && row.present && (row.identical ||
+            (row.left!=0 && row.left==row.right && row.leftSize==row.rightSize));
+    }
+    return ok;
+}
 record Value {same:Bool,scope:String,}
 pub fn combine(columns:List<List<Value>>)->List<u32> {
     var choices:Buffer<u32>=Buffer.empty();

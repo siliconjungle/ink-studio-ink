@@ -107,3 +107,25 @@ kernel('screen',['{original:number,oldAlpha:number,gain:number,tint:number}'],
   ';const screened='+glow('screened').replace('tint[c]','tint')+
   ';return {value:Math.round((screened*oldAlpha+tint*added)/opacity*255),alpha:Math.round(opacity*255)};}');
 writeFileSync(new URL('src/portlens_raised.ink',root),headers.join('\n')+'\n');
+
+headers.splice(5);
+headers[1]='module StudioLensMotion;';
+const rig=initializers('kit/p89-camera-rig');
+kernel('mix',['number','number','number'],rig('mix'));
+kernel('angle',['number'],rig('angle'));
+kernel('height',['{dist:number,fov:number}'],rig('height'));
+kernel('validAngle',['number'],rig('fovOK').replace('finite','Number.isFinite'));
+const feedback=declaration('render-graph','feedbackMotion').body.getText();
+const rotationBody=feedback.slice(feedback.indexOf('const inverse'),feedback.indexOf('return {'));
+kernel('transform',['{rotation:number,zoom:number,phase:number,rate:number,period:number}','number','number'],
+  '({rotation,zoom,phase,rate,period},time,elapsed)=>{'+rotationBody+
+  'return {x:Math.cos(angle)*inverse,y:Math.sin(angle)*inverse,frequency:(2*Math.PI)/period,theta};}');
+const replayBody=declaration('render-graph','replay').body.getText();
+for(const [name,pattern] of [['cutTick',/cut => (Math.ceil[^;]*?\))\)\);/],['lastTick',/const end = (.+);/]])
+  kernel(name,['number','number','number'],'('+(name==='cutTick'?'cut':'time')+',start,fps)=>'+replayBody.match(pattern)[1]);
+const position=declaration('render-outputs','position').body.getText();
+kernel('surface',['number','number','number','number','number','number','number','boolean'],
+  '(x,y,depth,cx,cy,sx,sy,perspective)=>{'+position.slice(position.indexOf('const size'),position.indexOf('const point'))
+    .replace("projection==='perspective'",'perspective').replace('center[0]','cx').replace('center[1]','cy')
+    .replace('scale[0]','sx').replace('scale[1]','sy')+'return {across,vertical};}');
+writeFileSync(new URL('src/portlens_motion.ink',root),headers.join('\n')+'\n');

@@ -1,10 +1,10 @@
 // Material channel and metadata contracts from paq-graph-image-layering.
+import {numberValue} from './numeric-values.mjs';
 import {makeMaps} from './portimages-maps.mjs';
-export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,storage,pack,integerMax,
-  convertColor,ColorSpace,RasterBlendModes},normals,{mappedSampler,borders}) {
+export function makeLayers({I,field,chunk,fields,record,valid,validGray,descriptor,wrap,storage,pack,integerMax,
+  convertColor,ColorSpace,RasterBlendModes},normals,{borders}) {
   const TypedImageSpatialGeometry=makeMaps(I);
   const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
-  const flat = [0, 0, 1];
   const normalSpace = spec => spec.normalSpace ?? 'tangent';
   const unitChannel = name => !['baseColor', 'emission', 'height', 'normal', 'flow'].includes(name);
   const neutral = name => ['roughness', 'ao', 'opacity'].includes(name) ? 1 : 0;
@@ -25,7 +25,7 @@ export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,stor
     const [a, b, c, d] = geometry.linear, determinant = I.determinant(a,b,c,d);
     if (!Number.isFinite(determinant) || !determinant) throw new RangeError('Degenerate material UV transform');
     return { opacity, defaultMode, channels, maskSpace, sampling: { filter, border }, geometry,
-      inverse: [I.decode(d,determinant),I.decode(-b,determinant),I.decode(-c,determinant),I.decode(a,determinant)], height };
+      inverse:I.inverseLinear(a,b,c,d,determinant).map(numberValue), height };
   }
 
   function typed(image, name) {
@@ -44,52 +44,30 @@ export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,stor
     return { mode, opacity };
   }
 
-  function values(image, name, space) {
-    const { descriptor: spec, raster: { channels, data } } = image;
-    if (spec.intent === 'color') return convertColor(spec, space);
-    if (name === 'normal') {
-      const read = normals.reader(image);
-      return (data, i, out) => {
-        const alpha = read(i / channels, out);
-        return spec.alpha === 'none' ? 1 : alpha;
-      };
+  // Decoding the color space is a bound callback. Other planes keep their
+  // native representation until the Ink sampler actually visits a texel.
+  const empty={grid:{width:0,height:0,channels:1,u:0,v:0},linear:false,kind:0,
+    samples:{data:[],stride:1,scale:1,sign:1,premul:false,alpha:false}};
+  function plane(image,name,space,{filter,border={}}={}) {
+    if(!image)return empty;
+    const {raster:grid,descriptor:spec}=image;
+    const color=spec.intent==='color',normal=name==='normal';
+    const kind=color?5:normal?(normalSpace(spec)==='world'?4:3):name==='flow'?2:unitChannel(name)?1:0;
+    if(!color&&!normal&&((unitChannel(name)||name==='flow')&&(spec.units!=='unitless'||spec.alpha!=='none')||
+        name==='flow'&&integerMax(spec.precision)))
+      throw new TypeError('Material layer '+name+' needs unitless data with the expected encoding');
+    const stride=color?4:grid.channels;
+    const data=color?new Float64Array(grid.width*grid.height*4):grid.data;
+    if(color){
+      const read=convertColor(spec,space),rgb=[0,0,0];
+      for(let i=0,j=0;i<grid.data.length;i+=grid.channels,j+=4){
+        data[j+3]=read(grid.data,i,rgb);
+        data.set(rgb,j);
+      }
     }
-    const divisor = integerMax(spec.precision) || 1;
-    if ((unitChannel(name) || name === 'flow') && (spec.units !== 'unitless' || spec.alpha !== 'none') ||
-        name === 'flow' && integerMax(spec.precision))
-      throw new TypeError('Material layer ' + name + ' needs unitless data with the expected encoding');
-    return (_data, i, out) => {
-      for (let c = 0; c < channels; c++) {
-        const n = I.decode(data[i+c],divisor);
-        if (unitChannel(name) && !unit(n)) throw new RangeError('Material layer ' + name + ' samples must be in [0, 1]');
-        out[c] = n;
-      }
-      return 1;
-    };
-  }
-
-  function sampleLayer(image, name, space, sampling) {
-    const color = image.descriptor.intent === 'color', normal = name === 'normal';
-    const signedXY = name === 'flow' || normal && image.descriptor.normalSpace !== 'world';
-    const axes = color || normal ? 3 : image.raster.channels;
-    const read = values(image, name, space), decoded = new Float64Array(axes);
-    const data = image.raster.data;
-    const sample = mappedSampler(image, axes + 2, sampling, (i, sum, weight, mirrorU, mirrorV) => {
-      const coverage = I.mul(weight,read(data,i,decoded));
-      if (signedXY) {
-        decoded[0]=I.mul(decoded[0],mirrorU);
-        decoded[1]=I.mul(decoded[1],mirrorV);
-      }
-      for (let c = 0; c < axes; c++) sum[c]=I.accumulate(sum[c],coverage,decoded[c],1);
-      sum[axes] += coverage;
-      sum[axes + 1] += weight;
-    });
-    const out = new Float64Array(axes + 2);
-    return uv => {
-      sample(uv, out);
-      if (out[axes]) for (let c = 0; c < axes; c++) out[c]=I.decode(out[c],out[axes]);
-      return out;
-    };
+    return {grid:field({...grid,channels:stride},borders(border,spec.tiling)),linear:(filter??spec.sampling)==='linear',kind,
+      samples:{data,stride,scale:color?1:integerMax(spec.precision)||1,sign:spec.normalOrientation==='directx'?-1:1,
+        premul:spec.alpha==='premultiplied',alpha:spec.alpha!=='none'}};
   }
 
   function heightGate(options, base, layer, sampling) {
@@ -101,92 +79,50 @@ export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,stor
     const back = typed(base.height?.raster, 'base height');
     const front = typed(layer.height?.raster, 'layer height');
     if (back.descriptor.units !== front.descriptor.units) throw new TypeError('Material heights must use matching units');
-    const below = sampleLayer(back, 'height', null, { border: 'clamp' });
-    const above = sampleLayer(front, 'height', null, sampling);
-    return { offset, weight(uv, sourceUV) {
-      const high = above(sourceUV);
-      if (!high[1]) return 0;
-      const difference = I.elevation(high[0],offset,below(uv)[0],bias);
-      if (!Number.isFinite(difference)) throw new RangeError('Material height difference exceeds its numeric range');
-      return I.heightWeight(0,difference,0,softness,1);
-    } };
+    const below=plane(back,'height',null,{border:'clamp'});
+    const above=plane(front,'height',null,sampling);
+    return {offset,bias,softness,above,below};
   }
 
   function composite(name, back, front, rule, settings, mask, height) {
     const reference = back ?? front, { raster: grid, descriptor: from } = reference;
-    const { width, height: rows } = grid, normal = name === 'normal', color = from.intent === 'color';
+    const normal = name === 'normal', color = from.intent === 'color';
     const frontSpec = front.descriptor;
     if (from.units !== frontSpec.units || normal && normalSpace(from) !== normalSpace(frontSpec))
       throw new TypeError('Material layer ' + name + ' needs matching units or normal space');
-    const coverage = color || normal;
-    const spec = descriptor(grid, from), { alpha } = spec;
-    const stride = grid.channels, axes = coverage ? 3 : stride;
-    const linear = color && (from.colorSpace.endsWith('-linear') ? from.colorSpace : from.colorSpace + '-linear');
-    const encodeColor = color && ColorSpace.prepare(linear, spec.colorSpace);
-    const read = back && values(back, name, linear);
-    const sample = sampleLayer(front, name, linear, settings.sampling);
-    const data = new storage[spec.precision](grid.data.length);
-    const uv = new Float64Array(2), sourceUV = new Float64Array(2), previous = new Float64Array(axes), rgb = [0, 0, 0];
-    const [a, b, c, d] = settings.inverse, [f, g, h, j] = settings.geometry.linear;
-    const mode = RasterBlendModes[rule.mode], rgba = alpha !== 'none';
-    const neutralValue = neutral(name);
-    for (let y = 0, p = 0; y < rows; y++) for (let x = 0; x < width; x++, p++) {
-      const i = p * stride;
-      uv[0] = I.center(x,width);
-      uv[1] = I.center(y,rows);
-      let strength = 0, layer;
-      if (settings.geometry.map(uv[0], uv[1], sourceUV)) {
-        layer = sample(sourceUV);
-        if (layer[axes]) {
-          let gate = 1;
-          if (mask) {
-            const inLayer = settings.maskSpace === 'layer';
-            const [amount, , bounds] = mask(inLayer ? sourceUV : uv);
-            gate = I.layerGate(amount,bounds,layer[axes+1],inLayer);
-          }
-          strength = I.strength(layer[axes],gate,settings.opacity,rule.opacity);
-          if (strength && height) strength=I.mul(strength,height.weight(uv,sourceUV));
+    const spec=descriptor(grid,from),stride=grid.channels,rgba=spec.alpha!=='none';
+    const linear=color&&(from.colorSpace.endsWith('-linear')?from.colorSpace:from.colorSpace+'-linear');
+    const encode=color&&ColorSpace.prepare(linear,spec.colorSpace);
+    const stack={back:plane(back,name,linear),front:plane(front,name,linear,settings.sampling),
+      mask:mask??empty,below:height?.below??empty,above:height?.above??empty};
+    const mode=normal?['rnm','whiteout','lerp'].indexOf(rule.mode):RasterBlendModes[rule.mode];
+    const plan={matrix:settings.geometry.projection,vector:normal?settings.inverse:settings.geometry.linear,
+      mode,opacity:settings.opacity,amount:rule.opacity,local:settings.maskSpace==='layer',limited:spec.domain==='unit',
+      height:name==='height',offset:height?.offset??0,bias:height?.bias??0,softness:height?.softness??0,neutral:neutral(name),rgba};
+    const data=new storage[spec.precision](grid.data.length);
+    const lanes=[0,0,0,0],rgb=[0,0,0];
+    const size=grid.width*grid.height;
+    for(let start=0;start<size;start+=chunk){
+      const pixels=I.materials(stack,plan,start,Math.min(chunk,size-start));
+      for(let j=0;j<pixels.length;j++){
+        const pixel=pixels[j],p=start+j,i=p*stride;
+        if(pixel.error===2)throw new RangeError('Normal unassociation exceeds its numeric range');
+        if(pixel.error===4)throw new RangeError('Material height difference exceeds its numeric range');
+        if(pixel.error)throw new RangeError('Material layer '+(pixel.error===3?'mask.layer':name)+' samples must be in [0, 1]');
+        if(pixel.bounds===-1){
+          for(let c=0;c<stride;c++)data[i+c]=grid.data[i+c];
+          continue;
         }
-      }
-      if (!strength && back) {
-        for (let k = 0; k < stride; k++) data[i + k] = grid.data[i + k];
-        continue;
-      }
-
-      const oldAlpha = read ? read(grid.data, i, previous) : rgba ? 0 : 1;
-      if (!read) previous.fill(neutralValue);
-      const outAlpha = I.coverage(oldAlpha,strength);
-      if (normal) {
-        const basis = read && oldAlpha ? previous : flat;
-        if (strength && normalSpace(spec) === 'tangent') {
-          const vector=I.tangent(a,b,c,d,layer[0],layer[1]);
-          layer[0]=vector.x;
-          layer[1]=vector.y;
-        }
-        const direction = strength ? normals.mixVectors(basis, layer, rule.mode, outAlpha ? I.decode(strength,outAlpha) : 0) : flat;
-        const fourth = rgba ? outAlpha : stride === 4 && back ? I.decode(grid.data[i+3],integerMax(spec.precision)||1) : 1;
-        normals.encode(spec, data, p, direction, fourth);
-      } else if (color) {
-        for (let k = 0; k < 3; k++) {
-          const value = strength ? layer[k] : 0;
-          rgb[k]=I.layerColor(mode,previous[k],value,oldAlpha,strength,outAlpha,spec.domain==='unit');
-        }
-        encodeColor(rgb, rgb);
-        if (rgba) data[i + 3] = pack(outAlpha, spec, true, 'clamp');
-        const gain = alpha === 'premultiplied' ? data[i + 3] ? outAlpha : 0 : 1;
-        for (let k = 0; k < 3; k++) data[i + k] = pack(gain ? I.mul(rgb[k],gain) : 0, spec, false, 'clamp');
-      } else {
-        if (strength && name === 'flow') {
-          const vector=I.flow(f,g,h,j,layer[0],layer[1]);
-          layer[0]=vector.x;
-          layer[1]=vector.y;
-        }
-        for (let k = 0; k < axes; k++) {
-          const old = previous[k];
-          const offset=name==='height' ? height?.offset??0 : 0;
-          const next=I.layerValue(mode,old,strength?layer[k]:0,offset,strength,unitChannel(name));
-          data[i + k] = pack(next, spec, false, 'error');
-        }
+        lanes[0]=numberValue(pixel.x);
+        lanes[1]=numberValue(pixel.y);
+        lanes[2]=numberValue(pixel.z);
+        lanes[3]=numberValue(pixel.w);
+        if(normal)normals.encode(spec,data,p,lanes,lanes[3]);
+        else if(color){
+          encode(lanes,rgb);
+          if(rgba)data[i+3]=pack(pixel.a,spec,true,'clamp');
+          for(let c=0;c<3;c++)data[i+c]=pack(I.encodedLane(rgb[c],spec.alpha==='premultiplied',rgba?data[i+3]:1,pixel.a),spec,false,'clamp');
+        }else for(let c=0;c<stride;c++)data[i+c]=pack(lanes[c],spec,false,'error');
       }
     }
     return wrap({ ...grid, data }, spec);
@@ -202,7 +138,7 @@ export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,stor
     if (mask !== null) {
       if (!validGray(mask) || mask.descriptor.alpha !== 'none')
         throw new TypeError('Material layer mask needs a typed unitless grayscale image');
-      sampleMask = sampleLayer(mask, 'mask.layer', null, config.maskSpace === 'layer' ? config.sampling : {});
+      sampleMask = plane(mask, 'mask.layer', null, config.maskSpace === 'layer' ? config.sampling : {});
     }
     const gate = heightGate(config.height, base, layer, config.sampling);
     const maps = {}, metadata = {};
@@ -211,7 +147,7 @@ export function makeLayers({I,fields,record,valid,validGray,descriptor,wrap,stor
       const normalSpace = (primary ?? row.raster).descriptor?.normalSpace;
       const explicit = Object.hasOwn(config.channels, name);
       const rule = ruleFor(name, explicit ? config.channels[name] : {}, explicit ? 'blend' : config.defaultMode, normalSpace);
-      if (!config.opacity || !rule.opacity || rule.mode === 'keep') continue;
+      if (!I.materialActive(rule.mode==='keep',config.opacity,rule.opacity)) continue;
       if (base[name]?.metadata.texCoord !== undefined && row.metadata.texCoord !== undefined &&
           base[name].metadata.texCoord !== row.metadata.texCoord)
         throw new TypeError('Material layer map ' + name + ' uses different UV sets');

@@ -258,36 +258,44 @@ export function install({ink,provide,load}) {
     const measureClip = onClip && outOfRange === 'clamp' && to.domain === 'unit';
     const unlimited = measureClip && isColor && !reencode && (wasColor ?
       convertColor(from, toSpace) : ColorSpace.prepare('srgb-linear', toSpace));
-    const sample = unlimited && [0, 0, 0];
-    for (let i = 0, o = 0; i < data.length; i += channels, o += next) {
-      const a = decode ? decode(data, i, rgb) : alphaAt(data, i, from);
-      if (wasColor && to.alpha === 'none' && a !== 1 && !dropAlpha)
-        throw new RangeError('Image conversion would discard coverage. Set dropAlpha to acknowledge it.');
-      if (hasAlpha) output[o + last] = pack(a, to, true, outOfRange);
-      const zeroCoverage = to.alpha === 'premultiplied' && output[o + last] === 0;
-      if (measureClip && (a > 0 || !isColor)) {
-        let lo = Infinity, hi = -Infinity;
-        if (unlimited) {
-          if (wasColor) unlimited(data, i, sample);
-          else unlimited(sample.fill(I.decode(data[i],divisor)), sample);
-          lo = Math.min(...sample); hi = Math.max(...sample);
-        } else for (let c = 0; c < next - Number(hasAlpha); c++) {
-          const value = decode ? luminance(rgb) : I.decode(data[i+c],divisor);
-          lo = Math.min(lo, value); hi = Math.max(hi, value);
-        }
-        if (lo < -1e-7 || hi > 1 + 1e-7) onClip(i / channels, lo, hi);
-      }
-      if (isColor && !reencode) {
-        if (expand) expand(rgb.fill(I.decode(data[i],divisor)), rgb);
-        const gain = to.alpha === 'premultiplied' ? a : 1;
-        for (let c = 0; c < 3; c++) output[o + c] = pack(I.mul(rgb[c],gain), to, false, outOfRange);
-      } else {
-        for (let c = 0; c < next - Number(hasAlpha); c++) {
-          const value = decode ? luminance(rgb) : I.decode(data[i+c],divisor);
-          output[o + c] = pack(value, to, false, outOfRange);
+    const plan={stride:channels,count:next-Number(hasAlpha),divisor,sourceAlpha:from.alpha!=='none',
+      sourceColor:wasColor,targetColor:isColor,colorTransform:!!(decode||expand),
+      associated:to.alpha==='premultiplied',measure:!!measureClip};
+    const point=([x,y,z])=>({x,y,z});
+    // An observable clipping callback can inspect or mutate the next input
+    // sample. Keep that path ordered, as well as fallible gamut conversions.
+    const batch=measureClip||wasColor&&!hasAlpha&&!dropAlpha||plan.colorTransform&&outOfRange==='error'?1:chunk;
+    let out=0;
+    for(let start=0;start<data.length;start+=batch*channels){
+      const input=slice(data,start,batch*channels),colors=[],raw=[];
+      if(plan.colorTransform){
+        for(let i=0;i<input.length;i+=channels){
+          const alpha=decode?decode(input,i,rgb):1;
+          if(unlimited&&alpha>0){
+            const sample=[0,0,0];
+            if(wasColor)unlimited(input,i,sample);
+            else unlimited(sample.fill(I.decode(input[i],divisor)),sample);
+            raw.push(point(sample));
+          }
+          if(expand)expand(rgb.fill(I.decode(input[i],divisor)),rgb);
+          colors.push(point(rgb));
         }
       }
-      if (zeroCoverage) output.fill(0, o, o + last);
+      for(const pixel of I.convertBatch(input,colors,raw,plan)){
+        if(pixel.discard&&!hasAlpha&&!dropAlpha)
+          throw new RangeError('Image conversion would discard coverage. Set dropAlpha to acknowledge it.');
+        if(hasAlpha)output[out+last]=pack(pixel.a,to,true,outOfRange);
+        if(pixel.clip)onClip(out/next,numberValue(pixel.low),numberValue(pixel.high));
+        let values=pixel.values;
+        if(pixel.clip&&!wasColor){
+          const current=slice(data,start,channels);
+          if(expand)expand(rgb.fill(I.decode(current[0],divisor)),rgb);
+          values=I.convertBatch(current,[point(rgb)],[],plan)[0].values;
+        }
+        for(let c=0;c<values.length;c++)output[out+c]=pack(numberValue(values[c]),to,false,outOfRange);
+        if(I.zeroCoverage(plan.associated,hasAlpha?output[out+last]:1))output.fill(0,out,out+last);
+        out+=next;
+      }
     }
     return wrap({ width, height, channels: next, data: output, pivot }, to);
   }
@@ -676,10 +684,10 @@ export function install({ink,provide,load}) {
   const shapeSplatter=makeSplatter(shared,sampling,scatter);
   const api={shapeSplatter,tileGenerator,tileSampler,noise,shape,layerMaterials,valid,validGray,declare,uniform,convert,split:splitChannels,pack:packChannels,shuffle:shuffleChannels,
     channelMath,blend:blendImage,toHeight,displaySamples,toDisplay,resize,toRaster,inspect};
-  // Keep aliases in sync with their public implementation. These adapters
-  // still schedule pixel operations, mip levels, selectors or layer rules.
-  const partialNames=new Set(['shapeSplatter','tileGenerator','tileSampler','noise','shape','regionLookup','convert','layerMaterials','normalSpace','sampleColor','sampleGray',
-    ...Object.keys(corrections),...Object.keys(spatial),...Object.keys(warps)]);
+  // Remaining spatial map composition, warp drivers and procedural
+  // generators still have JS orchestration or depend on hybrid services.
+  const partialNames=new Set(['shapeSplatter','tileGenerator','tileSampler','noise','shape','regionLookup',
+    ...Object.keys(spatial),...Object.keys(warps)]);
   const register=(key,fn)=>{
     const name=key.startsWith('operations.')?key.split('%2E')[1].split('.')[0]:key.split('.').at(-1);
     provide(path+key,fn,{partial:key.startsWith('scatterMappers.')||name.startsWith('scatter')||partialNames.has(name)});

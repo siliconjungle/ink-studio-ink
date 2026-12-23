@@ -464,7 +464,7 @@ for(const border of ['transparent','wrap','clamp','mirror']){
   check('morphology.outline',larger,{...options,inner:2,feather:1.5});
   check('advancedTexture.scanCleanup',larger,{border,radius:3,amount:.5,threshold:.05,support:.51});
 }
-assert.equal(partialPaths.size,80);
+assert.equal(partialPaths.size,45);
 for(const key of paths.keys()){
   if(!key.startsWith('operations.'))continue;
   const name=key.split('%2E')[1].split('.')[0];
@@ -611,6 +611,173 @@ for(const key of ['regions.valid','regions.floodRegions','regions.regionMap','op
 for(const key of ['shape','noise','regions.regionLookup','tileGenerator','tileSampler','shapeSplatter','scatterMappers.valid',
   'scatterMappers.surface','scatterMappers.color','operations.image%2EscatterMask.run'])
   assert.ok(partialPaths.has(key),key);
+// After the last site pops two parabolas, the stale third border at
+// 1.5 must not displace the final site. At x=0 the earlier site wins.
+for(const costs of [[9,9,9,0],[16,16,16,16,0],[25,16,16,16,9,0],[1,4,9,16,25,0],[0,4,4,0]]){
+  const owners=costs.map((_,i)=>100+i);
+  for(const wrap of [false,true]){
+    const n=costs.length,expected={costs:[],owners:[]};
+    for(let x=0;x<n;x++){
+      let best=Infinity,owner;
+      for(let y=wrap?-n:0;y<(wrap?2*n:n);y++){
+        const i=(y+n)%n,d=costs[i]+(y-x)**2;
+        if(d<best){best=d;owner=owners[i];}
+      }
+      expected.costs.push(best);
+      expected.owners.push(owner);
+    }
+    assert.deepEqual(I.sweep(costs,owners,n,wrap),expected);
+  }
+}
+for(const n of [4,5,8]){
+  const corner=ref.declare({width:n,height:n,data:Uint8Array.from({length:n*n},(_,p)=>
+    (p%n===n-1&&p<n*(n-1))||p===n*(n-1)?255:0)},gray);
+  for(const border of ['transparent','clamp','mirror','wrap',{u:'clamp',v:'wrap'}]){
+    const options={border};
+    const {nearest}=check('morphology.distance',corner,options);
+    check('morphology.propagate',corner,nearest);
+    check('morphology.signedDistance',corner,options);
+    check('morphology.outline',corner,{...options,outer:1.5,inner:1});
+  }
+}
+const obsolete=I.sweep([0,4,9,0,Infinity,Infinity],[0,6,10,12,-1,-1],6,false);
+assert.equal(obsolete.costs[5],4);
+assert.equal(obsolete.owners[5],12);
+const staleMask=ref.declare({width:4,height:6,data:Uint8Array.from({length:24},(_,i)=>[0,6,11,12].includes(i)?255:0)},gray);
+const nearestStale=check('morphology.distance',staleMask,{border:'clamp'});
+assert.equal(nearestStale.value.raster.data[20],2);
+check('morphology.propagate',staleMask,nearestStale.nearest);
+// Frame samples are validated only at covered pixels.
+const xyz=values=>ref.declare({...grid,data:Float64Array.from(values.flat())},{...gray,layout:'xyz'});
+const frameN=xyz(Array(6).fill([.1,.2,1]));
+const frameT=xyz(Array(6).fill([.9,.2,-.1]));
+const signs=ref.declare({...grid,data:new Float32Array([-1,1,1,-1,1,-1])},gray);
+const invalidSigns=ref.declare({...grid,data:new Float32Array([0,1,1,-1,1,-1])},gray);
+const translucent=ref.declare({...grid,data:Float64Array.from(Array.from({length:6},(_,i)=>[0,.1,1,i?1:0]).flat())},
+  {intent:'normal',normalSpace:'tangent',pixelPitchMm:[1,2]});
+for(const hand of [mask,signs,invalidSigns,null]){
+  const result=check('normals.normalSpace',translucent,{precision:'float64'},frameN,frameT,hand);
+  assert.ok(result);
+  check('normals.normalSpace',result,{orientation:'directx'},frameN,frameT,hand);
+  check('normals.normalSpace',normal,{},frameN,frameT,hand);
+  op('normalSpace',{source:translucent,surface:frameN,tangent:frameT,handedness:hand});
+}
+check('normals.normalSpace',normal,{},frameN,frameN);
+check('normals.normalSpace',normal,{},xyz(Array(6).fill([2e6,0,0])),frameT);
+check('normals.normalSpace',normal,{},frameN,xyz(Array(6).fill([2e6,0,0])));
+check('normals.normalSpace',translucent,{frame:{normal:[0,0,0]}});
+check('normals.normalSpace',normal,{to:'tangent',orientation:'directx',precision:'unorm8'});
+const transparentFrame=ref.declare(translucent.raster,{...translucent.descriptor,normalSpace:'world'});
+check('normals.normalSpace',normal,{},transparentFrame,frameT);
+check('normals.normalSpace',normal,{},frameN,transparentFrame);
+for(const source of [premul,rgba,raw16,hdr]){
+  for(const channel of ['alpha','luminance','r','g','b']){
+    for(const useAlpha of [true,false]){
+      const options={channel,precision:'unorm16',level:.34,softness:.18,invert:true,useAlpha};
+      check('corrections.threshold',source,options);
+      check('corrections.histogram',source,{channel,bins:13,includeTransparent:!useAlpha});
+      check('corrections.autoLevels',source,{channel,percentiles:[.125,.99]});
+    }
+  }
+  for(const metric of ['perceptual','rgb','chroma']){
+    const options={metric,precision:'float32',tolerance:.25,softness:.4,useAlpha:false,invert:true};
+    check('corrections.colorSelect',source,to,options);
+    check('corrections.colorReplace',source,from,to,options);
+  }
+  check('corrections.curve',source,curve,{channel:'r'});
+  check('corrections.hsv',source,{precision:'float64',inputRange:'clamp',degrees:123,saturation:.5});
+}
+const signedPlane=ref.declare({...grid,data:new Float64Array([-9,1.234,-1.25,-.5,0,5.125])},gray);
+assert.ok(check('corrections.autoLevels',signedPlane,{percentiles:[.2,.7]}));
+for(const mode of ['copy','divide','overlay','screen','darken','difference','add','min','max','subtract']){
+  for(const filter of ['linear','nearest']){
+    const options={channels:{roughness:{mode},baseColor:{mode},flow:{mode}},maskSpace:'layer',
+      transform:{scale:[.65,-.93],rotation:31,offset:[.35,-.16],filter,border:{u:'mirror',v:'transparent'}}};
+    check('layerMaterials',base,layer,options,larger);
+    check('layerMaterials',material({baseColor:raw16}),material({baseColor:rgb}),{...options,channels:{baseColor:{mode}}},null);
+    check('layerMaterials',material({normal:world}),material({normal:world}),{channels:{normal:{mode:'lerp'}},transform:options.transform},mask);
+  }
+}
+assert.ok(check('layerMaterials',material({baseColor:raw16}),material({baseColor:odd}),
+  {opacity:.67,transform:{border:'wrap',filter:'linear'}},mask));
+check('layerMaterials',base,material({roughness:signedPlane}),{},null);
+check('layerMaterials',base,material({roughness:signedPlane}),{transform:{offset:[10,10],border:'transparent'}},null);
+check('layerMaterials',base,layer,{},signedPlane);
+for(const [source,target] of [[signedPlane,{intent:'mask',precision:'unorm8'}],
+  [signedPlane,{intent:'color',colorSpace:'srgb',precision:'unorm16'}],
+  [hdr,{intent:'color',colorSpace:'srgb',precision:'unorm8'}],[hdr,{intent:'mask',precision:'unorm16'}]]){
+  const actual=[],expected=[];
+  const a=ref.convert(source,target,{outOfRange:'clamp',onClip:(...v)=>expected.push(v)});
+  const b=invoke('convert',source,target,{outOfRange:'clamp',onClip:(...v)=>actual.push(v)});
+  near(a,b,'clip conversion',0);
+  assert.deepEqual(actual,expected);
+}
+function clipMutation(convert){
+  const source=ref.declare({width:4,height:1,data:new Float64Array([-1,.5,2,3])},gray);
+  const indices=[];
+  const image=convert(source,{intent:'color',precision:'unorm8'},{outOfRange:'clamp',onClip(i){
+    indices.push(i);
+    source.raster.data[i]=.3;
+    source.raster.data[i+1]=.7;
+  }});
+  return {image,indices};
+}
+near(clipMutation(ref.convert),clipMutation(paths.get('convert')),'observable clipping order',0);
+for(const a of [0,.00002,.05,.6,1]){
+  const image=ref.declare({width:1,height:1,data:new Float64Array([.5,.45,.75,a])},color);
+  check('convert',image,{intent:'color',alpha:'premultiplied',precision:'unorm8'});
+  check('convert',image,{intent:'color',layout:'rgb',precision:'unorm16'},{dropAlpha:false});
+}
+for(const mipFilter of ['linear','nearest'])for(const filter of ['linear','nearest']){
+  for(const mip of [0,.4,1.5,2.25,6]){
+    const options={filter,mip,mipFilter,wrapU:'mirror',wrapV:'transparent'};
+    for(const uv of [[.45,.53],[-1.22,.075],[1e14,.98],[0,2]]){
+      check('textureSampling.sampleColor',raw16,uv,options);
+      check('textureSampling.sampleColor',rgb,uv,options);
+      check('textureSampling.sampleGray',larger,uv,options);
+    }
+  }
+}
+for(const key of ['convert','layerMaterials','textureSampling.sampleColor','textureSampling.sampleGray',
+  'normals.normalSpace',...[...paths.keys()].filter(key=>key.startsWith('corrections.'))]){
+  assert.ok(!partialPaths.has(key),key);
+}
+// The same cache can pass from the reference host into Ink and back.
+for(const [image,key] of [[larger,'sampleGray'],[rgba,'sampleColor']]){
+  const method='textureSampling.'+key;
+  const uv=[.37,.72],opts={filter:'linear',mip:.68};
+  const expected=ref.textureSampling[key](image,uv,opts);
+  const refs=ref.textureSampling.createCache(),ours=invoke('textureSampling.createCache');
+  ref.textureSampling[key](image,uv,opts,refs);
+  invoke(method,image,uv,opts,ours);
+  near(expected,invoke(method,image,uv,opts,refs),'reading host cache',0);
+  near(expected,ref.textureSampling[key](image,uv,opts,ours),'reading Ink cache',0);
+  assert.equal(ours.bytes,refs.bytes);
+}
+// Exercise the scanline boundary without retaining benchmark artifacts.
+const unormScalar=ref.declare({width:129,height:131,data:Uint8Array.from(streamed.raster.data,(_,i)=>i%256)},gray);
+const graded=check('layerMaterials',material({roughness:unormScalar}),material({roughness:mask}),
+  {transform:{rotation:25,filter:'linear',border:'mirror'}},larger);
+assert.ok(graded.maps.roughness);
+assert.ok(check('corrections.threshold',odd,{level:.35,softness:.2}));
+const relief=material({baseColor:premul,height});
+assert.ok(check('layerMaterials',relief,relief,
+  {opacity:.7,transform:{rotation:25,filter:'linear',border:'mirror'},height:{softness:.25}},mask));
+for(const source of [translucent,detail,normal]){
+  for(const mode of ['lerp','rnm','whiteout']){
+    const result=check('layerMaterials',material({normal:source}),material({normal:detail}),
+      {channels:{normal:{mode}},transform:{rotation:25,filter:'linear',border:'mirror'}},mask);
+    assert.ok(result);
+  }
+}
+for(const channel of ['all','value','luminance']){
+  const levels=check('corrections.autoLevels',signedPlane,{channel,percentiles:[.11,.83]});
+  assert.ok(levels);
+}
+check('corrections.histogram',translucent,{channel:'alpha'});
+check('corrections.threshold',data,{useAlpha:'yes'});
+check('corrections.curve',rgba,curve,{channel:'value'});
+check('corrections.colorReplace',rgba,from,to,{amount:-1});
 assert.deepEqual([...paths.keys()].filter(p=>!seen.has(p)),[]);
 assert.equal(paths.size,191);
 report();

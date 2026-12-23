@@ -69,4 +69,20 @@ invalid(e=>e.processes.fire({seed:NaN}));
 invalid(e=>e.contacts(scene(e),{read:()=>[1,2],max:1}).update());
 invalid(e=>e.atlasPoints(atlas(),{maxVisits:1}));
 invalid(e=>e.bind({},scene(e)));
+compare('batched contacts and retry',e=>{
+  const log=[];
+  let fail=true;
+  const sim=e.create({width:1031,height:1,step:.1,channels:{heat:{}},processes:[{
+    id:'test',contact(ctx,c){log.push(c.id);ctx.add('heat',1024,ctx.random()*.001);},
+    step(ctx){if(fail){fail=false;throw Error('retry');}ctx.add('heat',1030,.1);}
+  }]});
+  for(let i=0;i<49;i++)sim.contact({type:'tap',id:'r'+i,time:((i*17)%9)*.025,p,values:{heat:i/50}});
+  const before=sim.snapshot();
+  assert.throws(()=>sim.update(.1),/retry/);
+  const failed=sim.snapshot();
+  sim.update(0);
+  const changed=sim.changes(1);
+  sim.update(.1);
+  return [log,before,failed,changed,sim.changes(2),sim.snapshot()];
+});
 report();

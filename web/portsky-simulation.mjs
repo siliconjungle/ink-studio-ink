@@ -42,8 +42,9 @@ export function simulation(I,load){
     const grid={width,height,size:cellSize,x:origin[0],z:origin[1]};
     const types=[], points=new Float32Array(N*3), initial={}, fields={}, revisions=new Float64Array(N);
     for(const key of channels)initial[key]=new Float32Array(N);
-    for(let i=0;i<N;i++){
-      const {x,z}=I.center(grid,i);
+    let cellIndex=0;
+    for(let first=0;first<N;first+=1024)for(const {x,z} of I.centers(grid,first,Math.min(1024,N-first))){
+      const i=cellIndex++;
       const material=materialAt(x,z),y=heightAt(x,z);check(materialNames.includes(material)&&finite(y),'Invalid ecology habitat sample');
       types.push(material);points.set([x,y,z],i*3);
       for(const key of channels)initial[key][i]=materials[material][key]??definitions[key].default;
@@ -111,7 +112,7 @@ export function simulation(I,load){
     }
     function run(){
       const saved=runtimes.map(p=>p.runtime.save()),rng=randomState,work=Object.fromEntries(channels.map(k=>[k,fields[k].slice()])),output=[];
-      const ready=contacts.filter(c=>I.ready(c.time,time,step)).sort((a,b)=>a.time-b.time);
+      const ready=I.contacts(contacts.map(c=>c.time),time,step).map(i=>contacts[i]);
       busy=true;
       try{
         for(const contact of ready){
@@ -124,7 +125,11 @@ export function simulation(I,load){
         for(const p of runtimes){const pending=new Map();p.runtime.step(context(work,pending,output,p.id),step);flush(work,pending);}
       }catch(error){randomState=rng;runtimes.forEach((p,i)=>p.runtime.restore(saved[i]));throw error;}finally{busy=false;}
       const changed=[];
-      for(let i=0;i<N;i++)if(channels.some(k=>fields[k][i]!==work[k][i]))changed.push(i);
+      for(let start=0;start<N;start+=1024){
+        const end=Math.min(start+1024,N);
+        const rows=channels.map(k=>({before:Array.from(fields[k].subarray(start,end)),after:Array.from(work[k].subarray(start,end))}));
+        changed.push(...I.edits(start,end-start,rows));
+      }
       if(changed.length){version++;for(const i of changed)revisions[i]=version;}
       for(const key of channels)fields[key].set(work[key]);
       time+=step;tick++;
@@ -163,7 +168,7 @@ export function simulation(I,load){
       definitions:Object.freeze(definitions),processes:Object.freeze(specs.map(p=>p.id)),point,cell:index,cellsInDisc:disc,read:(key,i)=>fields[channel(key)][cell(i)],initial:(key,i)=>initial[channel(key)][cell(i)],
       sample(p){const i=index(p);return i<0?null:{cell:i,point:point(i),material:types[i],values:Object.fromEntries(channels.map(k=>[k,fields[k][i]]))};},
       contact,update,reset,snapshot,restore,drainEvents:()=>events.splice(0),
-      changes(since=0){return {version,cells:Array.from({length:N},(_,i)=>i).filter(i=>revisions[i]>since)};},
+      changes(since=0){return {version,cells:I.revisions(Array.from(revisions),+since)};},
       setEnvironment(patch){idle();check(record(patch),'Ecology environment must be a record');environment={...environment,...copy(patch)};},
       get stats(){return {time,tick,version,contacts:contacts.length,events:events.length,cells:N,processes:runtimes.length};}
     });

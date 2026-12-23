@@ -256,3 +256,31 @@ pub fn project(sampled:r.Point,plane:f64,d:f64,start:f64,stop:f64)->Projection {
 }
 pub fn clamp(value:f64)->f64 {return sat(value);}
 pub fn average(a:f64,b:f64)->f64 {return (a+b)*0.5f64;}
+
+record Sample {point:r.Point,near:f64,far:f64,time:f64,}
+fn sample(o:r.Point,d:r.Point,first:f64,step:f64,i:f64,detail:Bool)->Sample {
+    let edge=offset(first,i,step);
+    let t=if detail {center(edge,0f64,step)} else {center(first,i,step)};
+    return Sample{point:pointAt(o,d,t),near:edge,far:edge+step,time:t};
+}
+pub fn samples(o:r.Point,d:r.Point,first:f64,step:f64,count:f64,detail:Bool)->List<Sample> {
+    return indices(count).map(fn(i)=>sample(o,d,first,step,f64_from_u32(i),detail));
+}
+record Integral {mass:f64,from:f64,to:f64,shadow:f64,}
+pub fn integrateSample(s:Integral,t:f64,step:f64,mass:f64,shade:f64)->Integral {
+    return Integral{mass:s.mass+mass,from:m.min(s.from,t-0.5f64*step),to:t+0.5f64*step,
+        shadow:shadowed(s.shadow,s.mass,mass,shade)};
+}
+record Radiance {through:f64,light:r.Point,}
+pub fn illuminate(s:Radiance,cover:f64,body:f64,occupied:f64,thickness:f64,tint:r.Point)->Radiance {
+    let w=weight(s.through,cover,body,occupied,thickness);
+    return Radiance{through:s.through-w,light:r.add(s.light,r.scale(tint,w))};
+}
+record Composite {amount:f64,color:r.Point,}
+pub fn composite(s:Radiance,opacity:f64,edge:Bool,remap:f64,value:r.Point)->Composite {
+    let a=1f64-s.through;
+    let amount=opacity*(if edge {remap} else {a});
+    let gain=if edge&&a>0f64 {amount/a} else {opacity};
+    return Composite{amount:amount,color:r.point(compose(value.x,amount,gain,s.light.x),
+        compose(value.y,amount,gain,s.light.y),compose(value.z,amount,gain,s.light.z))};
+}

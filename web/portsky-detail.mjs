@@ -27,19 +27,15 @@ export function cloudDetail(I){
       const {first,last,valid}=I.interval(origin,ray,lower,upper,start,stop,false);
       if(!valid)return false;
       const count=I.sampleCount(steps,first,last,step),length=I.stepSize(first,last,count);
-      let optical=0,from=last,to=first,shadowed=0;
-      for(let i=0;i<count;i++){
-        const edge=I.offset(first,i,length),t=I.center(edge,0,length);
-        const occupied=cutRay?.distance(edge,I.offset(edge,1,length))??length;
+      let state={mass:0,from:last,to:first,shadow:0};
+      for(const {near,far,point:{x,y,z},time} of I.samples(origin,ray,first,length,count,true)){
+        const occupied=cutRay?.distance(near,far)??length;
         if(counters)counters.cloudSamples++;
-        const {x,y,z}=I.pointAt(origin,ray,t);
         const mass=I.product(occupied,density(x,y,z));
         if(!mass)continue;
-        if(shadow)shadowed=I.shadowed(shadowed,optical,mass,shadow(x,y,z,counters));
-        optical=I.offset(optical,1,mass);
-        from=Math.min(from,I.offset(t,-.5,length));
-        to=I.offset(t,.5,length);
+        state=I.integrateSample(state,time,length,mass,shadow?shadow(x,y,z,counters):0);
       }
+      const {mass:optical,from,to,shadow:shadowed}=state;
       if(!optical)return false;
       out[0]=optical;out[1]=from;out[2]=to;
       if(shadow)out[3]=I.visibility(shadowed,optical);

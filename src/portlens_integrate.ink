@@ -84,3 +84,62 @@ pub fn draw(seed:f64,weight:f64,trans:f64,extinction:f64,distance:f64,scale:f64)
     let random=f64_from_u32(b ^ wrapping_shl(b,5));
     return Draw{weight:sum,trans:trans*(1f64-alpha),seed:random,pick:random*(sum/4294967296f64)<visible};
 }
+
+// Preserve insertion order and identity when coincident boundaries enter
+// or leave a volume. Re-sum each interval in that order to avoid drift.
+record Event {at:f64,id:u32,enter:Bool,density:f64,rgb:r.Point,}
+record Ray {rgb:r.Point,trans:f64,segments:f64,}
+fn update(active:List<Event>,event:Event)->List<Event> {
+    var found:Bool=false;
+    var next:Buffer<Event>=Buffer.empty();
+    for v in active {
+        if v.id==event.id {found=true;}
+        if event.enter || v.id!=event.id {next=next.push(v);}
+    }
+    if event.enter && !found {next=next.push(event);}
+    return next.freeze();
+}
+fn segment(state:Blend,active:List<Event>,distance:f64,scale:f64,only:Bool)->Blend {
+    var density:f64=0f64;
+    var color:r.Point=r.zero();
+    for v in active {
+        density=density+v.density;
+        if !only {color=add(color,v.density,v.rgb);}
+    }
+    if density<=0f64 {return state;}
+    return integrate(state.rgb,state.trans,color,density,distance,scale,1f64,only);
+}
+pub fn analyticRay(events:List<Event>,scale:f64,only:Bool)->Ray {
+    var active:List<Event>=[];
+    var last:f64=0f64;
+    var state:Blend=Blend{rgb:r.zero(),trans:1f64};
+    var count:f64=0f64;
+    for event in events {
+        if event.at>last && length(active)>0 {
+            count=count+1f64;
+            state=segment(state,active,event.at-last,scale,only);
+        }
+        active=update(active,event);
+        last=event.at;
+    }
+    return Ray{rgb:state.rgb,trans:state.trans,segments:count};
+}
+record Range {exit:f64,rate:f64,zero:f64,}
+pub fn bounds(entry:f64,stop:f64,end:f64,steps:f64,offset:f64,axial:f64)->Range {
+    let exit=m.min(stop,end);
+    return Range{exit:exit,rate:(exit-entry)/steps,zero:offset/axial};
+}
+pub fn paletteDepth(depth:f64,zero:f64)->f64 {return m.max(0f64,depth-zero);}
+pub fn mist(fog:f64,cut:Bool,length:f64,distance:f64)->f64 {
+    return fog*(if cut {length/distance} else {1f64});
+}
+record Slice {start:f64,end:f64,mid:f64,step:f64,}
+pub fn shadows(start:f64,end:f64)->List<Slice> {
+    let step=(end-start)/4f64;
+    var out:Buffer<Slice>=Buffer.empty();
+    for i in 0..4 {
+        let x=f64_from_u32(i);
+        out=out.push(Slice{start:start+x*step,end:start+(x+1f64)*step,mid:start+(x+0.5f64)*step,step:step});
+    }
+    return out.freeze();
+}

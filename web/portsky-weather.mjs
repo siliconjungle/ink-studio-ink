@@ -1,14 +1,7 @@
-import {xyz} from './geometry-values.mjs';
-
 export function weather(I){
-  const norm=p=>{
-    const v=xyz(p),length=Math.hypot(...v)||1;
-    return v.map(x=>I.divide(x,length));
-  };
   return function fall(B,o){
     o=o||{};
     let state=I.seed(+(o.seed||61));
-    const R=()=>I.randomValue(state=I.advance(state));
     const kind = o.kind || 'snow',
       top = o.top === undefined ? 7 : o.top,
       ground = o.ground || (() => 0),
@@ -25,24 +18,19 @@ export function weather(I){
     const first = B.count();
     let laid = 0;
     for (let i = 0; i < (o.n || 300); i++) {
-      const x = I.mix(box[0],box[1],R()),
-        z = I.mix(box[2],box[3],R());
-      if (o.rad && Math.hypot(x, z) > rad) continue;
-      const h = I.subtract(+top,+ground(x,z));
-      if (h <= 0.1) continue;
-      const col = B.P[cols[I.index(R(),cols.length)]],
-        an =
-          kind === 'rain'
-            ? { k: 2, ph: R(), sp: I.speed(+speed,true,R()), rg: h, ex: 0, nd: true, wind: o.profile === true && !spatial }
-            : { k: 15, ph: R(), sp: I.speed(+speed,false,R()), rg: h, ex: I.sway(+sway,R()), nd: true };
-      if (kind === 'rain') {
-        // a streak, slanted with the wind
-        const ax = spatial || o.profile === true ? [0, -1, 0] : norm(I.rain(+wind[0],+wind[1],+speed));
-        B.stick(x, top, z, ax, o.len || 0.09, size, col, 1.1, an);
-      } else if (kind === 'leaf') {
-        const nv=norm(I.leaf(R(),R()));
-        B.disc(x, top, z, nv, size, I.multiply(+size,.2), col, 3, an);
-      } else B.disc(x, top, z, [0, 0, 1], size, size, col, 2.2, an);
+      const {x,z,state:next,outside}=I.candidate(state,[+box[0],+box[1],+box[2],+box[3]],!!o.rad,+rad);
+      state=next;
+      if(outside)continue;
+      const h=I.subtract(+top,+ground(x,z));
+      if(h<=.1)continue;
+      const rain=kind==='rain',leaf=kind==='leaf',upright=spatial||o.profile===true;
+      const d=I.drop(state,cols.length,rain?'rain':leaf?'leaf':'snow',+speed,rain?0:+sway,
+        rain&&!upright?+wind[0]:0,rain&&!upright?+wind[1]:0,upright);
+      state=d.state;
+      const col=B.P[cols[d.color]];
+      const an={k:rain?2:15,ph:d.phase,sp:d.velocity,rg:h,ex:d.extent,nd:true,...(rain&&{wind:o.profile===true&&!spatial})};
+      if(rain)B.stick(x,top,z,d.axis,o.len||.09,size,col,1.1,an);
+      else B.disc(x,top,z,d.axis,size,leaf?I.multiply(+size,.2):size,col,leaf?3:2.2,an);
       laid++;
     }
     if (spatial || kind === 'snow') B.describePrecipitation(first, B.count(), o.profile === true, spatial);

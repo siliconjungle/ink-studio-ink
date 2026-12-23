@@ -396,6 +396,21 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// p04-time-domains.js time
+pub fn domain_time(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4786511204640096256)));
+}
+
+// p04-time-domains.js near
+pub fn domain_near(web_local_0:f64,web_local_1:f64)->Bool {
+return (numeric.abs(number.subtract(web_local_0,web_local_1))<=number.add(f64_from_bits(4472406533629990549),number.multiply(number.multiply(f64_from_bits(4620693217682128896),f64_from_bits(4372995238176751616)),numeric.max(numeric.max(f64_from_bits(4607182418800017408),numeric.abs(web_local_0)),numeric.abs(web_local_1)))));
+}
+
+// p04-time-domains.js floor
+pub fn domain_floor(web_local_0:f64)->f64 {
+return floor(number.add(web_local_0,number.multiply(number.multiply(f64_from_bits(4372995238176751616),numeric.max(f64_from_bits(4607182418800017408),numeric.abs(web_local_0))),f64_from_bits(4620693217682128896))));
+}
+
 // kj-pose-correctives.js scaleFor
 pub fn corrective_scale(web_local_0:f64)->f64 {
 return number.divide(number.multiply(web_local_0,f64_from_bits(4614256656552045848)),f64_from_bits(4640537203540230144));

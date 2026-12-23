@@ -292,27 +292,23 @@ export function clouds(I,load){
         const step=I.stepSize(first,last,steps);
         if(!(step>0))return out;
         const rim=style?I.rim(direction,d):0;
-        const lightSum=[0,0,0];
-        let through=1;
-        for(let i=0;i<steps&&through>.005;i++){
-          const {x,y,z}=I.pointAt(o,d,I.center(first,i,step));
+        let state={through:1,light:{x:0,y:0,z:0}};
+        for(const {near,far,point:{x,y,z}} of I.samples(o,d,first,step,steps,false)){
+          if(!(state.through>.005))break;
           if(counters)counters.cloudSamples++;
           const density=sample(cells,x,z);
           if(density<=0)continue;
           const h=I.stepSize(low,y,thickness),body=I.body(density,h,d.y,step,thickness);
           if(body<=0)continue;
-          const near=I.offset(first,i,step);
-          const occupied=cutRay?.distance(near,near+step)??step;
-          const weight=I.weight(through,density,body,occupied,thickness);
+          const occupied=cutRay?.distance(near,far)??step;
           const brightness=style?lit(style,x,z,h,density,rim):0;
           cloudColor(tint,y,density,brightness,flashAt?.(x,y,z));
-          for(let c=0;c<3;c++)lightSum[c]=I.offset(lightSum[c],weight,tint[c]);
-          through=I.difference(through,weight);
+          state=I.illuminate(state,density,body,occupied,thickness,point(tint));
         }
-        const a=1-through, amount=opacity*(edge ? edge(a) : a);
-        const gain=edge && a>0 ? amount/a : opacity;
-        if (signal) signal[0] = amount;
-        for (let c=0;c<3;c++) out[c]=I.compose(out[c],amount,gain,lightSum[c]);
+        const remap=edge?edge(I.difference(1,state.through)):0;
+        const {amount,color}=I.composite(state,opacity,!!edge,remap,point(out));
+        if(signal)signal[0]=amount;
+        out[0]=color.x;out[1]=color.y;out[2]=color.z;
         return out;
       }
       function paint(origin, direction, out, light, signal, counters) {

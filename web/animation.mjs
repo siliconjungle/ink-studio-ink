@@ -17,6 +17,7 @@ import {puppets} from './animation-puppet.mjs';
 import {correctives} from './animation-correctives.mjs';
 import {viewPoses} from './animation-view-poses.mjs';
 import {timecode} from './animation-timecode.mjs';
+import {timeDomains} from './animation-domains.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -32,7 +33,8 @@ import {skeleton} from './animation-rig.mjs';
 export function install({ink,provide,load,original}){
   const take=timecode(ink('animation_timecode'),original);
   for(const [name,fn] of Object.entries(take))provide('KIT.procedural.takeTime.'+name,fn);
-  provide('KIT.timeDomains.take',take.create);
+  const domains=timeDomains(ink('animation_domains'),ink('animation_raised'),take,load);
+  for(const [name,fn] of Object.entries(domains))provide('KIT.timeDomains.'+name,fn);
   provide('KIT.spine',spine(ink('animation_spine')));
   const setFrames=(world,frames)=>load('SplatFootprints.setFrames')(world,frames);
   const R=ink('animation_rig'),rig=skeleton(R,setFrames);

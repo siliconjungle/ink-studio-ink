@@ -81,7 +81,7 @@ writeFileSync('src/portsky_weather_raised.ink',weather.join('\n')+'\n');
 const transforms=['module StudioDioramaRaised;',...output.slice(1,4)];
 const mathFile='node_modules/ink-studio/src/kit/k0-math.js';
 const math=ts.createSourceFile(mathFile,readFileSync(mathFile,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
-const signatures={rot:['number[3]','number'],mul:['number[9]','number[9]'],app:['number[9]','number[3]'],tr:['number[9]'],det:['number[9]']};
+const signatures={stretch:['number[3]','number','boolean'],rot:['number[3]','number'],mul:['number[9]','number[9]'],app:['number[9]','number[3]'],tr:['number[9]'],det:['number[9]']};
 function matrixMethods(n){
   if(ts.isVariableDeclaration(n)&&n.name.getText(math)==='M'){
     for(const prop of n.initializer.expression.right.properties){
@@ -93,7 +93,7 @@ function matrixMethods(n){
   ts.forEachChild(n,matrixMethods);
 }
 matrixMethods(math);
-if(transforms.length!==14)throw Error('Expected five matrix helpers');
+if(transforms.length!==16)throw Error('Expected six matrix helpers');
 writeFileSync('src/portsky_matrix.ink',transforms.join('\n')+'\n');
 
 const dataPath='node_modules/ink-studio/src/kit/kc-data.js';
@@ -110,3 +110,58 @@ function findReport(n){
 findReport(data);
 if(!format)throw Error('Missing DIO.report');
 writeFileSync('src/portsky_report.ink',['module StudioDioramaReport;',...output.slice(1,4),format].join('\n')+'\n');
+
+// Scalarize the write-only six-slot result of RenderGrid.locate. Guard both
+// write order and arity against changes in the pinned Studio implementation.
+const gridPath='node_modules/ink-studio/src/render-grid.js';
+const gridSource=ts.createSourceFile(gridPath,readFileSync(gridPath,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const gridOut=['module StudioGridRaised;',...output.slice(1,4)];
+const plan='{kind:number,size:number,origin:number[2],cos:number,sin:number,aspect:number,gap:number}';
+function grids(node){
+  if(ts.isFunctionDeclaration(node)&&['local','world','locate'].includes(node.name.text)){
+    const name=node.name.text;
+    const body=node.body.statements.map(s=>s.getText(gridSource));
+    if(name==='locate'){
+      const args=['x','y','edge','i','j','half'];
+      if(!body[2].startsWith('let i,'))throw Error('Unexpected grid scratch layout');
+      if(body.pop()!=='return out;')throw Error('Unexpected grid output');
+      const records=body.splice(-6).map((line,i)=>{
+        const start='out['+i+'] = ';
+        if(!line.startsWith(start))throw Error('Unexpected grid slot');
+        return args[i]+':'+line.slice(start.length,-1);
+      });
+      // The first two writes are exactly world(p,cx,cy), lowered separately below.
+      if(records[0]!=='x:p.origin[0] + p.size * (p.cos * cx - p.sin * cy * p.aspect)'||
+         records[1]!=='y:p.origin[1] + p.size * (p.sin * cx + p.cos * cy * p.aspect)')
+        throw Error('Unexpected world transform in RenderGrid.locate');
+      records.splice(0,2,'x:cx','y:cy');
+      const branch=node.body.statements[3],second=branch.elseStatement;
+      const finish=block=>block.getText(gridSource).slice(0,-1)
+        .replace('if (dq > dr && dq > ds) i = -j - k;\n      else if (dr > ds) j = -i - k;',
+          'const correct = dq > dr && dq > ds; i=correct?-j-k:i; j=!correct&&dr>ds?-i-k:j;')
+        +'return {'+records.join(',')+'};}';
+      // Separate branches to keep each generated expression within Ink's nesting budget.
+      for(const [i,block] of [branch.thenStatement,second.thenStatement,second.elseStatement].entries()){
+        const text='function piece(x,y){const root3=Math.sqrt(3);let half=0;'+finish(block).slice(1)
+          .replace(/\b(i|j|cx|cy|edge) =/g,'let $1 =');
+        const parsed=ts.createSourceFile(gridPath,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+        const piece=emitScalarInk(parsed.statements[0],'piece'+i,{types:['number','number'],link:true}).source;
+        gridOut.push(piece.replace(/^record .*$/gm,'').replace(/Shape_piece\d_0/g,'Shape_locate_1').trim());
+      }
+      gridOut.splice(4,0,'record Shape_locate_1 {x:f64,y:f64,edge:f64,i:f64,j:f64,half:f64,}');
+      gridOut.push('pub fn locate(p:Shape_local_0,x:f64,y:f64)->Shape_locate_1 {',
+        'let q=local(p,x,y);','let a=q.at_or(0,0f64);','let b=q.at_or(1,0f64);',
+        'let c=if p.kind==0f64 {piece0(a,b)} else {if p.kind==1f64 {piece1(a,b)} else {piece2(a,b)}};',
+        'let w=world(Shape_world_0{kind:p.kind,size:p.size,origin:p.origin,cos:p.cos,sin:p.sin,aspect:p.aspect,gap:p.gap},c.x,c.y);',
+        'return Shape_locate_1{x:w.at_or(0,0f64),y:w.at_or(1,0f64),edge:c.edge,i:c.i,j:c.j,half:c.half};','}');
+      return;
+    }
+    const params=node.parameters.slice(0,3).map(p=>p.name.text);
+    const wrapper='function '+name+'('+params.join(',')+'){const root3=Math.sqrt(3);'+body.join('\n')+'}';
+    const parsed=ts.createSourceFile(gridPath,wrapper,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+    gridOut.push(emitScalarInk(parsed.statements[0],name,{types:[plan,'number','number'],link:true}).source);
+  }
+  ts.forEachChild(node,grids);
+}
+grids(gridSource);
+writeFileSync('src/portsky_grid_raised.ink',gridOut.join('\n').trimEnd()+'\n');

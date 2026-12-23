@@ -18,9 +18,7 @@ export function tracer(I,load){
         return pair(I.slab(span.lo,span.hi,from[1],dir[1],volume.bottom??-Infinity,volume.top??Infinity));
       case 'box':
       case 'field':
-        for(let i=0;i<3&&span.valid;i++)
-          span=I.slab(span.lo,span.hi,from[i],dir[i],volume.min[i],volume.max[i]);
-        return pair(span);
+        return pair(I.clipBox(span.lo,span.hi,pack(from),pack(dir),pack(volume.min),pack(volume.max)));
       case 'sphere':
         return pair(I.sphere(span.lo,span.hi,pack(from),pack(dir),pack(volume.at),volume.radius,true));
       case 'shaft':
@@ -40,7 +38,7 @@ export function tracer(I,load){
     if (bounds) {
       if (counters) counters.boundsCacheHits++;
       for (const [near,far,volume] of bounds.ranges) {
-        const from = Math.max(start,near), to = Math.min(stop,far);
+        const {lo:from,hi:to}=I.range(start,stop,near,far);
         if (to > from) hits.push([from,volume,1],[to,volume,-1]);
       }
     } else {
@@ -55,27 +53,36 @@ export function tracer(I,load){
       result[3] = 1;
       return result;
     }
-    hits.sort((a, b) => a[0] - b[0]);
-    if (options?.cloudShadow || options?.flash || options?.exposure?.fog || options?.cutouts?.fog || hits.some(([, volume]) =>
+    const ordered=I.hitOrder(hits.map(row=>row[0])).map(i=>hits[i]);
+    if (options?.cloudShadow || options?.flash || options?.exposure?.fog || options?.cutouts?.fog || ordered.some(([, volume]) =>
       volume.type === 'field' || volume.densityField || volume.depthBand?.sample || volume.paletteField ||
       (volume.lit && options?.media)))
-      return load('VolumeLight.integrate')(hits, origin, direction, stop, result, options);
+      return load('VolumeLight.integrate')(ordered, origin, direction, stop, result, options);
     result[0] = result[1] = result[2] = 0;
     result[3] = 1;
-    const rgb = [0, 0, 0];
-    let density = 0,
-      last = 0;
-    for (const [t, volume, sign] of hits) {
-      if (density > 1e-10 && t > last) {
-        if (counters) counters.analyticSegments++;
-        const alpha = I.alpha(density,t,last,scale);
-        if (!options?.extinctionOnly) for (let i = 0; i < 3; i++) result[i]=I.scatter(result[i],result[3],alpha,rgb[i],density);
-        result[3]=I.transmit(result[3],alpha);
-      }
-      density=I.accumulate(density,1,volume.density,sign);
-      if (!options?.extinctionOnly) for (let i = 0; i < 3; i++) rgb[i]=I.accumulate(rgb[i],volume.rgb[i],volume.density,sign);
-      last = t;
+    const extinction=!!options?.extinctionOnly,zero={x:0,y:0,z:0};
+    const hit=([time,volume,sign])=>({time,sign,density:volume.density,rgb:extinction?zero:pack(volume.rgb)});
+    function write(s){
+      result[0]=s.color.x;result[1]=s.color.y;result[2]=s.color.z;result[3]=s.through;
     }
+    let state;
+    if(ArrayBuffer.isView(result)){
+      // Store at each segment boundary to preserve the caller's element precision.
+      state=I.integrate([],scale,extinction);
+      for(const row of ordered){
+        const next=I.segment(state,hit(row),scale,extinction);
+        if(next.segments!==state.segments){
+          write(next);
+          next.color=pack(result);
+          next.through=result[3];
+        }
+        state=next;
+      }
+    }else{
+      state=I.integrate(ordered.map(hit),scale,extinction);
+      write(state);
+    }
+    if(counters&&state.segments)counters.analyticSegments+=state.segments;
     return result;
   }
 

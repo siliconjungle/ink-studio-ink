@@ -2,7 +2,7 @@
 // Sampling and downsampling share the same associated linear-light lanes.
 import {numberValue} from './numeric-values.mjs';
 import {makeMaps} from './portimages-maps.mjs';
-export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescriptor,descriptor,wrap,storage,
+export function makeSpatial({I,chunk,field,requireImage,valid:validImage,grayDescriptor,descriptor,wrap,storage,
   pack,integerMax,alphaAt,convertColor,dimensions,fields,ColorSpace,axis,edges}) {
   const TypedImageSpatialGeometry=makeMaps(I);
   const maxBytes = 192 * 1024 * 1024;
@@ -74,15 +74,14 @@ export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescripto
     } };
   }
 
-  const maxMip = grid => Math.floor(Math.log2(Math.max(grid.width, grid.height)));
-  const mipExtent = (grid, index) => ({width:Math.max(1,grid.width >> index),height:Math.max(1,grid.height >> index)});
+  const maxMip=grid=>I.topMip(grid.width,grid.height);
+  const mipExtent=(grid,index)=>I.mipSize(grid.width,grid.height,index);
   const mipBytes = ({width,height},channels) => width * height * channels * Float64Array.BYTES_PER_ELEMENT;
 
   function mipChain(origin, channels, reserve) {
     const levels = [origin];
     return index => {
-      while (levels.length <= index) {
-        const extent = mipExtent(origin,levels.length);
+      for(const extent of I.mipSchedule(origin.width,origin.height,levels.length,index)){
         reserve?.(mipBytes(extent,channels));
         levels.push(boxLevel(levels.at(-1),extent.width,extent.height,channels));
       }
@@ -96,13 +95,9 @@ export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescripto
       const u = ax(x, width), v = ay(y, height);
       if (u >= 0 && v >= 0) accumulate((v * width + u) * channels, out, weight, x, y);
     }
-    if (filter === 'nearest') return (u, v, weight, out) => tap(Math.floor(u * width), Math.floor(v * height), weight, out);
-    return (u, v, weight, out) => {
-      const {x,y,tl,tr,bl,br}=I.taps(I.pixelCoordinate(u,width),I.pixelCoordinate(v,height),weight);
-      tap(x,y,tl,out);
-      tap(x+1,y,tr,out);
-      tap(x,y+1,bl,out);
-      tap(x+1,y+1,br,out);
+    return (u,v,weight,out)=>{
+      for(const q of I.textureFootprint(width,height,u,v,filter==='linear',weight))
+        tap(q.x,q.y,q.w,out);
     };
   }
 
@@ -140,14 +135,18 @@ export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescripto
       if (cache.bytes + bytes > maxBytes) throw new RangeError('Function texture mips exceed the working memory budget');
       cache.bytes += bytes;
     });
-    const readers = new Map();
-    return (index,filter,u,v)=>{
-      const key = index+'/'+filter+'/'+u+'/'+v;
-      if (!readers.has(key))
-        readers.set(key,sampler(level(index),channels,filter,axis(u),axis(v)));
+    // Studio can share one cache between graph evaluation and direct calls.
+    // Keep its reader ABI while retaining access to the decoded level buffers.
+    const readers=new Map();
+    const get=(index,filter,u,v)=>{
+      const key=index+'/'+filter+'/'+u+'/'+v;
+      if(!readers.has(key))readers.set(key,sampler(level(index),channels,filter,axis(u),axis(v)));
       return readers.get(key);
     };
+    levelOf.set(get,level);
+    return get;
   }
+  const levelOf=new WeakMap();
 
   // Bring large UVs back into a range where a texel-scaled coordinate remains meaningful.
   function boundedCoordinate(n, mode) {
@@ -167,16 +166,27 @@ export function makeSpatial({I,chunk,requireImage,valid:validImage,grayDescripto
     if (!['nearest','linear'].includes(filter) || !finite(mip) || mip < 0 || !['nearest','linear'].includes(mipFilter))
       throw new RangeError('Invalid function texture filter or mip choice');
     const {u,v} = borders({u:wrapU === 'image' ? undefined : wrapU,v:wrapV === 'image' ? undefined : wrapV},spec.tiling);
-    const lod = Math.min(mip,maxMip(source.raster));
-    const base = mipFilter === 'nearest' ? Math.round(lod) : Math.floor(lod), mix = mipFilter === 'nearest' ? 0 : lod-base;
-    const s = boundedCoordinate(uv[0],u), t = boundedCoordinate(uv[1],v);
-    const color = type === 'colorImage', sum = new Float64Array(color ? 4 : 1);
-    texture.readers ??= readersFor(source,type,cache);
-    texture.readers(base,filter,u,v)(s,t,1-mix,sum);
-    if (mix) texture.readers(base+1,filter,u,v)(s,t,mix,sum);
-    if (!color) return spec.domain === 'unit' ? unit(sum[0]) : sum[0];
-    const alpha = sum[3];
-    return alpha ? [I.decode(sum[0],alpha),I.decode(sum[1],alpha),I.decode(sum[2],alpha),unit(alpha)] : [0,0,0,0];
+    const color=type==='colorImage',channels=color?4:1;
+    const grid=field({...source.raster,channels},{u,v});
+    const levels=I.texturePlan(grid,uv[0],uv[1],mip,filter==='linear',mipFilter==='linear');
+    texture.readers??=readersFor(source,type,cache);
+    const samples=[],lanes=new Float64Array(4);
+    const local=levelOf.get(texture.readers);
+    if(!local){
+      const sum=new Float64Array(channels);
+      for(const step of levels)
+        texture.readers(step.index,filter,u,v)(step.u,step.v,step.weight,sum);
+      samples.push({x:sum[0],y:sum[1]??0,z:sum[2]??0,a:sum[3]??0,weight:1,raw:false});
+    }else for(const {index,addresses} of levels){
+      const level=local(index);
+      for(const tap of addresses){
+        lanes.fill(0);
+        level.accumulate(tap.index,lanes,1,true);
+        samples.push({x:lanes[0],y:lanes[1],z:lanes[2],a:lanes[3],weight:tap.weight,raw:index===0});
+      }
+    }
+    const result=I.textureResult(samples,color,spec.domain==='unit').map(numberValue);
+    return color?result:result[0];
   }
 
   const textureSampling = Object.freeze({

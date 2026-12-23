@@ -1,3 +1,5 @@
+import {installBuild} from './portsky-build.mjs';
+import {installGrid} from './portsky-grid.mjs';
 import {installDiorama} from './portsky-diorama.mjs';
 import {installEcology} from './portsky-ecology.mjs';
 import {particles} from './portsky-particles.mjs';
@@ -16,6 +18,8 @@ import {lightning} from './portsky-lightning.mjs';
 import {depthBands} from './portsky-depth.mjs';
 
 export function install(studio){
+  installGrid(studio);
+  installBuild(studio);
   installCore(studio);
   installClouds(studio);
   installParticles(studio);

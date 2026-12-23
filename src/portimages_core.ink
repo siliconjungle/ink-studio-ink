@@ -3,6 +3,7 @@ import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "geometry_math.ink" as g;
 import "rig.ink" as r;
+import "geometry_distance.ink" as edt;
 
 pub fn bounded(x:f64,lo:f64,hi:f64)->f64 { return m.max(lo,m.min(hi,x)); }
 pub fn unit(x:f64)->f64 { return bounded(x,0f64,1f64); }
@@ -296,9 +297,9 @@ pub fn rasterShape(width:f64,height:f64,channels:f64,size:f64)->Bool {
 // Exact unit-spacing Euclidean distance. Each crossing separates two
 // parabolas of a one-dimensional lower envelope. Ties go to the earlier site.
 pub fn crossing(p:f64,q:f64,a:f64,b:f64)->f64 {
-    return (p+q)*0.5f64+(a-b)/(2f64*(p-q));
+    return edt.crossing(p,q,a,b,1f64);
 }
-pub fn cost(value:f64,p:f64,q:f64)->f64 { return value+(p-q)*(p-q); }
+pub fn cost(value:f64,p:f64,q:f64)->f64 { return edt.cost(value,p,q,1f64); }
 pub fn distance(value:f64,inside:Bool)->f64 { return if inside {-sqrt(value)} else {sqrt(value)}; }
 pub fn occupied(x:f64,threshold:f64,flip:Bool)->Bool { return (x>=threshold)!=flip; }
 pub fn exterior(value:f64,x:f64,y:f64,width:f64,height:f64,h:Bool,v:Bool)->f64 {
@@ -1112,46 +1113,11 @@ pub fn cleanup(data:List<f64>,spec:Working,scan:Scan,options:Cleanup)->List<f64>
     return out.freeze();
 }
 
-// Distance envelopes. The caller marshals horizontal or vertical lanes
-// into contiguous arrays. Wrapping uses three periods, evaluated in the middle.
-record Envelope {site:Buffer<u32>,border:Buffer<f64>,size:u32,}
-record Stack {env:Envelope,cut:f64,done:Bool,}
-fn popSite(values:List<f64>,count:u32,p:u32,z:Stack)->Stack {
-    let env=z.env;
-    let last=env.size-1;
-    let q=env.site.at_or(last,0);
-    let cut=crossing(f64_from_u32(p),f64_from_u32(q),values.at_or(rem_or(p,count,0),0f64),values.at_or(rem_or(q,count,0),0f64));
-    if cut>env.border.at_or(last,0f64) {return Stack{env:env,cut:cut,done:true};}
-    return Stack{env:Envelope{site:env.site,border:env.border,size:last},cut: -m.infinity(),done:false};
-}
-fn pushSite(values:List<f64>,count:u32,p:u32,env:Envelope)->Envelope {
-    if values.at_or(rem_or(p,count,0),0f64)==m.infinity() {return env;}
-    let initial=Stack{env:env,cut: -m.infinity(),done:false};
-    let top=repeat_until(p,initial,fn(z)=>z.done || z.env.size==0,fn(i)=>fn(z)=>popSite(values,count,p,z));
-    let i=top.env.size;
-    return Envelope{site:top.env.site.set(i,p),border:top.env.border.set(i,top.cut),size:i+1};
-}
+// Horizontal and vertical lanes share the geometry distance envelope.
 record Line {costs:List<f64>,owners:List<f64>,}
 pub fn sweep(values:List<f64>,owners:List<f64>,count:u32,wrap:Bool)->Line {
-    let shiftCount=if wrap {count} else {0};
-    let span=count+2*shiftCount;
-    let start=Envelope{site:buffer_fill(span,0),border:buffer_fill(span,m.infinity()),size:0};
-    let env=repeat_until(span,start,fn(z)=>false,fn(p)=>fn(z)=>pushSite(values,count,p,z));
-    if env.size==0 {return Line{costs:values,owners:owners};}
-    let sites=env.site.freeze();
-    let bounds=env.border.freeze();
-    var distances:Buffer<f64>=Buffer.empty();
-    var found:Buffer<f64>=Buffer.empty();
-    var selected:u32=0;
-    for i in seq(count) {
-        let p=f64_from_u32(i+shiftCount);
-        selected=repeat_until(span,selected,fn(j)=>bounds.at_or(j+1,m.infinity())>=p,fn(j)=>fn(k)=>k+1);
-        let q=sites.at_or(selected,0);
-        let index=rem_or(q,count,0);
-        distances=distances.push(cost(values.at_or(index,0f64),p,f64_from_u32(q)));
-        if length(owners)>0 {found=found.push(owners.at_or(index,-1f64));}
-    }
-    return Line{costs:distances.freeze(),owners:found.freeze()};
+    let result=edt.sweep(values,owners,count,wrap,1f64);
+    return Line{costs:result.costs,owners:result.owners};
 }
 
 record Field {costs:Buffer<f64>,owners:Buffer<f64>,}
@@ -1534,15 +1500,375 @@ fn nearestSwatch(p:r.Point,colors:List<r.Point>)->r.Point {
     }
     return selected;
 }
-pub fn adjust(values:List<f64>,op:Adjustment)->List<f64> {
-    if op.mode<9 {return values.map(fn(x)=>adjustLane(x,op));}
-    var output:Buffer<f64>=Buffer.empty();
-    for i in seq(quot_or(length(values),3,0)) {
-        let p=r.Point{x:values.at_or(i*3,0f64),y:values.at_or(i*3+1,0f64),z:values.at_or(i*3+2,0f64)};
-        let q=nearestSwatch(p,op.palette);
-        output=output.push(q.x);
-        output=output.push(q.y);
-        output=output.push(q.z);
+// Material planes are sampled in linear light and unassociated space.
+// Kinds: numeric, bounded scalar, flow, tangent normal, world normal, color.
+record MaterialPlane {grid:Grid,samples:NormalPlane,kind:u32,linear:Bool,}
+record MaterialValue {x:f64,y:f64,z:f64,w:f64,a:f64,bounds:f64,error:u32,}
+record MaterialStack {back:MaterialPlane,front:MaterialPlane,mask:MaterialPlane,below:MaterialPlane,above:MaterialPlane,}
+record MaterialRule {matrix:r.Matrix,vector:List<f64>,mode:u32,opacity:f64,amount:f64,local:Bool,limited:Bool,
+    height:Bool,offset:f64,bias:f64,softness:f64,neutral:f64,rgba:Bool,}
+fn materialEmpty()->MaterialValue {
+    return MaterialValue{x:0f64,y:0f64,z:0f64,w:0f64,a:0f64,bounds:0f64,error:0};
+}
+fn materialDefault(rule:MaterialRule,kind:u32)->MaterialValue {
+    let x=rule.neutral;
+    return MaterialValue{x:x,y:x,z:x,w:if kind==3 || kind==4 {1f64} else {x},a:if rule.rgba {0f64} else {1f64},bounds:0f64,error:0};
+}
+fn materialLane(s:NormalPlane,i:u32,c:u32)->f64 {
+    return if c<s.stride {s.data.at_or(i+c,0f64)/s.scale} else {0f64};
+}
+fn materialRead(plane:MaterialPlane,i:u32)->MaterialValue {
+    let s=plane.samples;
+    if plane.kind==3 || plane.kind==4 {
+        let p=normalPixel(s,quot_or(i,s.stride,0));
+        let v=p.vector;
+        return MaterialValue{x:v.x,y:v.y,z:v.z,w:p.fourth,a:if s.alpha {p.fourth} else {1f64},bounds:1f64,
+            error:if g.largest(v)<m.infinity() {0} else {2}};
+    }
+    let x=materialLane(s,i,0);
+    let y=materialLane(s,i,1);
+    let z=materialLane(s,i,2);
+    let w=materialLane(s,i,3);
+    let bad=plane.kind==1 && (unit(x)!=x || unit(y)!=y || unit(z)!=z || unit(w)!=w);
+    return MaterialValue{x:x,y:y,z:z,w:w,a:if plane.kind==5 {w} else {1f64},bounds:1f64,error:if bad {1} else {0}};
+}
+fn materialTap(plane:MaterialPlane,t:Tap,sum:MaterialValue)->MaterialValue {
+    if t.w<=0f64 || sum.error!=0 {return sum;}
+    let grid=plane.grid;
+    let i=pixelIndex(grid,t.x,t.y,0);
+    if i>=length(plane.samples.data) {return sum;}
+    let p=materialRead(plane,i);
+    let signed=plane.kind==2 || plane.kind==3;
+    let u=if signed && grid.u==3 {reflected(t.x,f64_from_u32(grid.width))} else {1f64};
+    let v=if signed && grid.v==3 {reflected(t.y,f64_from_u32(grid.height))} else {1f64};
+    let a=t.w*p.a;
+    return MaterialValue{x:sum.x+a*(p.x*u),y:sum.y+a*(p.y*v),z:sum.z+a*p.z,w:sum.w+a*p.w,
+        a:sum.a+a,bounds:sum.bounds+t.w,error:p.error};
+}
+fn materialTaps(grid:Grid,linear:Bool,q:UV)->List<Tap> {
+    let x=coordinate(q.x,grid.u)*f64_from_u32(grid.width);
+    let y=coordinate(q.y,grid.v)*f64_from_u32(grid.height);
+    if !linear {return [tap(floor(x),floor(y),1f64)];}
+    let t=taps(x-0.5f64,y-0.5f64,1f64);
+    return [tap(t.x,t.y,t.tl),tap(t.x+1f64,t.y,t.tr),tap(t.x,t.y+1f64,t.bl),tap(t.x+1f64,t.y+1f64,t.br)];
+}
+fn materialSample(plane:MaterialPlane,q:UV)->MaterialValue {
+    let tapsForLevel=materialTaps(plane.grid,plane.linear,q);
+    let p=foldl(tapsForLevel,materialEmpty(),fn(t)=>fn(z)=>materialTap(plane,t,z));
+    if p.a==0f64 {return p;}
+    return MaterialValue{..p,x:p.x/p.a,y:p.y/p.a,z:p.z/p.a,w:p.w/p.a};
+}
+fn present(plane:MaterialPlane)->Bool {return length(plane.samples.data)>0;}
+fn materialWeight(stack:MaterialStack,rule:MaterialRule,p:MaterialValue,q:UV,t:UV)->MaterialValue {
+    if p.error!=0 || p.a==0f64 {return p;}
+    var gate:f64=1f64;
+    if present(stack.mask) {
+        let maskValue=materialSample(stack.mask,if rule.local {t} else {q});
+        if maskValue.error!=0 {return MaterialValue{..p,error:3};}
+        gate=layerGate(maskValue.x,maskValue.bounds,p.bounds,rule.local);
+    }
+    let weight=strength(p.a,gate,rule.opacity,rule.amount);
+    if weight==0f64 || !present(stack.above) {return MaterialValue{..p,a:weight};}
+    let high=materialSample(stack.above,t);
+    if high.a==0f64 {return MaterialValue{..p,a:0f64};}
+    let difference=elevation(high.x,rule.offset,materialSample(stack.below,q).x,rule.bias);
+    if !(m.abs(difference)<m.infinity()) {return MaterialValue{..p,error:4};}
+    return MaterialValue{..p,a:weight*heightWeight(0f64,difference,0f64,rule.softness,1f64)};
+}
+fn materialVector(matrix:List<f64>,p:MaterialValue,normal:Bool)->UV {
+    let a=matrix.at_or(0,0f64);
+    let b=matrix.at_or(1,0f64);
+    let c=matrix.at_or(2,0f64);
+    let d=matrix.at_or(3,0f64);
+    return if normal {tangent(a,b,c,d,p.x,p.y)} else {flow(a,b,c,d,p.x,p.y)};
+}
+fn materialNormal(kind:u32,rule:MaterialRule,base:MaterialValue,p:MaterialValue,alpha:f64)->MaterialValue {
+    let flat=r.point(0f64,0f64,1f64);
+    let basis=if base.a!=0f64 && base.bounds>0f64 {r.point(base.x,base.y,base.z)} else {flat};
+    let xy=if kind==3 {materialVector(rule.vector,p,true)} else {uv(p.x,p.y)};
+    let weight=if alpha==0f64 {0f64} else {p.a/alpha};
+    let v=if p.a==0f64 {flat} else {mixNormals(basis,r.point(xy.x,xy.y,p.z),rule.mode,weight)};
+    return MaterialValue{..p,x:v.x,y:v.y,z:v.z,w:if rule.rgba {alpha} else {base.w},a:alpha};
+}
+fn materialBlend(kind:u32,rule:MaterialRule,base:MaterialValue,p:MaterialValue)->MaterialValue {
+    if base.error!=0 {return base;}
+    let alpha=coverage(base.a,p.a);
+    if kind==3 || kind==4 {return materialNormal(kind,rule,base,p,alpha);}
+    if kind==5 {
+        return MaterialValue{..p,x:layerColor(rule.mode,base.x,p.x,base.a,p.a,alpha,rule.limited),
+            y:layerColor(rule.mode,base.y,p.y,base.a,p.a,alpha,rule.limited),
+            z:layerColor(rule.mode,base.z,p.z,base.a,p.a,alpha,rule.limited),a:alpha};
+    }
+    let xy=if kind==2 {materialVector(rule.vector,p,false)} else {uv(p.x,p.y)};
+    let offset=if rule.height {rule.offset} else {0f64};
+    return MaterialValue{..p,x:layerValue(rule.mode,base.x,xy.x,offset,p.a,kind==1),
+        y:layerValue(rule.mode,base.y,xy.y,offset,p.a,kind==1),z:layerValue(rule.mode,base.z,p.z,offset,p.a,kind==1),
+        w:layerValue(rule.mode,base.w,p.w,offset,p.a,kind==1)};
+}
+fn materialPixel(stack:MaterialStack,rule:MaterialRule,grid:Grid,i:u32)->MaterialValue {
+    let u=center(f64_from_u32(rem_or(i,grid.width,0)),f64_from_u32(grid.width));
+    let v=center(f64_from_u32(quot_or(i,grid.width,0)),f64_from_u32(grid.height));
+    let t=project(rule.matrix,u,v);
+    let valid=m.abs(t.x)<=1e9f64 && m.abs(t.y)<=1e9f64;
+    let p=if valid {materialWeight(stack,rule,materialSample(stack.front,t),uv(u,v),t)} else {materialEmpty()};
+    if p.error!=0 {return p;}
+    let back=present(stack.back);
+    if p.a==0f64 && back {return MaterialValue{..p,bounds: -1f64};}
+    let base=if back {materialRead(stack.back,i*stack.back.grid.channels)} else {materialDefault(rule,stack.front.kind)};
+    return materialBlend(stack.front.kind,rule,base,p);
+}
+pub fn materials(stack:MaterialStack,rule:MaterialRule,start:u32,count:u32)->List<MaterialValue> {
+    let grid=if present(stack.back) {stack.back.grid} else {stack.front.grid};
+    return seq(count).map(fn(i)=>materialPixel(stack,rule,grid,start+i));
+}
+
+pub fn materialActive(keep:Bool,opacity:f64,amount:f64)->Bool {
+    return !keep && opacity!=0f64 && amount!=0f64;
+}
+pub fn encodedLane(x:f64,associated:Bool,stored:f64,alpha:f64)->f64 {
+    if !associated {return x;}
+    return if stored==0f64 {0f64} else {x*alpha};
+}
+
+// Callbacks supply decoded color samples and authored curve evaluations.
+// Channel selection, transparent-sample exclusion, and all mask weights
+// are shared by the correction, measurement and color selection passes.
+record ScanPoint {i:u32,a:f64,visible:Bool,}
+pub fn scanline(data:List<f64>,stride:u32,alpha:Bool,scale:f64)->List<ScanPoint> {
+    let count=quot_or(length(data),stride,0);
+    var output:Buffer<ScanPoint>=Buffer.empty();
+    for p in seq(count) {
+        let i=p*stride;
+        let a=if alpha {data.at_or(i+stride-1,0f64)/scale} else {1f64};
+        output=output.push(ScanPoint{i:i,a:a,visible:a!=0f64});
     }
     return output.freeze();
+}
+fn measurement(rgb:r.Point,alpha:f64,channel:u32)->f64 {
+    if channel==1 {return luminance(rgb.x,rgb.y,rgb.z);}
+    if channel==3 {return rgb.y;}
+    if channel==4 {return rgb.z;}
+    if channel==5 {return alpha;}
+    return rgb.x;
+}
+fn black()->r.Point {return r.point(0f64,0f64,0f64);}
+pub fn measurements(row:List<ScanPoint>,rgb:List<r.Point>,channel:u32,include:Bool)->List<f64> {
+    var output:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for p in row {
+        if include || p.visible {
+            let v=rgb.at_or(i,black());
+            output=output.push(measurement(v,p.a,channel));
+            if channel==0 {output=output.push(v.y);output=output.push(v.z);}
+        }
+        i=i+1;
+    }
+    return output.freeze();
+}
+record SelectPlan {color:Bool,channel:u32,level:f64,softness:f64,target:r.Point,chroma:Bool,useAlpha:Bool,invert:Bool,}
+fn selected(p:ScanPoint,v:r.Point,plan:SelectPlan)->f64 {
+    let gate=if plan.useAlpha {p.a} else {1f64};
+    if gate==0f64 {return 0f64;}
+    let weight=if plan.color {colorWeight(v,plan.target,plan.chroma,plan.level,plan.softness)}
+        else {fade(plan.level-measurement(v,p.a,plan.channel),plan.softness)};
+    return mask(gate,weight,plan.invert);
+}
+pub fn masks(row:List<ScanPoint>,rgb:List<r.Point>,plan:SelectPlan)->List<f64> {
+    return row.map_indexed(fn(i)=>fn(p)=>selected(p,rgb.at_or(i,black()),plan));
+}
+record Correction {value:r.Point,changed:Bool,}
+fn corrected(value:r.Point,feature:r.Point,op:Adjustment)->Correction {
+    if op.mode==9 {return Correction{value:nearestSwatch(value,op.palette),changed:true};}
+    if op.mode==10 || op.mode==11 {
+        let v=grade(value.x,value.y,value.z,op.mode==10,op.args.at_or(0,0f64),op.args.at_or(1,1f64),
+            op.args.at_or(2,0f64),op.args.at_or(3,1f64));
+        return Correction{value:v,changed:true};
+    }
+    if op.mode==12 {
+        let w=op.args.at_or(0,0f64)*colorWeight(feature,op.palette.at_or(0,black()),op.args.at_or(1,0f64)!=0f64,
+            op.args.at_or(2,0f64),op.args.at_or(3,0f64));
+        let target=op.palette.at_or(1,black());
+        return Correction{value:r.point(mix(value.x,target.x,w),mix(value.y,target.y,w),mix(value.z,target.z,w)),changed:w!=0f64};
+    }
+    if op.mode==13 {return Correction{value:value,changed:true};}
+    return Correction{value:r.point(adjustLane(value.x,op),adjustLane(value.y,op),adjustLane(value.z,op)),changed:true};
+}
+pub fn corrections(row:List<ScanPoint>,rgb:List<r.Point>,features:List<r.Point>,op:Adjustment)->List<Correction> {
+    return row.map_indexed(fn(i)=>fn(p)=>if p.visible && op.mode!=14 {
+        corrected(rgb.at_or(i,black()),features.at_or(i,black()),op)
+    } else {Correction{value:black(),changed:false}});
+}
+pub fn adjustRange(position:f64,span:f64)->List<f64> {return [position-span/2f64,position+span/2f64];}
+
+fn percentileKey(v:f64)->u64 {
+    let bits=f64_bits(v);
+    let sign:u64=9223372036854775808;
+    return if bits>=sign {bits^18446744073709551615} else {bits^sign};
+}
+fn percentileNumber(key:u64)->f64 {
+    let sign:u64=9223372036854775808;
+    return if key>=sign {f64_from_bits(key^sign)} else {f64_from_bits(key^18446744073709551615)};
+}
+fn percentile(keys:List<u64>,p:f64)->f64 {
+    let index=p*f64_from_u32(length(keys)-1);
+    let a=percentileNumber(keys.at_or(g.unsigned(floor(index)),0));
+    let b=percentileNumber(keys.at_or(g.unsigned(0f64-floor(0f64-index)),0));
+    return mix(a,b,index-floor(index));
+}
+pub fn quantiles(values:List<f64>,percentiles:List<f64>)->List<f64> {
+    let keys=values.map(fn(x)=>percentileKey(x)).sort();
+    return percentiles.map(fn(p)=>percentile(keys,p));
+}
+pub fn needsQuantiles(count:u32,low:f64,high:f64,a:f64,b:f64)->Bool {
+    return count>0 && low!=high && (a!=0f64 || b!=1f64);
+}
+pub fn channelsForCurve(components:u32,selected:u32)->List<u32> {
+    return seq(components).filter(fn(i)=>selected==0 || selected==i+1);
+}
+pub fn neutralHue(hsl:Bool,shift:f64,saturation:f64,lightness:f64,factor:f64,strict:Bool)->Bool {
+    return shift==0f64 && saturation==1f64 && (if hsl {lightness==0f64} else {factor==1f64}) && strict;
+}
+
+// Normal-space conversion. Frame maps are only validated for visible
+// source pixels. A fixed basis is checked even on a fully transparent image.
+record FrameAxis {plane:NormalPlane,raw:Bool,axis:r.Point,}
+record FrameInfo {n:FrameAxis,t:FrameAxis,signs:List<f64>,hand:f64,mask:Bool,scale:f64,world:Bool,}
+record Framed {v:r.Point,w:f64,error:u32,}
+fn frameAxis(source:FrameAxis,p:u32,code:u32)->Framed {
+    let plane=source.plane;
+    if length(plane.data)==0 {return Framed{v:source.axis,w:1f64,error:0};}
+    if source.raw {
+        let v=r.point(plane.data.at_or(p*3,0f64),plane.data.at_or(p*3+1,0f64),plane.data.at_or(p*3+2,0f64));
+        return Framed{v:v,w:1f64,error:if g.largest(v)>1e6f64 {code+1} else {0}};
+    }
+    let q=normalPixel(plane,p);
+    let error:u32=if !(g.largest(q.vector)<m.infinity()) {1} else {if plane.alpha && q.fourth==0f64 {code} else {0}};
+    return Framed{v:q.vector,w:q.fourth,error:error};
+}
+record Oriented {matrix:r.Matrix,error:u32,}
+fn frameBasis(axis:r.Point,t:r.Point,sign:f64,world:Bool)->Oriented {
+    let flat=r.point(0f64,0f64,1f64);
+    let a=g.norm(axis,flat);
+    let b=orthogonal(a,t);
+    let matrix=basis(a,g.norm(b,flat),sign);
+    return Oriented{matrix:if world {matrix} else {transpose(matrix)},
+        error:if g.len(axis)<=1e-9f64 || g.len(b)<=1e-9f64 {7} else {0}};
+}
+fn frameAt(frame:FrameInfo,p:u32,constant:Oriented)->Oriented {
+    if length(frame.signs)==0 && length(frame.n.plane.data)==0 {return constant;}
+    let normal=frameAxis(frame.n,p,2);
+    if normal.error!=0 {return Oriented{..constant,error:normal.error};}
+    let tangent=frameAxis(frame.t,p,4);
+    if tangent.error!=0 {return Oriented{..constant,error:tangent.error};}
+    let hand=frame.signs.at_or(p,frame.hand);
+    let sign=if frame.mask {if hand<frame.scale/2f64 {-1f64} else {1f64}} else {hand};
+    if !frame.mask && (m.abs(sign)!=1f64 || frame.scale>1f64) {return Oriented{..constant,error:6};}
+    return frameBasis(normal.v,tangent.v,sign,frame.world);
+}
+fn framedPixel(source:NormalPlane,frame:FrameInfo,p:u32,constant:Oriented)->Framed {
+    let pixel=normalPixel(source,p);
+    let flat=r.point(0f64,0f64,1f64);
+    if !(g.largest(pixel.vector)<m.infinity()) {return Framed{v:flat,w:pixel.fourth,error:1};}
+    if source.alpha && pixel.fourth==0f64 {return Framed{v:flat,w:pixel.fourth,error:0};}
+    let axes=frameAt(frame,p,constant);
+    return Framed{v:rotate(axes.matrix,g.norm(pixel.vector,flat)),w:pixel.fourth,error:axes.error};
+}
+pub fn normalFrames(source:NormalPlane,frame:FrameInfo,count:u32)->List<Framed> {
+    let constant=frameBasis(frame.n.axis,frame.t.axis,frame.hand,frame.world);
+    if length(frame.signs)==0 && length(frame.n.plane.data)==0 && constant.error!=0 {
+        return [Framed{v:black(),w:0f64,error:constant.error}];
+    }
+    return seq(count).map(fn(i)=>framedPixel(source,frame,i,constant));
+}
+
+record TextureTap {index:u32,weight:f64,}
+record TextureLevel {index:u32,addresses:List<TextureTap>,u:f64,v:f64,weight:f64,}
+record TextureSample {x:f64,y:f64,z:f64,a:f64,weight:f64,raw:Bool,}
+record MipSize {width:u32,height:u32,}
+pub fn topMip(width:u32,height:u32)->u32 {
+    return g.unsigned(floor(m.log2(m.max(f64_from_u32(width),f64_from_u32(height)))));
+}
+pub fn mipSize(width:u32,height:u32,level:u32)->MipSize {
+    let x=wrapping_shr(width,level);
+    let y=wrapping_shr(height,level);
+    return MipSize{width:if x==0 {1} else {x},height:if y==0 {1} else {y}};
+}
+fn textureLevel(grid:Grid,index:u32,u:f64,v:f64,linear:Bool,weight:f64)->TextureLevel {
+    let size=mipSize(grid.width,grid.height,index);
+    let level=Grid{..grid,width:size.width,height:size.height};
+    let points=textureFootprint(level.width,level.height,u,v,linear,weight);
+    var output:Buffer<TextureTap>=Buffer.empty();
+    for q in points {
+        let i=pixelIndex(level,q.x,q.y,0);
+        if q.w>0f64 && i<level.width*level.height*level.channels {
+            output=output.push(TextureTap{index:i,weight:q.w});
+        }
+    }
+    return TextureLevel{index:index,addresses:output.freeze(),u:u,v:v,weight:weight};
+}
+pub fn texturePlan(grid:Grid,u:f64,v:f64,mip:f64,linear:Bool,interpolate:Bool)->List<TextureLevel> {
+    let level=m.min(mip,f64_from_u32(topMip(grid.width,grid.height)));
+    let base=if interpolate {floor(level)} else {n.round(level)};
+    let fraction=if interpolate {level-base} else {0f64};
+    let x=coordinate(u,grid.u);
+    let y=coordinate(v,grid.v);
+    let first=textureLevel(grid,g.unsigned(base),x,y,linear,1f64-fraction);
+    if fraction==0f64 {return [first];}
+    return [first,textureLevel(grid,g.unsigned(base)+1,x,y,linear,fraction)];
+}
+pub fn textureResult(samples:List<TextureSample>,color:Bool,limited:Bool)->List<f64> {
+    var x:f64=0f64;
+    var y:f64=0f64;
+    var z:f64=0f64;
+    var alpha:f64=0f64;
+    for p in samples {
+        let w=if p.raw && color {p.a*p.weight} else {p.weight};
+        x=x+w*p.x;
+        y=y+w*p.y;
+        z=z+w*p.z;
+        alpha=alpha+p.a*p.weight;
+    }
+    if !color {return [if limited {unit(x)} else {x}];}
+    if alpha==0f64 {return [0f64,0f64,0f64,0f64];}
+    return [x/alpha,y/alpha,z/alpha,unit(alpha)];
+}
+
+record ConvertPlan {stride:u32,count:u32,divisor:f64,sourceAlpha:Bool,sourceColor:Bool,targetColor:Bool,
+    colorTransform:Bool,associated:Bool,measure:Bool,}
+record Converted {a:f64,discard:Bool,values:List<f64>,low:f64,high:f64,clip:Bool,}
+fn convertedPixel(data:List<f64>,p:u32,plan:ConvertPlan,color:r.Point,raw:r.Point)->Converted {
+    let i=p*plan.stride;
+    let a=if plan.sourceAlpha {data.at_or(i+plan.stride-1,0f64)/plan.divisor} else {1f64};
+    let gain=if plan.associated {a} else {1f64};
+    let values=if plan.colorTransform {
+        if plan.targetColor {[color.x*gain,color.y*gain,color.z*gain]} else {[luminance(color.x,color.y,color.z)]}
+    } else {seq(plan.count).map(fn(c)=>data.at_or(i+c,0f64)/plan.divisor)};
+    let samples=if plan.colorTransform && plan.targetColor {[raw.x,raw.y,raw.z]} else {values};
+    let lo=foldl(samples,m.infinity(),fn(x)=>fn(s)=>m.min(s,x));
+    let hi=foldl(samples,-m.infinity(),fn(x)=>fn(s)=>m.max(s,x));
+    return Converted{a:a,discard:plan.sourceColor && a!=1f64,values:values,low:lo,high:hi,
+        clip:plan.measure && (a>0f64 || !plan.targetColor) && (lo< -1e-7f64 || hi>1f64+1e-7f64)};
+}
+pub fn convertBatch(data:List<f64>,colors:List<r.Point>,raw:List<r.Point>,plan:ConvertPlan)->List<Converted> {
+    return seq(quot_or(length(data),plan.stride,0)).map(fn(i)=>convertedPixel(data,i,plan,
+        colors.at_or(i,black()),raw.at_or(i,black())));
+}
+pub fn zeroCoverage(associated:Bool,stored:f64)->Bool {return associated && stored==0f64;}
+
+pub fn textureFootprint(width:u32,height:u32,u:f64,v:f64,linear:Bool,weight:f64)->List<Tap> {
+    let x=u*f64_from_u32(width);
+    let y=v*f64_from_u32(height);
+    if !linear {return [tap(floor(x),floor(y),weight)];}
+    let t=taps(x-0.5f64,y-0.5f64,weight);
+    return [tap(t.x,t.y,t.tl),tap(t.x+1f64,t.y,t.tr),tap(t.x,t.y+1f64,t.bl),tap(t.x+1f64,t.y+1f64,t.br)];
+}
+pub fn mipSchedule(width:u32,height:u32,current:u32,index:u32)->List<MipSize> {
+    if current>index {return [];}
+    return seq(index+1-current).map(fn(i)=>mipSize(width,height,current+i));
+}
+pub fn flatBounds(values:List<f64>)->Bool {
+    return length(values)==0 || values.at_or(0,0f64)==values.at_or(1,0f64);
+}
+pub fn inverseLinear(a:f64,b:f64,c:f64,d:f64,det:f64)->List<f64> {
+    return [d/det,-b/det,-c/det,a/det];
 }

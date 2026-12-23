@@ -1279,6 +1279,326 @@ pub fn sampleLimits(c:Cage,queries:List<LimitQuery>,first:Bool,pt:f64,nt:f64)->L
     return queries.map(fn(q)=>sampleLimit(c,q,first,pt,nt));
 }
 
+
+// Mesh health operates on the exact binary32 positions submitted for drawing.
+// The contact test clips in both directions and exempts only authored seams.
+record HealthPlane {points:List<r.Point>,ids:List<u32>,edges:List<u32>,normal:r.Point,inward:List<r.Point>,area:f64,quality:f64,}
+fn hp(points:List<r.Point>,i:u32)->r.Point {return points.at_or(i,r.zero());}
+fn signedDistance(p:r.Point,o:r.Point,n:r.Point)->f64 {return r.dot(r.sub(p,o),n);}
+pub fn healthPlane(points:List<r.Point>,ids:List<u32>,edges:List<u32>)->HealthPlane {
+    let a=hp(points,0);
+    let raw=r.cross(r.sub(hp(points,1),a),r.sub(hp(points,2),a));
+    let size=m.len(raw);
+    let axis=if size>0f64 {r.scale(raw,1f64/size)} else {r.zero()};
+    let sides=points.map_indexed(fn(i)=>fn(p)=>r.sub(hp(points,nextSlot(i,3)),p));
+    let inward=sides.map(fn(d)=>if size>0f64 {r.cross(axis,r.scale(d,1f64/m.len(d)))} else {r.zero()});
+    let total=foldl(sides,0f64,fn(d)=>fn(s)=>s+numeric.pow(m.len(d),2f64));
+    return HealthPlane{points:points,ids:ids,edges:edges,normal:axis,inward:inward,area:size,
+        quality:if total>0f64 {triangleQuality(size,total)} else {1f64}};
+}
+fn sideOffset(t:HealthPlane,p:r.Point,i:u32)->f64 {
+    return signedDistance(p,hp(t.points,i),hp(t.inward,i));
+}
+fn clipHealth(a:r.Point,b:r.Point,t:HealthPlane,pad:f64)->List<r.Point> {
+    var lo:f64=0f64;
+    var hi:f64=1f64;
+    for i in profile.indices(3) {
+        let u=sideOffset(t,a,i);
+        let v=sideOffset(t,b,i);
+        if u < -pad && v < -pad {hi= -1f64;}
+        else {
+            if u < -pad {lo=r.max(lo,(-pad-u)/(v-u));}
+            if v < -pad {hi=r.min(hi,(-pad-u)/(v-u));}
+        }
+    }
+    return if lo>hi {[]} else {[m.lerp(a,b,lo),m.lerp(a,b,hi)]};
+}
+fn contacts(a:HealthPlane,b:HealthPlane,eps:f64,pad:f64)->List<r.Point> {
+    let ds=a.points.map(fn(p)=>signedDistance(p,hp(b.points,0),b.normal));
+    var hits:List<r.Point>=[];
+    for i in profile.indices(3) {
+        let j=nextSlot(i,3);
+        let p=hp(a.points,i);
+        let q=hp(a.points,j);
+        let u=ds.at_or(i,0f64);
+        let v=ds.at_or(j,0f64);
+        if m.abs(u)<=eps && m.abs(v)<=eps {hits=hits.concat(clipHealth(p,q,b,pad));}
+        else {
+            if u*v<=0f64 || m.abs(u)<=eps || m.abs(v)<=eps {
+                let hit=m.lerp(p,q,r.sat(u/(u-v)));
+                if sideOffset(b,hit,0)>= -pad && sideOffset(b,hit,1)>= -pad && sideOffset(b,hit,2)>= -pad {
+                    hits=hits.concat([hit]);
+                }
+            }
+        }
+    }
+    return hits;
+}
+fn closeSegment(p:r.Point,a:r.Point,b:r.Point,tolerance:f64)->Bool {
+    let d=r.sub(b,a);
+    let t=r.sat(r.dot(r.sub(p,a),d)/r.dot(d,d));
+    return m.len(r.sub(p,m.mad(a,d,t)))<=tolerance;
+}
+fn onBoundary(p:r.Point,a:HealthPlane,b:HealthPlane,tolerance:f64)->Bool {
+    var ok:Bool=false;
+    for i in profile.indices(3) {
+        let u=hp(a.points,i);
+        if hasSlot(b.ids,a.ids.at_or(i,0)) && m.len(r.sub(p,u))<=tolerance {ok=true;}
+        let edge=a.edges.at_or(i,0);
+        if edge!=0 && hasSlot(b.edges,edge) && closeSegment(p,u,hp(a.points,nextSlot(i,3)),tolerance) {ok=true;}
+    }
+    return ok;
+}
+record Contact {kind:u32,point:r.Point,}
+pub fn crossing(a:HealthPlane,b:HealthPlane,eps:f64)->Contact {
+    let none=Contact{kind:0,point:r.zero()};
+    if a.area==0f64 || b.area==0f64 {return none;}
+    let shared=foldl(a.ids,false,fn(id)=>fn(ok)=>ok || hasSlot(b.ids,id));
+    let pad=if shared {eps*0.001f64} else {eps};
+    let hits=contacts(a,b,eps,pad).concat(contacts(b,a,eps,pad));
+    if length(hits)==0 {return none;}
+    let flat=m.abs(r.dot(a.normal,b.normal))>=1f64-1e-10f64 && foldl(b.points,true,
+        fn(p)=>fn(ok)=>ok && m.abs(signedDistance(p,hp(a.points,0),a.normal))<=eps);
+    let probes=if flat && length(hits)>2 {hits.concat([r.scale(foldl(hits,r.zero(),
+        fn(p)=>fn(sum)=>r.add(sum,p)),1f64/f64_from_u32(length(hits)))])} else {hits};
+    var result:Contact=none;
+    for p in probes {
+        if result.kind==0 && !onBoundary(p,a,b,4f64*eps) {
+            result=Contact{kind:if flat {1} else {2},point:p};
+        }
+    }
+    return result;
+}
+pub fn pairState(first:u32,second:u32,inScope:Bool,sameFace:Bool,count:u32,cap:u32)->u32 {
+    if sameFace || first==second || (first>=second && inScope) {return 0;}
+    return if count>=cap {2} else {1};
+}
+pub fn duplicateDistance(a:r.Point,b:r.Point,tolerance:f64)->f64 {
+    let distance=m.len(r.sub(a,b));
+    return if distance<=tolerance {distance} else {-1f64};
+}
+record EdgeCheck {vertices:List<u32>,faces:List<u32>,directions:List<Bool>,}
+fn edgeIssue(edge:EdgeCheck)->u32 {
+    if length(edge.faces)>2 {return 1;}
+    if length(edge.faces)==2 && edge.directions.at_or(0,false)==edge.directions.at_or(1,false) {return 2;}
+    return 0;
+}
+pub fn edgeIssues(edges:List<EdgeCheck>,domain:u32,scope:List<Bool>)->List<u32> {
+    return edges.map_indexed(fn(i)=>fn(e)=>if domain==3 || (domain==0 && anySlot(e.vertices,scope)) ||
+        (domain==1 && enabled(scope,i)) || (domain==2 && anySlot(e.faces,scope)) {edgeIssue(e)} else {0});
+}
+
+
+// Imported meshes arrive before document validation, with invalid positions,
+// sparse attribute dictionaries and protected source IDs. Keys are interned
+// by the ABI without rounding binary64 coordinates or joint weights.
+pub fn priority(held:List<Bool>)->List<u32> {
+    return slotsOf(held).concat(slotsOf(held.map(fn(b)=>!b)));
+}
+record Alias {index:u32,kept:u32,}
+pub fn weldPlan(keys:List<u32>,held:List<Bool>,valid:List<Bool>,weld:Bool)->List<Alias> {
+    let n=length(keys);
+    var exact:Buffer<u32>=buffer_fill(n,n);
+    var rows:Buffer<Alias>=Buffer.empty();
+    for i in priority(held) {
+        let key=keys.at_or(i,0);
+        let prior=exact.at_or(key,n);
+        let keeper=if !enabled(valid,i) {n} else {if weld && !enabled(held,i) && prior<n {prior} else {i}};
+        if prior==n && keeper<n {exact=exact.set(key,i);}
+        rows=rows.push(Alias{index:i,kept:keeper});
+    }
+    return rows.freeze();
+}
+record ImportedFace {indices:List<u32>,validMaterial:Bool,}
+record FaceDecision {ids:List<u32>,error:u32,}
+fn inspectImport(row:ImportedFace,aliases:List<u32>,points:List<r.Point>)->FaceDecision {
+    let n=length(aliases);
+    let ids=row.indices.map(fn(i)=>aliases.at_or(i,n));
+    if hasSlot(ids,n) {return FaceDecision{ids:ids,error:1};}
+    let a=ids.at_or(0,n);
+    let b=ids.at_or(1,n);
+    let c=ids.at_or(2,n);
+    if a==b || b==c || a==c {return FaceDecision{ids:ids,error:2};}
+    let u=r.sub(hp(points,b),hp(points,a));
+    let v=r.sub(hp(points,c),hp(points,a));
+    let scale=r.max(m.largest(u),m.largest(v));
+    if scale==0f64 || m.largest(r.cross(r.scale(u,1f64/scale),r.scale(v,1f64/scale)))<1e-10f64 {
+        return FaceDecision{ids:ids,error:3};
+    }
+    return FaceDecision{ids:ids,error:if row.validMaterial {0} else {4}};
+}
+pub fn importFaces(rows:List<ImportedFace>,aliases:List<u32>,points:List<r.Point>)->List<FaceDecision> {
+    return rows.map(fn(row)=>inspectImport(row,aliases,points));
+}
+record FaceKey {shape:u32,signature:u32,}
+record Duplicate {first:u32,action:u32,}
+pub fn duplicateFaces(keys:List<FaceKey>)->List<Duplicate> {
+    let n=length(keys);
+    var prior:Buffer<u32>=buffer_fill(n,n);
+    var out:Buffer<Duplicate>=Buffer.empty();
+    var i:u32=0;
+    for key in keys {
+        let first=prior.at_or(key.shape,n);
+        if first==n {prior=prior.set(key.shape,i);}
+        let same=keys.at_or(first,key).signature==key.signature;
+        out=out.push(Duplicate{first:first,action:if first==n {0} else {if same {1} else {2}}});
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn unusedVertices(ids:List<u32>,held:List<Bool>,faces:List<List<u32>>)->List<u32> {
+    var used:Buffer<Bool>=buffer(held);
+    for face in faces {for id in face {used=used.set(id,true);}}
+    let keep=used.freeze();
+    return ids.filter(fn(id)=>!enabled(keep,id));
+}
+
+// Each iteration either seeds a new component or visits a queued face.
+// Components keep the first face fixed on a tie and otherwise flip the
+// smaller side. Contradictions are reported once, in first discovery order.
+record Orientation {queue:Buffer<u32>,signs:Buffer<u32>,cursor:u32,end:u32,seed:u32,
+    start:u32,reversed:u32,conflicts:Buffer<u32>,flagged:Buffer<Bool>,}
+fn seedOrientation(s:Orientation)->Orientation {
+    let add=s.signs.at_or(s.seed,1)==0;
+    let queue=if add {s.queue.push(s.seed)} else {s.queue};
+    let signs=if add {s.signs.set(s.seed,1)} else {s.signs};
+    return Orientation{queue:queue,signs:signs,cursor:s.cursor,end:if add {s.end+1} else {s.end},
+        seed:s.seed+1,start:s.cursor,reversed:0,conflicts:s.conflicts,flagged:s.flagged};
+}
+fn visitOrientation(s:Orientation,links:List<List<u32>>,edges:List<EdgeCheck>,minimize:Bool)->Orientation {
+    let face=s.queue.at_or(s.cursor,0);
+    let sign=s.signs.at_or(face,1);
+    var queue:Buffer<u32>=s.queue;
+    var signs:Buffer<u32>=s.signs;
+    var end:u32=s.end;
+    var flagged:Buffer<Bool>=s.flagged;
+    var conflicts:Buffer<u32>=s.conflicts;
+    for i in nearby(links,face) {
+        let edge=edges.at_or(i,EdgeCheck{vertices:[],faces:[],directions:[]});
+        if length(edge.faces)==2 {
+            let other=otherEnd(edge.faces,face);
+            let wanted=if edgeIssue(edge)==2 {3-sign} else {sign};
+            let found=signs.at_or(other,0);
+            if found==0 {
+                signs=signs.set(other,wanted);
+                queue=queue.push(other);
+                end=end+1;
+            } else {
+                if found!=wanted && !flagged.at_or(i,true) {
+                    flagged=flagged.set(i,true);
+                    conflicts=conflicts.push(i);
+                }
+            }
+        }
+    }
+    let reversed=s.reversed+(sign-1);
+    if minimize && s.cursor+1==end && reversed*2>end-s.start {
+        for offset in profile.indices(end-s.start) {
+            let id=queue.at_or(s.start+offset,0);
+            let old=signs.at_or(id,1);
+            signs=signs.set(id,3-old);
+        }
+    }
+    return Orientation{queue:queue,signs:signs,cursor:s.cursor+1,end:end,seed:s.seed,start:s.start,
+        reversed:reversed,conflicts:conflicts,flagged:flagged};
+}
+record OrientationPlan {flipped:List<u32>,conflicts:List<u32>,nonManifold:List<u32>,}
+pub fn orientFaces(n:u32,edges:List<EdgeCheck>)->OrientationPlan {
+    let links=inverseLinks(edges.map(fn(e)=>e.faces),n);
+    let initial=Orientation{queue:Buffer.empty(),signs:buffer_fill(n,0),cursor:0,end:0,seed:0,
+        start:0,reversed:0,conflicts:Buffer.empty(),flagged:buffer_fill(length(edges),false)};
+    let plan=repeat_until(n+n,initial,fn(s)=>s.cursor==n,fn(i)=>fn(s)=>
+        if s.cursor==s.end {seedOrientation(s)} else {visitOrientation(s,links,edges,true)});
+    return OrientationPlan{flipped:slotsOf(plan.signs.freeze().map(fn(sign)=>sign==2)),
+        conflicts:plan.conflicts.freeze(),nonManifold:slotsOf(edges.map(fn(e)=>edgeIssue(e)==1))};
+}
+
+
+pub fn orientFrom(n:u32,edges:List<EdgeCheck>,anchor:u32)->OrientationPlan {
+    let links=inverseLinks(edges.map(fn(e)=>e.faces),n);
+    let initial=Orientation{queue:buffer([anchor]),signs:buffer_fill(n,n-n).set(anchor,1),cursor:0,end:1,seed:0,
+        start:0,reversed:0,conflicts:Buffer.empty(),flagged:buffer_fill(length(edges),false)};
+    let plan=repeat_until(n,initial,fn(s)=>s.cursor==s.end,fn(i)=>fn(s)=>visitOrientation(s,links,edges,false));
+    return OrientationPlan{flipped:slotsOf(plan.signs.freeze().map(fn(sign)=>sign==2)),
+        conflicts:plan.conflicts.freeze(),nonManifold:[]};
+}
+pub fn repairSeam(sides:List<UVSide>)->Bool {return uvSeam(SelectionEdge{seam:false,sides:sides});}
+pub fn sameRepairUV(a:UV,b:UV)->Bool {return !seamDifferent(a,b);}
+record RingEdit {changed:Bool,collapsed:Bool,keep:List<u32>,merged:List<Join>,}
+fn weldRing(ids:List<u32>,removed:List<Bool>,keeper:u32)->RingEdit {
+    if !anySlot(ids,removed) {return RingEdit{changed:false,collapsed:false,keep:[],merged:[]};}
+    let ring=ids.map(fn(i)=>if enabled(removed,i) {keeper} else {i});
+    let count=length(ring.filter(fn(i)=>i!=keeper))+1;
+    var kept:Buffer<u32>=Buffer.empty();
+    var merged:Buffer<Join>=Buffer.empty();
+    var last:u32=0;
+    var size:u32=0;
+    for i in profile.indices(length(ids)) {
+        if i>0 && ring.at_or(last,0)==ring.at_or(i,0) {merged=merged.push(Join{a:i,b:last});}
+        else {kept=kept.push(i); last=i; size=size+1;}
+    }
+    let ends=size>1 && ring.at_or(0,0)==ring.at_or(last,0);
+    if ends {merged=merged.push(Join{a:last,b:0});}
+    return RingEdit{changed:true,collapsed:count<3,keep:kept.freeze().filter(fn(i)=>!ends || i!=last),merged:merged.freeze()};
+}
+pub fn weldRings(rows:List<List<u32>>,removed:List<Bool>,keeper:u32)->List<RingEdit> {
+    return rows.map(fn(ids)=>weldRing(ids,removed,keeper));
+}
+pub fn weightAverage(values:List<f64>)->f64 {return weightTotal(values)/f64_from_u32(length(values));}
+pub fn reverseRing(n:u32)->List<u32> {return profile.indices(n).map(fn(i)=>if i==0 {0} else {n-i});}
+pub fn diagonalOrder(a:List<u32>,b:List<u32>)->List<u32> {
+    return profile.indices(4).filter(fn(i)=>!hasSlot(a,i) || !hasSlot(b,i));
+}
+pub fn sharedCorners(a:List<u32>,b:List<u32>)->List<u32> {return a.filter(fn(i)=>hasSlot(b,i));}
+pub fn guideNormal(origin:r.Point,end:r.Point,axis:r.Point)->r.Point {
+    let along=direction(r.sub(end,origin));
+    let normal=m.mad(axis,along,-r.dot(axis,along));
+    return if m.len(normal)<=1e-8f64*m.len(axis) {r.zero()} else {normal};
+}
+record Movement {after:r.Point,delta:r.Point,distanceBefore:f64,distanceAfter:f64,moved:Bool,}
+pub fn straighten(p:r.Point,origin:r.Point,axis:r.Point,pinned:Bool)->Movement {
+    let d=distanceToPlane(p,origin,axis);
+    let tolerance=32f64*2.220446049250313e-16f64*m.len(r.sub(p,origin));
+    let q=if pinned || m.abs(d)<=tolerance {p} else {m.mad(p,axis,-d)};
+    return Movement{after:q,delta:r.sub(q,p),distanceBefore:d,distanceAfter:distanceToPlane(q,origin,axis),moved:q.x!=p.x || q.y!=p.y || q.z!=p.z};
+}
+pub fn maxDeviation(ds:List<f64>)->f64 {return foldl(ds,0f64,fn(d)=>fn(v)=>r.max(v,m.abs(d)));}
+pub fn bendDegrees(a:r.Point,b:r.Point)->f64 {return numeric.acos(m.clamp(r.dot(a,b),-1f64,1f64))*180f64/3.141592653589793f64;}
+
+pub fn diagonalMidpoint(a:r.Point,b:r.Point)->r.Point {return m.lerp(a,b,0.5f64);}
+pub fn uvMidpoint(a:UV,b:UV)->UV {return UV{x:(a.x+b.x)*0.5f64,y:(a.y+b.y)*0.5f64};}
+
+
+record ChartFrame {origin:r.Point,u:r.Point,v:r.Point,axis:r.Point,size:f64,}
+record Coordinate {x:f64,y:f64,distance:f64,}
+pub fn chartFrame(a:r.Point,b:r.Point,c:r.Point)->ChartFrame {
+    let u=r.sub(b,a);
+    let v=r.sub(c,a);
+    let raw=r.cross(u,v);
+    return ChartFrame{origin:a,u:u,v:v,axis:direction(raw),size:m.len(raw)};
+}
+pub fn coordinates(f:ChartFrame,p:r.Point)->Coordinate {
+    let d=r.sub(p,f.origin);
+    return Coordinate{x:r.dot(r.cross(d,f.v),f.axis)/f.size,y:r.dot(r.cross(f.u,d),f.axis)/f.size,distance:r.dot(d,f.axis)};
+}
+pub fn chartSpan(f:ChartFrame,ps:List<r.Point>)->f64 {
+    return foldl(ps,0f64,fn(p)=>fn(v)=>r.max(v,m.len(r.sub(f.origin,p))));
+}
+pub fn chartBlend(a:List<f64>,b:List<f64>,c:List<f64>,x:f64,y:f64)->List<f64> {
+    return a.map_indexed(fn(i)=>fn(v)=>repairAffine(v,b.at_or(i,0f64),c.at_or(i,0f64),x,y));
+}
+pub fn deviation(a:List<f64>,b:List<f64>)->f64 {
+    return maxDeviation(a.map_indexed(fn(i)=>fn(v)=>v-b.at_or(i,0f64)));
+}
+pub fn deviates(a:List<f64>,b:List<f64>,c:List<f64>,actual:List<f64>,x:f64,y:f64)->Bool {
+    let ds=a.map_indexed(fn(i)=>fn(s)=>actual.at_or(i,0f64)-s-x*(b.at_or(i,0f64)-s)-y*(c.at_or(i,0f64)-s));
+    return maxDeviation(ds)>1e-6f64;
+}
+pub fn rotateRing(n:u32,start:u32)->List<u32> {
+    return profile.indices(n).map(fn(i)=>if i+start<n {i+start} else {i+start-n});
+}
+pub fn uvDelta(a:UV,b:UV)->List<f64> {return [a.x-b.x,a.y-b.y];}
+
 // BEGIN raised mesh expressions
 // Generated by scripts/raising/portmesh.mjs
 pub fn validDegrees(web_local_0:f64)->Bool {
@@ -1371,6 +1691,12 @@ return number.add(web_local_1,numeric.min(number.subtract(web_local_2,f64_from_b
 let web_local_7:f64=choose((web_local_5==f64_from_bits(4611686018427387904)),web_local_2,number.multiply(f64_from_bits(4611686018427387904),web_local_2));
 let web_local_8:f64=number.remainder(number.add(number.remainder(web_local_6,web_local_7),web_local_7),web_local_7);
 return number.add(web_local_1,choose((web_local_8<web_local_2),web_local_8,number.subtract(number.subtract(web_local_7,f64_from_bits(4607182418800017408)),web_local_8)));
+}
+pub fn triangleQuality(web_local_0:f64,web_local_1:f64)->f64 {
+return numeric.min(f64_from_bits(4607182418800017408),number.divide(number.multiply(number.multiply(f64_from_bits(4611686018427387904),sqrt(f64_from_bits(4613937818241073152))),web_local_0),web_local_1));
+}
+pub fn repairAffine(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64)->f64 {
+return number.add(number.add(web_local_0,number.multiply(web_local_3,number.subtract(web_local_1,web_local_0))),number.multiply(web_local_4,number.subtract(web_local_2,web_local_0)));
 }
 pub fn spline0(web_local_0:f64)->f64 {
 return number.divide(numeric.pow(number.subtract(f64_from_bits(4607182418800017408),web_local_0),f64_from_bits(4613937818241073152)),f64_from_bits(4618441417868443648));

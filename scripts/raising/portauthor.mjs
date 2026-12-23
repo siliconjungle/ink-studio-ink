@@ -699,6 +699,9 @@ function literalTable(file,name){
   const tree=parse(source(file));
   function read(node){
     if(ts.isStringLiteral(node))return node.text;
+    if(ts.isNumericLiteral(node))return Number(node.text);
+    if(ts.isPrefixUnaryExpression(node)&&node.operator===ts.SyntaxKind.MinusToken&&ts.isNumericLiteral(node.operand))
+      return -Number(node.operand.text);
     if(ts.isArrayLiteralExpression(node))return node.elements.map(read);
     if(ts.isObjectLiteralExpression(node))return Object.fromEntries(node.properties.map(p=>{
       if(!ts.isPropertyAssignment(p)||!ts.isIdentifier(p.name))throw Error('Expected a named field');
@@ -873,3 +876,151 @@ export function installPropertyPlan(I,K,services,provide){
   provide('KIT.authoring.customProperties.plan',plan,{partial:true});
 }
 `);
+
+{
+const physical='p90-asset-materials',environment='p94-environment-packs';
+const rules=literalTable(physical,'rules');
+const limits=Object.entries(rules).flatMap(([group,rule])=>
+  Object.entries(Array.isArray(rule)?{'':rule}:rule).map(([field,[lo,hi]])=>
+    '    if group=="'+group+'" && field=="'+field+'" {return within(value,'+lo+'f64,'+hi+'f64,wet);}'));
+catalog('Schema',[
+  ['materials','()=>'+JSON.stringify(Object.keys(rules)),[]],
+  ['layers','()=>'+JSON.stringify(Object.keys(rules).filter(key=>!Array.isArray(rules[key]))),[]],
+  ...['fields','lookFields'].map(name=>[name,'()=>'+JSON.stringify(literalTable(environment,name)),[]]),
+  ['blend','(dry,wet,wetness)=>dry*(1-wetness)+wet*wetness',[n,n,n]],
+  ['inRange','(value,min,max)=>Number.isFinite(value)&&value>=min&&value<=max',[n,n,n]],
+  ['imageSize','(w,h,count)=>Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>=1&&h>=1&&w*h<=1048576&&count===w*h*4',[n,n,n]]
+],`
+record Coefficient {dry:f64,wet:f64,pair:Bool,}
+fn within(value:Coefficient,lo:f64,hi:f64,wet:Bool)->Bool {
+    return inRange(value.dry,lo,hi) && (!value.pair || (wet && inRange(value.wet,lo,hi)));
+}
+pub fn property(group:String,field:String,value:Coefficient,wet:Bool)->Bool {
+    if field=="parts" && (value.pair || floor(value.dry)!=value.dry) {return false;}
+${limits.join('\n')}
+    return false;
+}
+pub fn subfields(group:String)->List<String> {
+${Object.entries(rules).filter(([,rule])=>!Array.isArray(rule)).map(([group,rule])=>'    if group=="'+group+'" {return '+JSON.stringify(Object.keys(rule))+';}').join('\n')}
+    return [];
+}
+pub fn shape(group:String,keys:List<String>)->Bool {
+    if length(keys)==0 {return false;}
+    var heat:Bool=false;
+    var conduction:Bool=false;
+    for key in keys {
+        if key=="heatCapacity" {heat=true;}
+        if key=="conductance" {conduction=true;}
+    }
+    if group=="thermal" {return heat==conduction;}
+    if group=="elastic" {return true;}
+${Object.entries(rules).filter(([,rule])=>!Array.isArray(rule)).map(([group,rule])=>'    if group=="'+group+'" {return length(keys)=='+Object.keys(rule).length+';}').join('\n')}
+    return false;
+}
+`);
+}
+// The private validation pipeline includes renderer globals outside load().
+{
+  const file='p94-environment-packs';
+  const binding=rewrite(portion(file,'  function resolveBinding(','  A.environments ='),[
+    ['parts(target,fields)','rendererSettings(target)'],
+    ['!revision(value.revision)',"value.revision!==undefined&&!I.revision(num(value.revision))"],
+    ['if (!entry)',"if (I.lookup(!!entry,false,true)===1)"],
+    ['value.revision !== undefined && value.revision !== installed','I.lookup(true,value.revision!==undefined,value.revision===installed)===2']
+  ]);
+  writeFileSync('web/portauthor-environment.mjs',banner+`
+export function environmentBindings(original,services){
+  // Run the private renderer checks through apply with pre-resolved data.
+  // Using a local catalog avoids repeating caller-owned reads or freezing settings.
+  const renderer=original('KIT').authoring.environments;
+  function validate(source,palette){
+    const environment={id:'local/validation',settings:source};
+    renderer.apply({look:source.look},environment.id,{getEnvironment:()=>({environment})},palette);
+  }
+  const {I,num,merge,freeze,claims,namespaced,settings,resolveImages,rendererSettings}=services;
+`+binding.trimEnd()+`
+  return {bind,apply};
+}
+`);
+}
+
+// Keep public callback order, frame ownership and scene mutation in the
+// adapter. Use dense IDs for unbounded string-set diffs and joint lists.
+{
+  const file='p91a-asset-revisions',gltf='p91b-gltf-asset-revisions';
+  const asset=rewrite(portion(file,'  const record =','  function frameChanged('),[
+    ['Number.isSafeInteger(value) && value > 0','I.revision(num(value))'],
+    ['new Set(ids).size !== ids.length','!I.distinct(intern(ids))'],
+    ['list.length > 32','!I.validCount(list.length)'],
+    ['const exists = inventory[groups[kind]].includes(target);','const exists = I.resolution(kind,target,inventory[groups[kind]]);'],
+    ["const resolved = kind === 'material'","const resolved = exists === 1"]
+  ]);
+  const preview=rewrite(portion(file,'  function preview(','  K.authoring.assetRevisions ='),[
+    [portion(file,'      return [group, { retained:', '    }));\n    const blockers'),
+      '      return [group, changes(old,incoming)];\n'],
+    [portion(file,'      const status = bound ?', '      return { id, kind:'),
+      `      const {status,blocked,changed} = I.binding(wasBound,bound,binding.required,frame(binding.resolved),frame(updated?.resolved));
+      if (blocked) blockers.push({ code: 'missing-required-binding', binding: id });
+`],
+    ['frameChanged(binding.resolved, updated?.resolved)','changed'],
+    ["binding.required && binding.status !== 'bound'","I.required(!!binding.required,binding.status==='bound')"],
+    ['ids.has(mesh.id) || occupied.has(key) || mesh.objectId !== key || mesh.partId !== entry.part.part',
+      'I.collides(ids.has(mesh.id),occupied.has(key),mesh.objectId===key,mesh.partId===entry.part.part)']
+  ]);
+  const locators=rewrite(portion(gltf,'  const extras =','  K.authoring.gltfAssetRevisions ='),[
+    ['matrix[3] !== 0 || matrix[7] !== 0 || matrix[11] !== 0 || matrix[15] !== 1',
+      '!I.affine(num(matrix[3]),num(matrix[7]),num(matrix[11]),num(matrix[15]))'],
+    ['[matrix[0], matrix[4], matrix[8], matrix[1], matrix[5], matrix[9], matrix[2], matrix[6], matrix[10]]',
+      'I.axes(Array.from(matrix.slice(0,11),num))'],
+    ['const manifest = K.authoring.assetRevisions.manifest(raw);','const manifest = readManifest(raw);'],
+    [portion(gltf,'    const located =','    const parts = new Map();'),
+      `    const names=Object.keys(manifest.parts),indices=new Map(names.map((name,i)=>[name,i]));
+    const ids=new Map();
+    intern(pose.map(row=>row.id),ids);
+    const rows=pose.map(node=>{
+      const {partId,socketId,boneId}=extras(document.nodes[node.id])??{};
+      return {id:ids.get(node.id),parent:ids.get(node.parent)??pose.length,
+        part:indices.get(partId)??names.length,tagged:partId!==undefined,
+        mesh:node.mesh!==undefined,marker:socketId!==undefined||boneId!==undefined};
+    });
+    const layout=I.locate(rows,names.length);
+    if(layout.invalid<rows.length)throw new RangeError('Invalid or duplicate part ID on glTF node '+pose[layout.invalid].id);
+    const markers=names.map(()=>[]);
+    for(const {owner,index} of layout.markers)markers[owner].push(pose[index].id);
+`],
+    ['located.get(id)','pose[layout.located[indices.get(id)]]'],
+    ['markers.get(id)','markers[indices.get(id)]'],
+    [portion(gltf,"typeof material !== 'string'",")\n          throw new RangeError('Part ' + id + ' has an unknown or ambiguous"),
+      "!I.slot(typeof material==='string' && spec.materials.includes(material),materialById.has(material),materialById.get(material)===primitive.material)"],
+    [portion(gltf,'joints.some(marker',")\n        throw new RangeError('Part ' + id + ' has invalid joints"),
+      '!I.joints(Array.from(joints,marker=>nodes.has(marker)),node.skin!==undefined,intern(joints))'],
+    ["typeof key !== 'string' || !allowed.includes(key) || identified.has(key)",
+      "!I.marker(typeof key==='string' && allowed.includes(key),identified.has(key))"]
+  ]);
+  writeFileSync('web/portauthor-revisions.mjs',banner+`
+const num=x=>typeof x==='number'?x:NaN;
+function intern(values,keys=new Map()){
+  return Array.from(values,value=>{
+    if(!keys.has(value))keys.set(value,keys.size);
+    return keys.get(value);
+  });
+}
+export function installRevisions(I,K,provide){
+  const groups=${JSON.stringify(literalTable(file,'groups'))};
+  const format='ink-studio/asset-revision';
+  const name=value=>typeof value==='string'&&value.length<=128&&I.name(value,Array.from(value,c=>c.charCodeAt(0)));
+  const frame=value=>value?.matrix?[...value.position,...value.matrix]:[];
+  function changes(old,incoming){
+    const keys=new Map(),out=I.elements(intern(old,keys),intern(incoming,keys));
+    const names=[...keys.keys()];
+    return Object.fromEntries(Object.entries(out).map(([key,ids])=>[key,ids.map(i=>names[i])]));
+  }
+`+asset+preview+`  const readManifest=manifest;
+`+locators+`  const assetRevisions={manifest,placements,resolve,preview,replace,checkScene,install};
+  const gltfAssetRevisions={describe,affineFrame:aligned};
+  for(const [domain,methods] of Object.entries({assetRevisions,gltfAssetRevisions}))
+    for(const [name,fn] of Object.entries(methods))
+      provide('KIT.authoring.'+domain+'.'+name,fn,{partial:name!=='manifest'});
+}
+`);
+}

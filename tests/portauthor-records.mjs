@@ -81,6 +81,14 @@ p.stored({id:'roof',properties:local},{});
 const links=[['a',{propertyValues:{wet:false,kind:'wall',height:1,color:[.1,.2]},propertySources:{wet:'prefab',kind:'project',color:'instance'}}],
   ['b',{propertyValues:{wet:false,kind:'roof',color:[.1,.2]},propertySources:{wet:'project'}}]];
 p.combine(links);p.combine([]);p.combine([['x',{}]]);
+{
+const nested={parts:['arch',{pin:3}],material:'bronze'};
+const values={a:nested,aa:{a:undefined},Z:[3],'😀':1,'\ue000':2,x:false,zz:{},q:null};
+const other={a:{material:'bronze',parts:['arch',{pin:3}]},aa:{b:undefined},Z:{0:3},'😀':3,'\ue000':4,x:null,zz:{y:1},q:null};
+const combined=p.combine([['door',{propertyValues:values,propertySources:{a:'instance'}}],['gate',{propertyValues:other}]]);
+assert.equal(combined.values.a,nested);
+assert.deepEqual(combined.differences.map(x=>x.property),['Z','aa','x','zz','😀','\ue000']);
+}
 assert.equal(called.size,11);
 services.world.selector=original.KIT.world.data.selector;
 installPropertyPlan(I,original.KIT,services,(path,fn,{partial})=>{

@@ -131,6 +131,17 @@ for(const options of [undefined,{kind:'rain',n:6,wind:[1,.5],seed:-5},{kind:'rai
     return [f(b,options),calls];
   });
 }
+for(const kind of ['snow','rain','leaf'])pair('KIT.weather.fall',f=>{
+  const calls=[],fail=Error('ground callback stopped');
+  let query=0;
+  const B={P:[2,3,4,5],count:()=>0,disc:(...args)=>calls.push(['disc',...args]),stick:(...args)=>calls.push(['stick',...args])};
+  assert.throws(()=>f(B,{kind,seed:9,n:12,ground(x,z){
+    calls.push(['ground',x,z]);
+    if(++query===7)throw fail;
+    return query%3?0:9;
+  }}),e=>e===fail);
+  return calls;
+});
 const atmosphere='KIT.atmosphere.';
 const min=[-1,-2,-3],max=[3,2,1],bounds={min,max},field={bounds,sample:()=>1};
 const shape={fog:{bottom:-2,top:3},sphere:{at:min,radius:1},box:bounds,shaft:{from:min,to:max,radius:.5},
@@ -270,6 +281,13 @@ for(const direction of [[1,0,0],[0,1,0],[0,0,1],[0,.6,.8],...Array.from({length:
   check(trace,media,[0,0,0],direction,Infinity);
 }
 check(trace,[],min,max,10);
+for(const result of [Array,Float32Array,Float64Array]){
+  pair(trace,f=>{
+    const ranges=Array.from({length:31},(_,i)=>[i%4,5+i%3,media[i%3]]);
+    const counters={traces:0,boundsCacheHits:0,analyticSegments:0};
+    return [f(media,min,max,20,new result(4),{rayBounds:{ranges},counters}),counters];
+  });
+}
 check(trace,load(atmosphere+'prepare')([{type:'field',field}]),[0,0,0],[0,0,1],5,undefined,{});
 for(const s of [null,undefined,{}, {paletteField:{reflections:false},sun:[1,2,3]}, {paletteField:{reflections:true}}]){
   pair(sky+'forReflection',f=>{const result=f(s);return [result,result===s];});

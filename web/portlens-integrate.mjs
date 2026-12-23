@@ -39,14 +39,15 @@ export function integration(I,addLocal){
       result[3]=numberValue(next.trans);
     }
     const entry = segments[0]?.[0] ?? 0;
-    const exit=Math.min(stop,segments.at(-1)?.[0]??stop);
+    const bounds=I.bounds(entry,+stop,+(segments.at(-1)?.[0]??stop),maxSteps,options.depthOffset??0,options.axial??1);
+    const exit=numberValue(bounds.exit);
     const cutRay=exit>entry ? cutouts?.fog?.ray(origin,direction,entry,exit) : null;
     const exposureLength=exposure?.fogDistance && ((a,b)=>exposure.fogDistance(origin,direction,a,b));
     const effectiveLength = cutRay ? (a,b) => cutRay.distance(a,b,exposureLength) : exposureLength;
-    const depthZero = (options.depthOffset ?? 0) / (options.axial ?? 1);
+    const depthZero=numberValue(bounds.zero);
     function paletteColor(volume, color, depth, altitude) {
       const field = volume.paletteField;
-      return field ? field.apply(field.source === 'altitude' ? altitude : Math.max(0, depth - depthZero), color, tint) : color;
+      return field ? field.apply(field.source === 'altitude' ? altitude : numberValue(I.paletteDepth(depth,depthZero)), color, tint) : color;
     }
     function fieldColor(volume, bandColor, value, depth, x, y, z, visibility, gain, strike) {
       const base = paletteColor(volume, bandColor ?? mediumColor(volume, value), depth, y);
@@ -56,8 +57,23 @@ export function integration(I,addLocal){
       } else light.fill(volume.lit ? gain : 1);
       write(light,I.color(p(base),p(light),p(volume.emissiveRgb),volume.emissiveGain,flashColor(strike),!!volume.lit));
     }
-    const rateFloor = (exit - entry) / maxSteps;
+    const rateFloor=numberValue(bounds.rate);
     const hasField = segments.some(([, volume]) => volume.type === 'field' || volume.lit || volume.densityField || volume.depthBand?.sample);
+    // Intermediate writes into lower precision buffers round after each
+    // segment, so keep those buffers and sampling callbacks on the step path.
+    if(!hasField&&!flash&&!cloudShadow&&!effectiveLength&&(Array.isArray(result)||result instanceof Float64Array)
+        && !segments.some(([,v])=>v.paletteField||(!extinctionOnly&&!v.rgb))){
+      const ids=new Map();
+      const events=segments.map(([at,v,sign])=>{
+        if(!ids.has(v))ids.set(v,ids.size);
+        return {at,id:ids.get(v),enter:sign>0,density:v.density,rgb:extinctionOnly?zero:p(v.rgb)};
+      });
+      const ray=I.analyticRay(events,options.fogScale??1,!!extinctionOnly);
+      if(counters&&ray.segments)counters.analyticSegments+=ray.segments;
+      write(result,ray.rgb);
+      result[3]=numberValue(ray.trans);
+      return result;
+    }
     for (const [end, volume, sign] of segments) {
       if (hasField && result[3] < .001) break;
       if (active.size && end > last) {
@@ -75,10 +91,9 @@ export function integration(I,addLocal){
           if (counters) counters.analyticSegments++;
           if (cloudShadow) {
             // Sample the changing light along the segment while keeping analytic extinction.
-            const step = (end - last) / 4;
-            for (let i = 0; i < 4; i++) {
-              const length = effectiveLength?.(last+i*step,last+(i+1)*step) ?? step;
-              blend(density, length, extinctionOnly ? 1 : I.dim(cloudVisibility(last + (i + .5) * step)));
+            for(const slice of I.shadows(last,end)){
+              const length=effectiveLength?.(slice.start,slice.end)??slice.step;
+              blend(density,length,extinctionOnly?1:I.dim(cloudVisibility(slice.mid)));
             }
           } else blend(density, effectiveLength?.(last,end) ?? end-last);
         } else {
@@ -115,8 +130,8 @@ export function integration(I,addLocal){
             const visibility = extinctionOnly || stochastic ? 1 : cloudShadow?.(x, y, z) ?? 1;
             const gain = I.dim(visibility);
             const strike = !extinctionOnly && !stochastic && flash?.light(x, y, z);
-            const mist = (exposure?.fog?.(x,y,z) ?? 1) *
-              (cutRay ? cutRay.distance(t,t+distance)/distance : 1);
+            const mist=numberValue(I.mist(exposure?.fog?.(x,y,z)??1,!!cutRay,
+              cutRay?cutRay.distance(t,t+distance):0,distance));
             let density = 0;
             rgb.fill(0);
             for (let i=0;i<volumes.length;i++) {

@@ -6,12 +6,21 @@ const text=value=>typeof value==='string'?value:'';
 const own=(obj,key)=>obj!=null&&Object.hasOwn(obj,key);
 const enumKeys=obj=>Object.keys(obj??{});
 const scopes=['project','prefab','instance'];
-const equal=(a,b)=>{
-  if(a===b)return true;
-  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
-  const keys=Object.keys(a);
-  return keys.length===Object.keys(b).length&&keys.every(key=>own(b,key)&&equal(a[key],b[key]));
-};
+const kind=x=>Array.isArray(x)?2:record(x)?1:0;
+function valueSlots(a,b){
+  const rows=[];
+  function marshal(x,y,present){
+    const identical=x===y,left=kind(x),right=kind(y);
+    const keys=!identical&&left&&right?Object.keys(x):[];
+    rows.push({identical,present,left,right,leftSize:keys.length,rightSize:!identical&&left&&right?Object.keys(y).length:0});
+    for(const key of keys){
+      const has=own(y,key);
+      marshal(x[key],has?y[key]:undefined,has);
+    }
+  }
+  marshal(a,b,true);
+  return rows;
+}
 
 export function graphOrder(I,names,links){
   const index=new Map(names.map((name,i)=>[name,i]));
@@ -21,6 +30,7 @@ export function graphOrder(I,names,links){
 }
 
 export function recordServices(I){
+  const equal=(a,b)=>I.sameValue(valueSlots(a,b));
   const id=value=>typeof value==='string'&&I.worldName(value);
   const named=value=>typeof value==='string'&&I.named(value);
   function clone(value,path){
@@ -159,7 +169,9 @@ export function recordServices(I){
     return Object.fromEntries([...keys,...Object.getOwnPropertySymbols(copy)].map(k=>[k,k==='properties'?values:copy[k]]));
   }
   function combine(links){
-    const keys=[...new Set(links.flatMap(([,link])=>enumKeys(link.propertyValues)))].sort();
+    const names=[...new Set(links.flatMap(([,link])=>enumKeys(link.propertyValues)))];
+    const units=names.map(name=>Array.from({length:name.length},(_,i)=>name.charCodeAt(i)));
+    const keys=I.orderedKeys(units).map(i=>names[i]);
     const decisions=I.combine(keys.map(k=>links.map(([,link])=>({
       same:equal(link.propertyValues?.[k],links[0][1].propertyValues?.[k]),scope:text(link.propertySources?.[k])}))));
     const values=[],differences=[];

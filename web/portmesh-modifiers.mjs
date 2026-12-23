@@ -2,23 +2,8 @@ import {limitSurface} from './portmesh-limit.mjs';
 import {point as pack,xyz as unpack} from './geometry-values.mjs';
 import {record,context,crossesWinding,pair,subdivision} from './portmesh-subdivision.mjs';
 
-export function modifiers(I,topology,meshes,K,readDocument){
-  // Studio tracks immutable documents in a private WeakSet shared with its editors.
-  const {clone,freeze}=K.procedural.data;
-  const {run,subdivide}=subdivision(I,topology,readDocument);
-  const point=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
+export function facingChanges(I){
   const area=points=>I.polygon(points.map(pack),pack(points[0]));
-  function unit(v,label){
-    const length=Math.hypot(...v);
-    if(!Number.isFinite(length)||!length)throw new TypeError(label+' needs a finite nonzero direction');
-    return unpack(I.direction(pack(v)));
-  }
-  function viewDirection(raw){
-    if(raw===undefined)return;
-    const length=Math.hypot(...raw);
-    if(!Number.isFinite(length)||!length)throw new TypeError('viewFrom needs a nonzero XYZ direction');
-    return unpack(I.unitNormal(pack(raw))).map(x=>x||0);
-  }
   function describeFacing(doc, viewFrom) {
     const vertices = new Map(doc.vertices.map(row=>[row.id,row.position]));
     const faces = new Map(doc.faces.map(row=>[row.id,row]));
@@ -38,6 +23,27 @@ export function modifiers(I,topology,meshes,K,readDocument){
     return pairs.map(({from,to=from})=>({face:to,...(from!==to && {source:from}),before:previous(from),after:next(to)}));
   }
 
+  return changes;
+}
+
+export function modifiers(I,topology,meshes,K,readDocument){
+  // Studio tracks immutable documents in a private WeakSet shared with its editors.
+  const {clone,freeze}=K.procedural.data;
+  const {run,subdivide}=subdivision(I,topology,readDocument);
+  const point=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
+  const area=points=>I.polygon(points.map(pack),pack(points[0]));
+  function unit(v,label){
+    const length=Math.hypot(...v);
+    if(!Number.isFinite(length)||!length)throw new TypeError(label+' needs a finite nonzero direction');
+    return unpack(I.direction(pack(v)));
+  }
+  function viewDirection(raw){
+    if(raw===undefined)return;
+    const length=Math.hypot(...raw);
+    if(!Number.isFinite(length)||!length)throw new TypeError('viewFrom needs a nonzero XYZ direction');
+    return unpack(I.unitNormal(pack(raw))).map(x=>x||0);
+  }
+  const changes=facingChanges(I);
   const name = value => typeof value === 'string' && value.trim().length > 0;
   const positive = n => Number.isFinite(n) && I.positiveValue(n);
   const bool = n => typeof n === 'boolean';

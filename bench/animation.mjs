@@ -12,6 +12,14 @@ export function workloads(add){
       return frame.tick+frame.endSample-frame.firstSample;
     };
   },128));
+  add(...setup('Animation / parent clocks, cues and fixed steps',K=>{
+    const clocks=K.timeDomains.create({domains:{animation:{parent:'simulation',fps:24},camera:{parent:'animation'}}});
+    return i=>{
+      if(i%30===0)clocks.hold('animation',.05);
+      clocks.advance(dt);
+      return clocks.read('simulation').tick+clocks.read('camera').sampleTime;
+    };
+  },128));
   add(...setup('Animation / two-bone IK',K=>i=>{
     const {mid,tip}=K.ik2(zeros,track(i),.58,.52,axis);
     return mid[1]+tip[0];

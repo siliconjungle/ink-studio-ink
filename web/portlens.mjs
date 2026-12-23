@@ -1,3 +1,6 @@
+import {scan} from './portlens-scan.mjs';
+import {stages,contract} from './portlens-stages.mjs';
+import {rig,graph,outputs,controller} from './portlens-frames.mjs';
 import {camera} from './portlens-camera.mjs';
 import {staging} from './portlens-staging.mjs';
 import {reflections,detail,proxy} from './portlens-reflection.mjs';
@@ -11,6 +14,7 @@ import {caustics} from './portlens-caustic.mjs';
 import {integration} from './portlens-integrate.mjs';
 import {bounce,rules} from './portlens-bounce.mjs';
 import {emission} from './portlens-emission.mjs';
+import {rendering} from './portlens-render.mjs';
 import {media} from './portlens-media.mjs';
 
 export function installCamera({ink,provide,original}){
@@ -106,7 +110,40 @@ export function installEmission({ink,original,provide},areaAPI){
   for(const [name,fn] of Object.entries(api))
     provide('EmissiveFinishes.'+name,fn,{partial:name==='applyGlow'});
 }
+export function installRendering({ink,provide}){
+  for(const [group,api] of Object.entries(rendering(ink('portlens_render'))))
+    for(const [key,fn] of Object.entries(api))provide('KIT.rendering.'+group+'.'+key,fn);
+}
+export function installFrames({ink,original,provide}){
+  const I=ink('portlens_frames'),K=ink('portlens_motion');
+  const lens=camera(ink('portlens_core'),ink('portlens_scalar'));
+  const api=rig(I,K,lens);
+  for(const [key,fn] of Object.entries(api))provide('KIT.cameraRig.'+key,fn);
+  const stage=staging(ink('portlens_core'),ink('portlens_scalar'),lens,ink('portlens_targets'));
+  for(const [key,fn] of Object.entries(controller(I,original,lens,stage,api.blend)))
+    provide('KIT.cameraRig.'+key,fn,{partial:true});
+  for(const [key,fn] of Object.entries(graph(I,K)))provide('KIT.renderGraph.'+key,fn,{partial:key==='replay'});
+  for(const [key,fn] of Object.entries(outputs(I,original('KIT.renderOutputs.is'))))
+    provide('KIT.renderOutputs.'+key,fn,{partial:true});
+}
+export function installStages({ink,original,provide}){
+  const I=ink('portlens_stages'),api=stages(I,original);
+  const core=ink('portlens_core'),scalar=ink('portlens_scalar'),lens=camera(core,scalar);
+  const stage=staging(core,scalar,lens,ink('portlens_targets'));
+  for(const [key,fn] of Object.entries(api))
+    provide('RenderStages.'+key,fn,{partial:!['stage','blend','describe','repaint'].includes(key)});
+  for(const [key,fn] of Object.entries(contract(I,original,api,lens,stage)))
+    provide('KIT.renderContract.'+key,fn,{partial:!['options','compatibility','requirePortable','hasStages'].includes(key)});
+}
+export function installScan({ink,provide}){
+  for(const [key,fn] of Object.entries(scan(ink('portlens_scan'),ink('portlens_targets'))))
+    provide('KIT.renderGraph.'+key,fn,{partial:['selection','rowTable','effects.settings'].includes(key)});
+}
 export function install(studio){
+  installScan(studio);
+  installStages(studio);
+  installFrames(studio);
+  installRendering(studio);
   installBounce(studio);
   installCaustics(studio);
   const cookieAPI=installCookies(studio);

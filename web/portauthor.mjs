@@ -1,3 +1,5 @@
+import {installRevisions} from './portauthor-revisions.mjs';
+import {installCatalog} from './portauthor-catalog.mjs';
 import {installPropertyPlan} from './portauthor-properties.mjs';
 import {installCache} from './portauthor-cache.mjs';
 import {installGroups} from './portauthor-groups.mjs';
@@ -14,6 +16,8 @@ import {installTiles} from './portauthor-tiles.mjs';
 
 export function install({ink,provide,original}){
   const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
+  installRevisions(ink('portauthor_revisions'),K,provide);
+  installCatalog(ink('portauthor_catalog'),original,provide,records.data);
   installCache(ink('portauthor_cache'),provide);
   installGroups(ink('portauthor_groups'),K.authoring,records.data,provide);
   const paths=installPaths(ink('portauthor_paths'),provide);
