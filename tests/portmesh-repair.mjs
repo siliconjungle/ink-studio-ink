@@ -1,3 +1,4 @@
+import {functions as audit} from '../build/portmesh/audit.mjs';
 import {functions as patch} from '../build/portmesh/patch.mjs';
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
@@ -6,7 +7,7 @@ import {install} from '../web/portmesh.mjs';
 
 const {near,random,report}=suite('Mesh health and repair');
 const T=original.KIT.meshTopology,A={};
-install({ink:key=>{if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
+install({ink:key=>{if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},
   original:key=>key.split('.').reduce((v,k)=>v[k],original),
   provide:(key,fn)=>{if(key.startsWith('KIT.meshTopology.'))A[key.slice(17)]=fn;}});
 function check(name,...args){
@@ -186,4 +187,14 @@ for(const target of [null,{kind:'point',point:[.5,2,-4],space:'world'},{kind:'po
     instance:()=>({target:[5,3,1],instanceKind:'prefab'}),point:()=>({target:[0,8,2],id:'point'})});
 for(const request of [null,{revision:'bad'},{frame:{scale:0}},{target:{kind:'edge',id:edge,from:'other'}},
   {target:{kind:'vertex',id:'bad'}},{target:{kind:'instance',instance:'missing'}}])fails(pivot,solid,request);
+for(const operation of ['union','difference','intersection']){
+  const q={...args(solid,tool,operation),solver:{kind:'sdf',cell:.45,maxCells:8000,
+    probes:[{id:'through',origin:[-1,.46,.57],direction:[1,0,0],distance:4},
+      {id:'inside',origin:[.5,.5,.5],direction:[1,0,0],distance:3}]}};
+  if(operation==='difference')q.cutMaterial='brass';
+  const result=check(boolean,solid,q);
+  assert(result.report.field);
+  if(operation==='union')assert(result.report.diagnostics,JSON.stringify(result.report.issues));
+}
+check(boolean,solid,{...args(solid,tool),solver:{kind:'sdf',cell:.05,maxCells:64}});
 report();

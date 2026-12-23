@@ -329,4 +329,15 @@ export function workloads(add){
       return ring.length+ring[0][0];
     };
   },{minSamples:8});
+  add('sculpt/trace a sampled distance field',({KIT:{procedural:{geometry}}})=>{
+    const values=[];
+    for(let z=-8;z<=8;z++)for(let y=-8;y<=8;y++)for(let x=-8;x<=8;x++)
+      values.push(Math.hypot(x,y,z)/8-.7);
+    const field=geometry.sampledSDF({origin:[-1,-1,-1],shape:[17,17,17],spacing:.125,values});
+    return i=>{
+      const ray={origin:[(i%31-15)/32,.2,2],direction:[0,0,-1]};
+      const hit=field.raycast(ray);
+      return hit.distance+hit.point[0];
+    };
+  },{minSamples:32});
 }

@@ -1,22 +1,7 @@
 import {point,xyz} from './geometry-values.mjs';
 import {record,pair} from './portmesh-subdivision.mjs';
 
-export function healthAPI(I,docs,topology,spatial,freeze){
-  function pairs(rows,padding,cap,visit){
-    const tree=spatial.pointIndex(rows);
-    let count=0;
-    for(const a of rows){
-      if(!a.included)continue;
-      const complete=tree.box(spatial.expand(a.bounds,padding),b=>{
-        const state=I.pairState(a.index,b.index,b.included,a.face!==undefined&&a.face===b.face,count,cap);
-        if(state===2)return false;
-        if(state===1){count++;visit(a,b);}
-      });
-      if(!complete)return {count,complete:false};
-    }
-    return {count,complete:true};
-  }
-
+export function healthAPI(I,docs,topology,kernel){
   return function health(source,options={}){
     if(!record(options,['selection','duplicateDistance','sliverQuality','intersectionTolerance','maxPairs','limit']))
       throw new TypeError('Use mesh health settings');
@@ -31,56 +16,79 @@ export function healthAPI(I,docs,topology,spatial,freeze){
     const scoped=domain=>selection===undefined?null:new Set(topology.select(doc,{from:selection,convert:domain}).ids);
     const vertices=scoped('vertices'),faces=scoped('faces'),domain=selection?.domain;
     const selected=domain==='edges'?scoped('edges'):domain==='faces'?faces:vertices;
-    const findings={nonManifold:[],duplicates:[],winding:[],slivers:[],selfIntersections:[]};
-    const counts=Object.fromEntries(Object.keys(findings).map(k=>[k,0]));
-    function add(key,value){
-      if(++counts[key]<=limit)findings[key].push(value);
-    }
-
     const index=rows=>new Map(rows.map(({id},i)=>[id,i]));
-    const vs=index(doc.vertices),fs=index(doc.faces);
+    // Preserve Studio's UTF-16 order for arbitrary authored names.
+    const sorted=doc.vertices.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const vs=index(sorted),fs=index(doc.faces);
     const corners=new Map(doc.faces.flatMap(f=>f.corners.map(c=>[c.id,c.vertex])));
     const edgeIds=new Map(edges.map((e,i)=>[pair(...e.vertices),i+1]));
     const checks=edges.map(e=>({vertices:e.vertices.map(id=>vs.get(id)),faces:e.uses.map(u=>fs.get(u.face)),
       directions:e.uses.map(u=>corners.get(u.from)===e.vertices[0])}));
-    const flags=I.edgeIssues(checks,['vertices','edges','faces',undefined].indexOf(domain),
-      selected?doc[domain].map(row=>selected.has(row.id)):[]);
-    for(const [i,flag] of flags.entries())if(flag){
-      const e=edges[i];
-      add(flag===1?'nonManifold':'winding',{edge:e.id,vertices:e.vertices,faces:e.uses.map(u=>u.face).sort()});
-    }
-
-    const sorted=doc.vertices.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-    const points=sorted.map(({id,position},index)=>({id,index,included:!vertices||vertices.has(id),
-      p:point(position),bounds:spatial.boxOf([position])}));
-    const duplicates=pairs(points,duplicateDistance,maxPairs,(a,b)=>{
-      const distance=I.duplicateDistance(a.p,b.p,duplicateDistance);
-      if(distance>=0)add('duplicates',{vertices:[a.id,b.id].sort(),distance});
-    });
-
-    const triangles=[];
+    const rings=doc.faces.map(f=>f.corners.map((c,i)=>edgeIds.get(pair(c.vertex,f.corners[(i+1)%f.corners.length].vertex))));
+    const triangles=[],sources=[];
     for(const {face,local} of docs.trianglesOf(doc)){
-      const ring=local.map(i=>face.corners[i]),ids=ring.map(c=>vs.get(c.vertex));
-      const positions=ids.map(i=>doc.vertices[i].position.map(Math.fround));
-      // Zero means a tessellation diagonal, never an authored shared edge.
-      const boundary=local.map((i,k)=>{
-        const j=local[(k+1)%3],n=face.corners.length;
-        return (i+1)%n===j||(j+1)%n===i?edgeIds.get(pair(face.corners[i].vertex,face.corners[j].vertex)):0;
-      });
-      const plane=I.healthPlane(positions.map(point),ids,boundary);
-      const included=!faces||faces.has(face.id),corners=ring.map(c=>c.id);
-      if(included&&plane.quality<sliverQuality)add('slivers',{face:face.id,triangle:corners,quality:plane.quality});
-      triangles.push({face:face.id,corners,plane,index:triangles.length,included,bounds:spatial.boxOf(positions)});
+      const ring=local.map(i=>face.corners[i]);
+      triangles.push({face:fs.get(face.id),corners:local,ids:ring.map(c=>vs.get(c.vertex))});
+      sources.push({face:face.id,corners:ring.map(c=>c.id)});
     }
-    const contacts=pairs(triangles,intersectionTolerance,maxPairs,(a,b)=>{
-      const hit=I.crossing(a.plane,b.plane,intersectionTolerance);
-      if(hit.kind)add('selfIntersections',{kind:hit.kind===1?'coplanar':'crossing',faces:[a.face,b.face],
-        triangles:[a.corners,b.corners],point:xyz(hit.point)});
-    });
-    const work={duplicatePairs:duplicates.count,trianglePairs:contacts.count,
-      duplicatesComplete:duplicates.complete,intersectionsComplete:contacts.complete};
+    const mask=(rows,scope)=>scope?rows.map(row=>scope.has(row.id)):[];
+    const mesh={rings,triangles,positions:sorted.map(v=>point(v.position)),
+      vertices:mask(sorted,vertices),faces:mask(doc.faces,faces)};
+    const result=kernel().audit(mesh,checks,['vertices','edges','faces',undefined].indexOf(domain),
+      domain==='vertices'?mesh.vertices:mask(doc[domain],selected),
+      {duplicates:duplicateDistance,intersections:intersectionTolerance,slivers:sliverQuality,cap:maxPairs,limit});
+    const edge=({a})=>{
+      const e=edges[a];
+      return {edge:e.id,vertices:e.vertices,faces:e.uses.map(u=>u.face).sort()};
+    };
+    const findings={nonManifold:result.nonManifold.hits.map(edge),
+      duplicates:result.duplicates.hits.map(({a,b,distance})=>({vertices:[sorted[a].id,sorted[b].id],distance})),
+      winding:result.winding.hits.map(edge),
+      slivers:result.slivers.hits.map(({a,distance})=>({face:sources[a].face,triangle:sources[a].corners,quality:distance})),
+      selfIntersections:result.contacts.hits.map(({a,b,kind,p})=>({kind:kind===1?'coplanar':'crossing',
+        faces:[sources[a].face,sources[b].face],triangles:[sources[a].corners,sources[b].corners],point:xyz(p)}))};
+    const groups={...result,selfIntersections:result.contacts};
+    const counts=Object.fromEntries(Object.keys(findings).map(k=>[k,groups[k].total]));
+    const work={duplicatePairs:result.duplicates.checked,trianglePairs:result.contacts.checked,
+      duplicatesComplete:result.duplicates.complete,intersectionsComplete:result.contacts.complete};
     return freeze({format:'ink-studio/mesh-health',version:1,mesh:doc.id,revision:topology.revision(doc),
       scope:selection===undefined?null:topology.select(doc,{from:selection}),findings,counts,work,
-      complete:duplicates.complete&&contacts.complete,truncated:Object.keys(counts).filter(k=>counts[k]>findings[k].length)});
+      complete:result.complete,truncated:Object.keys(counts).filter(k=>groups[k].truncated)});
+  };
+}
+
+export function freeze(value){
+  if(value&&typeof value==='object'&&!Object.isFrozen(value)){
+    for(const child of Object.values(value))freeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export function overlapAPI(docs,topology,kernel){
+  return function reviewOverlaps(source,settings={}){
+    if(!record(settings,['selection','tolerance','maxPairs','limit']))
+      throw new TypeError('Use overlap review settings with selection, tolerance, maxPairs or limit');
+    const {selection,tolerance=1e-8,maxPairs=250000,limit=512}=settings;
+    if(!Number.isFinite(tolerance)||tolerance<0||
+        ![maxPairs,limit].every(v=>Number.isSafeInteger(v)&&v>=1))
+      throw new RangeError('Overlap review needs nonnegative mesh tolerance and positive integer pair and report limits');
+    const doc=docs.read(source);
+    const scope=selection===undefined?null:topology.select(doc,{from:selection,convert:'faces'});
+    const included=scope&&new Set(scope.ids);
+    const rows=doc.faces.filter(f=>!included||included.has(f.id)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const vertices=new Map(doc.vertices.map(v=>[v.id,point(v.position)]));
+    const triangles=new Map(rows.map(f=>[f.id,[]]));
+    for(const {face,local} of docs.trianglesOf(doc))triangles.get(face.id)?.push(local);
+    const result=kernel().review(rows.map(f=>({points:f.corners.map(c=>vertices.get(c.vertex)),
+      triangles:triangles.get(f.id)})),tolerance,maxPairs,limit);
+    const summary=i=>({id:rows[i].id,material:rows[i].material});
+    const groups=result.groups.map(({id,matches})=>({survivor:summary(id),
+      duplicates:matches.map(i=>({...summary(i),distance:result.distance[i]}))}));
+    return freeze({format:'ink-studio/mesh-overlap-review',version:1,mesh:doc.id,
+      revision:topology.revision(doc),tolerance,scope,groups,
+      selection:topology.select(doc,{domain:'faces',ids:result.ids.map(i=>rows[i].id)}),
+      counts:{faces:rows.length,groups:result.count,duplicates:result.duplicates},
+      comparisons:result.checked,complete:result.complete,truncated:result.truncated});
   };
 }

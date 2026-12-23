@@ -66,8 +66,9 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
     return pack(n);
   }
   function edgePlan(g, edge, config) {
-    const weight = config.weightByEdge.get(edge.id) ?? 1, width = config.width * weight;
-    if (width <= config.tolerance) return { edge: edge.id, weight, width, planes: [] };
+    const weight = config.weightByEdge.get(edge.id) ?? 1;
+    const {width,skip}=C.bevelWidth({width:config.width,tolerance:config.tolerance},weight);
+    if (skip) return { edge: edge.id, weight, width, planes: [] };
     requireWinding(g, edge);
     if (edge.uses.length !== 2) throw new RangeError('Bevel requires two adjacent faces at edge ' + edge.id);
     const sorted = edge.uses.slice().sort((a, b) => a.face < b.face ? -1 : 1);
@@ -86,8 +87,7 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
     }));
     return {edge:edge.id,weight,width,planes,axis:hinge.axis,faces:ids,ends:edge.vertices};
   }
-  function cornerPlan(g,state,vertex,edges,config,atVertex){
-    const seeds=atVertex.get(vertex);
+  function cornerPlan(g,state,vertex,edges,config,seeds){
     const normals=seeds.map(id=>planar(g.faces.get(id),g.vertices,config.tolerance));
     const sources=[...state.faces.values()].filter(f=>f.feature?.anchors.includes(vertex));
     const ps=sources.flatMap(f=>f.corners.map(c=>pack(state.vertices.get(c.vertex).position)));
@@ -101,29 +101,18 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
     return { vertices: new Map(g.vertices), faces: new Map(g.faces), ancestry: new Map(), conflicts: new Set() };
   }
 
-  function isLocal(g, face, anchors) {
-    return face.feature ? face.feature.anchors.some(id => anchors.has(id)) :
-      g.faces.get(face.id).corners.some(corner => anchors.has(corner.vertex));
-  }
-
-  function outsideRegion(g,state,plane,distance){
-    const anchors=new Set(plane.anchors),seeds=new Set(plane.seeds),faces=[...state.faces.values()];
-    const slots=new Map(),incident=[],start=[];
-    const via=faces.map((face,i)=>{
-      const outside=face.corners.filter(c=>distance(c.vertex)>0);
-      if(outside.length&&(seeds.has(face.id)||face.feature?.id===plane.id&&!face.feature.corner||
-          plane.corner&&face.feature?.anchors.includes(plane.id)))start.push(i);
-      return outside.map(({vertex})=>{
-        if(!slots.has(vertex)){slots.set(vertex,slots.size);incident.push([]);}
-        const id=slots.get(vertex);
-        incident[id].push(i);
-        return id;
-      });
-    });
-    const picked=C.traverse(via,incident,start,faces.map(()=>true),faces.length).map(i=>faces[i]);
-    for(const face of picked)if(!isLocal(g,face,anchors))
-      throw new RangeError('Bevel would trim beyond the selected edge neighborhood at face '+face.id);
-    return picked;
+  function outsideRegion(g,state,plane,vertices,offsets){
+    const slots=new Map(vertices.map((v,i)=>[v.id,i]));
+    const faces=[...state.faces.values()],seeds=new Set(plane.seeds);
+    const slot=id=>slots.get(id),ring=f=>f.corners.map(c=>slot(c.vertex));
+    const rows=faces.map(f=>({
+      ring:ring(f),anchors:f.feature?f.feature.anchors.map(slot):ring(g.faces.get(f.id)),
+      seed:seeds.has(f.id),sameEdge:f.feature?.id===plane.id&&!f.feature.corner,feature:!!f.feature
+    }));
+    const region=C.trimRegion(rows,offsets,plane.anchors.map(slot),!!plane.corner);
+    if(region.invalid.length)
+      throw new RangeError('Bevel would trim beyond the selected edge neighborhood at face '+faces[region.invalid[0]].id);
+    return region.ids.map(i=>faces[i]);
   }
   function samples(state,a,b,t){
     const x=state.ancestry.get(a)??[[a,1]],y=state.ancestry.get(b)??[[b,1]];
@@ -137,7 +126,7 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
     const offsets=I.signedOffsets(plane.origin,plane.normal,vertices.map(v=>pack(v.position)),tolerance);
     const distances=new Map(vertices.map((row,i)=>[row.id,offsets[i]]));
     const distance=id=>distances.get(id);
-    const affected=outsideRegion(g,state,plane,distance),section=new Map(),inserted=new Map();
+    const affected=outsideRegion(g,state,plane,vertices,offsets),section=new Map(),inserted=new Map();
     if(!affected.length)return null;
     function intersect(a,b,f){
       const key=pair(a.vertex,b.vertex);
@@ -307,19 +296,11 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
     const edges = selection(g, bevel?.selection), rules = protectionSettings(doc, protect);
     const config = settings(bevel, edges, tolerance);
     const plans = edges.map(edge => edgePlan(g, edge, config));
-    const state = pool(g), issues = [], used = new Map(), atVertex = new Map();
-    const passes = plans.reduce((sum, row) => sum + row.planes.length, 0);
-    if (passes > 512 || passes * doc.faces.length > 8000000) throw new RangeError('Bevel exceeds the plane and mesh work budget');
-
-    for (const row of plans) if (row.planes.length) for (const id of row.ends) {
-      if (!used.has(id)) used.set(id, []);
-      used.get(id).push(row);
-    }
-    if (config.join === 'patch') for (const face of doc.faces) for (const { vertex } of face.corners) {
-      if (!used.has(vertex)) continue;
-      if (!atVertex.has(vertex)) atVertex.set(vertex, []);
-      atVertex.get(vertex).push(face.id);
-    }
+    const state = pool(g), issues = [];
+    const slots=new Map(doc.vertices.map((v,i)=>[v.id,i]));
+    const jobs=C.bevelJobs(slots.size,plans.map(row=>row.ends?.map(id=>slots.get(id))??[]),
+      plans.map(row=>row.planes.length),doc.faces.map(f=>f.corners.map(c=>slots.get(c.vertex))),config.join==='patch');
+    if (!jobs.allowed) throw new RangeError('Bevel exceeds the plane and mesh work budget');
     let document = doc, patch = {}, detail = [], health = null, protection = null;
     try {
       for (const row of plans) {
@@ -327,8 +308,9 @@ export function bevelAPI(I,C,topology,docs,meshes,K){
         for (const plane of row.planes) if (clip(g, state, plane, tolerance)) added = true;
         if (row.planes.length && !added) throw new RangeError('Earlier bevels consumed selected edge ' + row.edge);
       }
-      if (config.join === 'patch') for (const [id, edges] of used) if (edges.length >= 2) {
-        const plane = cornerPlan(g, state, id, edges, config, atVertex);
+      for (const job of jobs.joins) {
+        const plane = cornerPlan(g,state,doc.vertices[job.vertex].id,job.edges.map(i=>plans[i]),config,
+          job.faces.map(i=>doc.faces[i].id));
         if (plane) clip(g, state, plane, tolerance);
       }
       ({ patch, detail } = delta(doc, state));

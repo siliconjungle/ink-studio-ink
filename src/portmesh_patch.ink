@@ -1,5 +1,6 @@
 module StudioMeshPatch;
 import "geometry_math.ink" as m;
+import "geometry_planes.ink" as ordering;
 import "geometry_mesh.ink" as mesh;
 import "geometry_profile.ink" as profile;
 import "geometry_spatial.ink" as spatial;
@@ -158,7 +159,7 @@ fn nearest(q:Query,t:Triangle,prior:Hit)->Hit {
     return Hit{id:t.id,p:hit.at,weights:hit.weights,distance:d};
 }
 record Ray {id:u32,t:f64,enter:Bool,}
-fn cast(q:Query,o:r.Point,row:Triangle)->Ray {
+fn cast(q:Query,o:r.Point,row:Triangle,limit:f64)->Ray {
     let reject=Ray{id:row.id,t: -1f64,enter:false};
     let alignment=r.dot(q.along,row.normal);
     if m.abs(alignment)<1e-10f64 || r.dot(q.facing,row.normal)<q.minFacing {return reject;}
@@ -169,12 +170,12 @@ fn cast(q:Query,o:r.Point,row:Triangle)->Ray {
     let vec=r.cross(delta,row.u);
     let b=r.dot(q.along,vec)/det;
     let t=r.dot(row.v,vec)/det;
-    if a< -1e-9f64 || b< -1e-9f64 || a+b>1f64+1e-9f64 || t<0f64 || t>q.limit+q.tolerance+q.limit {return reject;}
+    if a< -1e-9f64 || b< -1e-9f64 || a+b>1f64+1e-9f64 || t<0f64 || t>limit {return reject;}
     return Ray{id:row.id,t:t,enter:alignment<0f64};
 }
 pub fn rays(q:Query,rows:List<Triangle>)->List<Ray> {
     let o=m.mad(q.seed,q.along,-(q.limit+q.tolerance));
-    return rows.map(fn(t)=>cast(q,o,t)).filter(fn(hit)=>hit.t>=0f64);
+    return sortRays(rows.map(fn(t)=>cast(q,o,t,q.limit+q.tolerance+q.limit)).filter(fn(hit)=>hit.t>=0f64));
 }
 fn event(first:Ray,mixed:Bool,q:Query)->Bool {
     return !mixed && m.abs(first.t-(q.limit+q.tolerance))<=q.limit+q.tolerance*0.1f64;
@@ -436,7 +437,7 @@ fn cut(s:Solid,op:u32,c:Config)->Solid {
     return Solid{..second,b:invert(second.b)};
 }
 record Solution {rows:List<Poly>,work:u32,error:u32,}
-pub fn solve(a:List<Poly>,b:List<Poly>,op:u32,c:Config,overlap:Bool)->Solution {
+fn solveBsp(a:List<Poly>,b:List<Poly>,op:u32,c:Config,overlap:Bool)->Solution {
     if !overlap {return Solution{rows:if op==0 {a.concat(b)} else {if op==1 {a} else {[]}},work:0,error:0};}
     let lhs=walk(tree(),a,0,c,false);
     if lhs.error!=0 {return Solution{rows:[],work:lhs.work,error:lhs.error};}
@@ -727,3 +728,564 @@ pub fn pivotPoint(matrix:r.Matrix,offset:r.Point,local:r.Point)->r.Point {
     return r.add(r.apply(matrix,local),offset);
 }
 pub fn pivotChanged(a:r.Point,b:r.Point)->Bool {return a.x!=b.x || a.y!=b.y || a.z!=b.z;}
+
+// Pivots and component edits share the scene hierarchy's affine convention.
+// Use compensated quaternion length so the resulting revision is repeatable.
+fn factors(v:r.Point,s:r.Point)->r.Point {return r.point(v.x*s.x,v.y*s.y,v.z*s.z);}
+pub fn frameMatrix(q:List<f64>,scale:r.Point)->r.Matrix {
+    let size=numeric.hypot_all(q);
+    let x=q.at_or(0,0f64)/size;
+    let y=q.at_or(1,0f64)/size;
+    let z=q.at_or(2,0f64)/size;
+    let w=q.at_or(3,1f64)/size;
+    return r.axes(
+        factors(r.point(1f64-2f64*(y*y+z*z),2f64*(x*y-z*w),2f64*(x*z+y*w)),scale),
+        factors(r.point(2f64*(x*y+z*w),1f64-2f64*(x*x+z*z),2f64*(y*z-x*w)),scale),
+        factors(r.point(2f64*(x*z-y*w),2f64*(y*z+x*w),1f64-2f64*(x*x+y*y)),scale));
+}
+pub fn frameValid(a:r.Matrix)->Bool {
+    let size=r.max(m.largest(a.x),r.max(m.largest(a.y),m.largest(a.z)));
+    if size==0f64 {return false;}
+    return m.abs(m.det(r.axes(m.divide(a.x,size),m.divide(a.y,size),m.divide(a.z,size))))>1e-12f64;
+}
+pub fn determinant(a:r.Matrix)->f64 {return m.det(a);}
+pub fn inverseFrame(a:r.Matrix,p:r.Point)->r.Transform {
+    let inv=m.inv(a);
+    return r.Transform{axes:inv,offset:r.scale(r.apply(inv,p),-1f64)};
+}
+record PivotChange {local:r.Point,world:r.Point,changed:Bool,}
+pub fn resolvePivot(frame:r.Transform,inv:r.Transform,p:r.Point,world:Bool,previous:r.Point,had:Bool)->PivotChange {
+    let local=if world {r.place(inv,p)} else {p};
+    return PivotChange{local:local,world:r.place(frame,local),changed:!had || pivotChanged(previous,local)};
+}
+pub fn edgeAnchor(a:r.Point,b:r.Point,t:f64,reverse:Bool)->r.Point {
+    return if reverse {m.lerp(b,a,t)} else {m.lerp(a,b,t)};
+}
+
+// Connected falloff uses a multi-source shortest path in world distance.
+// Slots are assigned in authored ID order, also the heap's secondary key.
+record Connection {a:u32,b:u32,selected:Bool,boundary:Bool,}
+record Graph {edges:List<Connection>,adjacent:List<List<u32>>,selected:List<Bool>,world:List<r.Point>,}
+fn other(e:Connection,i:u32)->u32 {return if e.a==i {e.b} else {e.a};}
+fn edge(g:Graph,i:u32)->Connection {
+    return g.edges.at_or(i,Connection{a:0,b:0,selected:false,boundary:false});
+}
+fn pinned(g:Graph,id:u32,vertices:Bool,edges:Bool)->Bool {
+    var degree:u32=0;
+    var fixed:Bool=false;
+    for i in g.adjacent.at_or(id,[]) {
+        let e=edge(g,i);
+        if e.selected {degree=degree+1;}
+        if e.boundary || (vertices && g.selected.at_or(id,false) && !g.selected.at_or(other(e,id),false)) {fixed=true;}
+    }
+    return fixed || (edges && degree>0 && degree!=2);
+}
+record Path {id:u32,d:f64,}
+record Heap {items:Buffer<Path>,size:u32,}
+fn before(a:Path,b:Path)->Bool {return a.d<b.d || (a.d==b.d && a.id<b.id);}
+fn pushHeap(h:Heap,item:Path)->Heap {
+    var items:Buffer<Path>=h.items.push(item);
+    var pos:u32=h.size;
+    var active:Bool=true;
+    for i in 0..32 {
+        if active && pos>0 {
+            let parent=wrapping_shr(pos-1,1);
+            let old=items.at_or(parent,item);
+            if before(item,old) {items=items.set(pos,old); pos=parent;} else {active=false;}
+        }
+    }
+    return Heap{items:items.set(pos,item),size:h.size+1};
+}
+fn popHeap(h:Heap)->Heap {
+    let n=h.size-1;
+    let last=h.items.at_or(n,Path{id:0,d:0f64});
+    var items:Buffer<Path>=h.items;
+    var pos:u32=0;
+    var active:Bool=true;
+    for i in 0..32 {
+        let left=pos*2+1;
+        if active && left<n {
+            let a=items.at_or(left,last);
+            let b=items.at_or(left+1,last);
+            let right=left+1<n && before(b,a);
+            let child=if right {b} else {a};
+            if before(child,last) {
+                items=items.set(pos,child);
+                pos=if right {left+1} else {left};
+            } else {active=false;}
+        }
+    }
+    return Heap{items:items.set(pos,last),size:n};
+}
+record Paths {heap:Heap,ds:Buffer<f64>,}
+fn relax(g:Graph,fixed:List<Bool>,s:Paths,radius:f64)->Paths {
+    let path=s.heap.items.at_or(0,Path{id:0,d:0f64});
+    var heap:Heap=popHeap(s.heap);
+    var ds:Buffer<f64>=s.ds;
+    if path.d==ds.at_or(path.id,radius) {
+        let p=at(g.world,path.id);
+        for i in g.adjacent.at_or(path.id,[]) {
+            let id=other(edge(g,i),path.id);
+            let candidate=path.d+dist(p,at(g.world,id));
+            if !fixed.at_or(id,true) && candidate<ds.at_or(id,radius) {
+                ds=ds.set(id,candidate);
+                heap=pushHeap(heap,Path{id:id,d:candidate});
+            }
+        }
+    }
+    return Paths{heap:heap,ds:ds};
+}
+fn falloff(g:Graph,fixed:List<Bool>,radius:f64)->List<f64> {
+    let n=length(g.world);
+    var ds:Buffer<f64>=buffer_fill(n,radius);
+    var heap:Heap=Heap{items:Buffer.empty(),size:0};
+    for i in profile.indices(n) {
+        if g.selected.at_or(i,false) && !fixed.at_or(i,true) {
+            ds=ds.set(i,0f64);
+            heap=pushHeap(heap,Path{id:i,d:0f64});
+        }
+    }
+    let result=repeat_until(n+2*length(g.edges),Paths{heap:heap,ds:ds},
+        fn(s)=>s.heap.size==0,fn(i)=>fn(s)=>relax(g,fixed,s,radius));
+    return result.ds.freeze();
+}
+fn decay(t:f64,curve:u32)->f64 {
+    if curve==0 {return t;}
+    return if curve==1 {t*t*(3f64-2f64*t)} else {t*t};
+}
+record Influence {fixed:List<Bool>,weights:List<f64>,measured:List<u32>,}
+pub fn influence(g:Graph,held:List<Bool>,vertices:Bool,edges:Bool,radius:f64,curve:u32)->Influence {
+    let ids=profile.indices(length(g.world));
+    let fixed=ids.map(fn(i)=>held.at_or(i,false) || pinned(g,i,vertices,edges));
+    let measured=ids.filter(fn(i)=>g.selected.at_or(i,false) && !fixed.at_or(i,false));
+    let weights=if radius==0f64 {
+        ids.map(fn(i)=>if g.selected.at_or(i,false) && !fixed.at_or(i,false) {1f64} else {0f64})
+    } else {falloff(g,fixed,radius).map(fn(d)=>decay(1f64-d/radius,curve))};
+    return Influence{fixed:fixed,weights:weights,measured:measured};
+}
+
+record SurfaceAxes {axes:r.Matrix,error:u32,}
+pub fn surfaceAxes(world:List<r.Point>,faces:List<List<u32>>,normal:r.Point,tangent:r.Point,supplied:Bool)->SurfaceAxes {
+    var sum:r.Point=normal;
+    for face in faces {
+        let origin=at(world,face.at_or(0,0));
+        for i in profile.indices(length(face)-2) {
+            let a=r.sub(at(world,face.at_or(i+1,0)),origin);
+            let b=r.sub(at(world,face.at_or(i+2,0)),origin);
+            sum=r.add(sum,r.cross(a,b));
+        }
+    }
+    if m.len(sum)==0f64 {return SurfaceAxes{axes:r.identity(),error:1};}
+    let n=if supplied {normal} else {unit(sum)};
+    let fallback=if m.abs(n.x)<0.9f64 {r.point(1f64,0f64,0f64)} else {r.point(0f64,1f64,0f64)};
+    let guide=if m.len(tangent)>0f64 {tangent} else {fallback};
+    let plane=m.mad(guide,n,-r.dot(guide,n));
+    let x=unit(plane);
+    return SurfaceAxes{axes:r.axes(x,r.cross(n,x),n),error:if m.len(plane)<1e-8f64 {2} else {0}};
+}
+pub fn placeAll(frame:r.Transform,ps:List<r.Point>)->List<r.Point> {return ps.map(fn(p)=>r.place(frame,p));}
+pub fn worldAxes(frame:r.Transform,basis:r.Matrix,local:Bool)->r.Matrix {
+    return if local {r.transpose(frame.axes)} else {basis};
+}
+record Extent {near:f64,center:f64,far:f64,}
+pub fn extent(ps:List<r.Point>,origin:r.Point,normal:r.Point)->Extent {
+    let ds=ps.map(fn(p)=>r.dot(r.sub(p,origin),normal));
+    let lo=foldl(ds,ds.at_or(0,0f64),fn(d)=>fn(v)=>r.min(d,v));
+    let hi=foldl(ds,ds.at_or(0,0f64),fn(d)=>fn(v)=>r.max(d,v));
+    return Extent{near:hi,center:lo*0.5f64+hi*0.5f64,far:lo};
+}
+pub fn pointError(ps:List<r.Point>,target:r.Point)->f64 {
+    return foldl(ps,0f64,fn(p)=>fn(v)=>r.max(v,dist(p,target)));
+}
+record Move {kind:u32,vector:r.Point,amount:f64,origin:r.Point,reverse:Bool,}
+record Basis {frame:r.Transform,inv:r.Transform,axes:r.Matrix,pivot:r.Point,local:Bool,}
+fn reflect(p:r.Point,n:r.Point)->r.Point {return r.scale(n,-2f64*r.dot(p,n));}
+fn change(v:r.Point,op:Move,w:f64)->r.Point {
+    if op.kind==0 {return r.scale(op.vector,w);}
+    if op.kind==1 {return r.sub(r.apply(m.rot(op.vector,op.amount*(3.141592653589793f64/180f64)*w),v),v);}
+    if op.kind==2 {return r.scale(factors(v,r.sub(op.vector,r.point(1f64,1f64,1f64))),w);}
+    return reflect(v,op.vector);
+}
+fn relative(b:Basis,p:r.Point)->r.Point {
+    let d=r.sub(p,b.pivot);
+    return if b.local {d} else {r.apply(b.axes,r.apply(b.frame.axes,d))};
+}
+fn moved(b:Basis,op:Move,p:r.Point,w:f64)->r.Point {
+    if op.kind==6 {return if w==1f64 {op.vector} else {m.lerp(p,op.vector,w)};}
+    if op.kind==4 || op.kind==5 {
+        let amount=if op.kind==4 {op.amount} else {-r.dot(r.sub(r.place(b.frame,p),op.origin),op.vector)};
+        return m.mad(p,r.apply(b.inv.axes,op.vector),amount*w);
+    }
+    let delta=change(relative(b,p),op,w);
+    return r.add(p,if b.local {delta} else {r.apply(b.inv.axes,r.apply(r.transpose(b.axes),delta))});
+}
+pub fn anchors(b:Basis,op:Move,ps:List<r.Point>)->List<r.Point> {
+    return ps.map(fn(p)=>r.place(b.frame,moved(b,op,p,1f64)));
+}
+pub fn mirrorNormal(b:Basis,op:Move,p:r.Point)->r.Point {
+    let n=if b.local {p} else {r.apply(r.multiply(b.axes,r.transpose(b.inv.axes)),p)};
+    let q=r.add(n,reflect(n,op.vector));
+    let oriented=if op.reverse {q} else {r.scale(q,-1f64)};
+    return if b.local {oriented} else {r.apply(r.multiply(r.transpose(b.frame.axes),r.transpose(b.axes)),oriented)};
+}
+fn onPlane(b:Basis,n:r.Point,p:r.Point)->Bool {
+    let d=relative(b,p);
+    return m.abs(r.dot(d,n))<=32f64*2.220446049250313e-16f64*m.len(d);
+}
+fn collapsed(ps:List<r.Point>)->Bool {
+    let spans=ps.map(fn(p)=>r.sub(p,at(ps,0)));
+    let longest=foldl(spans,r.zero(),fn(p)=>fn(v)=>if m.len(v)>=m.len(p) {v} else {p});
+    let size=m.len(longest);
+    return size==0f64 || foldl(spans,true,fn(v)=>fn(ok)=>ok && m.len(r.cross(longest,v))<=size*size*1e-10f64);
+}
+record ChangeSet {after:List<r.Point>,changed:List<u32>,flags:List<u32>,}
+fn flag(ring:List<u32>,moved:List<Bool>,active:List<Bool>,covered:List<Bool>,ps:List<r.Point>,kind:u32)->u32 {
+    let any=foldl(ring,false,fn(i)=>fn(ok)=>ok || moved.at_or(i,false));
+    if kind==3 {
+        if !foldl(ring,false,fn(i)=>fn(ok)=>ok || active.at_or(i,false)) {return 0;}
+        if foldl(ring,true,fn(i)=>fn(ok)=>ok && covered.at_or(i,false)) {return 1;}
+        return if any {2} else {0};
+    }
+    if any && kind>=5 && collapsed(ring.map(fn(i)=>at(ps,i))) {return 3;}
+    return 0;
+}
+pub fn transform(b:Basis,op:Move,ps:List<r.Point>,weights:List<f64>,selection:List<Bool>,
+    faces:List<List<u32>>,snap:r.Point,snapped:Bool)->ChangeSet {
+    let shift=r.apply(b.inv.axes,snap);
+    let active=weights.map(fn(w)=>w>0f64);
+    let covered=ps.map_indexed(fn(i)=>fn(p)=>active.at_or(i,false) ||
+        (op.kind==3 && selection.at_or(i,false) && onPlane(b,op.vector,p)));
+    let ends=ps.map_indexed(fn(i)=>fn(p)=>if active.at_or(i,false) {moved(b,op,p,weights.at_or(i,0f64))} else {p});
+    let after=if snapped {ends.map_indexed(fn(i)=>fn(p)=>m.mad(p,shift,weights.at_or(i,0f64)))} else {ends};
+    let movedMask=ps.map_indexed(fn(i)=>fn(p)=>pivotChanged(p,at(after,i)));
+    let changed=profile.indices(length(ps)).filter(fn(i)=>movedMask.at_or(i,false));
+    let flags=faces.map(fn(ring)=>flag(ring,movedMask,active,covered,after,op.kind));
+    return ChangeSet{after:after,changed:changed,flags:flags};
+}
+
+pub fn snapPlane(p:r.Point,o:r.Point,n:r.Point)->r.Point {return m.mad(p,n,-r.dot(r.sub(p,o),n));}
+record SnapEdge {p:r.Point,t:f64,}
+pub fn snapEdge(p:r.Point,a:r.Point,b:r.Point,at:f64)->SnapEdge {
+    if at>=0f64 {return SnapEdge{p:m.lerp(a,b,at),t:at};}
+    let d=r.sub(b,a);
+    let dd=r.dot(d,d);
+    let t=r.sat(r.dot(r.sub(p,a),d)/(if dd==0f64 {1f64} else {dd}));
+    return SnapEdge{p:m.mad(a,d,t),t:t};
+}
+record Endpoints {ok:Bool,p:r.Point,reverse:Bool,residual:f64,distance:f64,}
+fn tryEnds(src:List<r.Point>,p:r.Point,a:r.Point,b:r.Point,reverse:Bool)->Endpoints {
+    let center=r.scale(r.add(a,b),0.5f64);
+    let delta=r.sub(center,p);
+    let u=at(src,0);
+    let v=at(src,1);
+    let residual=r.max(dist(r.add(u,delta),a),dist(r.add(v,delta),b));
+    let size=r.max(r.max(m.largest(a),m.largest(b)),r.max(m.largest(u),m.largest(v)));
+    return Endpoints{ok:residual<=1e-8f64+16f64*2.220446049250313e-16f64*size,
+        p:center,reverse:reverse,residual:residual,distance:m.len(delta)};
+}
+pub fn snapEndpoints(src:List<r.Point>,p:r.Point,a:r.Point,b:r.Point,allow:Bool)->Endpoints {
+    let first=tryEnds(src,p,a,b,false);
+    let second=tryEnds(src,p,b,a,true);
+    return if allow && second.ok && (!first.ok || second.distance<first.distance) {second} else {first};
+}
+pub fn snapFace(p:r.Point,triangles:List<List<r.Point>>)->Hit {
+    var best:Hit=miss();
+    var i:u32=0;
+    for ps in triangles {
+        let a=at(ps,0);
+        let b=at(ps,1);
+        let c=at(ps,2);
+        let hit=mesh.closest(p,a,b,c,r.sub(b,a),r.sub(c,a));
+        let d=dist(p,hit.at);
+        if best.distance<0f64 || d<best.distance {best=Hit{id:i,p:hit.at,weights:hit.weights,distance:d};}
+        i=i+1;
+    }
+    return best;
+}
+pub fn snapDelta(a:r.Point,b:r.Point)->r.Point {return r.sub(b,a);}
+pub fn unitAxis(v:r.Point)->r.Point {return unit(v);}
+pub fn viewAxis(v:r.Point)->r.Point {return m.divide(v,m.len(v));}
+
+pub fn cameraAxes(right:r.Point,up:r.Point)->r.Matrix {
+    let x=unit(right);
+    let y=unit(m.mad(up,x,-r.dot(up,x)));
+    return r.axes(x,y,r.cross(x,y));
+}
+
+// Stable ownership within coincident cuts and ray event ties.
+pub fn solve(a:List<Poly>,b:List<Poly>,op:u32,c:Config,overlap:Bool)->Solution {
+    let result=solveBsp(a,b,op,c,overlap);
+    let order=ordering.order(result.rows.map(fn(p)=>f64_from_u32(p.id)));
+    return Solution{..result,rows:order.map(fn(i)=>result.rows.at_or(i,blank()))};
+}
+fn noRay()->Ray {return Ray{id:0,t: -1f64,enter:false};}
+fn sortRays(rows:List<Ray>)->List<Ray> {
+    let ids=ordering.order(rows.map(fn(h)=>f64_from_u32(h.id)));
+    let order=ordering.order(ids.map(fn(i)=>rows.at_or(i,noRay()).t));
+    return order.map(fn(i)=>rows.at_or(ids.at_or(i,0),noRay()));
+}
+record FieldGrid {cells:f64,allowed:Bool,}
+pub fn fieldGrid(box:spatial.Box,cell:f64,cap:f64)->FieldGrid {
+    let extent=r.sub(box.max,box.min);
+    let span=m.largest(extent);
+    let cells=r.max(2f64,ceil(span/cell));
+    let pitch=span/cells;
+    let samples=foldl([extent.x,extent.y,extent.z],1f64,fn(axis)=>fn(n)=>n*(ceil(axis/pitch)+7f64));
+    return FieldGrid{cells:cells,allowed:cells<=128f64 && samples<=cap};
+}
+pub fn booleanValue(op:u32,a:f64,b:f64)->f64 {
+    return if op==0 {numeric.min(a,b)} else {numeric.max(a,if op==1 {-b} else {b})};
+}
+pub fn toolWins(op:u32,a:f64,b:f64)->Bool {
+    return if op==0 {b<a} else {(if op==1 {-b} else {b})>a};
+}
+record FieldFace {p:List<r.Point>,center:r.Point,}
+fn rasterPoint(p:r.Point)->r.Point {return r.point(f64_from_f32(f32_from_f64(p.x)),f64_from_f32(f32_from_f64(p.y)),f64_from_f32(f32_from_f64(p.z)));}
+pub fn fieldFaces(points:List<r.Point>,triangles:List<List<u32>>,eps:f64)->List<FieldFace> {
+    let ps=points.map(fn(p)=>rasterPoint(p));
+    var result:Buffer<FieldFace>=Buffer.empty();
+    for ids in triangles {
+        let ring=ids.map(fn(i)=>at(ps,i));
+        let a=at(ring,0);
+        if m.len(r.cross(r.sub(at(ring,1),a),r.sub(at(ring,2),a)))>eps*eps {
+            let center=foldl(ring,r.zero(),fn(p)=>fn(v)=>m.mad(v,p,1f64/3f64));
+            result=result.push(FieldFace{p:ring,center:center});
+        }
+    }
+    return result.freeze();
+}
+pub fn fieldWeights(t:Triangle,ps:List<r.Point>)->List<r.Point> {
+    return ps.map(fn(p)=>mesh.closest(p,t.a,t.b,t.c,t.u,t.v).weights);
+}
+record Probe {origin:r.Point,direction:r.Point,distance:f64,}
+fn permute(p:r.Point,k:u32)->r.Point {
+    if k==0 {return p;}
+    return if k==1 {r.point(p.z,p.x,p.y)} else {r.point(p.y,p.z,p.x)};
+}
+pub fn fieldProbes(box:spatial.Box,cell:f64)->List<Probe> {
+    let span=r.sub(box.max,box.min);
+    var probes:Buffer<Probe>=Buffer.empty();
+    for k in profile.indices(3) {
+        let dir=permute(r.point(1f64,0f64,0f64),k);
+        let extent=permute(span,if k==0 {0} else {3-k});
+        for y in profile.indices(6) {
+            for x in profile.indices(6) {
+                let d=r.point(-cell*3f64,extent.y*(f64_from_u32(x)+0.45f64)/6f64,extent.z*(f64_from_u32(y)+0.55f64)/6f64);
+                probes=probes.push(Probe{origin:r.add(box.min,permute(d,k)),direction:dir,distance:extent.x+cell*6f64});
+            }
+        }
+    }
+    return probes.freeze();
+}
+pub fn traceBounds(q:Probe,tol:f64)->spatial.Box {
+    return spatial.expand(spatial.boxOf([q.origin,m.mad(q.origin,q.direction,q.distance)]),tol);
+}
+pub fn traceEvents(p:Probe,ts:List<Triangle>,tol:f64)->List<Ray> {
+    let q=Query{seed:p.origin,along:p.direction,directed:true,facing:r.zero(),minFacing:0f64,limit:p.distance,tolerance:tol};
+    let hits=sortRays(ts.map(fn(t)=>cast(q,p.origin,t,p.distance)).filter(fn(hit)=>hit.t>=0f64));
+    var first:Ray=noRay();
+    var mixed:Bool=false;
+    var out:Buffer<Ray>=Buffer.empty();
+    for hit in hits {
+        if first.t<0f64 || hit.t-first.t>tol {
+            if first.t>=0f64 && !mixed {out=out.push(first);}
+            first=hit;
+            mixed=false;
+        } else {if hit.enter!=first.enter {mixed=true;}}
+    }
+    if first.t>=0f64 && !mixed {out=out.push(first);}
+    return out.freeze();
+}
+record Event {id:u32,tool:Bool,t:f64,enter:Bool,}
+fn noEvent()->Event {return Event{id:0,tool:false,t: -1f64,enter:false};}
+fn events(rows:List<Ray>,tool:Bool)->List<Event> {
+    return rows.map(fn(h)=>Event{id:h.id,tool:tool,t:h.t,enter:h.enter});
+}
+fn measure(op:u32,a:Bool,b:Bool)->Bool {
+    return if op==0 {a || b} else {if op==1 {a && !b} else {a && b}};
+}
+fn exactEvents(op:u32,a:List<Ray>,b:List<Ray>,tol:f64)->List<Event> {
+    let all=events(a,false).concat(events(b,true));
+    let order=ordering.order(all.map(fn(h)=>h.t));
+    var first:Event=noEvent();
+    var owner:Event=noEvent();
+    var left:Bool=false;
+    var right:Bool=false;
+    var inside:Bool=false;
+    var out:Buffer<Event>=Buffer.empty();
+    for i in order {
+        let hit=all.at_or(i,noEvent());
+        if first.t<0f64 || hit.t-first.t>tol {
+            let next=measure(op,left,right);
+            if next!=inside {out=out.push(Event{..owner,enter:next});}
+            inside=next;
+            first=hit;
+            owner=hit;
+        }
+        if owner.tool && !hit.tool {owner=hit;}
+        if hit.tool {right=hit.enter;} else {left=hit.enter;}
+    }
+    let last=measure(op,left,right);
+    if last!=inside {out=out.push(Event{..owner,enter:last});}
+    return out.freeze();
+}
+record Wall {entry:Event,exit:Event,width:f64,}
+fn absent()->Wall {return Wall{entry:noEvent(),exit:noEvent(),width:0f64};}
+fn intervals(rows:List<Event>)->List<Wall> {
+    var start:Event=noEvent();
+    var out:Buffer<Wall>=Buffer.empty();
+    for hit in rows {
+        if hit.enter {
+            if start.t<0f64 {start=hit;}
+        } else {
+            if start.t>=0f64 && hit.t>start.t {
+                out=out.push(Wall{entry:start,exit:hit,width:hit.t-start.t});
+            }
+            start=noEvent();
+        }
+    }
+    return out.freeze();
+}
+fn invalidRay(rows:List<Ray>)->Bool {
+    if length(rows)==0 {return false;}
+    return !rows.at_or(0,noRay()).enter || rows.at_or(length(rows)-1,noRay()).enter;
+}
+record Difference {prior:Wall,actual:Wall,delta:f64,status:u32,entry:Bool,exit:Bool,}
+fn compareWall(prior:Wall,actual:Wall,cell:f64,tolerance:f64)->Difference {
+    let delta=actual.width-prior.width;
+    let both=prior.entry.t>=0f64 && actual.entry.t>=0f64;
+    let status:u32=if !both {if prior.entry.t<0f64 {3} else {2}} else {if m.abs(delta)>tolerance {1} else {0}};
+    return Difference{prior:prior,actual:actual,delta:delta,status:status,
+        entry:both && m.abs(prior.entry.t-actual.entry.t)<=cell*3f64,exit:both && m.abs(prior.exit.t-actual.exit.t)<=cell*3f64};
+}
+record ProbeResult {invalid:Bool,rows:List<Difference>,}
+pub fn compareProbe(a:List<Ray>,b:List<Ray>,out:List<Ray>,op:u32,tol:f64,cell:f64,thickness:f64,named:Bool)->ProbeResult {
+    if named && (invalidRay(a) || invalidRay(b) || invalidRay(out)) {return ProbeResult{invalid:true,rows:[]};}
+    let expected=intervals(exactEvents(op,a,b,tol));
+    let actual=intervals(events(out,false));
+    var used:Buffer<Bool>=buffer_fill(length(actual),false);
+    var rows:Buffer<Difference>=Buffer.empty();
+    for wall in expected {
+        var best:u32=length(actual);
+        var score:f64=0f64;
+        for i in profile.indices(length(actual)) {
+            let other=actual.at_or(i,absent());
+            let overlap=r.min(other.exit.t,wall.exit.t)-r.max(other.entry.t,wall.entry.t);
+            if !used.at_or(i,true) && overlap>score {best=i; score=overlap;}
+        }
+        if best<length(actual) {used=used.set(best,true);}
+        rows=rows.push(compareWall(wall,actual.at_or(best,absent()),cell,thickness));
+    }
+    for i in profile.indices(length(actual)) {
+        if !used.at_or(i,true) {rows=rows.push(compareWall(absent(),actual.at_or(i,absent()),cell,thickness));}
+    }
+    return ProbeResult{invalid:false,rows:rows.freeze()};
+}
+
+record Feature {a:r.Point,b:r.Point,u:r.Point,v:r.Point,}
+record Candidate {edge:Feature,len:f64,valid:Bool,}
+pub fn featureProbe(f:Feature,box:spatial.Box)->Probe {
+    return Probe{origin:m.lerp(f.a,f.b,0.5f64),direction:m.unit(r.point(0.657f64,0.494f64,0.569f64)),distance:dist(box.max,box.min)*3f64};
+}
+pub fn feature(f:Feature,op:u32,reference:Bool,tool:Bool,count:u32)->Candidate {
+    let inside=(count & 1)==1;
+    let eligible=if op==0 {!inside} else {if op==2 || tool {inside} else {!inside}};
+    let edge=if tool && op==1 {Feature{..f,u:r.scale(f.u,-1f64),v:r.scale(f.v,-1f64)}} else {f};
+    return Candidate{edge:edge,len:dist(f.a,f.b),valid:r.dot(f.u,f.v)<=0.94f64 && (reference || eligible)};
+}
+record FeatureProbe {index:u32,p:r.Point,t:f64,}
+pub fn featureSamples(edges:List<Candidate>)->List<FeatureProbe> {
+    let order=ordering.order(edges.map(fn(c)=> -c.len));
+    let zero=Feature{a:r.zero(),b:r.zero(),u:r.zero(),v:r.zero()};
+    var out:Buffer<FeatureProbe>=Buffer.empty();
+    for i in order.take(if length(order)>192 {192} else {length(order)}) {
+        let f=edges.at_or(i,Candidate{edge:zero,len:0f64,valid:false}).edge;
+        for t in [0.15f64,0.5f64,0.85f64] {out=out.push(FeatureProbe{index:i,p:m.lerp(f.a,f.b,t),t:t});}
+    }
+    return out.freeze();
+}
+record Alignment {dot:f64,changed:Bool,}
+pub fn featureAlignment(f:Feature,n:r.Point,d:f64,tolerance:f64)->Alignment {
+    let dot=r.max(r.dot(n,f.u),r.dot(n,f.v));
+    return Alignment{dot:dot,changed:d<0f64 || d>tolerance || dot<0.9f64};
+}
+record Statistics {maxDistance:f64,maxDelta:f64,changes:u32,lost:u32,extra:u32,edges:u32,materials:u32,owners:u32,}
+fn countBits(flags:List<Bool>)->u32 {
+    let n:u32=0;
+    return foldl(flags,n,fn(b)=>fn(sum)=>if b {sum+1} else {sum});
+}
+pub fn statistics(ds:List<f64>,flags:List<Bool>,status:List<u32>,delta:List<f64>,materials:List<Bool>,owners:List<Bool>)->Statistics {
+    return Statistics{maxDistance:foldl(ds,-1f64,fn(d)=>fn(v)=>r.max(d,v)),
+        maxDelta:foldl(delta,-1f64,fn(d)=>fn(v)=>r.max(m.abs(d),v)),edges:countBits(flags),materials:countBits(materials),
+        owners:countBits(owners),changes:countBits(status.map(fn(s)=>s==1)),lost:countBits(status.map(fn(s)=>s==2)),
+        extra:countBits(status.map(fn(s)=>s==3))};
+}
+
+// Repair receipts retain lexical ID order for replacements and the exact
+// insertion order for new elements. Zero is the absent payload signature.
+record Link {source:u32,target:u32,}
+record History {ids:List<u32>,targets:List<u32>,}
+fn history(n:u32,steps:List<List<Link>>)->History {
+    var ids:Buffer<u32>=Buffer.empty();
+    var count:u32=0;
+    var targets:Buffer<u32>=buffer_fill(n,n);
+    for step in steps {
+        if length(step)>0 {
+            var current:Map<u32,u32>=Map.empty();
+            for link in step {current=current.set(link.source,link.target);}
+            for i in profile.indices(count) {
+                let id=ids.at_or(i,n);
+                let target=targets.at_or(id,n);
+                targets=targets.set(id,current.get_or(target,target));
+            }
+            for link in step {
+                if targets.at_or(link.source,n)==n {
+                    targets=targets.set(link.source,link.target);
+                    ids=ids.push(link.source);
+                    count=count+1;
+                }
+            }
+        }
+    }
+    return History{ids:ids.freeze(),targets:targets.freeze()};
+}
+record Domain {prior:List<u32>,after:List<u32>,order:List<u32>,weights:List<u32>,afterWeights:List<u32>,steps:List<List<Link>>,}
+record Delta {changed:List<u32>,updated:List<u32>,removed:List<u32>,weights:List<u32>,lineage:List<Link>,affected:List<Bool>,}
+fn present(keys:List<u32>,i:u32)->Bool {return keys.at_or(i,0)!=0;}
+pub fn domainDelta(d:Domain)->Delta {
+    let n=length(d.prior);
+    let links=history(n,d.steps);
+    let mask=d.prior.map_indexed(fn(i)=>fn(key)=>key!=d.after.at_or(i,0));
+    let changed=profile.indices(n).filter(fn(i)=>mask.at_or(i,false));
+    let replaced=changed.filter(fn(i)=>present(d.prior,i) && present(d.after,i));
+    let created=d.order.filter(fn(i)=>!present(d.prior,i));
+    let removed=changed.filter(fn(i)=>!present(d.after,i));
+    let weights=changed.filter(fn(i)=>d.weights.at_or(i,0)!=d.afterWeights.at_or(i,0));
+    var affected:Buffer<Bool>=buffer(mask);
+    var lineage:Buffer<Link>=Buffer.empty();
+    for id in links.ids {
+        let to=links.targets.at_or(id,n);
+        affected=affected.set(id,true).set(to,true);
+        if id!=to && present(d.prior,id) && present(d.after,to) {
+            lineage=lineage.push(Link{source:id,target:to});
+        }
+    }
+    return Delta{changed:changed,updated:replaced.concat(created),removed:removed,weights:weights,
+        lineage:lineage.freeze(),affected:affected.freeze()};
+}
+record Incident {id:u32,faces:List<u32>,}
+record Changes {seams:List<u32>,blocked:List<u32>,}
+pub fn affectedEdges(edges:List<Incident>,flags:List<Bool>,faces:List<u32>,n:u32,before:List<u32>)->Changes {
+    var mask:Buffer<Bool>=buffer_fill(n,false);
+    for id in faces {mask=mask.set(id,true);}
+    let changed=mask.freeze();
+    var seams:Buffer<u32>=Buffer.empty();
+    var blocked:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for e in edges {
+        if flags.at_or(e.id,false) || foldl(e.faces,false,fn(f)=>fn(b)=>b || changed.at_or(f,false)) {seams=seams.push(i);}
+        if length(e.faces)>2 && length(e.faces)>before.at_or(e.id,0) {blocked=blocked.push(i);}
+        i=i+1;
+    }
+    return Changes{seams:seams.freeze(),blocked:blocked.freeze()};
+}

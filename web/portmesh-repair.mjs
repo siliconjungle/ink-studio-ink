@@ -1,8 +1,9 @@
+import {repairReceipt} from './portmesh-receipt.mjs';
 import {point as pack,xyz} from './geometry-values.mjs';
 import {resolve} from './portmesh-layout.mjs';
 import {subdivision,crossesWinding,record} from './portmesh-subdivision.mjs';
 
-export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
+export function repairAPI(I,topology,docs,{freeze,clone},kernel,changes){
   const format='ink-studio/mesh-repair';
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const index=rows=>new Map(rows.map(row=>[row.id,row]));
@@ -90,11 +91,6 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
     if(result.conflicts.length)throw new RangeError('This face region has no consistent manifold winding');
     return result.flipped.map(i=>ids[i]);
   }
-  function conflicts(doc,ids){
-    const g=incidence(doc),slots=new Map(doc.faces.map((row,i)=>[row.id,i]));
-    const flags=I.edgeIssues(checks(g,slots),2,doc.faces.map(row=>ids.has(row.id)));
-    return g.edges.flatMap((edge,i)=>flags[i]===2?[{edge:edge.id,faces:edge.uses.map(u=>u.face).sort()}]:[]);
-  }
   function winding(doc, op) {
     const { normals = 'preserve' } = op;
     if (!record(op, ['kind', 'anchor', 'faces', 'selection', 'normals', 'viewFrom']) ||
@@ -121,7 +117,7 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
     return { document, links: {}, effect: { kind: 'winding', reversed: ids, normals,
       ...(op.anchor !== undefined && { anchor: op.anchor }), ...(viewFrom && {viewFrom}),
       facing:changes(doc,document,ids.map(from=>({from})),viewFrom),
-      windingConflicts:conflicts(document,new Set(ids)) } };
+      windingConflicts:windingConflicts(I,docs,document,new Set(ids)) } };
   }
 
   function quadSelection(doc, op, label, fields = []) {
@@ -555,45 +551,6 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
     return {document,links,effect};
   }
 
-  function patchFor(before, after, transfers) {
-    const { vertices, faces, corners, edges } = diff({ document: before }, { document: after });
-    const beforeIncidence = incidence(before), afterIncidence = incidence(after);
-    const changedWeights = vertices.filter(row => !equal(row.before?.weights, row.after?.weights))
-      .map(({ id, before, after }) => ({ id, before: before?.weights ?? null, after: after?.weights ?? null }));
-    const affected = new Set(edges.map(row => row.id).concat([...transfers.edges.keys()], [...transfers.edges.values()]));
-    const changedFaces = new Set(faces.map(row => row.id));
-    function seams(g) {
-      return g.edges.filter(edge => affected.has(edge.id) || edge.uses.some(use => changedFaces.has(use.face)))
-        .map(edge => edgeSeam(edge, g.corners));
-    }
-    const patches = {};
-    for (const [name, changes] of [['vertices', vertices], ['faces', faces]]) if (changes.length) {
-      const map = index(after[name]), added = changes.filter(row => row.after).map(row => {
-        const value = map.get(row.id);
-        return name === 'vertices' && row.before?.weights !== undefined && value.weights === undefined ?
-          { ...value, weights: null } : value;
-      });
-      // New records must append in the order produced by the planned steps.
-      const appended = new Set(changes.filter(row=>!row.before && row.after).map(row=>row.id));
-      const removed = changes.filter(row => row.after === null).map(row => row.id);
-      if (added.length) patches[name] = added.filter(row=>!appended.has(row.id))
-        .concat(after[name].filter(row=>appended.has(row.id)));
-      if (removed.length) patches['remove' + name[0].toUpperCase() + name.slice(1)] = removed;
-    }
-    const idsFor = g => ({ faces: g.faces, corners: g.corners, edges: index(g.edges) });
-    const oldIds = idsFor(beforeIncidence), newIds = idsFor(afterIncidence);
-    const lineage = Object.fromEntries(Object.entries(transfers).map(([domain, rows]) => [domain, [...rows]
-      .filter(([from, to]) => from !== to && oldIds[domain].has(from) && newIds[domain].has(to))
-      .map(([from, to]) => ({ from, to }))]).filter(([, rows]) => rows.length));
-    if (Object.keys(lineage).length) patches.lineage = lineage;
-    const materials = faces.map(({ id, before, after }) => ({ id, before: before?.material ?? null, after: after?.material ?? null }));
-    const blockers = afterIncidence.edges.flatMap(edge => edge.uses.length > 2 &&
-      edge.uses.length > (oldIds.edges.get(edge.id)?.uses.length ?? 0) ?
-      [{ code: 'new-non-manifold-edge', edge: edge.id, faces: edge.uses.map(use => use.face).sort() }] : []);
-    return { patch: patches, blockers, changes: { vertices, edges, faces, corners,
-      weights: changedWeights, materials, seams: { before: seams(beforeIncidence), after: seams(afterIncidence) } } };
-  }
-
   function planRepair(source, request) {
     const before = topology.create(source);
     if (!record(request, ['revision', 'operations']) || !Array.isArray(request.operations) ||
@@ -601,17 +558,13 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
       throw new TypeError('Repair needs a topology revision and 1 to 128 explicit operations');
     if (request.revision !== topology.revision(before)) throw new RangeError('Stale mesh repair revision');
     const commands={weld,winding,dissolve,'join-triangles':joinTriangles,'merge-tiles':mergeTiles,'split-quad':splitQuad,'flip-diagonal':flipDiagonal,'straighten-quad':straightenQuad};
-    const steps = [], transfers = { faces: new Map(), corners: new Map(), edges: new Map() };
+    const steps = [], transfers={faces:[],corners:[],edges:[]};
     let after = before, refused = [];
     for (const [i, op] of request.operations.entries()) {
       if (!op || !Object.hasOwn(commands, op.kind)) throw new TypeError('Unknown mesh repair operation at ' + i);
       const result = commands[op.kind](after, op);
       after = result.document;
-      for (const [domain, links] of Object.entries(result.links)) {
-        const map = transfers[domain], current = new Map(links.map(row => [row.from, row.to]));
-        for (const [from, to] of map) if (current.has(to)) map.set(from, current.get(to));
-        for (const row of links) if (!map.has(row.from)) map.set(row.from, row.to);
-      }
+      for(const [domain,links] of Object.entries(result.links))transfers[domain].push(links);
       steps.push({ index: i, ...result.effect });
       if (result.blockers?.length) {
         refused = result.blockers;
@@ -619,7 +572,7 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
         break;
       }
     }
-    const { patch, changes, blockers } = patchFor(before, after, transfers);
+    const { patch, changes, blockers } = repairReceipt(kernel(),incidence(before),incidence(after),transfers,edgeSeam);
     // A persisted patch must resolve temporary edges exactly as the planned sequence did.
     if (Object.keys(patch).length && !equal(topology.edit(before, patch), after))
       throw new RangeError('Repair sequence cannot be represented as one stable topology patch');
@@ -630,4 +583,14 @@ export function repairAPI(I,topology,docs,{freeze,clone},diff,changes){
   }
 
   return planRepair;
+}
+
+export function windingConflicts(I,docs,doc,ids){
+  if(!ids.size)return [];
+  const edges=docs.inspect(doc).edges,slots=new Map(doc.faces.map((row,i)=>[row.id,i]));
+  const corners=new Map(doc.faces.flatMap(f=>f.corners.map(c=>[c.id,c.vertex])));
+  const rows=edges.map(e=>({vertices:[],faces:e.uses.map(u=>slots.get(u.face)),
+    directions:e.uses.map(u=>corners.get(u.from)===e.vertices[0])}));
+  const flags=I.edgeIssues(rows,2,doc.faces.map(row=>ids.has(row.id)));
+  return edges.flatMap((edge,i)=>flags[i]===2?[{edge:edge.id,faces:edge.uses.map(u=>u.face).sort()}]:[]);
 }

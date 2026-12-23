@@ -1,8 +1,9 @@
+import {booleanField} from './portmesh-field.mjs';
 import {point as pack,xyz as unpack} from './geometry-values.mjs';
 import {subdivision,record,pair} from './portmesh-subdivision.mjs';
 import {projections} from './portmesh-projection.mjs';
 
-export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
+export function booleanAPI(I,C,api,docs,spatial,freeze,load){
   const S=projections(I,api,docs,spatial);
   const meshCornerTint=subdivision(C,api,docs.read);
   const index=rows=>new Map(rows.map(row=>[row.id,row]));
@@ -139,7 +140,7 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
     const vertices=newVertices.filter(row=>!known.has(row.id) && used.has(row.id));
     if (vertices.length) patch.vertices=vertices;
     const document=Object.keys(patch).length ? api.edit(doc,patch) : doc;
-    if (Object.keys(patch).length) {
+    if (!result.field && Object.keys(patch).length) {
       const originals=new Set(doc.edges.map(row=>row.id)), eps=config.tolerance;
       const index=spatial.pointIndex(doc.edges.filter(row=>row.vertices.every(id=>activeVertices.has(id))).map(row=>{
         const ends=row.vertices.map(id=>known.get(id).position);
@@ -192,10 +193,20 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
 
   const name=value=>typeof value==='string' && value.trim().length>0;
   const positive=n=>Number.isFinite(n) && n>0;
-  function planBoolean(source,request) {
-    // Signed field extraction and its independent wall-probe diagnostics
-    // are still the pinned field solver's responsibility.
-    if(request?.solver?.kind==='sdf')return nativeField(source,request);
+  const xyz=row=>Array.isArray(row) && row.length===3 && Array.from(row).every(Number.isFinite);
+  function probes(raw) {
+    if (!Array.isArray(raw) || raw.length>64 || new Set(raw.map(row=>row?.id)).size!==raw.length)
+      throw new RangeError('Use up to 64 Boolean wall probes with unique IDs');
+    return raw.map(row=>{
+      if (!record(row,['id','origin','direction','distance']) || !name(row.id) || row.id.length>96 || !xyz(row.origin) ||
+          !xyz(row.direction) || !positive(V.len(row.direction)) || !positive(row.distance))
+        throw new TypeError('A Boolean wall probe needs an ID, ray origin, direction and length');
+      return {id:row.id,origin:row.origin.slice(),direction:V.norm(row.direction),distance:row.distance};
+    });
+  }
+
+  const fieldSolver=booleanField(I,load,spatial,S,vertexData,cornerData);
+  function planBoolean(source,request){
     if (!record(request,['id','revision','operation','selection','operand','solver','cutMaterial','tolerance','maxWork']) ||
         typeof request.id!=='string' || !/^[\w.-]{1,96}$/.test(request.id) ||
         !['union','difference','intersection'].includes(request.operation) ||
@@ -215,11 +226,15 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
     const span=Math.max(...bounds.max.map((n,i)=>n-bounds.min[i]));
     const {operation,id,cutMaterial,tolerance=Math.max(span*1e-7,1e-8),maxWork=1500000,solver={kind:'mesh'}}=request;
     if (!record(solver,['kind','cell','maxCells','edgeTolerance','thicknessTolerance','probes']) ||
-        solver.kind!=='mesh' || !positive(tolerance) || tolerance>span*.01 ||
+        !['mesh','sdf'].includes(solver.kind) || !positive(tolerance) || tolerance>span*.01 ||
         !Number.isSafeInteger(maxWork) || maxWork<1 || maxWork>5000000)
       throw new RangeError('Use a bounded mesh Boolean solver and positive tolerance');
-    if(Object.keys(solver).some(key=>key!=='kind'))throw new RangeError('An SDF Boolean needs an explicit cell size and valid diagnostic limits');
-    const config={id,operation,cutMaterial,tolerance,maxWork};
+    const {cell,maxCells=250000,edgeTolerance=cell*.08,thicknessTolerance=cell*.16}=solver;
+    if (solver.kind==='sdf' ? !positive(cell) || cell<tolerance*8 || cell>span ||
+        !Number.isSafeInteger(maxCells) || maxCells<64 || maxCells>1000000 ||
+        !positive(edgeTolerance) || !positive(thicknessTolerance) :
+        Object.keys(solver).some(key=>key!=='kind')) throw new RangeError('An SDF Boolean needs an explicit cell size and valid diagnostic limits');
+    const config={id,operation,op:['union','difference','intersection'].indexOf(operation),cutMaterial,tolerance,maxWork,cell,maxCells,edgeTolerance,thicknessTolerance,probes:probes(solver.probes ?? [])};
     const original={format:'ink-studio/mesh-boolean',version:1,mesh:doc.id,operand:tool.id,beforeRevision,operandRevision:toolRevision,
       operation,solver:solver.kind,bounds,selections:{target:[...left.ids],tool:[...right.ids]},sameDocument};
     const blocked=(issues,extra)=>freeze({document:null,patch:{},report:{...original,...extra,canCommit:false,issues}});
@@ -236,7 +251,7 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
         [{code:check.findings.length ? 'operand-self-intersection' : 'operand-validation-budget',
           operand:operand.triangles[0].side,findings:check.findings.slice(0,16)}] : [];
     });
-    if (checks.length) return blocked(checks);
+    if(checks.length&&solver.kind==='mesh')return blocked(checks);
     const activeVertices=new Set([...left.vertexIds,...(sameDocument ? right.vertexIds : [])]);
     const context={api,doc,left,right,sameDocument,config,bounds};
     function validate(result) {
@@ -244,6 +259,7 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
       if (candidate.side.faces.length) {
         const output=S.input(candidate.side,undefined,'result'), issue=closed(output,tolerance);
         if (issue) throw new RangeError('Boolean result is not an oriented closed mesh ('+issue.code+')');
+        if(result.field)return candidate;
         const health=S.intersections(output.doc,tolerance,maxWork);
         if(health.findings.length||!health.complete)
           throw Object.assign(new RangeError('Mesh Boolean result intersection check failed or exceeded its budget'),
@@ -252,23 +268,39 @@ export function booleanAPI(I,C,api,docs,spatial,freeze,nativeField){
       return candidate;
     }
     const meta=[...left.triangles,...right.triangles];
-    let chosen;
-    try{
+    let mesh,meshIssue=checks[0],chosen,field;
+    if(!meshIssue)try{
       const pieces=meta.map(({t},i)=>I.poly(t,i));
       const count=left.triangles.length;
-      const solution=I.solve(pieces.slice(0,count),pieces.slice(count),['union','difference','intersection'].indexOf(operation),
+      const solution=I.solve(pieces.slice(0,count),pieces.slice(count),config.op,
         {tol:tolerance,cap:maxWork},spatial.overlap(left.bounds,right.bounds));
       if(solution.error===1)throw new RangeError('Mesh Boolean polygon work exceeded its budget');
       if(solution.error===2)throw new RangeError('Mesh Boolean plane tree exceeded its depth budget');
-      const polys=solution.rows.sort((a,b)=>a.id-b.id).map(row=>({meta:meta[row.id],normal:unpack(row.n),flipped:row.flipped,
+      const polys=solution.rows.map(row=>({meta:meta[row.id],normal:unpack(row.n),flipped:row.flipped,
         points:row.points.map(({p,w})=>({p:unpack(p),weights:unpack(w)}))}));
-      chosen={...validate(output({...context,polys})),work:solution.work};
+      mesh={...validate(output({...context,polys})),work:solution.work};
     }catch(error){
-      return blocked([{code:'mesh-solve-failed',message:error.message,...(error.findings&&{findings:error.findings})}]);
+      meshIssue={code:'mesh-solve-failed',message:error.message,...(error.findings&&{findings:error.findings})};
+    }
+    if(solver.kind==='mesh'){
+      if(!mesh)return blocked([meshIssue]);
+      chosen=mesh;
+    }else{
+      try{
+        const sampled=fieldSolver.convert(context);
+        field=sampled.field;
+        chosen=validate(sampled);
+      }catch(error){
+        return blocked([...(meshIssue?[meshIssue]:[]),{code:'field-solve-failed',message:error.message}],field&&{field});
+      }
     }
     const {document,patch,owners}=chosen;
-    return freeze({document,patch,report:{...original,afterRevision:api.revision(document),canCommit:true,issues:[],
-      work:{inputTriangles:meta.length,polygonChecks:chosen.work},faces:owners,empty:document.faces.length===0}});
+    const diagnostics=field && fieldSolver.review(context,mesh,chosen);
+    const report={...original,afterRevision:api.revision(document),canCommit:true,issues:[],
+      work:{inputTriangles:left.triangles.length+right.triangles.length,polygonChecks:mesh?.work ?? null},
+      faces:owners,empty:document.faces.length===0,...(field && {field,diagnostics,meshReference:meshIssue ?? 'available'})};
+    return freeze({document,patch,report,...(field && mesh && {reference:mesh.document})});
   }
+
   return planBoolean;
 }

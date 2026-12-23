@@ -135,7 +135,7 @@ export function projections(I,api,docs,spatial,field){
       const q={seed:point(seed),along:along??zero,directed:!!along,facing,minFacing,tolerance,limit};
       const bounds=I.search(q),rows=[];
       tree.box({min:xyz(bounds.min),max:xyz(bounds.max)},row=>{rows.push(row.t);});
-      const hits=along?I.rays(q,rows).sort((a,b)=>a.t-b.t||a.id-b.id):[];
+      const hits=along?I.rays(q,rows):[];
       const result=I.project(q,rows,hits);
       if(result.distance<0)return null;
       const row=triangles[result.id];

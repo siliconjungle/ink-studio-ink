@@ -1,3 +1,4 @@
+import {functions as audit} from '../build/portmesh/audit.mjs';
 import {functions as patch} from '../build/portmesh/patch.mjs';
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
@@ -7,7 +8,7 @@ import {install} from '../web/portmesh.mjs';
 const {near,report}=suite('Selection and modifier stacks');
 const lookup=path=>path.split('.').reduce((v,k)=>v[k],original);
 const T=original.KIT.meshTopology,api={};
-install({ink:key=>{if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},original:lookup,provide(path,fn){
+install({ink:key=>{if(key==='portmesh_audit')return audit;if(key==='portmesh_patch')return patch;assert.equal(key,'portmesh_core');return I;},original:lookup,provide(path,fn){
   if(path.startsWith('KIT.meshTopology.'))api[path.slice('KIT.meshTopology.'.length)]=fn;
 }});
 function compare(name,...args){

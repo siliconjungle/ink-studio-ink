@@ -1,13 +1,51 @@
-import {axes,point as pack,xyz as unpack,bounds} from './geometry-values.mjs';
+import {axes,point as pack,xyz as unpack,bounds,rows} from './geometry-values.mjs';
 import {record} from './portmesh-subdivision.mjs';
 
-export function pivotAPI(I,topology,docs,load,freeze){
+import {freeze} from './portmesh-health.mjs';
+
+export const packFrame=frame=>({axes:axes(frame.matrix),offset:pack(frame.position)});
+export function frames(I){
+  const valid=(v,n)=>v?.length===n&&(Array.isArray(v)||ArrayBuffer.isView(v))&&Array.from(v).every(Number.isFinite);
+  const vector=(v,n)=>valid(v,n)&&Array.from(v).every(x=>Math.abs(x)<=1e8);
+  function check(ok,why){
+    if(!ok)throw new TypeError('Scene hierarchy: '+why);
+  }
+  function transform(raw={}){
+    check(raw&&typeof raw==='object'&&[null,Object.prototype].includes(Object.getPrototypeOf(raw))&&
+      Object.keys(raw).every(k=>['position','rotation','scale','matrix'].includes(k)),'unknown transform field');
+    const position=raw.position??[0,0,0];
+    check(vector(position,3),'invalid position');
+    let matrix;
+    if(raw.matrix!==undefined){
+      check(raw.rotation===undefined&&raw.scale===undefined&&vector(raw.matrix,9),'matrix replaces rotation and scale');
+      matrix=axes(raw.matrix);
+    }else{
+      const scale=raw.scale??1,s=typeof scale==='number'?[scale,scale,scale]:scale,q=raw.rotation??[0,0,0,1];
+      check(vector(s,3)&&Array.from(s).every(x=>Math.abs(x)>=1e-6&&Math.abs(x)<=1e6),'scale must be finite and nonzero');
+      if(!valid(q,4))throw new TypeError('Quaternion: expected four finite components');
+      const length=Math.hypot(...q);
+      if(!(length>1e-12&&Number.isFinite(length)))throw new TypeError('Quaternion: rotation must have nonzero finite norm');
+      matrix=I.frameMatrix(Array.from(q),pack(s));
+    }
+    check(I.frameValid(matrix),'transform is singular or ill-conditioned');
+    return {matrix:rows(matrix),position:Array.from(position)};
+  }
+  function inverse(frame){
+    const m=axes(frame.matrix),det=I.determinant(m);
+    check(Number.isFinite(det)&&det!==0,'frame cannot be inverted at numeric precision');
+    const inv=I.inverseFrame(m,pack(frame.position)),matrix=rows(inv.axes),position=unpack(inv.offset);
+    check(matrix.every(Number.isFinite)&&position.every(Number.isFinite),'inverse exceeds numeric precision');
+    return {matrix,position};
+  }
+  const apply=(frame,p)=>unpack(I.pivotPoint(axes(frame.matrix),pack(frame.position),pack(p)));
+  return {transform,inverse,apply};
+}
+
+export function pivotAPI(I,topology,docs){
   const format='ink-studio/mesh-pivot';
   const xyz=p=>Array.isArray(p)&&p.length===3&&Array.from(p).every(Number.isFinite);
   const name=s=>typeof s==='string'&&!!s.trim()&&s.length<=256;
-  const transform=raw=>load('KIT.sceneGraph.transform')(raw);
-  const inverse=frame=>load('KIT.sceneGraph.inverse')(frame);
-  const apply=(frame,p)=>unpack(I.pivotPoint(axes(frame.matrix),pack(frame.position),pack(p)));
+  const {transform,inverse,apply}=frames(I);
   function meshTarget(doc, frame, object, context, action = 'snap') {
     const target = object === undefined ? { document: doc, frame } : context.mesh?.(object);
     if (!target?.document) throw new RangeError('No retained mesh ' + action + ' target ' + object);
@@ -84,7 +122,7 @@ export function pivotAPI(I,topology,docs,load,freeze){
       const edge = target.source.edges.find(row => row.id === id);
       if (!edge) throw new RangeError('Unknown pivot edge ' + id);
       const ends = edgeEnds(edge, from, 'Pivot edge');
-      point = unpack(I.interpolate(...ends.map(v=>pack(vertices.get(v))),at));
+      point=unpack(I.edgeAnchor(...edge.vertices.map(v=>pack(vertices.get(v))),at,ends[0]!==edge.vertices[0]));
       Object.assign(evidence, { id, vertices: ends.slice(), at });
     } else {
       const picked = topology.select(target.source, { from: selection });
@@ -109,15 +147,19 @@ export function pivotAPI(I,topology,docs,load,freeze){
       throw new RangeError('Mesh pivot needs the current topology revision');
     const frame = transform(request.frame);
     const before = context.pivot === undefined ? null : position(context.pivot, frame);
-    let after = before, target;
-    if (request.target === null) after = null;
+    let after=before,target,changed=false;
+    if(request.target===null){after=null;changed=before!==null;}
     else if (request.target !== undefined) {
       const found = anchor(doc, frame, request.target, context);
-      const local = found.space === 'local' ? found.point : apply(inverse(frame), found.point);
-      after = position(local, frame);
-      target = found.evidence;
+      const world=found.space==='world';
+      const result=I.resolvePivot(packFrame(frame),packFrame(world?inverse(frame):frame),pack(found.point),world,
+        pack(before?.local??[0,0,0]),!!before);
+      after={local:unpack(result.local),world:unpack(result.world)};
+      if(!xyz(after.local))throw new TypeError('A mesh pivot needs a finite local XYZ point');
+      if(!xyz(after.world))throw new RangeError('Mesh pivot exceeds world coordinate bounds');
+      changed=result.changed;
+      target=found.evidence;
     }
-    const changed = before && after ? I.pivotChanged(pack(before.local),pack(after.local)) : before !== after;
     return freeze({ format, version: 1, mesh: doc.id, revision, before, after, changed, ...(target && { target }) });
   }
 

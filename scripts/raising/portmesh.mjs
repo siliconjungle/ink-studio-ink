@@ -55,6 +55,12 @@ raise('sampleTile',`(value,start,size,scale,phase,mode)=>{
   const p=(i%span+span)%span;
   return start+(p<size?p:span-1-p);
 }`,[n,n,n,n,n,n]);
+const bevel=read('kit/p04u-mesh-bevel'),planes=read('kit/p04r-mesh-bevel-planes');
+raise('overBevelBudget','(passes,faces)=>'+extract(bevel,/if \((passes > .*?)\) throw/).replace('doc.faces.length','faces'),[n,n]);
+const width=extract(planes,/, width = (config\.width .*);/);
+const skip=extract(planes,/if \((width <= .*?)\) return/);
+raise('bevelWidth','(config,weight)=>{const width='+width+';return {width,skip:'+skip+'};}',
+  ['{width:number,tolerance:number}',n]);
 const health=read('kit/p04f-mesh-health');
 raise('triangleQuality','(area,sum)=>'+extract(health,/const quality = (.*);/).replace('row.twiceArea','area'),[n,n]);
 raise('repairAffine',extract(read('kit/p04g-mesh-repair'),/const affine = (.*);/),[n,n,n,n,n]);
