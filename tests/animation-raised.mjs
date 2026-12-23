@@ -7,7 +7,8 @@ import {functions as T} from '../build/animation/timing.mjs';
 import {timing} from '../web/animation-timing.mjs';
 import {math} from '../web/geometry.mjs';
 import {deformation} from '../web/animation-deform.mjs';
-import {generateAnimation,signatures as generatedSignatures} from '../scripts/raising/animation.mjs';
+import ts from 'typescript';
+import {generateAnimation,emitNumberTable,signatures as generatedSignatures} from '../scripts/raising/animation.mjs';
 import {functions as raised} from '../build/animation/raised.mjs';
 import {bindParameters} from '../web/animation-parameters.mjs';
 import {signatures} from '../web/animation-signatures.mjs';
@@ -19,6 +20,22 @@ assert.equal(readFileSync(new URL('../web/animation-signatures.mjs',import.meta.
 const {near,vec,number,random,report}=suite('Raised reaction fields, secondary foliage motion and angle wrapping');
 const A=original.KIT.deform,B=deformation(D,math(G)),a=original.KIT.anim,b=timing(T,D);
 const acts=original.KIT.acts,bindings={P:acts.PERFORMANCE},port={};
+for(const kind of [...acts.KINDS,'unknown','']){
+  const expected=acts.frames(kind).map(({x,y,sx,sy,r,at})=>[x,y,sx,sy,r,at]);
+  near(expected,raised.act_rows(kind),'keyframes '+kind,0);
+}
+function sampleTable(rows,extra=''){
+  const code='const FR={idle:'+rows+'};'+extra+'function sample(id){const rows=FR[id]||FR.idle;return rows;}';
+  const file=ts.createSourceFile('sample.js',code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  assert.equal(file.parseDiagnostics.length,0);
+  return emitNumberTable(file.statements.at(-1),{name:'FR',id:'sample',width:2});
+}
+assert.match(sampleTable('[[1,2]]','FR.stop=FR.idle;Object.keys(FR);'),/pub fn sample\(key:String\)/);
+for(const text of ['[]','[[1]]','[[1,2,3]]','[[x,2]]','[[1,f()]]','[[1,,2]]'])
+  assert.throws(()=>sampleTable(text),SyntaxError);
+for(const extra of ['FR.extra=FR.noSuchKey;','FR.idle=FR.idle;','FR.idle[0][0]=5;',
+  'let x=FR.idle;','returnIt(FR);','public.rows=FR;'])
+  assert.throws(()=>sampleTable('[[1,2]]',extra),SyntaxError);
 for(const [path,{id,layout}] of Object.entries(signatures)){
   const [,name]=path.split('.');
   port[name]=bindParameters(raised[id],layout,bindings);

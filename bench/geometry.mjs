@@ -1,0 +1,145 @@
+// Construct independent scenes per implementation and keep all immutable
+// inputs outside the timed region. The construction cases include finish()
+// because the JS API promises a complete owned mesh at that boundary.
+const sequence=(n,f)=>Array.from({length:n},(_,i)=>f(i));
+const inputs=()=>sequence(256,i=>[
+  ((i*73)&255)/128-1, ((i*151+17)&255)/128-1, ((i*53+13)&255)/128-1
+]);
+const bounds=([x,y,z],r)=>({min:[x-r,y-r,z-r],max:[x+r,y+r,z+r]});
+
+export function workloads(add){
+  add('geometry/vector cross + dot',({KIT:{V}})=>{
+    const points=inputs();
+    return i=>V.dot(V.cross(points[i&255],points[(i+1)&255]),points[(i+19)&255]);
+  },{minSamples:512});
+  add('geometry/rotation + inverse point',({KIT:{procedural:{transforms:T}}})=>{
+    const points=inputs();
+    const frame=T.local({position:[.1,3,-1],scale:[.4,1.2,-.2],rotation:[.1,.4,.3]});
+    return i=>T.inversePoint(frame,points[i&255])[i%3];
+  });
+  add('geometry/quaternion interpolation + rotation',({KIT:{Q}})=>{
+    const a=Q.fromAxisAngle([1,0,0],.1),b=Q.fromAxisAngle([0,1,0],1.2);
+    const points=inputs();
+    return i=>Q.rotate(Q.slerp(a,b,(i&127)/128),points[i&255])[1];
+  });
+  add('spatial/point queries over 256 boxes',({KIT:{procedural:{spatial}}})=>{
+    const points=inputs();
+    const index=spatial.pointIndex(points.map((p,id)=>({id,bounds:bounds(p,.28)})));
+    return i=>{
+      let sum=0;
+      index(points[i&255],row=>{sum+=row.id+1;return false;});
+      return sum;
+    };
+  });
+  add('spatial/overlap queries on 256 grid entries',({KIT:{world:{spatial}}})=>{
+    const points=inputs(),grid=spatial.grid(.1);
+    points.forEach((p,i)=>grid.add(p,i));
+    const boxes=points.map(p=>bounds(p,.15));
+    return i=>{
+      let sum=0;
+      const q=boxes[i&255];
+      grid.overlap(q.min,q.max,id=>{sum+=id+1;});
+      return sum;
+    };
+  });
+  add('sculpt/four primitives and a subtractive box',kit=>{
+    const S=kit.makeSculpt(kit.makeBuilder(184),{measureBounds:true});
+    const material={r:[1,2,3]},group=S.grp(.15);
+    S.ball([0,0,0],.92,material,group);
+    S.ball([.7,.25,0],[.8,.6,1],material,group);
+    S.torus([0,.62,0],.77,.23,material);
+    S.lathe([0,-1,0],1,[.65,.25],material);
+    S.box([-.2,.1,0],[.7,.5,.6],[4,5],{neg:true,rd:.1});
+    S.ready();
+    const samples=inputs();
+    return i=>S.sdf(...samples[i&255]);
+  });
+  add('mesh/build 32 triangles',({KIT:{procedural:{geometry}}})=>{
+    const points=inputs();
+    return i=>{
+      const builder=geometry.builder();
+      for(let j=0;j<32;j++){
+        const k=(i+j*3)&255;
+        builder.triangle(points[k],points[(k+1)&255],points[(k+2)&255],{owner:'patch'});
+      }
+      const result=builder.finish();
+      return result.positions.length+result.positions[0]+result.normals[2];
+    };
+  },{minSamples:8});
+  add('mesh/distance field on a tetrahedron',({KIT:{mesh}})=>{
+    const shape=mesh.make([0,0,0,1,0,0,.1,1,0,.3,.2,1],[0,1,2,0,2,3,1,2,3,0,1,3]);
+    const field=mesh.field(shape,{cells:9}),points=inputs();
+    return i=>field.sd(...points[i&255]);
+  });
+  add('surface/heightfield sampling 32 x 24',({TexturedSurface})=>{
+    const surface=TexturedSurface.heightfield({
+      segments:[32,24],bounds:[-1,1,-1,1],height:(x,z)=>x*x+z*x
+    });
+    const points=inputs();
+    return i=>{
+      const [x,,z]=points[i&255];
+      return surface.height(x,z)+surface.sample(.5+x*.5,.5+z*.5).normal[1];
+    };
+  });
+  for(const n of [2,64,1024]){
+    add('masks/tapered brush '+n+' points',({KIT:{procedural:{masks}}})=>{
+      const brush=masks.stroke({
+        id:'mask',width:.16,softness:.07,points:sequence(n,i=>[2*i/(n-1)-1,.5*Math.sin(i*.08)]),
+        radii:sequence(n,i=>.02+.09*((i*37)&127)/128)
+      });
+      const queries=inputs().map(([x,y])=>[x,y]);
+      return i=>brush.weight(queries[i&255]);
+    });
+  }
+  add('surface/periodic mask across a seam',({KIT:{procedural:P}})=>{
+    const mask=P.surfaceMasks.compile([
+      {points:[[.98,.1],[.1,.85],[.79,.13],[.08,.98]],width:.3,softness:.05},
+      {points:[[1,1],[0,0]],operation:'erase',width:.1,softness:.2}
+    ],{size:[3,2],topology:P.surface.topology({u:'periodic',v:'open'})});
+    const queries=inputs().map(([x,y])=>[.5+x*.5,.5+y*.5]);
+    return i=>mask.weight(...queries[i&255],.12);
+  });
+  add('terrain/terraced periodic slopes',({KIT:{procedural:{fields}}})=>{
+    const field=fields.compile({type:'terrace',source:{type:'add',inputs:[
+      {type:'periodic',axes:['x','z'],period:[2,null,2],scale:.2},
+      {type:'axis',axis:'y',scale:.5}
+    ]}},{seed:185});
+    const points=inputs();
+    return i=>{
+      const hit=field.sample(...points[i&255]);
+      return hit.value+hit.gradient[0]+hit.gradient[2];
+    };
+  });
+  add('routes/arc-length frames on 128 sections',({KIT:{procedural:{routes}}})=>{
+    const path=routes.polyline(sequence(129,i=>[i*.03,Math.sin(i*.08),Math.cos(i*.08)]));
+    return i=>{
+      const hit=path.sample((i&255)/255);
+      return hit.point[1]+hit.side[2]+hit.normal[1];
+    };
+  });
+  add('contours/march and connect 32 x 32 cells',({KIT:{procedural:{contours}}})=>{
+    const options={bounds:{min:[-1,-1],max:[1,1]},cell:1/16};
+    const field=(x,y)=>x*x+y*y;
+    return i=>{
+      const paths=contours.march(field,{...options,iso:.2+(i&31)/128});
+      return paths.length+paths[0].points.length+paths[0].points[0][0];
+    };
+  },{minSamples:4});
+  add('contacts/project against 512 segments',({KIT:{procedural:{contacts}}})=>{
+    const index=contacts.field([sequence(513,i=>[i/256-1,Math.sin(i*.02),Math.cos(i*.04)])]);
+    const points=inputs();
+    return i=>{
+      const hit=index.nearest(points[i&255]);
+      return hit.arc+hit.distance+hit.tangent[1];
+    };
+  });
+  add('links/sag and trim through 8 guides',({KIT:{world:{linkGeometry}}})=>{
+    const points=sequence(9,i=>[i,i%2,Math.sin(i)]),down=[0,-1,0];
+    const {spans,distance}=linkGeometry.measure(points);
+    return i=>{
+      const broken={segment:i&7,fraction:.5};
+      const pieces=linkGeometry.paths(points,spans,distance,distance*1.25,down,broken,.025);
+      return pieces.length+pieces[broken.segment].at(-1)[1];
+    };
+  },{minSamples:16});
+}

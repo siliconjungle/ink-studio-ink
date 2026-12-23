@@ -22,6 +22,7 @@ function unwrap(node){
   while(ts.isParenthesizedExpression(node))node=node.expression;
   return node;
 }
+const emptyObject=node=>ts.isObjectLiteralExpression(node)&&!node.properties.length;
 
 // 'types' entries can be ordinary typed arguments, or a reviewed projection
 // of a read-only argument into named primitive fields. Captures must name
@@ -66,7 +67,10 @@ export function specializeParameters(fn,{types,captures={}}){
     const item={name,index,type};
     input.set(name,item);
     if(typeof type==='object'){
-      if(param.initializer)fail('A projected argument cannot have an object default');
+      if(param.initializer){
+        if(!emptyObject(unwrap(param.initializer)))fail('Expected an empty options default');
+        item.empty='undefined';
+      }
       item.fields=fields(type);
     }else{
       const entry={kind:'argument',index,type};
@@ -84,7 +88,65 @@ export function specializeParameters(fn,{types,captures={}}){
     fields(config.fields);
   }
   const patch=(node,text)=>changes.push({begin:node.getStart(file),end:node.end,text});
+  const removed=new Set(),localCaptures=new Map();
+  if(ts.isBlock(fn.body)){
+    let prologue=true;
+    for(const statement of fn.body.statements){
+      // Normalize the Studio idiom options = options || {}. Only strip a
+      // leading assignment, before any code could observe its old value.
+      if(prologue&&ts.isExpressionStatement(statement)){
+        const expr=unwrap(statement.expression);
+        if(ts.isBinaryExpression(expr)&&expr.operatorToken.kind===ts.SyntaxKind.EqualsToken&&ts.isIdentifier(expr.left)){
+          const param=input.get(expr.left.text),rhs=unwrap(expr.right);
+          if(param?.fields&&!param.empty&&ts.isBinaryExpression(rhs)&&rhs.operatorToken.kind===ts.SyntaxKind.BarBarToken&&
+             ts.isIdentifier(rhs.left)&&rhs.left.text===param.name&&emptyObject(unwrap(rhs.right))){
+            param.empty='falsy';
+            removed.add(statement);
+            patch(statement,'');
+            continue;
+          }
+        }
+      }
+      prologue=false;
+      if(!ts.isVariableStatement(statement)||!(statement.declarationList.flags&ts.NodeFlags.Const))continue;
+      const [first,next]=statement.declarationList.declarations;
+      if(!ts.isIdentifier(first.name)||!Object.hasOwn(captures,first.name.text))continue;
+      const key=first.name.text,config=captures[key];
+      if(!config.local||!first.initializer||first.initializer.getText(file)!==config.source||
+         !access(first.initializer)||localCaptures.has(key))fail('Expected reviewed local capture '+key);
+      localCaptures.set(key,first);
+      if(next){
+        removed.add(first);
+        changes.push({begin:first.getStart(file),end:next.getStart(file),text:''});
+      }else{
+        removed.add(statement);
+        patch(statement,'');
+      }
+    }
+  }
+  for(const [key,config] of Object.entries(captures))
+    if(config.local&&!localCaptures.has(key))fail('Missing local capture '+key);
+  function projected(node,use,presence=false){
+    const {root,path}=use,key=root.text,property=path.join('.');
+    const capture=Object.hasOwn(captures,key)?captures[key]:undefined;
+    const param=input.get(key);
+    if(!capture&&!param?.fields)return;
+    if(ts.isCallExpression(node.parent)&&node.parent.expression===node)fail('Projected methods are not data');
+    const allowed=capture?.fields??param.fields;
+    if(!Object.hasOwn(allowed,property))fail('Unreviewed field '+key+'.'+property);
+    if(capture){
+      const declaration=bindingAt(root),alias=localCaptures.get(key);
+      if(declaration?.kind!=='value'||declaration.expr.getText(file)!==capture.source||
+         (alias&&(declaration.expr!==alias.initializer||node.getStart(file)<alias.end)))
+        fail('Capture declaration changed for '+key);
+    }
+    const entry=capture?{kind:'capture',name:key}:{kind:'field',index:param.index};
+    if(param?.empty)entry.empty=param.empty;
+    if(presence)entry.presence=true;
+    return slot((presence?'present:':'field:')+key+'.'+property,{...entry,path,type:presence?'boolean':allowed[property]});
+  }
   function visit(node){
+    if(removed.has(node))return;
     if(ts.isVariableDeclaration(node)||ts.isParameter(node)||ts.isBindingElement(node)||
        ts.isClassDeclaration(node)||ts.isFunctionDeclaration(node)||ts.isFunctionExpression(node)){
       if(node.name&&ts.isIdentifier(node.name)&&(input.has(node.name.text)||Object.hasOwn(captures,node.name.text)))
@@ -99,8 +161,16 @@ export function specializeParameters(fn,{types,captures={}}){
       if(op===ts.SyntaxKind.EqualsEqualsEqualsToken||op===ts.SyntaxKind.ExclamationEqualsEqualsToken){
         for(const [left,right] of [[node.left,node.right],[node.right,node.left]]){
           const x=unwrap(left),u=unwrap(right);
-          if(!ts.isIdentifier(u)||u.text!=='undefined'||bindingAt(u)!==undefined||
-             !ts.isIdentifier(x)||!input.has(x.text))continue;
+          if(!ts.isIdentifier(u)||u.text!=='undefined'||bindingAt(u)!==undefined)continue;
+          const field=access(x);
+          if(field){
+            const test=projected(x,field,true);
+            if(test){
+              patch(node,op===ts.SyntaxKind.EqualsEqualsEqualsToken?'(!'+test+')':'('+test+')');
+              return;
+            }
+          }
+          if(!ts.isIdentifier(x)||!input.has(x.text))continue;
           const item=input.get(x.text);
           if(item.defaulted)fail('Redundant undefined guard on a defaulted parameter');
           checks.push({name:x.text,start:node.getStart(file)});
@@ -111,20 +181,9 @@ export function specializeParameters(fn,{types,captures={}}){
     }
     const use=access(node);
     if(use){
-      const {root,path}=use,key=root.text,property=path.join('.');
-      const capture=Object.hasOwn(captures,key)?captures[key]:undefined;
-      const param=input.get(key);
-      if(capture||param?.fields){
-        if(ts.isCallExpression(node.parent)&&node.parent.expression===node)fail('Projected methods are not data');
-        const allowed=capture?.fields??param.fields;
-        if(!Object.hasOwn(allowed,property))fail('Unreviewed field '+key+'.'+property);
-        if(capture){
-          const declaration=bindingAt(root);
-          if(declaration?.kind!=='value'||declaration.expr.getText(file)!==capture.source)
-            fail('Capture declaration changed for '+key);
-        }
-        const entry=capture?{kind:'capture',name:key}:{kind:'field',index:param.index};
-        patch(node,slot('field:'+key+'.'+property,{...entry,path,type:allowed[property]}));
+      const name=projected(node,use);
+      if(name){
+        patch(node,name);
         return;
       }
     }
@@ -143,6 +202,7 @@ export function specializeParameters(fn,{types,captures={}}){
   }
   for(const entry of initializers)visit(entry.node);
   visit(fn.body);
+  changes.sort((a,b)=>a.begin-b.begin);
   for(const {name,start} of checks)if(writeEnd.get(name)<=start)fail('Undefined guard after local reassignment');
   function rewrite(node){
     let position=node.getStart(file),source='';
@@ -157,6 +217,10 @@ export function specializeParameters(fn,{types,captures={}}){
   const body=ts.isBlock(fn.body)?rewrite(fn.body).slice(1,-1):'return ('+rewrite(fn.body)+');';
   const prefix=ts.isArrowFunction(fn)?'':ts.isMethodDeclaration(fn)?fn.name.getText(file):'function '+(fn.name?.text??'');
   const declaration=prefix+'('+names.join(',')+')'+(ts.isArrowFunction(fn)?'=>':'')+'{\n'+defaults+'\n'+body+'\n}';
+  return {node:rebind(fn,declaration,names.length,fail),layout,types:layout.map(entry=>entry.type)};
+}
+function rebind(fn,declaration,arity,fail){
+  const file=fn.getSourceFile();
   const offset=fn.getStart(file);
   // Reparse in the original file, preserving the lexical environment of
   // local helper calls. Reconstructing a detached expression loses bindings.
@@ -170,6 +234,82 @@ export function specializeParameters(fn,{types,captures={}}){
     else ts.forEachChild(node,locate);
   }
   locate(parsed);
-  if(!result||result.parameters.length!==layout.length)fail('Unable to rebind specialized definition');
-  return {node:result,layout,types:layout.map(entry=>entry.type)};
+  if(!result||result.parameters.length!==arity)fail('Unable to rebind specialized definition');
+  return result;
+}
+
+// Separate an optional early return and fixed sequence of calls to a
+// host-owned sampler from the Ink calculation that consumes its vectors.
+// All sample times must depend on primitive arguments only. Reading a live
+// capture here would hoist a read across the preceding user callback.
+export function specializeSamples(fn,{types,captures={},callback}){
+  const fail=message=>{throw new SyntaxError(message+' at '+fn.getStart());};
+  const match=/^number\[([1-9][0-9]*)\]$/.exec(types[callback]);
+  if(!match||+match[1]>4096||!ts.isArrowFunction(fn)||fn.modifiers?.length||!ts.isBlock(fn.body)||
+     fn.parameters.length!==types.length||!Number.isInteger(callback)||callback<0||callback>=types.length||
+     fn.parameters.some((p,i)=>!ts.isIdentifier(p.name)||p.initializer||p.dotDotDotToken||i!==callback&&!primitive.has(types[i])))
+    fail('Expected a vector sampler and simple primitive inputs');
+  const file=fn.getSourceFile(),params=fn.parameters.map(p=>p.name.text),target=params[callback];
+  if(new Set(params).size!==params.length||params.includes('Math'))fail('Ambiguous sampler arguments');
+  const names=params.filter((_,i)=>i!==callback),args=types.filter((_,i)=>i!==callback);
+  function pure(node){
+    if(ts.isIdentifier(node)){
+      if(ts.isPropertyAccessExpression(node.parent)&&node.parent.name===node)return;
+      if(names.includes(node.text)||node.text==='Math'&&bindingAt(node)===undefined)return;
+      fail('Unreviewed dependency in sample point');
+    }
+    if(ts.isPropertyAccessExpression(node)&&(!ts.isIdentifier(node.expression)||node.expression.text!=='Math'))
+      fail('Only Math is available while computing sample points');
+    if((ts.isCallExpression(node)&&!ts.isPropertyAccessExpression(node.expression))||
+       (ts.isBinaryExpression(node)&&node.operatorToken.kind>=ts.SyntaxKind.FirstAssignment&&
+         node.operatorToken.kind<=ts.SyntaxKind.LastAssignment)||
+       ts.isPostfixUnaryExpression(node)||ts.isPrefixUnaryExpression(node)&&
+         [ts.SyntaxKind.PlusPlusToken,ts.SyntaxKind.MinusMinusToken].includes(node.operator))
+      fail('Sample point expressions must be pure');
+    ts.forEachChild(node,pure);
+  }
+  const [first,second]=fn.body.statements;
+  const guard=first&&ts.isIfStatement(first)?first:null;
+  if(guard){
+    if(guard.elseStatement||!ts.isReturnStatement(guard.thenStatement)||!guard.thenStatement.expression)
+      fail('Expected a simple early return');
+    pure(guard.expression);
+  }
+  const variables=guard?second:first;
+  if(!variables||!ts.isVariableStatement(variables)||!(variables.declarationList.flags&ts.NodeFlags.Const))
+    fail('Expected constant sample bindings');
+  const calls=[];
+  for(const declaration of variables.declarationList.declarations){
+    const call=declaration.initializer;
+    if(!call||!ts.isCallExpression(call)||!ts.isIdentifier(call.expression)||call.expression.text!==target)break;
+    if(call.questionDotToken||call.arguments.length!==1||ts.isSpreadElement(call.arguments[0]))
+      fail('Each sample needs one time');
+    pure(call.arguments[0]);
+    calls.push(call);
+  }
+  if(!calls.length||calls.length>4095)fail('Expected a bounded sequence of samples');
+  function verify(node){
+    if(ts.isIdentifier(node)&&node.text===target&&!calls.some(c=>c.expression===node))fail('Sampler escaped its binding');
+    if((ts.isVariableDeclaration(node)||ts.isBindingElement(node)||ts.isParameter(node))&&
+       ts.isIdentifier(node.name)&&names.includes(node.name.text))fail('Shadowed primitive sample argument');
+    ts.forEachChild(node,verify);
+  }
+  verify(fn.body);
+  const inactive=guard?'if('+guard.expression.getText(file)+')return ['+Array(calls.length+1).fill('0').join(',')+'];':'';
+  const points='return [1,'+calls.map(c=>'('+c.arguments[0].getText(file)+')').join(',')+'];';
+  const plan=rebind(fn,'('+names.join(',')+')=>{'+inactive+points+'}',names.length,fail);
+  let body=fn.body.getText(file),prefix='ink_sample_';
+  while(file.text.includes(prefix))prefix+='_';
+  const slots=calls.map((_,i)=>prefix+i);
+  for(let i=calls.length-1;i>=0;i--){
+    const offset=fn.body.getStart(file);
+    body=body.slice(0,calls[i].getStart(file)-offset)+slots[i]+body.slice(calls[i].end-offset);
+  }
+  const all=[...names,...slots];
+  const final=rebind(fn,'('+all.join(',')+')=>'+body,all.length,fail);
+  return {
+    sampler:specializeParameters(plan,{types:args}),
+    result:specializeParameters(final,{types:[...args,...slots.map(()=>types[callback])],captures}),
+    callback,arity:types.length,width:+match[1]
+  };
 }

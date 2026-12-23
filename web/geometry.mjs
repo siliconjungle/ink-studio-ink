@@ -7,6 +7,7 @@ import {fields} from './geometry-fields.mjs';
 import {routes} from './geometry-routes.mjs';
 import {contours} from './geometry-contours.mjs';
 import {contacts} from './geometry-contacts.mjs';
+import {linkGeometry} from './geometry-recipes.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -169,6 +170,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   Object.assign(surface,interchange(ink('geometry_interchange'),surface));
   const {gltfTransforms,...methods}=surface;
   const data=Object.fromEntries(['clone','freeze','isImmutable'].map(k=>[k,value=>load('KIT.procedural.data.'+k)(value)]));
+  for(const [key,fn] of Object.entries(linkGeometry(ink('geometry_links'))))
+    provide('KIT.world.linkGeometry.'+key,fn);
   provide('KIT.procedural.contours.march',contours(ink('geometry_contours'),data).march);
   for(const [key,fn] of Object.entries(contacts(compiledModule('geometry_contacts'),data,load)))
     provide('KIT.procedural.contacts.'+key,fn);

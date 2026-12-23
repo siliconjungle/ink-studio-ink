@@ -2,6 +2,7 @@
 // to user-defined iterators. A caller enables this domain with an explicit
 // signature, e.g. number[3] or number[3][2] (two three-component vectors).
 import ts from 'typescript';
+import {arrayFrom,pureCallback} from './array-from.mjs';
 
 const MAX_WIDTH=4096;
 export function vectorShape(type){
@@ -113,7 +114,8 @@ function literal(node,env,{expression,fail}){
   return join(parts,node,fail);
 }
 
-function callback(fn,params,env,{fail,expression}){
+function callback(fn,params,env,context){
+  const {fail,expression}=context;
   if(!(ts.isArrowFunction(fn)||ts.isFunctionExpression(fn))||fn.asteriskToken||fn.name||
     fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword)||fn.parameters.length>params.length)
     fail(fn,'Expected a synchronous array callback with known inputs');
@@ -127,10 +129,7 @@ function callback(fn,params,env,{fail,expression}){
     bindPattern(p.name,params[i],local,fail);
   }
   if(!ts.isBlock(fn.body))return expression(fn.body,local);
-  const statements=fn.body.statements,last=statements.at(-1);
-  if(statements.length!==1||!ts.isReturnStatement(last)||!last.expression)
-    fail(fn.body,'Expected a single pure return expression');
-  return expression(last.expression,local);
+  return pureCallback(fn.body.statements,local,{...context,bindPattern,bindingNames});
 }
 function iterate(source,op,args,env,context){
   const {binding,expression,fail,truth}=context;
@@ -227,7 +226,11 @@ export function vectorExpression(node,env,context){
     return;
   }
   if(ts.isArrayLiteralExpression(node))return literal(node,env,context);
-  if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression))return arrayMethod(node,env,context);
+  if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)){
+    const from=arrayFrom(node,env,{...context,callback});
+    if(from)return from;
+    return arrayMethod(node,env,context);
+  }
 }
 
 function mergeShape(a,b){

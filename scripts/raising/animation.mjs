@@ -6,6 +6,7 @@ import {dirname,join,resolve} from 'node:path';
 import ts from 'typescript';
 import {emitScalarInk} from './scalar.mjs';
 import {specializeParameters} from './parameters.mjs';
+import {bindingAt} from './bindings.mjs';
 
 const require=createRequire(import.meta.url);
 const kit=join(dirname(require.resolve('ink-studio')),'src','kit');
@@ -21,6 +22,82 @@ const kernels=[
   }],
   ['kj-acts.js','acts.cloud','cloud',[{period:N,phase:N,x:N,y:N,z:N,drift:N,meander:N},N,N],{}]
 ];
+
+// Lift a private table such as FR[kind] || FR.windup. Never freeze a
+// public object. Admit literal rows, a direct alias to an earlier entry,
+// and Object.keys(table), which exposes names without exposing the data.
+export function emitNumberTable(fn,{name,id,width}){
+  const fail=message=>{throw new SyntaxError(name+': '+message);};
+  if(!/^[a-z][a-z_0-9]*$/.test(id)||!Number.isSafeInteger(width)||width<1)fail('invalid schema');
+  if(!ts.isBlock(fn.body)||!fn.body.statements.length||!fn.parameters.length)fail('expected a lookup function');
+  const first=fn.body.statements[0];
+  if(!ts.isVariableStatement(first)||!(first.declarationList.flags&ts.NodeFlags.Const))fail('expected constant lookup');
+  const expr=first.declarationList.declarations[0]?.initializer;
+  if(!expr||!ts.isBinaryExpression(expr)||expr.operatorToken.kind!==ts.SyntaxKind.BarBarToken||
+     !ts.isElementAccessExpression(expr.left)||!ts.isPropertyAccessExpression(expr.right)||
+     expr.left.questionDotToken||expr.right.questionDotToken)fail('expected table[key] || table.default');
+  const read=expr.left.expression,backup=expr.right.expression,key=expr.left.argumentExpression;
+  if(!ts.isIdentifier(read)||read.text!==name||!ts.isIdentifier(backup)||backup.text!==name||
+     !ts.isIdentifier(key)||!ts.isIdentifier(fn.parameters[0].name)||key.text!==fn.parameters[0].name.text)
+    fail('unexpected selector');
+  const table=bindingAt(read);
+  if(table?.kind!=='value'||bindingAt(backup)!==table||!ts.isObjectLiteralExpression(table.expr))
+    fail('expected an immutable table binding');
+  const reg=table.expr.parent,scope=reg.parent.parent.parent;
+  if(!ts.isVariableDeclaration(reg)||!ts.isIdentifier(reg.name)||table.expr.end>fn.getStart())fail('unexpected declaration');
+  const entries=new Map(),sources=[],allowed=new Set([reg.name,read,backup]);
+  const literal=node=>ts.isNumericLiteral(node)&&Number.isFinite(Number(node.text))||
+    ts.isPrefixUnaryExpression(node)&&node.operator===ts.SyntaxKind.MinusToken&&ts.isNumericLiteral(node.operand)&&
+      Number.isFinite(Number(node.operand.text));
+  function add(key,target){
+    if(!/^[a-zA-Z][\w.-]*$/.test(key)||Object.hasOwn(Object.prototype,key)||entries.has(key))
+      fail('invalid or duplicate row group '+key);
+    entries.set(key,target);
+  }
+  for(const field of table.expr.properties){
+    if(!ts.isPropertyAssignment(field)||!(ts.isIdentifier(field.name)||ts.isStringLiteral(field.name))||
+       !ts.isArrayLiteralExpression(field.initializer)||!field.initializer.elements.length)
+      fail('expected nonempty literal row groups');
+    for(const row of field.initializer.elements)
+      if(!ts.isArrayLiteralExpression(row)||row.elements.length!==width||!row.elements.every(literal))
+        fail('expected '+width+' numeric columns');
+    const arrow=ts.createSourceFile('table.js','()=>'+field.initializer.getText(),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+    const target=id+'_'+sources.length;
+    add(field.name.text,target);
+    sources.push(emitScalarInk(arrow.statements[0].expression,target,{types:[]}).source);
+  }
+  for(const statement of scope.statements){
+    if(!ts.isExpressionStatement(statement)||statement.end>=fn.getStart()||statement.getStart()<table.expr.end)continue;
+    const alias=statement.expression;
+    if(!ts.isBinaryExpression(alias)||alias.operatorToken.kind!==ts.SyntaxKind.EqualsToken||
+       !ts.isPropertyAccessExpression(alias.left)||!ts.isPropertyAccessExpression(alias.right)||
+       alias.left.questionDotToken||alias.right.questionDotToken||bindingAt(alias.left.expression)!==table||
+       bindingAt(alias.right.expression)!==table)continue;
+    const target=entries.get(alias.right.name.text);
+    if(!target)fail('forward or missing alias');
+    add(alias.left.name.text,target);
+    allowed.add(alias.left.expression);
+    allowed.add(alias.right.expression);
+  }
+  function validate(node){
+    if(ts.isIdentifier(node)&&node.text===name&&!allowed.has(node)&&bindingAt(node)===table){
+      const call=node.parent;
+      if(!ts.isCallExpression(call)||call.arguments.length!==1||call.arguments[0]!==node||
+         !ts.isPropertyAccessExpression(call.expression)||call.expression.name.text!=='keys'||
+         !ts.isIdentifier(call.expression.expression)||call.expression.expression.text!=='Object'||
+         bindingAt(call.expression.expression)!==undefined)fail('table escaped or was modified');
+    }
+    ts.forEachChild(node,validate);
+  }
+  validate(scope);
+  const fallback=entries.get(expr.right.name.text);
+  if(!fallback)fail('missing default group');
+  sources.push('pub fn '+id+'(key:String)->List<List<f64>> {');
+  for(const [name,target] of entries)if(target!==fallback)
+    sources.push('    if key=='+JSON.stringify(name)+' { return '+target+'(); }');
+  sources.push('    return '+fallback+'();','}');
+  return sources.join('\n');
+}
 
 // The lexical declarations matter for constants such as TAU, local Math
 // aliases in emoteField, and captured helpers in the original module.
@@ -56,6 +133,9 @@ export function generateAnimation(api,layouts={}){
     const {source}=emitScalarInk(config.node,id,{types:config.types,link:true});
     lines.push('// KIT.'+path,source,'');
   }
+  const frames=files.get('kj-acts.js').get(Function.prototype.toString.call(api.KIT.acts.frames));
+  assert.ok(frames,'Unknown or ambiguous source for KIT.acts.frames');
+  lines.push('// KIT.acts.frames',emitNumberTable(frames,{name:'FR',id:'act_rows',width:6}),'');
   // The camera sampler's hash and noise functions are private to its
   // closure. Resolve them in that file so Math, smooth and local captures
   // follow the same binding checks as exported Studio methods.

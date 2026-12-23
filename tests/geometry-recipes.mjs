@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {generateRecipes} from '../scripts/raising/geometry-recipes.mjs';
+import {original,suite} from './geometry-reference.mjs';
+import {linkGeometry,sliceAxes} from '../web/geometry-recipes.mjs';
+import {decodeVector} from '../web/geometry-vectors.mjs';
+import {functions as I} from '../build/geometry/links.mjs';
+import {functions as R} from '../build/geometry/recipes.mjs';
+
+assert.equal(readFileSync(new URL('../src/geometry_recipes.ink',import.meta.url),'utf8'),generateRecipes());
+const {near,random,vec,report}=suite('Raised array recipes, oriented slices and measured flexible links');
+const P=original.KIT.procedural,A=original.KIT.world.linkGeometry,B=linkGeometry(I);
+near(P.geometry.hermite.corners,decodeVector(R.hermiteCorners()),'cube corners',0);
+near(P.geometry.hermite.corners,decodeVector(R.rasterOctants()),'incident cells',0);
+near(Array.from({length:9},(_,i)=>i/8),decodeVector(R.spanFractions()),'fractions',0);
+near(Array.from({length:128},(_,i)=>[2*Math.PI*i/128,Math.sin(2*Math.PI*i/128)]),
+  decodeVector(R.quadrature()),'spectral nodes');
+// The installer removes sceneGraphSupport after capturing these transforms.
+const expectedAxes={x:([x,y,z])=>[z,y,-x],y:([x,y,z])=>[x,z,-y],z:p=>[...p]};
+for(const [axis,orient] of Object.entries(sliceAxes(R))){
+  for(const p of [[1,2,3],new Float32Array([3,-2,1]),vec(),vec(),vec()]){
+    near(expectedAxes[axis](p),orient(p),axis,0);
+  }
+}
+const a=[0,0,0],b=[0,3,0],c=[-2,5,-3],down=[0,-1,0];
+for(const points of [[],[a],[a,a],[a,b],[a,a,b,c,a],[a,[1e-9,0,0],c],[a,[1e-8,0,0],b]]){
+  near(A.measure(points),B.measure(points),'measure');
+  const shape={points,...A.measure(points)};
+  for(const factor of [.5,1,1+1e-9,1.25,5]){
+    const length=shape.distance*factor;
+    const paths=(fn,cut)=>fn.paths(points,shape.spans,shape.distance,length,down,cut,.05);
+    near(paths(A),paths(B),'installed');
+    for(const segment of shape.spans.keys()){
+      for(const fraction of [-1,0,1e-10,.25,.5,1,1.5]){
+        const cut={segment,fraction};
+        const sample=fn=>fn.sampleSpan({...shape,length},down,segment,fraction);
+        const expected=sample(A),actual=sample(B);
+        near(expected,actual,'sample');
+        assert.equal(actual===points[segment],expected===points[segment]);
+        near(paths(A,cut),paths(B,cut),'broken');
+      }
+    }
+  }
+}
+const straight=B.paths([a,b],[3],3,3,down);
+assert.equal(straight[0][0],a);
+assert.equal(straight[0][1],b);
+for(let i=0;i<24;i++){
+  const points=Array.from({length:2+i%8},()=>vec(3,5));
+  const {spans,distance}=A.measure(points),length=distance*(1+3*random());
+  near({spans,distance},B.measure(points),'random path');
+  const cut={segment:i%spans.length,fraction:random()};
+  const args=[points,spans,distance,length,vec(),cut,random()];
+  near(A.paths(...args),B.paths(...args),'random cut');
+}
+report();
