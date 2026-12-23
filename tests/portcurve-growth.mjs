@@ -60,6 +60,14 @@ check('leaves',(fn,S)=>{
   put(d,p,up,.4);
 });
 for(const cheap of [true,false])check('vine',(fn,S)=>fn(S,grown,mat,mat,{cheap,leaves:1,grow:.3}));
+for(const cheap of [true,false])for(const leaves of [0,.43,1]){
+  check('vine',(fn,S)=>fn(S,grown,mat,mat,{cheap,leaves,grow:.3,seed:-125}));
+}
+check('vine',(fn,S)=>fn(S,grown,mat,mat,{leaves:1}));
+check('leaves',(fn,S)=>{
+  const place=fn(S,mat,{kinds:4,wide:.42,fold:0});
+  for(let i=0;i<8;i++)place(p,[i,.2,-.4],up,.3);
+});
 check('species',(fn,S,record)=>{
   const species=fn({seed:11,vary:{a:[1,2],b:[-.1,.3]},make(scene,at,v,k,extra){
     return record('make',at,v.a,v.b,v.rnd(),k,extra);

@@ -256,18 +256,13 @@ export function forms(I,K){
       o = o || {};
       const kinds = [];
       for (let k = 0; k < (o.kinds || 3); k++) {
-        const wide = numberValue(I.leavesExpr1(+(o.wide || 0.27),+(k))),
-          curl = numberValue(I.leavesExpr2(+(k)));
+        const {width:wide,points}=I.leafTemplate(k,Number(o.wide||.27));
         kinds.push(
           S.template(
             S2 =>
               K.sweep(
                 S2,
-                [
-                  [0, 0, 0],
-                  [0, curl, 0.5],
-                  I.leavesExpr3(+(curl)).map(numberValue)
-                ],
+                points.map(row=>row.map(numberValue)),
                 { w: K.sweep.leaf(wide), h: 0.03, fold: o.fold === undefined ? 0.3 : o.fold },
                 mat,
                 { up: [0, 1, 0] }
@@ -278,12 +273,10 @@ export function forms(I,K){
       }
       let n = 0;
       return (at, dir, up, len, born) => {
-        const z = norm(dir),
-          x = norm(cross(up, z)),
-          y = cross(z, x);
-        S.place(kinds[numberValue(I.leavesExpr4(+(n++),+(kinds.length)))], at, {
-          R: [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]],
-          scale: len,
+        const placement=I.placement(Array.from(dir,Number),Array.from(up,Number),n++,kinds.length);
+        S.place(kinds[numberValue(placement.kind)],at,{
+          R:placement.matrix.map(numberValue),
+          scale:len,
           solid: false,
           sway: born === undefined ? o.sway : undefined, // (a leaf that grows cannot sway as a whole: both use the same number)
           born
@@ -305,30 +298,27 @@ export function forms(I,K){
           stem,
           gw ? Object.assign({ born: (x, y, z, al) => numberValue(I.vineExpr3(+(p.start || 0),+(al),+(p.length),+(gw))) }, G) : G
         );
-      const R = dice(o.seed || 23),
-        size = o.size || 0.16;
-      let put = null;
-      for (const nd of grown.nodes) {
-        if (R() > (o.leaves === undefined ? 0.8 : o.leaves)) continue;
-        const side = I.basisExpr3(+(nd.dir[1]),+(nd.n[2]),+(nd.dir[2]),+(nd.n[1]),+(nd.dir[2]),+(nd.n[0]),+(nd.dir[0]),+(nd.n[2]),+(nd.dir[0]),+(nd.n[1]),+(nd.dir[1]),+(nd.n[0])).map(numberValue),
-          sg = R() < 0.5 ? -1 : 1,
-          k = numberValue(I.vineExpr4(+(size),+(R()),+(nd.t))),
-          d = norm(I.vineExpr5(+(side[0]),+(sg),+(nd.n[0]),+(nd.dir[0]),+(side[1]),+(sg),+(nd.n[1]),+(nd.dir[1]),+(side[2]),+(sg),+(nd.n[2]),+(nd.dir[2])).map(numberValue)),
-          a = nd.p,
-          b = I.vineExpr6(+(a[0]),+(d[0]),+(k),+(a[1]),+(d[1]),+(k),+(a[2]),+(d[2]),+(k)).map(numberValue),
-          c = I.vineExpr7(+(a[0]),+(d[0]),+(k),+(a[1]),+(d[1]),+(k),+(k),+(a[2]),+(d[2]),+(k)).map(numberValue);
+      const seed=Number(o.seed||23),size=o.size||.16;
+      let put=null,cursor=0;
+      for(const nd of grown.nodes){
+        const sample=I.draw(seed,cursor,Number(o.leaves===undefined?.8:o.leaves));
+        cursor=sample.cursor;
+        if(!sample.active)continue;
+        const a=nd.p,leafPlan=I.blade(Array.from(a,Number),Array.from(nd.dir,Number),Array.from(nd.n,Number),
+          Number(nd.t),Number(size),sample,gw&&o.cheap!==false?Number(nd.k||0):0,Number(gw));
+        const b=leafPlan.middle.map(numberValue),c=leafPlan.end.map(numberValue),k=numberValue(leafPlan.size);
         if (o.cheap === false)
-          K.sweep(S, [a, b, c], { w: K.sweep.leaf(numberValue(I.vineExpr8(+(k)))), h: 0.008, fold: 0.3 }, leaf, {
+          K.sweep(S, [a, b, c], { w: K.sweep.leaf(numberValue(leafPlan.width)), h: 0.008, fold: 0.3 }, leaf, {
             up: nd.n,
             res: o.leafRes || 0.025
           });
         else
-          (put || (put = K.grow.leaves(S, leaf, { res: numberValue(I.vineExpr9(+(o.leafRes || 0.025),+(size))) })))(
+          (put || (put = K.grow.leaves(S, leaf, { res: numberValue(I.vineExpr4(+(o.leafRes || 0.025),+(size))) })))(
             a,
-            I.gradientExpr3(+(c[0]),+(a[0]),+(c[1]),+(a[1]),+(c[2]),+(a[2])).map(numberValue),
+            leafPlan.direction.map(numberValue),
             nd.n,
             k,
-            gw ? numberValue(I.vineExpr10(+(nd.k || 0),+(gw))) : undefined
+            gw ? numberValue(leafPlan.born) : undefined
           );
       }
   };

@@ -20,6 +20,7 @@ import {timecode} from './animation-timecode.mjs';
 import {timeDomains} from './animation-domains.mjs';
 import {blocking} from './animation-blocking.mjs';
 import {motionReview} from './animation-review.mjs';
+import {sequences} from './animation-sequence.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -69,6 +70,7 @@ export function install({ink,provide,load,original}){
   provide('KIT.anim.poseBlocking.create',story.create);
   provide('KIT.anim.poseBlocking.heldClip',story.heldClip);
   provide('KIT.anim.motionReview.create',motionReview(ink('animation_review'),anim));
+  provide('KIT.anim.sequence.create',sequences(ink('animation_sequence'),E,anim,story,load));
   for(const [path,signature] of Object.entries(signatures))
     provide('KIT.'+path,bindKernel(raised,signature,bindings));
   for(const [name,fn] of Object.entries(actions(ink('animation_acts'),anim,load)))

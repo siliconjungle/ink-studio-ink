@@ -396,6 +396,16 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// phc-clip-sequence.js xz
+pub fn sequence_xz(web_local_0:List<f64>,web_local_1:List<f64>)->List<f64> {
+return [number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),f64_from_bits(0),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))];
+}
+
+// phc-clip-sequence.js distance
+pub fn sequence_distance(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
+return numeric.hypot_all([number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))]);
+}
+
 // pha-pose-blocking.js unit
 pub fn blocking_weight(web_local_0:f64)->Bool {
 return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4607182418800017408)));

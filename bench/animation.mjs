@@ -5,6 +5,12 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / clip sequence travel loop',K=>{
+    const walk=K.anim.clip({dur:1,tracks:{'root.pos':[[0,zeros],[1,[.85,0,.25],'linear']]}});
+    const plan=K.anim.sequence.create({clips:{walk},root:'root',alignment:'root',
+      steps:[{id:'start',clip:'walk',ease:'in-sine'},{id:'end',clip:'walk',ease:'out-sine'}]});
+    return i=>plan.sample(i*dt,null,{mode:'travel-loop'}).root.pos[0];
+  },128));
   add(...setup('Animation / motion review findings',K=>{
     const probe={id:'foot',part:'foot',point:zeros,foot:true};
     const puppet={pose:{},parts:{foot:{P:K.M.id(),frame:[]}},solve(){return this;},point(){return this.pose.foot.pos;}};

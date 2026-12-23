@@ -3,6 +3,7 @@ module StudioCurvegrowth;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portcurve_foliage.ink" as foliage;
 // Math.hypot(v0,v1,v2)
 pub fn basisExpr1(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.hypot_all([web_local_0,web_local_1,web_local_2]);
@@ -19,6 +20,10 @@ return [number.subtract(number.multiply(web_local_0,web_local_1),number.multiply
 pub fn basisExpr4(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64)->f64 {
 return number.add(number.add(number.multiply(web_local_0,web_local_1),number.multiply(web_local_2,web_local_3)),number.multiply(web_local_4,web_local_5));
 }
+pub fn leafTemplate(k:f64,w:f64)->foliage.Template {return foliage.template(k,w);}
+pub fn placement(d:List<f64>,up:List<f64>,i:f64,n:f64)->foliage.Placement {return foliage.placement(d,up,i,n);}
+pub fn draw(seed:f64,i:u32,p:f64)->foliage.Draw {return foliage.draw(seed,i,p);}
+pub fn blade(p:List<f64>,d:List<f64>,n:List<f64>,t:f64,size:f64,sample:foliage.Draw,index:f64,grow:f64)->foliage.Leaf {return foliage.blade(p,d,n,t,size,sample,index,grow);}
 // (v0 + v1)
 pub fn gradientExpr1(web_local_0:f64,web_local_1:f64)->f64 {
 return number.add(web_local_0,web_local_1);
@@ -311,22 +316,6 @@ return floor(number.multiply(number.subtract(web_local_0,web_local_1),f64_from_b
 pub fn creepExpr10(web_local_0:f64)->f64 {
 return number.add(web_local_0,f64_from_bits(4607182418800017408));
 }
-// ((v0) * ((0.85 + (0.15 * v1))))
-pub fn leavesExpr1(web_local_0:f64,web_local_1:f64)->f64 {
-return number.multiply(web_local_0,number.add(f64_from_bits(4605831338911806259),number.multiply(f64_from_bits(4594572339843380019),web_local_1)));
-}
-// (0.08 * ((v0 - 1)))
-pub fn leavesExpr2(web_local_0:f64)->f64 {
-return number.multiply(f64_from_bits(4590429028186199163),number.subtract(web_local_0,f64_from_bits(4607182418800017408)));
-}
-// [0,((-0.1) + v0),1]
-pub fn leavesExpr3(web_local_0:f64)->List<f64> {
-return [f64_from_bits(0),number.add(number.negate(f64_from_bits(4591870180066957722)),web_local_0),f64_from_bits(4607182418800017408)];
-}
-// (v0 % v1)
-pub fn leavesExpr4(web_local_0:f64,web_local_1:f64)->f64 {
-return number.remainder(web_local_0,web_local_1);
-}
 // Math.max(2,Math.ceil((v0 / 4)))
 pub fn vineExpr1(web_local_0:f64)->f64 {
 return numeric.max(f64_from_bits(4611686018427387904),ceil(number.divide(web_local_0,f64_from_bits(4616189618054758400))));
@@ -339,33 +328,9 @@ return number.multiply(web_local_0,f64_from_bits(4602678819172646912));
 pub fn vineExpr3(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
 return number.multiply(number.add(web_local_0,number.multiply(web_local_1,number.subtract(web_local_2,f64_from_bits(4607182418800017408)))),web_local_3);
 }
-// ((v0 * ((0.7 + (0.6 * v1)))) * ((1 - (0.4 * v2))))
-pub fn vineExpr4(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
-return number.multiply(number.multiply(web_local_0,number.add(f64_from_bits(4604480259023595110),number.multiply(f64_from_bits(4603579539098121011),web_local_1))),number.subtract(f64_from_bits(4607182418800017408),number.multiply(f64_from_bits(4600877379321698714),web_local_2)));
-}
-// [(((v0 * v1) + (v2 * 0.6)) + (v3 * 0.3)),(((v4 * v5) + (v6 * 0.6)) + (v7 * 0.3)),(((v8 * v9) + (v10 * 0.6)) + (v11 * 0.3))]
-pub fn vineExpr5(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64,web_local_10:f64,web_local_11:f64)->List<f64> {
-return [number.add(number.add(number.multiply(web_local_0,web_local_1),number.multiply(web_local_2,f64_from_bits(4603579539098121011))),number.multiply(web_local_3,f64_from_bits(4599075939470750515))),number.add(number.add(number.multiply(web_local_4,web_local_5),number.multiply(web_local_6,f64_from_bits(4603579539098121011))),number.multiply(web_local_7,f64_from_bits(4599075939470750515))),number.add(number.add(number.multiply(web_local_8,web_local_9),number.multiply(web_local_10,f64_from_bits(4603579539098121011))),number.multiply(web_local_11,f64_from_bits(4599075939470750515)))];
-}
-// [(v0 + ((v1 * v2) * 0.5)),((v3 + ((v4 * v5) * 0.5)) + 0.01),(v6 + ((v7 * v8) * 0.5))]
-pub fn vineExpr6(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64)->List<f64> {
-return [number.add(web_local_0,number.multiply(number.multiply(web_local_1,web_local_2),f64_from_bits(4602678819172646912))),number.add(number.add(web_local_3,number.multiply(number.multiply(web_local_4,web_local_5),f64_from_bits(4602678819172646912))),f64_from_bits(4576918229304087675)),number.add(web_local_6,number.multiply(number.multiply(web_local_7,web_local_8),f64_from_bits(4602678819172646912)))];
-}
-// [(v0 + (v1 * v2)),((v3 + (v4 * v5)) - (v6 * 0.15)),(v7 + (v8 * v9))]
-pub fn vineExpr7(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64)->List<f64> {
-return [number.add(web_local_0,number.multiply(web_local_1,web_local_2)),number.subtract(number.add(web_local_3,number.multiply(web_local_4,web_local_5)),number.multiply(web_local_6,f64_from_bits(4594572339843380019))),number.add(web_local_7,number.multiply(web_local_8,web_local_9))];
-}
-// (v0 * 0.28)
-pub fn vineExpr8(web_local_0:f64)->f64 {
-return number.multiply(web_local_0,f64_from_bits(4598715651500560876));
-}
 // ((v0) / v1)
-pub fn vineExpr9(web_local_0:f64,web_local_1:f64)->f64 {
+pub fn vineExpr4(web_local_0:f64,web_local_1:f64)->f64 {
 return number.divide(web_local_0,web_local_1);
-}
-// ((((v0) + 3)) * v1)
-pub fn vineExpr10(web_local_0:f64,web_local_1:f64)->f64 {
-return number.multiply(number.add(web_local_0,f64_from_bits(4613937818241073152)),web_local_1);
 }
 // Math.floor((v0 / v1))
 pub fn spreadExpr1(web_local_0:f64,web_local_1:f64)->f64 {

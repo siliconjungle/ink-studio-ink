@@ -2,6 +2,12 @@ import {point,xyz} from './geometry-values.mjs';
 import {installCellular} from './portcurve-cellular.mjs';
 import {filters} from './portcurve-filters.mjs';
 import {cells} from './portcurve-cells.mjs';
+import {plants} from './portcurve-plants.mjs';
+import {paths} from './portcurve-paths.mjs';
+import {lattice} from './portcurve-lattice.mjs';
+import {cultures} from './portcurve-cultures.mjs';
+import {ecology} from './portcurve-ecology.mjs';
+import {sculpt} from './portcurve-sculpt.mjs';
 import {sampling} from './portcurve-sampling.mjs';
 import {learned} from './portcurve-neural.mjs';
 import {sandpile} from './portcurve-sand.mjs';
@@ -280,8 +286,45 @@ export function install(studio){
   installNeural(studio);
   installRetained(studio);
   installPipe(studio);
+  installPlants(studio);
+  installLattice(studio);
+  installCultures(studio);
+  installEcology(studio);
+  installPaths(studio);
+  installSculpt(studio);
   installReaction(studio);
   studio.provide('KIT.cellular.sandpile.create',sandpile(studio.ink('portcurve_sand')).create);
+}
+
+export function installSculpt({ink,provide,load}){
+  const api=sculpt(ink('portcurve_sculpt'),load);
+  const prefix='KIT.procedural.forms.';
+  for(const [name,fn] of Object.entries(api))provide(prefix+name,fn);
+  provide(prefix+'loft.point',api.loft.point);
+  provide(prefix+'loft.mesh',api.loft.mesh,{partial:true});
+}
+
+export function installPaths({ink,provide,load}){
+  const api=paths(ink('portcurve_paths'),load);
+  for(const [name,fn] of Object.entries(api))provide('KIT.procedural.routes.'+name,fn,{partial:name==='network'});
+}
+
+export function installEcology({ink,provide,load}){
+  const api=ecology(ink('portcurve_ecology'),load);
+  for(const [name,fn] of Object.entries(api))provide('KIT.procedural.growth.'+name,fn);
+}
+
+export function installCultures({ink,provide,load}){
+  provide('KIT.procedural.growth.grayScott.create',cultures(ink('portcurve_cultures'),load).create,{partial:true});
+}
+
+export function installLattice({ink,provide,load}){
+  provide('KIT.procedural.growth.aggregate',lattice(ink('portcurve_lattice'),load).aggregate);
+}
+
+export function installPlants({ink,provide,load}){
+  const api=plants(ink('portcurve_plants'),load);
+  for(const [name,fn] of Object.entries(api))provide('KIT.procedural.growth.'+name,fn,{partial:name!=='turtle'});
 }
 
 export function installPipe({ink,provide}){
