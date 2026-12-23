@@ -70,4 +70,22 @@ for(const mode of ['pixel','glyph']){
   invalid(a.raster,b.raster,frame,{scale:0});
 }
 invalid(before.paint,ports.paint,{tiles:[]});
+for(const states of [2,5,13]){
+  const patterns=Array.from({length:5},(_,j)=>({
+    cells:Uint8Array.from({length:63},(_,i)=>(i*j+j+7)%states),weight:j/4
+  }));
+  const options={width:9,height:7,states,seed:-127,initial:({random})=>Math.floor(random()*states),patterns};
+  const a=before.create(options),b=ports.create(options);
+  const changes=[{x:0,y:1,locked:true},{x:1,y:1,blocked:true},{x:5,y:2,locked:true,state:1}];
+  a.edit(changes);b.edit(changes);
+  for(const temperature of [0,.05,.81,1]){
+    const params={fraction:.73,temperature};
+    near(a.recall(4,params),b.recall(4,params));
+    near(a.snapshot(),b.snapshot(),'weighted recall');
+  }
+  const locks=Array.from({length:63},(_,i)=>({x:i%9,y:Math.floor(i/9),locked:true}));
+  a.edit(locks);b.edit(locks);
+  a.recall();b.recall();
+  near(a.snapshot(),b.snapshot(),'no editable cells');
+}
 report();

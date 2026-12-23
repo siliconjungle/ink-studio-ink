@@ -131,3 +131,72 @@ pub fn bend(points:List<Control>,pivot:List<f64>,along:List<f64>,normal:List<f64
     let f=bentFrame(b,vec(first.position));
     return Pose{points:points.map(fn(p)=>bendControl(b,p)),up:direction(b,f,vec(up),1f64)};
 }
+
+record Samples {points:List<List<f64>>,parameters:List<f64>,limited:Bool,}
+record Rail {starts:List<f64>,lengths:List<List<f64>>,parameters:List<f64>,knots:List<List<f64>>,breaks:List<f64>,limited:Bool,}
+fn offsets(lengths:List<List<f64>>)->List<f64> {
+    var starts:Buffer<f64>=Buffer.empty();
+    var total:f64=0f64;
+    for row in lengths {
+        starts=starts.push(total);
+        total=total+row.at_or(length(row)-1,0f64);
+    }
+    starts=starts.push(total);
+    return starts.freeze();
+}
+fn joinPoints(samples:List<Samples>)->List<List<f64>> {
+    var knots:Buffer<List<f64>>=Buffer.empty();
+    var skip:u32=0;
+    for sample in samples {
+        for p in sample.points.drop(skip) {knots=knots.push(p);}
+        skip=1;
+    }
+    return knots.freeze();
+}
+fn joinTime(rows:List<Section>)->List<f64> {
+    var parameters:Buffer<f64>=Buffer.empty();
+    var skip:u32=0;
+    for row in rows {
+        for t in row.parameters.drop(skip) {parameters=parameters.push(t);}
+        skip=1;
+    }
+    return parameters.freeze();
+}
+pub fn assemble(samples:List<Samples>)->Rail {
+    let n=f64_from_u32(length(samples));
+    let rows=samples.map_indexed(fn(i)=>fn(s)=>section(s.points,s.parameters,f64_from_u32(i),n));
+    let lengths=rows.map(fn(row)=>row.lengths);
+    let starts=offsets(lengths);
+    let breaks=starts.map_indexed(fn(i)=>fn(t)=>f64_from_u32(i)/n);
+    var limited:Bool=false;
+    for sample in samples {limited=limited || sample.limited;}
+    return Rail{starts:starts,lengths:lengths,parameters:joinTime(rows),knots:joinPoints(samples),breaks:breaks,limited:limited};
+}
+record Address {index:u32,t:f64,}
+pub fn address(u:f64,n:f64)->Address {
+    let x=bound(u,1f64)*n;
+    let i=math.min(n-1f64,floor(x));
+    return Address{index:js.uint32(i),t:x-i};
+}
+pub fn budget(n:f64)->f64 {return math.min(128f64,floor(4096f64/n));}
+pub fn distance(a:List<f64>,b:List<f64>)->f64 {return len(r.sub(vec(a),vec(b)));}
+pub fn magnitude(v:List<f64>)->f64 {return len(vec(v));}
+pub fn cross(a:List<f64>,b:List<f64>)->List<f64> {return xyz(r.cross(vec(a),vec(b)));}
+pub fn anchors(net:Net,parameters:List<f64>,lengths:List<f64>,start:f64,total:f64,times:List<f64>)->List<Anchor> {
+    return times.map(fn(t)=>anchor(net,parameters,lengths,start,total,t));
+}
+pub fn displacements(before:List<List<f64>>,after:List<List<f64>>)->List<f64> {
+    return before.map_indexed(fn(i)=>fn(p)=>distance(p,after.at_or(i,[])));
+}
+fn normalize(p:r.Point)->r.Point {
+    let d=len(p);
+    if d<=0.000000001f64 {return r.point(0f64,1f64,0f64);}
+    return r.point(p.x/d,p.y/d,p.z/d);
+}
+record Axes {along:List<f64>,normal:List<f64>,binormal:List<f64>,valid:Bool,}
+pub fn axes(axis:List<f64>,toward:List<f64>)->Axes {
+    let along=normalize(vec(axis));
+    let side=r.cross(along,normalize(vec(toward)));
+    let binormal=normalize(side);
+    return Axes{along:xyz(along),normal:xyz(r.cross(binormal,along)),binormal:xyz(binormal),valid:len(side)>=0.00000001f64};
+}

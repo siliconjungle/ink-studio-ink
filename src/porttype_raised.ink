@@ -53,3 +53,11 @@ pub fn scanY(web_local_0:List<f64>,web_local_1:f64,web_local_2:f64,web_local_3:f
 let web_local_6:f64=number.divide(number.subtract(number.add(number.subtract(vectors.atNumber(web_local_0,1),web_local_1),web_local_2),number.divide(number.add(web_local_3,f64_from_bits(4602678819172646912)),web_local_4)),web_local_5);
 return web_local_6;
 }
+record Shape_diceStep_0 {state:f64,value:f64,}
+pub fn diceStep(web_local_0:f64)->Shape_diceStep_0 {
+let web_local_1:f64=web_local_0;
+let web_local_2:f64=number.bit_or(number.add(web_local_1,f64_from_bits(4745468951809490944)),f64_from_bits(0));
+let web_local_3:f64=numeric.imul(number.bit_xor(web_local_2,number.unsigned_right(web_local_2,f64_from_bits(4624633867356078080))),number.bit_or(f64_from_bits(4607182418800017408),web_local_2));
+let web_local_4:f64=number.bit_xor(number.add(web_local_3,numeric.imul(number.bit_xor(web_local_3,number.unsigned_right(web_local_3,f64_from_bits(4619567317775286272))),number.bit_or(f64_from_bits(4633781804099174400),web_local_3))),web_local_3);
+return Shape_diceStep_0{state:web_local_2,value:number.divide(number.unsigned_right(number.bit_xor(web_local_4,number.unsigned_right(web_local_4,f64_from_bits(4624070917402656768))),f64_from_bits(0)),f64_from_bits(4751297606875873280))};
+}

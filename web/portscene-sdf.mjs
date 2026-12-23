@@ -89,6 +89,7 @@ export function signedFields(I,{KIT},{A,types,color}){
     return {objects,materials,objectIndex:index(objects),materialIndex:index(materials)};
   }
   Object.assign(A,{shape,transformSDF,boundSDF,tagSDF,combineSDF,sdfSampler,sdfTags,sdfTagCatalog});
+  return source=>plans.get(source);
 }
 
 export function fieldNodes(A,specs,prefix,provide){

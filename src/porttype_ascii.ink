@@ -232,3 +232,93 @@ pub fn address(x:f64,y:f64,w:f64,h:f64)->f64 {
 pub fn pixel(glyph:f64,x:f64,y:f64,g:f64,per:f64,w:f64)->f64 {
     return (floor(glyph/per)*8f64+trunc(y/g))*w+n.remainder(glyph,per)*6f64+trunc(x/g);
 }
+
+record Screen {w:f64,h:f64,cw:f64,ch:f64,cols:u32,rows:u32,dx:f64,dy:f64,g:f64,}
+record Strip {w:f64,h:f64,start:f64,rgb:List<f64>,detail:List<u32>,}
+record Settings {centers:List<r.Point>,radius:f64,pal:List<r.Point>,entries:List<Entry>,mode:u32,ink:u32,}
+pub fn screen(width:f64,height:f64,px:f64,scale:f64)->Screen {
+    let g=m.max(1f64,scale);
+    let cw=g*6f64;
+    let ch=g*8f64;
+    let w=width*px;
+    let h=height*px;
+    return Screen{w:w,h:h,cw:cw,ch:ch,cols:n.uint32(ceil(w/cw)),rows:n.uint32(ceil(h/ch)),dx:cw/px,dy:ch/px,g:g};
+}
+pub fn stripRange(s:Screen,row:f64,height:f64)->r.Point {
+    let y=row*s.dy;
+    let lo=m.max(0f64,m.min(height-1f64,floor(y)));
+    return r.point(lo,m.min(height,ceil(y+s.dy)+1f64),y);
+}
+fn read(pic:Strip,x:f64,y:f64)->r.Point {
+    let i=n.uint32(address(x,y,pic.w,pic.h)-pic.start*pic.w*3f64);
+    return rgb(pic.rgb.at_or(i,0f64),pic.rgb.at_or(i+1,0f64),pic.rgb.at_or(i+2,0f64));
+}
+fn circle(pic:Strip,s:Screen,x:f64,y:f64,c:r.Point,radius:f64)->r.Point {
+    let samples=offsets(x,y,s.dx,s.dy,c,radius);
+    return average(samples.map(fn(p)=>read(pic,p.x,p.y)));
+}
+fn detailCell(pic:Strip,s:Screen,x:f64,y:f64,c:Cell,centers:List<r.Point>)->Cell {
+    let left=ceil(x-0.5f64);
+    let top=ceil(y-0.5f64);
+    let right=m.min(pic.w,ceil(x+s.dx-0.5f64));
+    let bottom=m.min(pic.h,ceil(y+s.dy-0.5f64));
+    let width=m.max(0f64,right-left);
+    let count=n.uint32(width*m.max(0f64,bottom-top));
+    var lights:Buffer<r.Point>=Buffer.empty();
+    var positions:Buffer<r.Point>=Buffer.empty();
+    var i:f64=0f64;
+    for unused in buffer_fill(count,0).freeze() {
+        let a=left+n.remainder(i,width);
+        let b=top+floor(i/width);
+        if pic.detail.at_or(n.uint32((b-pic.start)*pic.w+a),0)!=0 {
+            lights=lights.push(read(pic,a,b));
+            positions=positions.push(r.point((a+0.5f64-x)*6f64/s.dx,(b+0.5f64-y)*8f64/s.dy,0f64));
+        }
+        i=i+1f64;
+    }
+    return highlight(c,lights.freeze(),positions.freeze(),centers);
+}
+fn pickCell(pic:Strip,s:Screen,p:Settings,col:f64,row:f64)->Choice {
+    let x=col*s.dx;
+    let y=row*s.dy;
+    let values=p.centers.map(fn(center)=>circle(pic,s,x,y,center,p.radius));
+    let c=cell(values);
+    let detail=if length(pic.detail)>0 && sparse(c) {detailCell(pic,s,x,y,c,p.centers)} else {c};
+    let choice=selectGlyph(detail,p.entries,p.pal,col,row,p.mode,p.ink);
+    return if length(p.pal)>256 {choice} else {Choice{..choice,fg:word_and(choice.fg,255)}};
+}
+pub fn rowCells(pic:Strip,s:Screen,p:Settings,row:f64)->List<Choice> {
+    return buffer_fill(s.cols,0).freeze().map_indexed(fn(i)=>fn(v)=>pickCell(pic,s,p,f64_from_u32(i),row));
+}
+record Surface {pixels:List<u32>,width:f64,per:f64,}
+record Scan {first:f64,count:u32,}
+pub fn rowScan(s:Screen,row:f64)->Scan {
+    let first=ceil(row*s.ch);
+    let end=ceil(m.min(s.h,(row+1f64)*s.ch));
+    return Scan{first:first,count:n.uint32(end-first)};
+}
+fn selected(surface:Surface,s:Screen,cells:List<Choice>,x:f64,y:f64)->u32 {
+    let col=trunc(x/s.cw);
+    let q=cells.at_or(n.uint32(col),Choice{glyph:0,fg:0,bg:0});
+    let pos=pixel(f64_from_u32(q.glyph),x-col*s.cw,y,s.g,surface.per,surface.width);
+    return if surface.pixels.at_or(n.uint32(pos),0)>127 {q.fg} else {q.bg};
+}
+record Band {bytes:List<u32>,invalid:Bool,}
+pub fn render(surface:Surface,s:Screen,cells:List<Choice>,pal:List<r.Point>,row:f64,top:f64,rows:u32)->Band {
+    let width=ceil(s.w);
+    var out:Buffer<u32>=Buffer.empty();
+    var invalid:Bool=false;
+    var i:f64=0f64;
+    for unused in buffer_fill(n.uint32(width)*rows,0).freeze() {
+        let x=n.remainder(i,width);
+        let y=top+floor(i/width)-row*s.ch;
+        let id=selected(surface,s,cells,x,y);
+        if id>=length(pal) {invalid=true;}
+        let color=pal.at_or(id,r.zero());
+        out=out.push(n.uint32(color.x*255f64+0.5f64));
+        out=out.push(n.uint32(color.y*255f64+0.5f64));
+        out=out.push(n.uint32(color.z*255f64+0.5f64));
+        i=i+1f64;
+    }
+    return Band{bytes:out.freeze(),invalid:invalid};
+}

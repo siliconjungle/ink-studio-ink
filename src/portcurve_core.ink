@@ -226,3 +226,6 @@ pub fn smoothLife(inner:f64,outer:f64,b0:f64,b1:f64,s0:f64,s1:f64,alphaN:f64,alp
     return sigmoid(outer,b0+(s0-b0)*mix,alphaN)*(1f64-sigmoid(outer,b1+(s1-b1)*mix,alphaN));
 }
 pub fn lifeRate(value:f64,dt:f64,response:f64)->f64 {return value+dt*(2f64*response-1f64);}
+pub fn blockTable(turns:f64)->List<f64> {
+    return buffer_fill(16,0).freeze().map_indexed(fn(i)=>fn(v)=>if turns==0f64 {gas(f64_from_u32(i))} else {rotateBlock(f64_from_u32(i),turns)});
+}

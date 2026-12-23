@@ -145,36 +145,25 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
 
   function topology(bones) {
     if (!Array.isArray(bones) || !integer(bones.length, 1, 96)) throw new RangeError('Sprite rigs need 1 to 96 bones');
-    const byId = new Map(), order = [], path = new Set();
+    const byId = new Map();
     for (const bone of bones) {
       const { id, parent, pivot, tip = pivot } = bone ?? {};
       if (!name(id) || byId.has(id) || parent !== undefined && !name(parent) || !vector(pivot, 2) || !vector(tip, 2))
         throw new RangeError('Sprite bone needs a unique ID, a pivot and an optional parent and tip');
       byId.set(id, { id, ...(parent !== undefined && { parent }), pivot: pivot.slice(), tip: tip.slice() });
     }
-    const visited = new Set();
-    function visit(id) {
-      if (visited.has(id)) return;
-      if (path.has(id) || !byId.has(id)) throw new RangeError('Sprite bones need existing parents without cycles');
-      path.add(id);
-      const bone = byId.get(id);
-      if (bone.parent !== undefined) visit(bone.parent);
-      path.delete(id);
-      visited.add(id);
-      order.push(bone);
-    }
-    for (const id of byId.keys()) visit(id);
-    return order;
+    const records=Array.from(byId.values());
+    const index=new Map(records.map(({id},i)=>[id,i]));
+    const parents=records.map(({parent})=>parent===undefined?records.length:index.get(parent)??records.length+1);
+    const order=I.boneOrder(parents,records.length);
+    if(!order.length)throw new RangeError('Sprite bones need existing parents without cycles');
+    return order.map(i=>records[i]);
   }
 
   function spriteGeometry(width, height, mesh, segments) {
     if (mesh === undefined) {
       if (!vector(segments, 2) || !segments.every(n => integer(n, 1, 64))) throw new RangeError('Sprite grid segments must be 1 to 64');
-      const [nx,ny]=segments, size=(nx+1)*(ny+1);
-      const uv=I.gridCoordinates(nx,ny,size);
-      return {points:Array.from({length:size},(_,i)=>[
-        Math.fround(I.countFor(uv[2*i],width)),Math.fround(I.countFor(uv[2*i+1],height))]),
-        triangles:Array.from(I.gridTriangles(nx,nx*ny))};
+      return I.spriteGrid(segments[0],segments[1],width,height);
     }
     const { points, triangles } = mesh;
     if (!Array.isArray(points) || !integer(points.length, 3, 16384) || !Array.from(points).every(p => vector(p, 2)) ||
@@ -196,14 +185,10 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
     if (!record(row) || !Object.keys(row).length || Object.keys(row).length > ids.size ||
         Object.entries(row).some(([id, n]) => !ids.has(id) || !range(n, 0, 1e6)))
       throw new RangeError('Sprite weights need named bones and nonnegative finite values');
-    const pairs = Object.entries(row).filter(([, weight]) => weight > 0);
-    const total = pairs.reduce((sum, [, weight]) => sum + weight, 0);
-    if (!total) throw new RangeError('Every sprite vertex needs a positive weight');
-    return Object.fromEntries(pairs.map(([id, weight]) => [id, I.ratio(weight,total)]));
-  }
-
-  function distance2([x, y], { pivot: [u, v], tip: [a, b] }) {
-    return I.boneDistance(x,y,u,v,a,b);
+    const pairs=Object.entries(row);
+    const weights=I.weights(pairs.map(([,value],index)=>({value,index})));
+    if(!weights.length)throw new RangeError('Every sprite vertex needs a positive weight');
+    return Object.fromEntries(weights.map(({index,value})=>[pairs[index][0],value]));
   }
 
   function bindSprite(source, bones, { mesh, segments = [12, 12], weights, influences = 2, smoothness = 1.5 } = {}) {
@@ -215,11 +200,15 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
     if (!integer(influences, 1, 4) || !range(smoothness, .01, 1e4) ||
         weights !== undefined && (!Array.isArray(weights) || weights.length !== points.length))
       throw new RangeError('Sprite bind needs aligned vertex weights or a valid automatic bind');
-    const bind = weights === undefined ? points.map(point => {
-      const nearby = order.map(bone => [bone.id, distance2(point, bone)]);
-      nearby.sort((a, b) => a[1] - b[1]);
-      return normalized(Object.fromEntries(nearby.slice(0, influences).map(([id, d]) => [id, I.influence(smoothness,d)])), ids);
-    }) : Array.from(weights, row => normalized(row, ids));
+    let bind;
+    if(weights===undefined){
+      const segments=order.map(({pivot:[u,v],tip:[a,b]},index)=>({index,u,v,a,b}));
+      bind=[];
+      for(let start=0;start<points.length;start+=512){
+        const rows=I.bindPoints(points.slice(start,start+512),segments,influences,smoothness);
+        for(const row of rows)bind.push(Object.fromEntries(row.map(({index,value})=>[order[index].id,value])));
+      }
+    }else bind=Array.from(weights,row=>normalized(row,ids));
     return { width, height, bones: order, points, triangles, weights: bind };
   }
 
@@ -261,31 +250,31 @@ export function raster(I,{load},{A,color,integer,range,vector,record,list,types}
     const geometry = bindSprite(source, bind.bones, { mesh: { points: bind.points, triangles: bind.triangles }, weights: bind.weights });
     const deform = motion === undefined ? point => point : service('motionDeformation.map2D')(motion);
     if (motion !== undefined) service('motionDeformation.visitBudget')(geometry.points.length + 2 * geometry.bones.length, deform);
-    const bones = new Map(), ids = new Set(geometry.bones.map(bone => bone.id));
+    const ids=new Map(geometry.bones.map(({id},i)=>[id,i]));
     if (Object.keys(pose).some(id => !ids.has(id))) throw new RangeError('Sprite pose references an unknown bone');
-    for (const { id, pivot, parent } of geometry.bones) {
-      const { angle, translate, scale } = poseRow(Object.hasOwn(pose, id) ? pose[id] : undefined), xyz = restVector(pivot);
-      const local = types.local({ rotation: [0, 0, angle], scale: [scale, scale, 1] });
-      local.offset = I.offset(local,vec(xyz),vec(restVector(translate)));
-      bones.set(id, parent === undefined ? local : I.combineFrames(bones.get(parent), local));
-    }
-    const points = geometry.points.map((point, i) => {
-      let out = vec([0,0,0]);
-      const xyz = vec(restVector(point));
-      for (const [id, weight] of Object.entries(geometry.weights[i])) {
-        out = I.blend(out,bones.get(id),xyz,weight);
+    const placed=I.placeJoints(geometry.bones.map(({id,pivot,parent,tip},index)=>{
+      const {angle,translate,scale}=poseRow(Object.hasOwn(pose,id)?pose[id]:undefined);
+      return {index,parent:ids.get(parent)??96,pivot:vec(restVector(pivot)),tip:vec(restVector(tip)),
+        angle,translation:vec(restVector(translate)),scale};
+    }));
+    const frames=placed.map(row=>row.frame),points=[];
+    for(let start=0;start<geometry.points.length;start+=256){
+      const sites=geometry.points.slice(start,start+256).map((p,i)=>({
+        point:vec(restVector(p)),
+        weights:Object.entries(geometry.weights[start+i]).map(([id,value])=>({index:ids.get(id),value}))
+      }));
+      for(const point of I.skinSites(sites,frames)){
+        const moved=deform(point);
+        if(!vector(moved,2))throw new RangeError('Sprite deformation exceeds coordinate limits');
+        points.push(moved);
       }
-      const moved = deform([out.x,out.y]);
-      if (!vector(moved, 2)) throw new RangeError('Sprite deformation exceeds coordinate limits');
-      return moved;
-    });
-    const from = geometry.points.map(([x, y]) => [I.ratio(x,source.width), I.ratio(y,source.height)]);
-    const to = points.map(([x, y]) => [I.ratio(x,width), I.ratio(y,height)]);
+    }
+    const from=I.spriteUV(geometry.points,source.width,source.height);
+    const to=I.spriteUV(points,width,height);
     const result = service('rasterWarp.mesh')(source, { from, to, triangles: geometry.triangles },
       { ...settings, width, height, filter, edge: settings.edge ?? 'transparent' });
-    const joints = Object.fromEntries(geometry.bones.map(({ id, pivot, tip }) => [id, {
-      pivot: deform(unpack(I.position(bones.get(id),vec(restVector(pivot)))).slice(0, 2)),
-      tip: deform(unpack(I.position(bones.get(id),vec(restVector(tip)))).slice(0, 2))
+    const joints=Object.fromEntries(placed.map(({pivot,tip},i)=>[geometry.bones[i].id,{
+      pivot:deform(unpack(pivot).slice(0,2)),tip:deform(unpack(tip).slice(0,2))
     }]));
     return { ...result, points, joints };
   }

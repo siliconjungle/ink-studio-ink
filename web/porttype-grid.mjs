@@ -66,13 +66,6 @@ export function installGrid({ink,original,provide,load}){
     for (let level = length; level <= 3; level++) voxel[level - 1].push([x, y, z]);
   }
   const maxCells = 65536, maxWork = 32000000;
-  const shuffle = (values, random) => {
-    for (let i = values.length - 1; i > 0; i--) {
-      const j = I.pick(random(),i);
-      [values[i], values[j]] = [values[j], values[i]];
-    }
-    return values;
-  };
   function dimensions(width, height, states, depth = 1) {
     check(integer(width, 1, 1024) && integer(height, 1, 1024) && integer(depth, 1, 1024) && width * height * depth <= maxCells &&
       integer(states, 2, 256), 'expected bounded dimensions and 2–256 states');
@@ -249,29 +242,9 @@ export function installGrid({ink,original,provide,load}){
         'recall needs learned patterns, a positive fraction and temperature in [0, 1]');
       return advance(steps, size * (memories.length + 1) + Math.ceil(size * fraction) * (states + memories.length),
         (current, tick) => {
-          const random = dice(hash('glyph-grid/recall/' + tick, seed));
-          const active = Array.from({ length: size }, (_, i) => i).filter(i => !blocked[i]);
-          const order = shuffle(active.filter(i => !locked[i]), random);
-          const overlaps = memories.map(pattern => active.reduce((sum, i) => sum + Number(current[i] === pattern.cells[i]), 0));
-          const scores = new Float64Array(states);
-          const count = Math.ceil(order.length * fraction);
-          for (let n = 0; n < count; n++) {
-            const i = order[n], previous = current[i];
-            scores.fill(0);
-            for (let j = 0; j < memories.length; j++) {
-              const pattern = memories[j], target = pattern.cells[i];
-              scores[target]+=I.score(pattern.weight,overlaps[j],previous===target,active.length,states,memories.length);
-            }
-            const noise=temperature?Array.from({length:states},()=>random()):[];
-            const best=I.best(Array.from(scores),previous,temperature,noise);
-            if (best === previous) continue;
-            for (let j = 0; j < memories.length; j++) {
-              const target = memories[j].cells[i];
-              overlaps[j] += Number(best === target) - Number(previous === target);
-            }
-            current[i] = best;
-          }
-          return current;
+          const p={states,fraction,temperature,seed:hash('glyph-grid/recall/'+tick,seed)};
+          const patterns=memories.map(({cells,weight})=>({cells:Array.from(cells),weight}));
+          return Uint8Array.from(I.recall(Array.from(current),Array.from(locked),Array.from(blocked),patterns,p));
         });
     }
 

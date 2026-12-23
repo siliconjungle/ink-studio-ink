@@ -47,6 +47,17 @@ const layout=find(text,'layout');
 projection('textScale',layout,'size,f',['number','{unitsPerEm:number}'],['scale'],'scale');
 const raster=find(text,'raster');
 projection('scanY',raster,'high,y,padding,sy,samples,k',['number[2]',...Array(5).fill('number')],['py'],'py');
+// Lift the stateful dice closure into a pure transition. The caller carries
+// the state across shuffling and temperature noise, in the same order.
+const dice=find(parse('kit/ko-grow'),'dice');
+const returned=dice.body.statements.at(-1);
+if(!ts.isReturnStatement(returned)||!ts.isArrowFunction(returned.expression))throw Error('Unexpected dice factory');
+const steps=returned.expression.body.statements;
+const finalStep=steps.at(-1);
+if(!ts.isReturnStatement(finalStep)||steps.length!==4)throw Error('Unexpected dice transition');
+const transition='const kernel=state=>{let a=state;'+steps.slice(0,-1).map(s=>s.getText()).join('\n')+
+  'return {state:a,value:'+finalStep.expression.getText()+'};}';
+raise(find(parse('dice',transition),'kernel'),'diceStep',['number']);
 const output=new URL('src/porttype_raised.ink',root),source=ink.join('\n')+'\n';
 if(process.argv.includes('--check')){
   if(readFileSync(output,'utf8')!==source)throw Error('Regenerate '+output.pathname);

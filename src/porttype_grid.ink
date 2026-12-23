@@ -1,4 +1,5 @@
 module StudioGlyphGrid;
+import "porttype_raised.ink" as raised;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "rig.ink" as r;
@@ -175,4 +176,101 @@ pub fn rasterOffsets(x:f64,y:f64,width:f64,scale:u32)->List<u32> {
     let start=(y*size*width+x*size)*4f64;
     return buffer_fill(scale*scale,0).freeze().map_indexed(fn(i)=>fn(v)=>n.uint32(start+
         (floor(f64_from_u32(i)/size)*width+f64_from_u32(rem_or(i,scale,0)))*4f64));
+}
+
+record Pattern {cells:List<u32>,weight:f64,}
+record Sequence {order:List<u32>,state:f64,active:f64,}
+record Decision {choice:u32,state:f64,}
+record Recall {states:u32,temperature:f64,fraction:f64,seed:f64,}
+fn shuffled(locked:List<u32>,blocked:List<u32>,seed:f64)->Sequence {
+    var values:Buffer<u32>=Buffer.empty();
+    var active:f64=0f64;
+    var count:u32=0;
+    var index:u32=0;
+    for bit in blocked {
+        if bit==0 {
+            active=active+1f64;
+            if locked.at_or(index,0)==0 {values=values.push(index);count=count+1;}
+        }
+        index=index+1;
+    }
+    var state:f64=if seed==0f64 {1f64} else {seed};
+    var remaining:u32=count;
+    for unused in buffer_fill(count,0).freeze() {
+        if remaining>1 {
+            let roll=raised.diceStep(state);
+            state=roll.state;
+            remaining=remaining-1;
+            let j=n.uint32(pick(roll.value,f64_from_u32(remaining)));
+            let end=values.at_or(remaining,0);
+            let other=values.at_or(j,0);
+            values=values.set(remaining,other);
+            values=values.set(j,end);
+        }
+    }
+    return Sequence{order:values.freeze(),state:state,active:active};
+}
+fn overlap(pattern:Pattern,cells:List<u32>,blocked:List<u32>)->f64 {
+    var value:f64=0f64;
+    var i:u32=0;
+    for state in cells {
+        if blocked.at_or(i,0)==0 && state==pattern.cells.at_or(i,0) {value=value+1f64;}
+        i=i+1;
+    }
+    return value;
+}
+fn scores(p:Recall,patterns:List<Pattern>,matches:List<f64>,active:f64,i:u32,previous:u32)->List<f64> {
+    var sums:Buffer<f64>=buffer_fill(p.states,0f64);
+    var j:u32=0;
+    for pattern in patterns {
+        let to=pattern.cells.at_or(i,0);
+        let add=score(pattern.weight,matches.at_or(j,0f64),previous==to,active,f64_from_u32(p.states),f64_from_u32(length(patterns)));
+        let next=sums.at_or(to,0f64)+add;
+        sums=sums.set(to,next);
+        j=j+1;
+    }
+    return sums.freeze();
+}
+fn decide(values:List<f64>,previous:u32,temperature:f64,seed:f64)->Decision {
+    var state:f64=seed;
+    var noise:Buffer<f64>=Buffer.empty();
+    if temperature!=0f64 {
+        for unused in values {
+            let roll=raised.diceStep(state);
+            noise=noise.push(roll.value);
+            state=roll.state;
+        }
+    }
+    let choice=best(values,f64_from_u32(previous),temperature,noise.freeze());
+    return Decision{choice:n.uint32(choice),state:state};
+}
+fn revise(patterns:List<Pattern>,matches:List<f64>,i:u32,previous:u32,choice:u32)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    var j:u32=0;
+    for pattern in patterns {
+        let target=pattern.cells.at_or(i,0);
+        let change=if choice==target {1f64} else {if previous==target {-1f64} else {0f64}};
+        out=out.push(matches.at_or(j,0f64)+change);
+        j=j+1;
+    }
+    return out.freeze();
+}
+pub fn recall(cells:List<u32>,locked:List<u32>,blocked:List<u32>,patterns:List<Pattern>,p:Recall)->List<u32> {
+    let sequence=shuffled(locked,blocked,p.seed);
+    let limit=n.uint32(ceil(f64_from_u32(length(sequence.order))*p.fraction));
+    var state:f64=sequence.state;
+    var matches:List<f64>=patterns.map(fn(pattern)=>overlap(pattern,cells,blocked));
+    var result:Buffer<u32>=Buffer.empty();
+    for v in cells {result=result.push(v);}
+    for i in sequence.order.take(limit) {
+        let previous=cells.at_or(i,0);
+        let values=scores(p,patterns,matches,sequence.active,i,previous);
+        let selected=decide(values,previous,p.temperature,state);
+        state=selected.state;
+        if selected.choice!=previous {
+            matches=revise(patterns,matches,i,previous,selected.choice);
+            result=result.set(i,selected.choice);
+        }
+    }
+    return result.freeze();
 }

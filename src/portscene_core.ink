@@ -256,6 +256,45 @@ pub fn rotation(c:r.Point,s:r.Point)->r.Matrix {
 pub fn localAxes(c:r.Point,s:r.Point,size:r.Point)->r.Matrix {
     return r.multiply(rotation(c,s),r.diagonal(size.x,size.y,size.z));
 }
+pub fn eulerAxes(a:r.Point,size:r.Point)->r.Matrix {
+    let c=r.point(math.cos(a.x),math.cos(a.y),math.cos(a.z));
+    let s=r.point(math.sin(a.x),math.sin(a.y),math.sin(a.z));
+    return localAxes(c,s,size);
+}
+pub fn fieldOfView(focal:f64,sensor:f64)->f64 {return predicates.fieldOfView(focal,sensor);}
+pub fn focalLength(fov:f64,sensor:f64)->f64 {return predicates.focalLength(fov,sensor);}
+record Lens { fov:f64,focalLength:f64,sensorHeight:f64, }
+pub fn sceneLens(sensor:f64,changeSensor:Bool,fov:f64,hasFov:Bool,focal:f64,hasFocal:Bool)->Lens {
+    let resolved=if hasFocal {fieldOfView(focal,sensor)} else {
+        if changeSensor && !hasFov {fieldOfView(focalLength(defaultFov(),24f64),sensor)} else {fov}
+    };
+    return Lens{fov:resolved,sensorHeight:sensor,focalLength:focalLength(resolved,sensor)};
+}
+fn mappedNormal(m:r.Matrix,n:r.Point)->r.Point {
+    if magnitude(n)<=1e-9f64 {return r.zero();}
+    let q=r.apply(m,n);
+    return normalize(q,magnitude(q));
+}
+pub fn meshTriples(pose:r.Transform,data:List<f64>,count:u32,normals:Bool)->List<f64> {
+    let matrix=if normals {normalMatrix(pose.axes,determinant(pose.axes))} else {pose.axes};
+    var out:Buffer<f64>=Buffer.empty();
+    for index in profile.indices(count) {
+        let i=index*3;
+        let p=r.point(data.at_or(i,0f64),data.at_or(i+1,0f64),data.at_or(i+2,0f64));
+        let q=if normals {mappedNormal(matrix,p)} else {r.place(pose,p)};
+        out=out.push(q.x).push(q.y).push(q.z);
+    }
+    return out.freeze();
+}
+pub fn meshFaces(ids:List<u32>,count:u32,det:f64)->List<u32> {
+    if det>=0f64 {return ids;}
+    var out:Buffer<u32>=Buffer.empty();
+    for index in profile.indices(count) {
+        let i=index*3;
+        out=out.push(ids.at_or(i,0)).push(ids.at_or(i+2,0)).push(ids.at_or(i+1,0));
+    }
+    return out.freeze();
+}
 fn product(a:r.Point,b:r.Point)->r.Point { return r.point(a.x*b.x,a.y*b.y,a.z*b.z); }
 pub fn facetWorld(axes:r.Matrix,at:r.Point,cell:r.Point,p:r.Point)->r.Point {
     return r.add(at,r.apply(axes,product(p,cell)));
@@ -516,6 +555,77 @@ pub fn attempts(limit:f64,amount:f64,count:f64)->f64 {
 pub fn replaceCandidate(dice:f64,matches:f64)->Bool { return dice*matches<1f64; }
 
 pub fn ordered(a:f64,b:f64)->Bool { return a<b; }
+record Copy { ix:u32,iy:u32,iz:u32,position:r.Point, }
+pub fn repeats(nx:u32,ny:u32,nz:u32,step:r.Point,center:r.Point)->List<Copy> {
+    var result:Buffer<Copy>=Buffer.empty();
+    for k in profile.indices(nx*ny*nz) {
+        let ix=rem_or(k,nx,0);
+        let iy=rem_or(quot_or(k,nx,0),ny,0);
+        let iz=quot_or(k,nx*ny,0);
+        let x=repeatAxis(f64_from_u32(ix),f64_from_u32(nx),step.x,center.x);
+        let y=repeatAxis(f64_from_u32(iy),f64_from_u32(ny),step.y,center.y);
+        let z=repeatAxis(f64_from_u32(iz),f64_from_u32(nz),step.z,center.z);
+        result=result.push(Copy{ix:ix,iy:iy,iz:iz,position:r.point(x,y,z)});
+    }
+    return result.freeze();
+}
+record SliceGrid { dims:r.Point,step:r.Point,origin:r.Point,xAxis:Bool,yAxis:Bool,width:u32, }
+pub fn sliceGrid(lo:r.Point,hi:r.Point,w:u32,h:u32,n:u32,axis:String)->SliceGrid {
+    let dims=r.point(f64_from_u32(w),f64_from_u32(h),f64_from_u32(n));
+    let span=r.sub(hi,lo);
+    let a=if axis=="x" {span.z} else {span.x};
+    let b=if axis=="y" {span.z} else {span.y};
+    let c=if axis=="x" {span.x} else {if axis=="y" {span.y} else {span.z}};
+    let step=r.point(a/dims.x,b/dims.y,c/dims.z);
+    return SliceGrid{dims:dims,step:step,origin:r.scale(r.add(hi,lo),0.5f64),xAxis:axis=="x",yAxis:axis=="y",width:w};
+}
+fn sliceSite(g:SliceGrid,i:u32,z:f64)->r.Point {
+    let cell=r.point(f64_from_u32(rem_or(i,g.width,0)),f64_from_u32(quot_or(i,g.width,0)),z);
+    return slicePoint(cell,g.dims,g.step,g.origin,g.xAxis,g.yAxis);
+}
+pub fn sliceSites(g:SliceGrid,start:u32,n:u32,z:f64)->List<r.Point> {
+    return profile.indices(n).map(fn(i)=>sliceSite(g,start+i,z));
+}
+record Swatch { id:u32,rgb:r.Point, }
+record SliceColor { rgb:r.Point,owner:u32,material:u32, }
+record SliceBatch { data:List<f64>,owners:List<u32>,paints:List<u32>,valid:Bool, }
+fn labelIndex(labels:List<String>,name:String)->u32 {
+    var index:u32=0;
+    var result:u32=0;
+    for label in labels {
+        if label==name {result=index;}
+        index=index+1;
+    }
+    return result;
+}
+fn slicePaint(hit:sdf.Hit,palette:List<Swatch>,base:r.Point,objects:List<String>,materials:List<String>)->SliceColor {
+    let rgb=foldl(palette,base,fn(v)=>fn(color)=>if v.id==hit.paint.pigment {v.rgb} else {color});
+    return SliceColor{rgb:rgb,owner:labelIndex(objects,hit.paint.objectId),material:labelIndex(materials,hit.paint.materialId)};
+}
+// The slice budget (131072 sites) and analytic plan limit (15 work units)
+// guarantee this loop stays within both native sampling budgets.
+pub fn sliceBatch(plan:sdf.Plan,g:SliceGrid,start:u32,n:u32,z:f64,level:f64,palette:List<Swatch>,base:r.Point,
+    objects:List<String>,materials:List<String>)->SliceBatch {
+    var data:Buffer<f64>=Buffer.empty();
+    var owners:Buffer<u32>=Buffer.empty();
+    var paints:Buffer<u32>=Buffer.empty();
+    var valid:Bool=true;
+    for i in profile.indices(n) {
+        let hit=sdf.evaluate(plan,sliceSite(g,start+i,z));
+        if !is_finite(hit.value) {valid=false;}
+        if hit.value>level {
+            data=data.push(0f64).push(0f64).push(0f64).push(0f64);
+            owners=owners.push(0);
+            paints=paints.push(0);
+        } else {
+            let item=slicePaint(hit,palette,base,objects,materials);
+            data=data.push(byte(item.rgb.x)).push(byte(item.rgb.y)).push(byte(item.rgb.z)).push(255f64);
+            owners=owners.push(item.owner);
+            paints=paints.push(item.material);
+        }
+    }
+    return SliceBatch{data:data.freeze(),owners:owners.freeze(),paints:paints.freeze(),valid:valid};
+}
 pub fn repeatAxis(n:f64,count:f64,spacing:f64,center:f64)->f64 {
     return center+(n-(count-1f64)/2f64)*spacing;
 }
@@ -579,6 +689,72 @@ fn rounded(n:f64)->f64 {
     return integral;
 }
 pub fn byte(n:f64)->f64 { return rounded(n*255f64); }
+// A parent index equal to the bone count terminates a chain. Consume each
+// chain backwards for parent-first traversal, preserving authored sibling order.
+record BoneOrder { seen:Map<u32,u32>,order:List<u32>,valid:Bool, }
+fn visitBone(state:BoneOrder,first:u32,parents:List<u32>,ids:List<u32>,n:u32)->BoneOrder {
+    if !state.valid || state.seen.get_or(first,0)!=0 {return state;}
+    var pending:List<u32>=[];
+    var seen:Map<u32,u32>=state.seen;
+    var next:u32=first;
+    for i in ids {
+        if next<n && seen.get_or(next,0)==0 {
+            pending=[next].concat(pending);
+            seen=seen.set(next,first+1);
+            next=parents.at_or(next,n+1);
+        }
+    }
+    let valid=next==n || (next<n && seen.get_or(next,0)!=first+1);
+    return BoneOrder{seen:seen,order:state.order.concat(pending),valid:valid};
+}
+pub fn boneOrder(parents:List<u32>,n:u32)->List<u32> {
+    let ids=profile.indices(n);
+    let initial=BoneOrder{seen:Map.empty(),order:[],valid:true};
+    let result=foldl(ids,initial,fn(i)=>fn(state)=>visitBone(state,i,parents,ids,n));
+    return if result.valid {result.order} else {[]};
+}
+record SpriteGrid {points:List<List<f64>>,triangles:List<u32>,}
+pub fn spriteGrid(nx:u32,ny:u32,w:f64,h:f64)->SpriteGrid {
+    let n=(nx+1)*(ny+1);
+    let uv=gridCoordinates(nx,ny,n);
+    let points=profile.indices(n).map(fn(i)=>[math.fround(uv.at_or(2*i,0f64)*w),math.fround(uv.at_or(2*i+1,0f64)*h)]);
+    return SpriteGrid{points:points,triangles:gridTriangles(nx,nx*ny)};
+}
+record Bone { index:u32,u:f64,v:f64,a:f64,b:f64, }
+record Weight { index:u32,value:f64, }
+record Nearest { a:Weight,b:Weight,c:Weight,d:Weight, }
+fn insertBone(row:Nearest,item:Weight)->Nearest {
+    if item.value<row.a.value {return Nearest{a:item,b:row.a,c:row.b,d:row.c};}
+    if item.value<row.b.value {return Nearest{..row,b:item,c:row.b,d:row.c};}
+    if item.value<row.c.value {return Nearest{..row,c:item,d:row.c};}
+    if item.value<row.d.value {return Nearest{..row,d:item};}
+    return row;
+}
+pub fn weights(row:List<Weight>)->List<Weight> {
+    let total=foldl(row,0f64,fn(item)=>fn(sum)=>sum+item.value);
+    var out:Buffer<Weight>=Buffer.empty();
+    for item in row {
+        if item.value>0f64 {out=out.push(Weight{..item,value:item.value/total});}
+    }
+    return out.freeze();
+}
+fn bindPoint(p:List<f64>,bones:List<Bone>,k:u32,s:f64)->List<Weight> {
+    let empty=Weight{index:96,value:1e30f64};
+    let initial=Nearest{a:empty,b:empty,c:empty,d:empty};
+    let x=p.at_or(0,0f64);
+    let y=p.at_or(1,0f64);
+    let row=foldl(bones,initial,fn(b)=>fn(state)=>insertBone(state,Weight{index:b.index,value:boneDistance(x,y,b.u,b.v,b.a,b.b)}));
+    let selected=[row.a,row.b,row.c,row.d];
+    var chosen:Buffer<Weight>=Buffer.empty();
+    for i in profile.indices(k) {
+        let v=selected.at_or(i,empty);
+        if v.index<96 {chosen=chosen.push(Weight{..v,value:influence(s,v.value)});}
+    }
+    return weights(chosen.freeze());
+}
+pub fn bindPoints(points:List<List<f64>>,bones:List<Bone>,k:u32,s:f64)->List<List<Weight>> {
+    return points.map(fn(p)=>bindPoint(p,bones,k,s));
+}
 pub fn boneDistance(x:f64,y:f64,u:f64,v:f64,a:f64,b:f64)->f64 {
     let dx=a-u;
     let dy=b-v;
@@ -594,6 +770,107 @@ pub fn offset(t:r.Transform,p:r.Point,translation:r.Point)->r.Point {
 }
 pub fn blend(sum:r.Point,t:r.Transform,p:r.Point,weight:f64)->r.Point {
     return r.add(sum,r.scale(r.place(t,p),weight));
+}
+record Joint { index:u32,parent:u32,pivot:r.Point,tip:r.Point,translation:r.Point,angle:f64,scale:f64, }
+record Placed { frame:r.Transform,pivot:r.Point,tip:r.Point, }
+fn jointFrame(j:Joint,parent:r.Transform)->r.Transform {
+    let axes=eulerAxes(r.point(0f64,0f64,j.angle),r.point(j.scale,j.scale,1f64));
+    let local=r.Transform{axes:axes,offset:r.zero()};
+    let pose=r.Transform{..local,offset:offset(local,j.pivot,j.translation)};
+    return if j.parent==96 {pose} else {combineFrames(parent,pose)};
+}
+pub fn placeJoints(joints:List<Joint>)->List<Placed> {
+    var frames:Map<u32,r.Transform>=Map.empty();
+    var out:Buffer<Placed>=Buffer.empty();
+    for j in joints {
+        let frame=jointFrame(j,frames.get_or(j.parent,r.Transform{axes:r.identity(),offset:r.zero()}));
+        out=out.push(Placed{frame:frame,pivot:r.place(frame,j.pivot),tip:r.place(frame,j.tip)});
+        frames=frames.set(j.index,frame);
+    }
+    return out.freeze();
+}
+record SkinSite { point:r.Point,weights:List<Weight>, }
+fn skinSite(site:SkinSite,frames:List<r.Transform>)->List<f64> {
+    let identity=r.Transform{axes:r.identity(),offset:r.zero()};
+    let p=foldl(site.weights,r.zero(),fn(w)=>fn(sum)=>blend(sum,frames.at_or(w.index,identity),site.point,w.value));
+    return [p.x,p.y];
+}
+pub fn skinSites(sites:List<SkinSite>,frames:List<r.Transform>)->List<List<f64>> {
+    return sites.map(fn(site)=>skinSite(site,frames));
+}
+pub fn spriteUV(points:List<List<f64>>,width:f64,height:f64)->List<List<f64>> {
+    return points.map(fn(p)=>[p.at_or(0,0f64)/width,p.at_or(1,0f64)/height]);
+}
+pub fn sunDirection(p:r.Point)->r.Point {return normalize(p,magnitude(p));}
+record LightDefaults { shape:String,size:List<f64>,point:Bool, }
+pub fn lightDefaults(kind:String)->LightDefaults {
+    if kind=="point" {return LightDefaults{shape:"line",size:[0.005f64,0.005f64],point:true};}
+    return LightDefaults{shape:kind,size:[1f64,0.6f64],point:false};
+}
+record PoseKey {time:f64,angle:f64,x:f64,y:f64,scale:f64,mode:String,curve:List<f64>,}
+record PoseSample {angle:f64,x:f64,y:f64,scale:f64,}
+fn principal(a:f64)->f64 {return math.atan2(math.sin(a),math.cos(a));}
+// Each of at most 4096 keys adds at most pi radians. Subtract powers
+// of two times the period to match the signed JS remainder exactly.
+fn signedTurn(angle:f64)->f64 {
+    let tau=2f64*r.pi();
+    if math.abs(angle)<tau {return angle;}
+    var divisor:f64=tau*2048f64;
+    var rest:f64=math.abs(angle);
+    for i in 0..12 {
+        if rest>=divisor {rest=rest-divisor;}
+        divisor=divisor*0.5f64;
+    }
+    return if angle<0f64 {-rest} else {rest};
+}
+fn keyTime(key:PoseKey)->u64 {return f64_bits(math.abs(key.time));}
+pub fn poseKeys(rows:List<PoseKey>,first:PoseKey)->List<PoseKey> {
+    // Non-negative finite timestamps have the same order as unsigned bits.
+    let times=rows.map(fn(row)=>keyTime(row)).sort();
+    var index:Map<u64,PoseKey>=Map.empty();
+    for row in rows {index=index.set(keyTime(row),row);}
+    var out:Buffer<PoseKey>=Buffer.empty();
+    var last:f64= -1f64;
+    var angle:f64=0f64;
+    var valid:Bool=true;
+    for id in times {
+        let key=index.get_or(id,first);
+        if key.time==last {valid=false;}
+        last=key.time;
+        angle=angle+principal(principal(key.angle)-signedTurn(angle));
+        out=out.push(PoseKey{..key,angle:angle});
+    }
+    if !valid {return [];}
+    return out.freeze();
+}
+fn easePose(a:PoseKey,t:f64)->f64 {
+    let mode=a.mode;
+    if mode=="smooth" {return smoothKey(t);}
+    if mode=="step" {return if t==1f64 {1f64} else {0f64};}
+    if mode=="step-start" {return if t==0f64 {0f64} else {1f64};}
+    if mode=="in-sine" {return 1f64-math.cos(t*r.pi()/2f64);}
+    if mode=="out-sine" {return math.sin(t*r.pi()/2f64);}
+    if mode=="in-out-sine" {return (1f64-math.cos(r.pi()*t))/2f64;}
+    if mode=="linear" {return t;}
+    let c=a.curve;
+    return bezier(c.at_or(0,0f64),c.at_or(1,0f64),c.at_or(2,0f64),c.at_or(3,0f64),t);
+}
+pub fn poseAt(keys:List<PoseKey>,first:PoseKey,last:u32,time:f64)->PoseSample {
+    let t=math.max(first.time,math.min(keys.at_or(last,first).time,time));
+    var lo:u32=0;
+    var hi:u32=last;
+    for i in 0..12 {
+        if hi-lo>1 {
+            let mid=quot_or(lo+hi,2,0);
+            if keys.at_or(mid,first).time<=t {lo=mid;} else {hi=mid;}
+        }
+    }
+    let a=keys.at_or(lo,first);
+    let b=keys.at_or(hi,first);
+    let u=if t==a.time {0f64} else {if t==b.time {1f64} else {easePose(a,progress(a.time,b.time,t))}};
+    let angle=if u==0f64 {a.angle} else {if u==1f64 {b.angle} else {blendKey(a.angle,b.angle,u)}};
+    let scale=if u==0f64 {a.scale} else {if u==1f64 {b.scale} else {math.exp(blendKey(math.log(a.scale),math.log(b.scale),u))}};
+    return PoseSample{angle:angle,x:blendKey(a.x,b.x,u),y:blendKey(a.y,b.y,u),scale:scale};
 }
 pub fn poseValid(angle:f64,x:f64,y:f64,scale:f64)->Bool {
     return within(angle,-1e6f64,1e6f64) && within(x,-1e6f64,1e6f64) && within(y,-1e6f64,1e6f64) && within(scale,0.001f64,100f64);

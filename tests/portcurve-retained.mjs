@@ -58,4 +58,15 @@ for(const invalid of [k=>k.retained.create({}),k=>k.retained.compile(input,'unkn
   k=>k.bend.create(input,{...motion,toward:motion.axis}),k=>k.bend.create(input,motion).sample(-1)]){
   assert.throws(()=>invalid(after),e=>{assert.throws(()=>invalid(before),{name:e.name,message:e.message});return true;});
 }
+const dense={...input,attachments:Array.from({length:97},(_,i)=>({
+  id:'tie'+i,spline:'rail',segment:i%2?'ab':'bc',t:i/96
+}))};
+const batched=[before,after].map(k=>{
+  const path=k.retained.compile(dense);
+  const plan=k.retained.plan(dense,{operations:[split,cut]});
+  const bend=k.bend.create(dense,{...motion,axis:[-2,3,1],toward:[1,2,4]});
+  return {parameters:path.parameters,breaks:path.breaks,sampling:path.sampling,
+    attachments:k.retained.inspect(dense).attachments,report:plan.report,pose:bend.sample(.875)};
+});
+exact(...batched,'interleaved attachments across split and cut');
 report();

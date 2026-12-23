@@ -4260,6 +4260,42 @@
     {
       "path": "scripts/raising/infer-records.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "bench/portcurve.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "bench/portscene.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "bench/porttype.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portcurve_cells.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portcurve_filters.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portcurve-cells.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portcurve-filters.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portcurve-cells.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portcurve-filters.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

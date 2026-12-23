@@ -8,7 +8,6 @@ export function scene(I,{AreaLights}) {
   const triangulatePolygon=polygon(I), types=schema(I);
   const A={};
   const length=p=>Math.hypot(p[0],p[1],p[2]);
-  const normalize=p=>xyz(I.normalize(vec(p),length(p)));
   const integer = (n, lo, hi) => Number.isSafeInteger(n) && I.within(n, lo, hi);
   const range = (n, lo, hi) => Number.isFinite(n) && I.within(n, lo, hi);
   const coordinate = n => range(n, -1e6, 1e6);
@@ -98,21 +97,19 @@ export function scene(I,{AreaLights}) {
   function transform(source, options = {}) {
     const mesh = indexed(source), pose = types.local(options), det = numberValue(I.determinant(pose.axes));
     if (!Number.isFinite(det) || !det) throw new RangeError('Mesh transform must be invertible');
-    const point = (data, fn) => {
-      for (let i = 0; i < data.length; i += 3) {
-        const p = fn(pose, data.subarray(i, i + 3));
-        if (!vector(p, 3)) throw new RangeError('Mesh transform exceeds the coordinate budget');
-        data.set(p, i);
+    // Aligned batches keep large typed buffers out of the record ABI.
+    for(const data of [mesh.pos,mesh.normals,mesh.tri]){
+      if(!data)continue;
+      for(let i=0;i<data.length;i+=3072){
+        const batch=data.subarray(i,i+3072),count=batch.length/3;
+        if(data===mesh.tri)batch.set(I.meshFaces(batch,count,det));
+        else {
+          const values=I.meshTriples(pose,batch,count,data===mesh.normals);
+          if(!values.every(coordinate))throw new RangeError('Mesh transform exceeds the coordinate budget');
+          batch.set(values);
+        }
       }
-    };
-    point(mesh.pos, (pose,p) => xyz(I.position(pose,vec(p))).map(numberValue));
-    if (mesh.normals) {
-      const matrix = I.normalMatrix(pose.axes,det);
-      point(mesh.normals, (_,n) => length(n)>1e-9 ?
-        normalize(xyz(I.direction(matrix,vec(n))).map(numberValue)) : [0,0,0]);
     }
-    if (det < 0) for (let i = 0; i < mesh.tri.length; i += 3)
-      [mesh.tri[i + 1], mesh.tri[i + 2]] = [mesh.tri[i + 2], mesh.tri[i + 1]];
     return mesh;
   }
 
@@ -287,12 +284,12 @@ export function scene(I,{AreaLights}) {
       const { direction = [-.6, .8, .4], ambient = .34, intensity = .87, shadows = true, ...rest } = settings;
       if (!vector(direction, 3) || length(direction) < 1e-8 || !range(ambient, 0, 4) ||
           !range(intensity, 0, 4) || typeof shadows !== 'boolean') throw new RangeError('Invalid directional light settings');
-      return { kind, id, settings: { ...rest, direction: normalize(direction), ambient, intensity, shadows } };
+      return { kind, id, settings: { ...rest, direction: xyz(I.sunDirection(vec(direction))), ambient, intensity, shadows } };
     }
     if (!['point', 'rectangle', 'disk', 'line'].includes(kind)) throw new RangeError('Unknown graph light kind ' + kind);
-    const defaults = kind === 'point' ? { shape: 'line', size: [.005, .005], sampleGrid: 1, visible: false } :
-      { shape: kind, size: [1, .6] };
-    const area = { ...defaults, at: [0, 2, 3], ...settings, id, shape: defaults.shape };
+    const {shape,size,point}=I.lightDefaults(kind);
+    const defaults={shape,size,...(point&&{sampleGrid:1,visible:false})};
+    const area={...defaults,at:[0,2,3],...settings,id,shape};
     AreaLights.prepare([area]);
     return { kind, id, settings: area };
   }

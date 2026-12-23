@@ -51,42 +51,28 @@ export function textMethods(I,source,flatten,known=new WeakSet(),createFont=sour
     const scale = I.textScale(size,f.unitsPerEm),
       leading = lineHeight ?? I.leading(f.ascender,f.descender,f.lineGap,scale);
     check(number(leading, 1e-5, 1e6), 'invalid line height');
-    const glyphs = [],
-      lines = [];
-    let x = 0,
-      line = 0,
-      previous = null,
-      index = 0;
-    const finish = () => {
-      const {x:width,y:shift,z:baseline}=I.lineMetrics(x,previous===null?0:tracking,['left','center','right'].indexOf(align),line,leading);
-      for(const g of glyphs)if(g.line===line)g.x=I.add(g.x,shift);
-      lines.push({width,baseline});
-    };
-    for (const char of text.replace(/\r\n?/g, '\n')) {
-      if (char === '\n') {
-        finish();
-        x = 0;
-        line++;
-        previous = null;
+    // Providers can be stateful. Resolve glyphs and kerning in source order.
+    const refs=[],metrics=[[]];
+    let previous=null;
+    for(const char of text.replace(/\r\n?/g,'\n')){
+      if(char==='\n'){
+        metrics.push([]);
+        previous=null;
         continue;
       }
-      const g = f.glyph(char === '\t' ? ' ' : char),
-        advance = I.advance(g.advance,scale,char==='\t');
-      if (previous !== null && kerning) x=I.add(x,I.product(f.kerning(previous,char),scale));
-      glyphs.push({ index: index++, char, glyph: g, x, y: I.product(-line,leading), advance, scale, line });
-      x=I.cursor(x,advance,tracking);
-      previous = char;
+      const tab=char==='\t',glyph=f.glyph(tab?' ':char);
+      const kern=previous!==null&&kerning?f.kerning(previous,char):0;
+      metrics.at(-1).push({advance:glyph.advance,kern,tab});
+      refs.push({char,glyph});
+      previous=char;
     }
-    finish();
-    return Object.freeze({
-      font: f,
-      text,
-      size,
-      glyphs: freeze(glyphs),
-      lines: freeze(lines),
-      width: lines.reduce((a,l)=>I.maximum(a,l.width),0),
-      height: I.height(f.ascender,f.descender,scale,line,leading)
-    });
+    const result=I.placeText(metrics,{scale,tracking,align:['left','center','right'].indexOf(align),
+      leading,ascender:f.ascender,descender:f.descender});
+    const glyphs=result.glyphs.map(({x,y,advance,line},index)=>({
+      index,...refs[index],x,y,advance,scale,line
+    }));
+    return Object.freeze({font:f,text,size,glyphs:freeze(glyphs),lines:freeze(result.lines),
+      width:result.width,height:result.height});
   }
   const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
   function pose(run, time = 0, options = {}) {
@@ -131,19 +117,26 @@ export function textMethods(I,source,flatten,known=new WeakSet(),createFont=sour
         'invalid scrambling'
       );
     }
-    const global = I.rotation(point(angles)),
-      factor = path && fit ? I.fit(path.length,run.width) : 1,
-      anchor = path && fit && run.glyphs.length ? run.glyphs.reduce((a,g)=>I.minimum(a,g.x),run.glyphs[0].x) : 0;
-    return run.glyphs.map(g => {
-      let char = g.char;
-      if (scramble && char.trim()) {
-        const chars=[...(scramble.chars??'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')];
-        const index=I.scrambleIndex(g.index,time,scramble.start??0,scramble.stagger??0,scramble.duration??1,
-          scramble.rate??16,scramble.seed??1,chars.length);
-        if(index>=0)char=chars[index];
-      }
-      const progress=writeOn?I.progress(g.index,run.glyphs.length,!!writeOn.reverse,time,writeOn.start??0,
-        writeOn.stagger??0,writeOn.duration??1):1;
+    const input=run.glyphs.map(({index,x,y,advance})=>({index,x,y,advance}));
+    const stage=I.textStage(point(angles),point(position),scale,run.width,offset,path?.length??0,wrap,
+      !!path&&fit,input.map(g=>g.x));
+    const chars=scramble?[...(scramble.chars??'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')]:[];
+    const plan=I.planGlyphs(input,stage,{
+      time,start:writeOn?.start??0,stagger:writeOn?.stagger??0,duration:writeOn?.duration??1,
+      reverse:!!writeOn?.reverse,enabled:!!writeOn
+    },{
+      start:scramble?.start??0,stagger:scramble?.stagger??0,duration:scramble?.duration??1,
+      rate:scramble?.rate??16,seed:scramble?.seed??1,count:chars.length
+    });
+    const plain=!path&&!transform?I.plainFrames(stage,input):null;
+    return run.glyphs.map((g,i)=>{
+      const {substitute,progress,distance,sample,visible}=plan[i];
+      const char=substitute>=0&&g.char.trim()?chars[substitute]:g.char;
+      const frame=plain?plain[i]:customFrame(g,sample);
+      return {index:g.index,char,glyph:run.font.glyph(char),position:xyz(frame.offset),matrix:rows(frame.axes),
+        progress,opacity:visible?(frame.opacity??1):0,scale:g.scale,pathDistance:path?distance:null};
+    });
+    function customFrame(g,d){
       const custom = transform?.(g, time) ?? {},
         delta = custom.position ?? [0, 0, 0],
         turn = custom.rotation ?? [0, 0, 0],
@@ -156,35 +149,18 @@ export function textMethods(I,source,flatten,known=new WeakSet(),createFont=sour
           number(opacity, 0, 1),
         'invalid per-glyph transform'
       );
-      let p = [I.product(g.x,factor), I.product(g.y,factor), 0],
-        basis = identity,
-        distance = I.travel(offset,g.x,anchor,g.advance,factor),
-        visible = true;
-      if (path) {
-        const d = wrap ? I.wrap(distance,path.length) : distance;
-        visible = wrap || I.within(d,0,path.length);
+      const factor=stage.factor;
+      let p=[g.x,g.y,0],basis=identity;
+      if(path){
         const f = path.frame(d);
         check(vector(f.p, 3) && vector(f.T, 3) && vector(f.N, 3) && vector(f.B, 3), 'invalid path frame');
         basis = [f.T[0], f.N[0], f.B[0], f.T[1], f.N[1], f.B[1], f.T[2], f.N[2], f.B[2]];
         p = f.p.map((v, i) => I.onPath(v,f.T[i],g.advance,factor,f.N[i],g.y));
       }
-      const matrixBasis=axes(basis),displacement=xyz(I.shift(matrixBasis,point(delta)));
-      p=p.map((v,i)=>I.add(v,displacement[i]));
-      p=xyz(I.position(global,point(p),point(position),scale));
       const scales=typeof s==='number'?[s,s,s]:s;
-      const matrix=rows(I.glyphAxes(global,matrixBasis,point(turn),point(scales),scale,factor));
-      return {
-        index: g.index,
-        char,
-        glyph: run.font.glyph(char),
-        position: p,
-        matrix,
-        progress,
-        opacity: visible ? opacity : 0,
-        scale: g.scale,
-        pathDistance: path ? distance : null
-      };
-    });
+      const frame=I.glyphFrame(stage,axes(basis),point(p),{delta:point(delta),turn:point(turn),scales:point(scales)});
+      return {...frame,opacity};
+    }
   }
   function bitmapFont(glyphs, { width = 6, height = 8, baseline = 7, name = 'Bitmap' } = {}) {
     check(
@@ -209,46 +185,8 @@ export function textMethods(I,source,flatten,known=new WeakSet(),createFont=sour
         const bits = glyphs.get(ch);
         if (!bits) return null;
         check(bits.length === I.product(width,height), 'invalid bitmap glyph');
-        const edges = new Map(),
-          key = (x, y) => x + ',' + y;
-        const edge = (a, b) => {
-          const reverse = key(...b) + '/' + key(...a);
-          if (edges.has(reverse)) edges.delete(reverse);
-          else edges.set(key(...a) + '/' + key(...b), [a, b]);
-        };
-        for (let y = 0; y < height; y++)
-          for (let x = 0; x < width; x++)
-            if (bits[y * width + x]) {
-              const cell=I.bitmapCell(x,y,baseline);
-              const a=[x,cell.y],b=[cell.x,cell.y],c=[cell.x,cell.z],d=[x,cell.z];
-              edge(a, b);
-              edge(b, c);
-              edge(c, d);
-              edge(d, a);
-            }
-        const starts = new Map();
-        for (const [id, [a, b]] of edges) {
-          const k = key(...a);
-          if (!starts.has(k)) starts.set(k, []);
-          starts.get(k).push([id, b]);
-        }
-        const cs = [];
-        while (edges.size) {
-          const [id, [a, b]] = edges.entries().next().value;
-          edges.delete(id);
-          cs.push(['M', ...a], ['L', ...b]);
-          let p = b,
-            guard = 0;
-          while (key(...p) !== key(...a)) {
-            check(++guard <= I.product(I.product(width,height),4), 'invalid bitmap boundary');
-            const next = starts.get(key(...p))?.find(([i]) => edges.has(i));
-            check(next, 'unclosed bitmap boundary');
-            edges.delete(next[0]);
-            p = next[1];
-            cs.push(['L', ...p]);
-          }
-          cs.push(['Z']);
-        }
+        const trace=I.traceBitmap(Array.from(bits,v=>+!!v),width,height,baseline);
+        const cs=trace.map(({op,x,y})=>op===2?['Z']:[op===0?'M':'L',x,y]);
         const g = { advance: width, commands: cs };
         traced.set(ch, g);
         return g;
@@ -268,52 +206,17 @@ export function textMethods(I,source,flatten,known=new WeakSet(),createFont=sour
         color <= 0xffffff,
       'invalid glyph raster options'
     );
-    const loops = outline(f, ch, { tolerance: I.divide(f.unitsPerEm,I.product(pixelsPerEm,8)) }),
-      points = loops.flat(),
-      k = I.divide(pixelsPerEm,f.unitsPerEm);
-    const lo = [Infinity, Infinity],
-      hi = [-Infinity, -Infinity];
-    for (const p of points)
-      for (let axis = 0; axis < 2; axis++) {
-        lo[axis] = I.minimum(lo[axis],p[axis]);
-        hi[axis] = I.maximum(hi[axis],p[axis]);
-      }
-    const low = points.length ? lo.map(v => I.rasterLow(v,k)) : [0, 0],
-      high = points.length ? hi.map(v => I.rasterHigh(v,k)) : [1, 1];
-    const width = I.rasterSize(high[0],low[0],padding),
-      height = I.rasterSize(high[1],low[1],padding);
-    check(I.rasterBudget(width,height,samples,points.length), 'glyph raster budget exceeded');
-    const rgba = new Uint8Array(I.product(I.product(width,height),4)),
-      hits = new Uint8Array(I.product(width,height));
-    // Scan once per subpixel row, rather than testing every pixel against every edge.
-    for (let y = 0; y < height; y++)
-      for (let sy = 0; sy < samples; sy++) {
-        const py = I.scanY(high[1],y,padding,sy,samples,k),
-          crossings = [];
-        for (const l of loops)
-          for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
-            const a = l[i],
-              b = l[j];
-            if (a[1] > py !== b[1] > py)
-              crossings.push(I.crossing(...a,...b,py,k,low[0],padding,samples));
-          }
-        crossings.sort((a, b) => a - b);
-        for (let i = 0; i + 1 < crossings.length; i += 2) {
-          const {x:start,y:end}=I.span(crossings[i],crossings[i+1],width,samples);
-          for (let x = start; x < end; x++) hits[y * width + Math.floor(x / samples)]++;
-        }
-      }
-    const bytes=xyz(I.rgbBytes(color));
-    for (let i = 0; i < hits.length; i++)
-      if (hits[i])
-        rgba.set([...bytes,I.alpha(hits[i],samples)], i * 4);
-    return {
-      width,
-      height,
-      rgba,
-      bounds: [...low.map(v=>I.divide(I.delta(v,padding),k)),...high.map(v=>I.divide(I.add(v,padding),k))],
-      pixelsPerEm
-    };
+    const tolerance=I.divide(f.unitsPerEm,I.product(pixelsPerEm,8));
+    const loops=outline(f,ch,{tolerance}).map(loop=>loop.map(([x,y])=>({x,y})));
+    const spec=I.rasterSpec(loops,I.divide(pixelsPerEm,f.unitsPerEm),padding,samples);
+    check(spec.valid,'glyph raster budget exceeded');
+    const {width,height,bounds}=spec,rgba=new Uint8Array(width*height*4);
+    const band=Math.max(1,Math.floor(32768/width));
+    for(let start=0;start<height;start+=band){
+      const data=I.rasterBand(loops,spec,start,Math.min(band,height-start),color);
+      rgba.set(data,start*width*4);
+    }
+    return {width,height,rgba,bounds,pixelsPerEm};
   }
   return {layout,pose,outline,raster,bitmapFont};
 }

@@ -1,7 +1,7 @@
 import {point as vec,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 
-export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,integer,range,vector,pixels}) {
+export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,integer,range,vector,pixels,fieldPlan}) {
   const P=K.procedural, V=K.V;
   // Keep native fields and their WeakMap-backed sampling, interval and tag plans.
   const {sdfSampler:sampler,sdfTags:tagSampler,sdfTagCatalog:tagCatalog,transformSDF,tagSDF:tag,
@@ -26,7 +26,7 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
   A.rasterFrame=rasterFrame;
   const extent=A.sdfExtent;
   const emptyTags={objectId:'',materialId:'',color:null};
-  const sliceAxes={x:([x,y,z])=>[z,y,x],y:([x,y,z])=>[x,z,y],z:p=>p};
+  const sliceAxes={x:true,y:true,z:true};
   function repeat(source, { count = [2, 1, 1], spacing = [1.5, 1.5, 1.5], center = [0, 0, 0], idPrefix = '' } = {}) {
     if (!vector(count, 3) || !count.every(n => integer(n, 1, 32)) || I.countFor(I.countFor(count[0],count[1]),count[2]) > 256 ||
         !vector(spacing, 3) || !spacing.every(n => range(n, .0001, 1e4)) || !vector(center, 3))
@@ -38,10 +38,9 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
     if (I.countFor(I.countFor(count[0],count[1]),count[2])>32)
       return P.sceneGraph.repeatSDF(source,{count,spacing,center,idPrefix});
     const copies = [];
-    for (let z = 0; z < count[2]; z++) for (let y = 0; y < count[1]; y++) for (let x = 0; x < count[0]; x++) {
-      const position = [x, y, z].map((n, axis) => I.repeatAxis(n,count[axis],spacing[axis],center[axis]));
-      const copy = transformSDF(source, { position });
-      copies.push(idPrefix ? tag(copy, { objectId: idPrefix + '/' + x + '/' + y + '/' + z }) : copy);
+    for(const {ix,iy,iz,position} of I.repeats(...count,vec(spacing),vec(center))){
+      const copy=transformSDF(source,{position:xyz(position)});
+      copies.push(idPrefix?tag(copy,{objectId:idPrefix+'/'+ix+'/'+iy+'/'+iz}):copy);
     }
     return combineSDF(copies);
   }
@@ -65,9 +64,10 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
     if (!integer(count, 1, 256) || I.countFor(size,count) > 131072 || !Object.hasOwn(sliceAxes, axis) || !Number.isFinite(level))
       throw new RangeError('Invalid signed-field slice count, axis or level');
     const domain = extent(source, explicitBounds), sample = sampler(source, time);
-    const center = domain.min.map((n, i) => I.center(n,domain.max[i]));
-    const [a, b, c] = sliceAxes[axis](domain.max.map((n, i) => I.width(domain.min[i],n))).map(Math.abs);
-    const pixelSize = [I.ratio(a,width),I.ratio(b,height)], spacing = I.ratio(c,count);
+    const grid=I.sliceGrid(vec(domain.min),vec(domain.max),width,height,count,String(axis));
+    const center=xyz(grid.origin),pixelSize=[grid.step.x,grid.step.y],spacing=grid.step.z;
+    const analytic=fieldPlan(source);
+    const palette=analytic&&Array.from(analytic.slots,([id,tag])=>({id,rgb:vec(tag.color??[0,0,0])}));
     const base = color(tint), tags = tagSampler(source, time);
     const { objects, materials, objectIndex, materialIndex } = tagCatalog([source]);
     const objectId = [], materialId = [];
@@ -78,14 +78,25 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
     }
     const value = Array.from({ length: count }, (_, z) => {
       const data = new Uint8Array(size * 4), owners = new Uint16Array(size), paints = new Uint16Array(size);
-      for (let y = 0, p = 0; y < height; y++) for (let x = 0; x < width; x++, p++) {
-        const point = xyz(I.slicePoint(vec([x,y,z]),vec([width,height,count]),vec([...pixelSize,spacing]),
-          vec(center),String(axis)==='x',String(axis)==='y'));
-        if (sample(...point) > level) continue;
-        const surface = tags?.(...point) ?? emptyTags;
-        data.set(pixel(surface.color ?? base), p * 4);
-        owners[p] = objectIndex.get(surface.objectId);
-        paints[p] = materialIndex.get(surface.materialId);
+      for(let start=0;start<size;start+=1024){
+        const n=Math.min(1024,size-start);
+        if(analytic){
+          const batch=I.sliceBatch(analytic.plan,grid,start,n,z,level,palette,vec(base),objects,materials);
+          if(!batch.valid)throw new RangeError('Signed distance sample must be finite');
+          data.set(batch.data,start*4);
+          owners.set(batch.owners,start);
+          paints.set(batch.paints,start);
+          continue;
+        }
+        // External fields can observe the exact order of distance and tag queries.
+        for(const [i,site] of I.sliceSites(grid,start,n,z).entries()){
+          const point=xyz(site);
+          if(sample(...point)>level)continue;
+          const surface=tags?.(...point)??emptyTags;
+          data.set(pixel(surface.color??base),(start+i)*4);
+          owners[start+i]=objectIndex.get(surface.objectId);
+          paints[start+i]=materialIndex.get(surface.materialId);
+        }
       }
       objectId.push({ width, height, data: owners, channels: 1 });
       materialId.push({ width, height, data: paints, channels: 1 });

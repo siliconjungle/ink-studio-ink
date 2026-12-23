@@ -472,7 +472,6 @@ pub fn glyphAxes(global:r.Matrix,basis:r.Matrix,turn:r.Point,s:r.Point,scale:f64
     let a=r.multiply(global,r.multiply(basis,rotation(turn)));
     return r.axes(scaleRow(a.x,s,scale,factor),scaleRow(a.y,s,scale,factor),scaleRow(a.z,s,scale,factor));
 }
-pub fn bitmapCell(x:f64,y:f64,baseline:f64)->r.Point {return r.point(x+1f64,baseline-y-1f64,baseline-y);}
 pub fn rasterLow(v:f64,k:f64)->f64 {return floor(v*k);}
 pub fn rasterHigh(v:f64,k:f64)->f64 {let x=v*k; let y=0f64-x; let z=floor(y); return -z;}
 pub fn rasterSize(hi:f64,lo:f64,pad:f64)->f64 {return m.max(1f64,hi-lo+pad*2f64);}
@@ -496,9 +495,11 @@ pub fn textScale(size:f64,units:f64)->f64 {
     return raised.textScale(size,raised.Shape_textScale_0 {unitsPerEm:units,});
 }
 
-record Drawn {points:List<List<f64>>,remaining:f64,}
+record StrokePoint {source:u32,coords:List<f64>,}
+record Stroke {loop:u32,points:List<StrokePoint>,}
+record Drawn {points:List<StrokePoint>,remaining:f64,}
 fn length2(a:List<f64>,b:List<f64>)->f64 {
-    return m.hypot(a.at_or(0,0f64)-b.at_or(0,0f64),a.at_or(1,0f64)-b.at_or(1,0f64));
+    return m.hypot(a.at_or(0,f64_from_bits(9221120237041090560))-b.at_or(0,f64_from_bits(9221120237041090560)),a.at_or(1,f64_from_bits(9221120237041090560))-b.at_or(1,f64_from_bits(9221120237041090560)));
 }
 fn perimeter(loop:List<List<f64>>)->f64 {
     var sum:f64=0f64;
@@ -511,17 +512,18 @@ fn perimeter(loop:List<List<f64>>)->f64 {
     return sum;
 }
 fn drawLoop(loop:List<List<f64>>,remaining:f64)->Drawn {
-    var points:Buffer<List<f64>>=Buffer.empty();
+    var points:Buffer<StrokePoint>=Buffer.empty();
     var left:f64=remaining;
     var i:u32=0;
     for a in loop {
-        if i==0 {points=points.push(a);}
+        if i==0 {points=points.push(StrokePoint{source:i,coords:a});}
         if left>0f64 {
             let b=loop.at_or(rem_or(i+1,length(loop),0),a);
             let len=length2(b,a);
             if len>0f64 {
                 let t=m.min(1f64,left/len);
-                points=points.push(a.map_indexed(fn(k)=>fn(v)=>interpolate(v,b.at_or(k,0f64),t)));
+                let coords=a.map_indexed(fn(k)=>fn(v)=>interpolate(v,b.at_or(k,f64_from_bits(9221120237041090560)),t));
+                points=points.push(StrokePoint{source:i,coords:coords});
                 left=left-len*t;
             }
         }
@@ -529,17 +531,19 @@ fn drawLoop(loop:List<List<f64>>,remaining:f64)->Drawn {
     }
     return Drawn{points:points.freeze(),remaining:left};
 }
-pub fn strokes(loops:List<List<List<f64>>>,progress:f64)->List<List<List<f64>>> {
+pub fn strokes(loops:List<List<List<f64>>>,progress:f64)->List<Stroke> {
     var total:f64=0f64;
     for loop in loops {total=total+perimeter(loop);}
     var left:f64=total*progress;
-    var out:Buffer<List<List<f64>>>=Buffer.empty();
+    var out:Buffer<Stroke>=Buffer.empty();
+    var index:u32=0;
     for loop in loops {
-        if left>0f64 {
+        if !(left<=0f64) {
             let result=drawLoop(loop,left);
-            if length(result.points)>1 {out=out.push(result.points);}
+            if length(result.points)!=1 {out=out.push(Stroke{loop:index,points:result.points});}
             left=result.remaining;
         }
+        index=index+1;
     }
     return out.freeze();
 }
@@ -765,4 +769,244 @@ pub fn flattenLoop(commands:List<Command>,tolerance:f64,budget:u32)->Outline {
     let close=count>1 && distance(a.x,a.y,b.x,b.y)<1e-10f64;
     let size=if close {count-1} else {count};
     return Outline{points:if size>=3 {result.take(size)} else {[]},used:used,overflow:overflow};
+}
+
+record Metric {advance:f64,kern:f64,tab:Bool,}
+record GlyphPosition {x:f64,y:f64,advance:f64,line:u32,}
+record Line {width:f64,baseline:f64,}
+record Layout {glyphs:List<GlyphPosition>,lines:List<Line>,width:f64,height:f64,}
+record TextSpec {scale:f64,tracking:f64,align:f64,leading:f64,ascender:f64,descender:f64,}
+record TextRow {positions:List<GlyphPosition>,metrics:Line,}
+fn placeRow(row:List<Metric>,p:TextSpec,line:u32)->TextRow {
+    let baseline=-f64_from_u32(line)*p.leading;
+    var x:f64=0f64;
+    var out:Buffer<GlyphPosition>=Buffer.empty();
+    for g in row {
+        x=x+g.kern*p.scale;
+        let step=advance(g.advance,p.scale,g.tab);
+        out=out.push(GlyphPosition{x:x,y:baseline,advance:step,line:line});
+        x=cursor(x,step,p.tracking);
+    }
+    let result=lineMetrics(x,if length(row)==0 {0f64} else {p.tracking},p.align,f64_from_u32(line),p.leading);
+    let positioned=out.freeze().map(fn(g)=>GlyphPosition{..g,x:g.x+result.y});
+    return TextRow{positions:positioned,metrics:Line{width:result.x,baseline:result.z}};
+}
+pub fn placeText(rows:List<List<Metric>>,p:TextSpec)->Layout {
+    var lines:Buffer<Line>=Buffer.empty();
+    var glyphs:Buffer<GlyphPosition>=Buffer.empty();
+    var line:u32=0;
+    var widest:f64=0f64;
+    for row in rows {
+        let placed=placeRow(row,p,line);
+        for g in placed.positions {glyphs=glyphs.push(g);}
+        lines=lines.push(placed.metrics);
+        widest=m.max(widest,placed.metrics.width);
+        line=line+1;
+    }
+    return Layout{glyphs:glyphs.freeze(),lines:lines.freeze(),width:widest,
+        height:height(p.ascender,p.descender,p.scale,f64_from_u32(line)-1f64,p.leading)};
+}
+record Animation {time:f64,start:f64,stagger:f64,duration:f64,reverse:Bool,enabled:Bool,}
+record Scramble {start:f64,stagger:f64,duration:f64,rate:f64,seed:f64,count:f64,}
+record GlyphInput {index:f64,x:f64,y:f64,advance:f64,}
+record Stage {global:r.Matrix,origin:r.Point,scale:f64,factor:f64,anchor:f64,offset:f64,path:f64,wrap:Bool,}
+record Placement {progress:f64,substitute:f64,distance:f64,sample:f64,visible:Bool,}
+pub fn textStage(angles:r.Point,origin:r.Point,scale:f64,width:f64,offset:f64,path:f64,wrapPath:Bool,fitted:Bool,xs:List<f64>)->Stage {
+    var anchor:f64=xs.at_or(0,0f64);
+    if fitted {for x in xs {anchor=m.min(anchor,x);}}
+    let factor=if fitted {fit(path,width)} else {1f64};
+    return Stage{global:rotation(angles),origin:origin,scale:scale,factor:factor,anchor:if fitted {anchor} else {0f64},
+        offset:offset,path:path,wrap:wrapPath};
+}
+pub fn planGlyphs(glyphs:List<GlyphInput>,p:Stage,w:Animation,s:Scramble)->List<Placement> {
+    let total=f64_from_u32(length(glyphs));
+    var output:Buffer<Placement>=Buffer.empty();
+    for g in glyphs {
+        let reveal=if w.enabled {progress(g.index,total,w.reverse,w.time,w.start,w.stagger,w.duration)} else {1f64};
+        let substitute=if s.count>0f64 {scrambleIndex(g.index,w.time,s.start,s.stagger,s.duration,s.rate,s.seed,s.count)} else {-1f64};
+        let d=travel(p.offset,g.x,p.anchor,g.advance,p.factor);
+        let sample=if p.wrap && p.path>0f64 {wrap(d,p.path)} else {d};
+        output=output.push(Placement{progress:reveal,substitute:substitute,distance:d,sample:sample,visible:p.path==0f64 || p.wrap || within(d,0f64,p.path)});
+    }
+    return output.freeze();
+}
+record Adjust {delta:r.Point,turn:r.Point,scales:r.Point,}
+pub fn glyphFrame(stage:Stage,basis:r.Matrix,base:r.Point,adjust:Adjust)->r.Transform {
+    let local=r.add(base,shift(basis,adjust.delta));
+    return r.Transform{axes:glyphAxes(stage.global,basis,adjust.turn,adjust.scales,stage.scale,stage.factor),
+        offset:position(stage.global,local,stage.origin,stage.scale)};
+}
+pub fn plainFrames(stage:Stage,glyphs:List<GlyphInput>)->List<r.Transform> {
+    let adjust=Adjust{delta:r.zero(),turn:r.zero(),scales:r.point(1f64,1f64,1f64)};
+    return glyphs.map(fn(g)=>glyphFrame(stage,r.identity(),r.point(g.x*stage.factor,g.y*stage.factor,0f64),adjust));
+}
+
+record Raster {lo:XY,hi:XY,width:f64,height:f64,k:f64,padding:f64,samples:f64,valid:Bool,bounds:List<f64>,}
+record ScanEdge {a:XY,b:XY,}
+fn combineLoops(loops:List<List<XY>>)->List<XY> {
+    var out:Buffer<XY>=Buffer.empty();
+    for loop in loops {for p in loop {out=out.push(p);}}
+    return out.freeze();
+}
+pub fn rasterSpec(loops:List<List<XY>>,k:f64,padding:f64,samples:f64)->Raster {
+    let points=combineLoops(loops);
+    let count=f64_from_u32(length(points));
+    let first=points.at_or(0,XY{x:0f64,y:0f64});
+    var x0:f64=first.x;
+    var x1:f64=first.x;
+    var y0:f64=first.y;
+    var y1:f64=first.y;
+    for p in points {
+        x0=m.min(x0,p.x);
+        x1=m.max(x1,p.x);
+        y0=m.min(y0,p.y);
+        y1=m.max(y1,p.y);
+    }
+    let lo=XY{x:rasterLow(x0,k),y:rasterLow(y0,k)};
+    let hi=if count==0f64 {XY{x:1f64,y:1f64}} else {XY{x:rasterHigh(x1,k),y:rasterHigh(y1,k)}};
+    let w=rasterSize(hi.x,lo.x,padding);
+    let h=rasterSize(hi.y,lo.y,padding);
+    let bounds=[(lo.x-padding)/k,(lo.y-padding)/k,(hi.x+padding)/k,(hi.y+padding)/k];
+    return Raster{lo:lo,hi:hi,width:w,height:h,k:k,padding:padding,samples:samples,valid:rasterBudget(w,h,samples,count),bounds:bounds};
+}
+fn scanEdges(loops:List<List<XY>>)->List<ScanEdge> {
+    var edges:Buffer<ScanEdge>=Buffer.empty();
+    for loop in loops {
+        var prev:XY=loop.at_or(length(loop)-1,XY{x:0f64,y:0f64});
+        for p in loop {
+            if p.y!=prev.y {edges=edges.push(ScanEdge{a:p,b:prev});}
+            prev=p;
+        }
+    }
+    return edges.freeze();
+}
+// Quantization and clipping are monotone, so sort subpixel offsets as integers.
+// Each crossing changes at most two entries of the pixel coverage difference row.
+fn events(edges:List<ScanEdge>,p:Raster,y:f64)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    for edge in edges {
+        let a=edge.a;
+        let b=edge.b;
+        if (a.y>y)!=(b.y>y) {
+            let x=crossing(a.x,a.y,b.x,b.y,y,p.k,p.lo.x,p.padding,p.samples);
+            let at=m.min(p.width*p.samples,m.max(0f64,ceil(x-0.5f64)));
+            out=out.push(n.uint32(at));
+        }
+    }
+    return out.freeze().sort();
+}
+fn addEvents(difference:Buffer<f64>,offsets:List<u32>,samples:f64)->Buffer<f64> {
+    var delta:Buffer<f64>=difference;
+    var sign:f64=1f64;
+    for pos in offsets {
+        let x=floor(f64_from_u32(pos)/samples);
+        let j=n.uint32(x);
+        let off=f64_from_u32(pos)-x*samples;
+        let now=delta.at_or(j,0f64)+sign*(samples-off);
+        let next=delta.at_or(j+1,0f64)+sign*off;
+        delta=delta.set(j,now);
+        delta=delta.set(j+1,next);
+        sign= -sign;
+    }
+    return delta;
+}
+fn coverageRow(edges:List<ScanEdge>,p:Raster,y:f64)->List<u32> {
+    var delta:Buffer<f64>=buffer_fill(n.uint32(p.width)+2,0f64);
+    for sy in 0..4 {
+        if f64_from_u32(sy)<p.samples {
+            let py=scanY(p.hi.y,y,p.padding,f64_from_u32(sy),p.samples,p.k);
+            delta=addEvents(delta,events(edges,p,py),p.samples);
+        }
+    }
+    var hits:f64=0f64;
+    var result:Buffer<u32>=Buffer.empty();
+    for d in delta.freeze().take(n.uint32(p.width)) {
+        hits=hits+d;
+        result=result.push(n.uint32(alpha(hits,p.samples)));
+    }
+    return result.freeze();
+}
+pub fn rasterBand(loops:List<List<XY>>,p:Raster,start:f64,rows:u32,color:f64)->List<u32> {
+    let edges=scanEdges(loops);
+    let rgb=rgbBytes(color);
+    var output:Buffer<u32>=Buffer.empty();
+    var y:f64=start;
+    for unused in buffer_fill(rows,0).freeze() {
+        for value in coverageRow(edges,p,y) {
+            let mask:u32=if value==0 {0} else {1};
+            output=output.push(n.uint32(rgb.x)*mask);
+            output=output.push(n.uint32(rgb.y)*mask);
+            output=output.push(n.uint32(rgb.z)*mask);
+            output=output.push(value);
+        }
+        y=y+1f64;
+    }
+    return output.freeze();
+}
+
+record Boundary {a:u32,b:u32,}
+record Trace {op:u32,x:f64,y:f64,}
+fn boundary(bits:List<u32>,width:u32)->List<Boundary> {
+    let stride=width+1;
+    var edges:Buffer<Boundary>=Buffer.empty();
+    var i:u32=0;
+    for occupied in bits {
+        if occupied!=0 {
+            let x=rem_or(i,width,0);
+            let a=i+n.uint32(floor(f64_from_u32(i)/f64_from_u32(width)));
+            let b=a+stride;
+            if bits.at_or(i+width,0)==0 {edges=edges.push(Boundary{a:b,b:b+1});}
+            if x+1==width || bits.at_or(i+1,0)==0 {edges=edges.push(Boundary{a:b+1,b:a+1});}
+            if i<width || bits.at_or(i-width,0)==0 {edges=edges.push(Boundary{a:a+1,b:a});}
+            if x==0 || bits.at_or(i-1,0)==0 {edges=edges.push(Boundary{a:a,b:b});}
+        }
+        i=i+1;
+    }
+    return edges.freeze();
+}
+record Starts {first:List<u32>,second:List<u32>,}
+fn starts(edges:List<Boundary>,size:u32)->Starts {
+    let none=length(edges);
+    var first:Buffer<u32>=buffer_fill(size,none);
+    var second:Buffer<u32>=buffer_fill(size,none);
+    var index:u32=0;
+    for edge in edges {
+        if first.at_or(edge.a,none)==none {first=first.set(edge.a,index);}
+        else {second=second.set(edge.a,index);}
+        index=index+1;
+    }
+    return Starts{first:first.freeze(),second:second.freeze()};
+}
+fn tracePoint(op:u32,vertex:u32,stride:u32,baseline:f64)->Trace {
+    return Trace{op:op,x:f64_from_u32(rem_or(vertex,stride,0)),y:baseline-floor(f64_from_u32(vertex)/f64_from_u32(stride))};
+}
+record Walk {used:Buffer<u32>,result:Buffer<Trace>,cursor:u32,next:u32,start:u32,}
+// At a shared corner select the earliest surviving directed edge.
+fn stepWalk(s:Walk,edges:List<Boundary>,index:Starts,stride:u32,baseline:f64)->Walk {
+    let none=length(edges);
+    let opening=s.next==none;
+    let id=if opening {s.cursor} else {s.next};
+    let cursor=if opening {s.cursor+1} else {s.cursor};
+    if s.used.at_or(id,1)!=0 {return Walk{..s,cursor:cursor};}
+    let edge=edges.at_or(id,Boundary{a:0,b:0});
+    let start=if opening {edge.a} else {s.start};
+    var result:Buffer<Trace>=s.result;
+    if opening {result=result.push(tracePoint(0,start,stride,baseline));}
+    result=result.push(tracePoint(1,edge.b,stride,baseline));
+    let used=s.used.set(id,1);
+    let first=index.first.at_or(edge.b,none);
+    let follow=if used.at_or(first,1)==0 {first} else {index.second.at_or(edge.b,none)};
+    if edge.b==start {result=result.push(Trace{op:2,x:0f64,y:0f64});}
+    return Walk{used:used,result:result,cursor:cursor,next:if edge.b==start {none} else {follow},start:start};
+}
+pub fn traceBitmap(bits:List<u32>,width:u32,height:u32,baseline:f64)->List<Trace> {
+    let edges=boundary(bits,width);
+    let none=length(edges);
+    let index=starts(edges,(width+1)*(height+1));
+    var state:Walk=Walk{used:buffer_fill(none,0),result:Buffer.empty(),cursor:0,next:none,start:0};
+    // Each iteration consumes one edge or skips a used one.
+    for unused in buffer_fill(none*2,0).freeze() {
+        state=stepWalk(state,edges,index,width+1,baseline);
+    }
+    return state.result.freeze();
 }

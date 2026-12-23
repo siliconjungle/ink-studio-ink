@@ -137,3 +137,158 @@ pub fn fallback(advance:f64,commands:List<List<f64>>)->List<List<f64>> {
     for row in rows {result=result.push(row);}
     return result.freeze();
 }
+
+// SFNT integers are big endian. Keep offsets in bytes to handle unaligned tables.
+fn u16(data:List<u32>,at:u32)->u32 {return data.at_or(at,0)*256+data.at_or(at+1,0);}
+fn u32be(data:List<u32>,at:u32)->f64 {
+    return f64_from_u32(u16(data,at))*65536f64+f64_from_u32(u16(data,at+2));
+}
+record Locations {error:u32,values:List<f64>,}
+pub fn locations(data:List<u32>,count:u32,wide:Bool,limit:f64)->Locations {
+    var values:Buffer<f64>=Buffer.empty();
+    var previous:f64=0f64;
+    var offset:u32=0;
+    var error:u32=0;
+    let stride:u32=if wide {4} else {2};
+    for unused in buffer_fill(count+1,0).freeze() {
+        let x=if wide {u32be(data,offset)} else {f64_from_u32(u16(data,offset))*2f64};
+        offset=offset+stride;
+        if error==0 {
+            if offset>length(data) {error=1;}
+            else {if x<previous || x>limit {error=2;}}
+        }
+        values=values.push(x);
+        previous=x;
+    }
+    return Locations{error:error,values:values.freeze()};
+}
+pub fn cmap4(data:List<u32>,code:f64,total:f64)->f64 {
+    if code>65535f64 {return 0f64;}
+    if length(data)<8 {return -1f64;}
+    let bytes=u16(data,6);
+    if bytes==0 || word_and(bytes,1)!=0 {return -2f64;}
+    if length(data)<16+bytes*4 {return -1f64;}
+    var id:f64=0f64;
+    var found:Bool=false;
+    var offset:u32=0;
+    for unused in buffer_fill(wrapping_shr(bytes,1),0).freeze() {
+        if !found && code<=f64_from_u32(u16(data,14+offset)) {
+            found=true;
+            let start=f64_from_u32(u16(data,16+bytes+offset));
+            if code>=start {
+                let delta=signed(data,16+bytes*2+offset);
+                let pos=16+bytes*3+offset;
+                let relative=u16(data,pos);
+                let at=pos+relative+2*n.uint32(code-start);
+                let value=if relative==0 {code} else {f64_from_u32(u16(data,at))};
+                id=if relative!=0 && at+2>length(data) {-1f64} else {format4(value,delta,relative!=0,total)};
+            }
+        }
+        offset=offset+2;
+    }
+    return id;
+}
+// A format 12 cmap can be 12 MB. Search one page at a time, retaining the
+// global bisection order and without expanding a whole table to JS numbers.
+record Search {lo:f64,hi:f64,id:f64,done:Bool,}
+pub fn cmap12(page:List<u32>,first:f64,cp:f64,total:f64,lo:f64,hi:f64)->Search {
+    var left:f64=lo;
+    var right:f64=hi;
+    var id:f64=0f64;
+    var found:Bool=false;
+    let end=first+f64_from_u32(length(page))/12f64;
+    for pass in 0..21 {
+        let mid=floor((left+right)/2f64);
+        if !found && left<=right && mid>=first && mid<end {
+            let pos=n.uint32(mid-first)*12;
+            let start=u32be(page,pos);
+            let stop=u32be(page,pos+4);
+            if cp<start {right=mid-1f64;}
+            else {
+                if cp>stop {left=mid+1f64;}
+                else {id=format12(cp,start,u32be(page,pos+8),total);found=true;}
+            }
+        }
+    }
+    return Search{lo:left,hi:right,id:id,done:found || left>right};
+}
+pub fn cmapPage(lo:f64,hi:f64)->f64 {return floor((lo+hi)/512f64)*256f64;}
+// Coverage and class lists use the same six-byte ranges but differing offsets.
+pub fn lookup(data:List<u32>,id:u32,classes:Bool)->f64 {
+    if length(data)<2 {return -2f64;}
+    let format=u16(data,0);
+    if !classes && length(data)<4 {return -2f64;}
+    if format!=1 && format!=2 {return -3f64;}
+    if length(data)<4 {return -2f64;}
+    let count=u16(data,2);
+    if classes && format==1 {
+        if length(data)<6 {return -2f64;}
+        if id<count || id>=count+u16(data,4) {return 0f64;}
+        let at=6+2*(id-count);
+        if at+2>length(data) {return -2f64;}
+        return f64_from_u32(u16(data,at));
+    }
+    let stride:u32=if format==1 {2} else {6};
+    var at:u32=4;
+    var result:f64=-1f64;
+    for unused in buffer_fill(count,0).freeze() {
+        if result== -1f64 {
+            if at+2>length(data) {result=-2f64;}
+            else {
+                let start=u16(data,at);
+                if format==1 {
+                    if start==id {result=f64_from_u32(at-4)/2f64;}
+                } else {
+                    if id>=start {result=rangeValue(data,at,id,start,classes);}
+                }
+            }
+        }
+        at=at+stride;
+    }
+    return if classes && result== -1f64 {0f64} else {result};
+}
+fn rangeValue(data:List<u32>,at:u32,id:u32,start:u32,classes:Bool)->f64 {
+    if at+4>length(data) {return -2f64;}
+    if id>u16(data,at+2) {return -1f64;}
+    if at+6>length(data) {return -2f64;}
+    let base=u16(data,at+4);
+    return if classes {f64_from_u32(base)} else {f64_from_u32(base+id-start)};
+}
+record Format {width:u32,advance:u32,hasAdvance:Bool,}
+pub fn valueFormat(bits:u32)->Format {
+    var width:u32=0;
+    var offset:u32=0;
+    for i in 0..8 {
+        if word_and(bits,wrapping_shl(1,i))!=0 {
+            if i==2 {offset=width;}
+            width=width+2;
+        }
+    }
+    return Format{width:width,advance:offset,hasAdvance:word_and(bits,4)!=0};
+}
+record PairValue {found:Bool,valid:Bool,value:f64,}
+pub fn pairSet(data:List<u32>,second:u32,size:u32,f1:u32,f2:u32)->PairValue {
+    let a=valueFormat(f1);
+    let stride=2+a.width+valueFormat(f2).width;
+    var found:Bool=false;
+    var valid:Bool=true;
+    var value:f64=0f64;
+    var pos:u32=0;
+    for unused in buffer_fill(size,0).freeze() {
+        if !found {
+            if pos+stride>length(data) {valid=false;}
+            if u16(data,pos)==second {
+                found=true;
+                if a.hasAdvance {value=signed(data,pos+2+a.advance);}
+            }
+        }
+        pos=pos+stride;
+    }
+    return PairValue{found:found,valid:valid,value:value};
+}
+pub fn kerning(values:List<f64>,legacy:f64)->f64 {
+    if length(values)==0 {return legacy;}
+    var total:f64=0f64;
+    for value in values {total=total+value;}
+    return total;
+}

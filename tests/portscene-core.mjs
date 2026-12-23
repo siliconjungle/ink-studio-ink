@@ -9,12 +9,14 @@ const {near,report,vec}=suite('scene graph');
 const lookup=path=>pathFields(path).reduce((a,k)=>a[k],original);
 const prefix='KIT.procedural.sceneGraph.';
 const entries=new Map(),tested=new Set(testedFields),standalone=new Set();
-const full=new Set(['mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame',
+const full=new Set(['light','lightOptions','operations.scene%2Elight.run','skinSprite','compileSpritePose',
+  'spritePose','operations.rig%2Epose.run','operations.rig%2EskinSprite.run','transform','camera','bindSprite','operations.geo%2Etransform.run',
+  'operations.geo%2Etransform.specialize','operations.rig%2EbindSprite.run','operations.scene%2Ecamera.run','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame',
   ...['mesh','box','tube','measure','merge'].map(n=>'operations.geo%2E'+n+'.run'),
   'operations.geo%2Ebox.specialize','operations.geo%2Etube.specialize','operations.scene%2Eobject.run',
   'operations.sdf%2Ebounds.run','sdfOperations.sdf%2Ebounds.run']);
-// Supply just the linked raster and landmark contracts in this single-module test.
-const linked=new Set(['raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
+// Supply the linked lighting, raster and landmark contracts in this single-module test.
+const linked=new Set(['AreaLights.prepare','raster.rgba','raster.channel','rasterWarp.mesh','motionDeformation.map2D','motionDeformation.visitBudget']);
 function load(path){
   if(['makeBuilder','makeSculpt','KIT.mesh.box','KIT.mesh.look','KIT.mesh.field','KIT.mesh.solid',
       'TargetSelectors.prepare','KIT.procedural.geometry.dualContour','KIT.procedural.geometry.surfaceNets',
@@ -31,7 +33,7 @@ install({original:lookup,load,ink(name){assert.equal(name,'portscene_core');retu
     assert.ok(!entries.has(name));
     assert.equal(typeof lookup(path),'function');
     const independent=name.startsWith('operations.geo%2E')||name.endsWith('sdf%2Ebounds.run')||
-      ['mesh','box','tube','triangulate','measure','transform','merge','clip','scrambleIndices','object',
+      ['light','lightOptions','operations.scene%2Elight.run','mesh','box','tube','triangulate','measure','transform','merge','clip','scrambleIndices','object',
         'extrudeImage','sliceStack','bindSprite','compileSpritePose','spritePose','camera','sdfExtent','rasterFrame',
         'operations.scene%2Ecamera.run','operations.scene%2Eobject.run','operations.rig%2EbindSprite.run',
         'operations.rig%2Epose.run','skinSprite','operations.rig%2EskinSprite.run'].includes(name);
@@ -92,6 +94,10 @@ both('measure',[source],{source});
 both('merge',[[box,flat,source]],{sources:[tube,box]});
 const options={position:[2,3,4],rotation:[.2,.7,-.1],scale:[-2,.3,1]};
 both('transform',[source,options],{source,options,rotation:.2});
+check('transform',source,{rotation:[1e15,-3e10,1e30],scale:[-.1,-1,.2]});
+const packedMesh=entries.get('merge')(Array(16).fill(entries.get('tube')([0,0,0],[1,2,3],{sides:32})));
+check('transform',packedMesh,options);
+invalid('transform',source,{position:[1e7,0,0]});
 for(let i=0;i<12;i++){
   const rotation=vec(3,Math.PI),scale=vec(3,2);
   check('transform',source,{position:vec(3,10),rotation,scale});
@@ -151,6 +157,11 @@ for(const [name,input] of Object.entries({box:{half:[1,-1,1]},tube:{},triangulat
 const sun=both('light',['sun'],{kind:'sun',options:{direction:[1,2,3]}},{node:'key'},'scene');
 const point=check('light','point',{id:'fill'});
 const disk=check('light','disk',{id:'soft',twoSided:true});
+const rect=check('light','rectangle',{id:'rect',at:[1,2,3],size:[2,1]});
+const line=check('light','line',{id:'line',shape:'point'});
+check('lightOptions',[point,sun,disk,rect,line]);
+invalid('lightOptions',[sun,{...sun,id:'other'}]);
+invalid('light','point',{size:[-1,0]});
 check('lightOptions',[sun,point]);
 check('lightOptions',[]);
 invalid('lightOptions',[sun,sun]);
@@ -199,6 +210,14 @@ invalid(op('geo.extrudeImage'),{source:image,options:{alphaThreshold:256}});
 const bones=[{id:'child',parent:'root',pivot:[1,1]},{id:'root',pivot:[0,0],tip:[1,1]}];
 const settings={segments:[2,2],smoothness:.7};
 const bind=both('bindSprite',[image,bones,settings],{source:image,bones,options:settings},{},'rig');
+const chain=Array.from({length:8},(_,i)=>({id:'b'+i,pivot:[i%3,1],...(i?{parent:'b'+(i-1)}:{})})).reverse();
+for(const influences of [1,2,3,4])check('bindSprite',image,chain,{segments:[4,3],influences});
+check('bindSprite',image,bones,{segments:[24,24],influences:4});
+const weights=Array.from(bind.points,()=>({root:0,child:2}));
+check('bindSprite',image,bones,{...settings,weights});
+invalid('bindSprite',image,bones,{...settings,weights:[{root:0},...weights.slice(1)]});
+invalid('bindSprite',image,[bones[0]]);
+invalid('bindSprite',image,[bones[0],{...bones[1],parent:'child'}]);
 check('bindSprite',image,bones,{mesh:{points:bind.points,triangles:bind.triangles},weights:bind.weights});
 const tracks={root:[{time:0},{time:1,translate:[.1,.2],angle:.2,scale:1.1}]};
 const [before,after]=pair('compileSpritePose').map(fn=>fn(tracks));
@@ -211,6 +230,18 @@ for(const ease of ['linear','smooth','step','step-start','in-sine','out-sine','i
   for(const time of [0,.00001,.031,1.1,2.4,3])assert.deepEqual(right(time),left(time));
 }
 invalid('compileSpritePose',{root:[{time:1},{time:1}]});
+invalid('compileSpritePose',{root:[{time:-0},{time:0}]});
+const turns=Array.from({length:4096},(_,i)=>({time:i/8,angle:2.9*i,translate:[i,-i],
+  scale:.01+(i%67)/3,ease:i%2?'out-sine':'smooth'})).reverse();
+const [oldTurns,newTurns]=pair('compileSpritePose').map(fn=>fn({root:turns}));
+for(const t of [0,.01,.125,4.27,11.6,49.43,62.8,301.7,505.3,511.875,1e9]){
+  assert.deepStrictEqual(newTurns(t),oldTurns(t),'unwrapped turns at '+t);
+}
+for(let i=0;i<32;i++){
+  const rows=[{time:0,angle:i*30189,scale:.002+i*.1,ease:[.25,1.3,.85,.8]},
+    {time:2,angle:-i*19711,scale:99-i*.85}];
+  check('spritePose',{arm:rows},i/16);
+}
 invalid('spritePose',{root:[{time:0,ease:'bad'}]});
 const pose=check('spritePose',tracks,.3);
 check(op('rig.pose'),{tracks,options:{time:0}},{time:.4});
@@ -226,10 +257,13 @@ invalid(op('rig.pose'),{tracks,options:{}},{time:NaN});
 invalid(op('rig.bindSprite'),{source:image,bones:[]});
 invalid(op('rig.skinSprite'),{source:image,bind,pose:{unknown:{}},motion:{}});
 for(const options of [undefined,{projection:'orthographic',composition:[.2,.7],target:[3,1,4]},
-  {fov:1.3,focusDistance:.5},{sensorHeight:36},{focalLength:35,sensorHeight:14}]){
-  both('camera',[options],{options},{},'scene');
+  {fov:1.3,focusDistance:.5},{sensorHeight:36},{focalLength:35,sensorHeight:14},
+  {fov:.0001},{fov:3.14},{focalLength:50,fov:2*Math.atan(12/50)}]){
+  const actual=both('camera',[options],{options},{},'scene');
+  assert.deepEqual(Object.keys(actual),Object.keys(lookup(prefix+'camera')(options)));
 }
-for(const options of [{projection:'bad'},{dist:0},{composition:[2,0]},{fov:4},{sensorHeight:0},{fov:1,focalLength:2}]){
+for(const options of [{projection:'bad'},{dist:0},{composition:[2,0]},{fov:4},{sensorHeight:0},{fov:1,focalLength:2},
+  {focalLength:Number.MIN_VALUE},{sensorHeight:Number.MIN_VALUE},{fov:Number.MIN_VALUE}]){
   invalid('camera',options);
   invalid(op('scene.camera'),{options});
 }
@@ -321,6 +355,14 @@ const planned=entries.get('transformSDF')(entries.get('tagSDF')(
   entries.get('shape')('box',{half:[.35,.52,.26]}),{materialId:'ink',color:'#ab3021'}),
   {position:[.12,.2,-.13],rotation:[.2,.5,-.15],scale:1.2});
 check('sdfSlices',planned,{axis:'z',width:8,height:7,count:4,time:-.5});
+const marked=entries.get('tagSDF')(entries.get('shape')('sphere',{radius:.44}),
+  {objectId:'front',materialId:'red',color:'#fd1621'});
+for(const operation of ['union','intersection','subtract']){
+  const layer=entries.get('combineSDF')([planned,marked],{operation});
+  for(const axis of ['x','y','z'])check('sdfSlices',layer,{axis,width:35,height:31,count:2,level:.02});
+}
+check('sdfSlices',entries.get('shape')('sphere'),{count:1,width:33,height:32});
+check('sdfSlices',field,{axis:'x',count:2,width:33,height:32});
 check('sdfMesh',planned,meshSettings);
 check('renderSDF',planned,{width:9,height:8,shadows:false});
 for(const method of ['surfaceNets','dualContour']){
@@ -352,7 +394,7 @@ for(const [name,key,options] of [['sdfSlices','slices',{count:0}],['renderSDF','
 }
 assert.deepEqual([...entries.keys()].filter(k=>!tested.has(k)),[]);
 near(entries.size,tested.size,'paths');
-assert.equal(standalone.size,40);
+assert.equal(standalone.size,43);
 for(const name of full)assert.ok(standalone.has(name),name);
 console.log('Strict parity across',tested.size,'scene graph paths,',standalone.size,'independent,',full.size,'fully converted');
 report();

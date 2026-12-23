@@ -6,18 +6,17 @@ const unit=x=>Number.isFinite(x)&&x>=0&&x<=1;
 const name=s=>typeof s==='string'&&/^[a-zA-Z][\w-]{0,47}$/.test(s);
 const freeze=Object.freeze;
 
-export function installCellular(I,provide,original){
-  // The reference simulations recognize kernels and reversible rules by identity.
-  // Let their constructors validate, normalize and register the computed tables.
-  const register=(path,fn)=>provide('KIT.cellular.'+path,fn,{partial:true});
-  const margolus=table=>original('KIT.cellular.rules.margolus')(table);
+export function installCellular(I,provide,original,block,compile){
+  // Standalone callers targeting the reference grid need its private brand.
+  const margolus=block??(table=>original('KIT.cellular.rules.margolus')(table));
+  const register=(path,fn)=>provide('KIT.cellular.'+path,fn,{partial:!block||!path.startsWith('rules.')});
   register('rules.blockRotate',function blockRotate(turns=1){
     if(!Number.isSafeInteger(turns)||turns<1||turns>3)
       throw new RangeError('Block rotation needs 1–3 clockwise quarter turns');
-    return margolus(Array.from({length:16},(_,i)=>I.rotateBlock(i,turns)));
+    return margolus(I.blockTable(turns));
   });
   register('rules.blockGas',function blockGas(){
-    return margolus(Array.from({length:16},(_,i)=>I.gas(i)));
+    return margolus(I.blockTable(0));
   });
   function kernel({taps,radius,weight,samples=1,normalize='sum'}={}){
     check(['sum','l1','none'].includes(normalize),'unknown kernel normalization');
@@ -38,7 +37,7 @@ export function installCellular(I,provide,original){
         if(total)taps.push([x,y,total]);
       }
     }
-    return original('KIT.cellular.continuous.kernel')({taps,normalize});
+    return (compile??original('KIT.cellular.continuous.kernel'))({taps,normalize});
   }
   register('continuous.kernel',kernel);
   function lenia({channel='life',field='potential',radius=13,peaks=[1],mu=.15,sigma=.016,dt=.1}={}){

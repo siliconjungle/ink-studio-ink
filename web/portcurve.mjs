@@ -1,5 +1,7 @@
 import {point,xyz} from './geometry-values.mjs';
 import {installCellular} from './portcurve-cellular.mjs';
+import {filters} from './portcurve-filters.mjs';
+import {cells} from './portcurve-cells.mjs';
 import {sampling} from './portcurve-sampling.mjs';
 import {learned} from './portcurve-neural.mjs';
 import {sandpile} from './portcurve-sand.mjs';
@@ -245,8 +247,31 @@ function growth(I,dice){
   return {arrange,put,ray,scatterIn,scatter,branch};
 }
 
+export function installCells({ink,provide,load}){
+  const api=cells(ink('portcurve_cells'),load);
+  const register=(name,fn,partial=false)=>provide('KIT.cellular.'+name,fn,{partial});
+  for(const [key,fn] of Object.entries(api.rules))register('rules.'+key,fn,key==='cyclic');
+  register('create',api.create,true);
+  register('graph.create',api.graph.create,true);
+  register('graph.rules.pulse',api.graph.rules.pulse,true);
+  for(const [key,fn] of Object.entries(api.domain))register('domain.'+key,fn,true);
+  // Scene group construction and ordered tube calls are host operations.
+  provide('KIT.grow.limbs',function limbs(S,grown,mat,o){
+    o=o||{};
+    const group=Object.assign(S.grp(o.melt===undefined?.08:o.melt),o);
+    for(const limb of grown.limbs)S.tube(limb.pts,limb.r0,limb.r1,mat,group);
+  },{partial:true});
+  return api.rules.margolus;
+}
+
+export function installFilters({ink,provide,load}){
+  const api=filters(ink('portcurve_filters'),load);
+  provide('KIT.cellular.continuous.create',api.create,{partial:true});
+  return api.compile;
+}
+
 export function install(studio){
-  installCore(studio);
+  installCore(studio,installCells(studio),installFilters(studio));
   installSampling(studio);
   installForms(studio,'forms');
   installForms(studio,'stone');
@@ -349,9 +374,9 @@ export function installSampling({ink,provide,load}){
   }
 }
 
-export function installCore({ink,provide,load,original}){
+export function installCore({ink,provide,load,original},margolus,compile){
   const I=ink('portcurve_core');
-  installCellular(I,provide,original);
+  installCellular(I,provide,original,margolus,compile);
   for(const [name,fn] of Object.entries(growth(I,seed=>load('KIT.grow.dice')(seed))))provide('KIT.grow.'+name,fn);
   for(const [name,fn] of Object.entries(curves(I)))provide('KIT.curve.'+name,fn);
   provide('KIT.form.pipeRadii',function pipeRadii(nodes,tip,exponent){

@@ -1,3 +1,4 @@
+import {numberValue} from './numeric-values.mjs';
 import {installFonts} from './porttype-font.mjs';
 import {installGeometry} from './porttype-geometry.mjs';
 import {installGrid} from './porttype-grid.mjs';
@@ -16,28 +17,14 @@ function typography(I){
   function strokes(loops,progress=1){
     if(!Number.isFinite(progress)||progress<0||progress>1)
       throw new RangeError('Typography: write-on progress must be 0..1');
-    if(Array.isArray(loops)&&loops.every(loop=>Array.isArray(loop)&&loop.length&&loop.every(p=>
-      Array.isArray(p)&&p.length>=2&&p.length===loop[0].length&&p.every(Number.isFinite))))
-      return I.strokes(loops,progress);
-    // Typed coordinates round each interpolated vertex using the source
-    // container's map implementation. Keep its native coercion and errors.
-    const length=(a,b)=>I.distance(a[0],a[1],b[0],b[1]);
-    const lengths=loops.map(l=>l.reduce((s,p,i)=>I.add(s,length(p,l[(i+1)%l.length])),0));
-    let left=I.product(lengths.reduce((a,b)=>I.add(a,b),0),progress);
-    const out=[];
-    for(const l of loops){
-      if(left<=0)break;
-      const stroke=[l[0].slice()];
-      for(let i=0;i<l.length&&left>0;i++){
-        const a=l[i],b=l[(i+1)%l.length],len=length(b,a);
-        if(!len)continue;
-        const t=I.fraction(left,len);
-        stroke.push(a.map((v,k)=>I.interpolate(v,b[k],t)));
-        left=I.delta(left,I.product(len,t));
-      }
-      if(stroke.length>1)out.push(stroke);
-    }
-    return out;
+    const input=loops.map(loop=>loop.map(p=>Array.from(p,Number)));
+    return I.strokes(input,progress).map(({loop,points})=>{
+      const original=loops[loop];
+      // Only the first vertex is copied verbatim. Interpolated points use
+      // their starting vertex's container for Float32 and integer rounding.
+      const first=original[0].slice();
+      return points.map(({source,coords},i)=>i===0?first:original[source].map((_,k)=>numberValue(coords[k])));
+    });
   }
   function flatten(input,tolerance=1){
     const check=(ok,msg)=>{if(!ok)throw new RangeError('Typography: '+msg);};
@@ -96,7 +83,7 @@ export function installCore({ink,provide,original,load},known,font){
   register(['Engraving','KIT.engraving'],etch,['bind','bindMany','join','shade']);
   register(['KIT.screenPrint'],charts(print,etch),['bind']);
   const type=typography(I);
-  register(['Typography','KIT.typography'],type,['strokes']);
+  register(['Typography','KIT.typography'],type);
   const {layout,...text}=textMethods(I,original('Typography'),type.flatten,known,font);
   register(['Typography','KIT.typography'],text,Object.keys(text));
   provide('Typography.layout',layout,{partial:true});

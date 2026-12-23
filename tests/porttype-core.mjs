@@ -269,13 +269,19 @@ for(const key of ['Typography.','KIT.typography.']){
     near(f.has(ch),g.has(ch));
     near(original.Typography.raster(f,ch),ports.get(key+'raster')(g,ch));
   }
+  // Exhaust all 3x3 masks including islands, shared corners and holes.
+  for(let mask=0;mask<512;mask++){
+    const ch=String.fromCodePoint(0xe000+mask);
+    bits.set(ch,Array.from({length:9},(_,i)=>mask>>i&1));
+    near(f.glyph(ch),g.glyph(ch));
+  }
   checked.add(key+'bitmapFont');
   invalid(key+'bitmapFont',{});
 }
 const dependencies=new Set(['KIT.screenPrint.bind','Stippling.sample']);
 for(const key of ['Engraving','KIT.engraving'])for(const name of ['bind','bindMany','join','shade'])dependencies.add(key+'.'+name);
 for(const key of ['Typography','KIT.typography'])
-  for(const name of ['layout','pose','raster','outline','bitmapFont','strokes'])dependencies.add(key+'.'+name);
+  for(const name of ['layout','pose','raster','outline','bitmapFont'])dependencies.add(key+'.'+name);
 assert.deepEqual(partial,dependencies);
 assert.equal(checked.size,76);
 assert.equal(checked.size,ports.size);
@@ -290,9 +296,27 @@ registerAll({ink:name=>{modules.add(name);return name==='porttype_core'?I:{};},o
     paths.set(path,!!options.partial);
   }});
 assert.equal(paths.size,100);
-assert.equal([...paths.values()].filter(Boolean).length,41);
+assert.equal([...paths.values()].filter(Boolean).length,38);
 assert.deepEqual(modules,new Set(['porttype_core','porttype_font','porttype_geometry','porttype_grid','porttype_ascii']));
 compare('Typography.strokes',[[new Float32Array([1,2]),new Float32Array([2,3]),new Float32Array([3,4])]],0.65);
 compare('ScreenPrint.prepare',{plates:[{order:2},{order:-1},{order:-1}]});
 invalid('ScreenPrint.shade',{spacing:.001},[1,2],rgb,{footprint:1e6});
+const mixed=[[new Uint16Array([0,0]),new Float32Array([0,0]),[2.5,3],new Int16Array([4,5])]];
+for(const progress of [0,.21,.67,1])compare('Typography.strokes',mixed,progress);
+invalid('Typography.strokes',[[],[[1,1],[1,2]]]);
+for(const align of ['left','right','center']){
+  const multiline='\nA\r\nAA\r\n\t\n';
+  const testRun=compare('Typography.layout',multiline,font,{align,tracking:-.15,kerning:true});
+  for(const t of [0,.01,.3,1.1])compare('Typography.pose',testRun,t,{
+    writeOn:{start:.01,stagger:.08},scramble:{chars:'ABC😀',rate:5},position:[.3,2,-1],rotation:[.3,.2,.1]});
+}
+const strange=original.Typography.font({unitsPerEm:13,ascender:9,descender:-3,glyphs:{Q:{
+  advance:13,commands:[['M',-2,1],['L',8,7],['L',-1,6],['L',10,-2],['Z'],
+    ['M',0,2],['L',5,4],['L',2,4],['Z']]}}});
+for(const samples of [1,2,4]){
+  const options={samples,padding:0,color:0x01325a,pixelsPerEm:23};
+  compare('Typography.raster',strange,'Q',options);
+  const large={...options,pixelsPerEm:240};
+  assert.deepEqual(ports.get('Typography.raster')(strange,'Q',large),original.Typography.raster(strange,'Q',large));
+}
 report();

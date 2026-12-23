@@ -11,9 +11,9 @@ import {textileNodes} from './portscene-textile.mjs';
 
 export function install({ink,provide,original,load}){
   const I=ink('portscene_core');
-  const host={load,KIT:original('KIT'),AreaLights:original('AreaLights')};
+  const host={load,KIT:original('KIT'),AreaLights:{prepare:(...args)=>load('AreaLights.prepare')(...args)}};
   const adapters=scene(I,host), {A}=adapters;
-  signedFields(I,host,adapters);
+  adapters.fieldPlan=signedFields(I,host,adapters);
   cameras(I,host,A);
   adapters.facets=facets(I,host,adapters);
   worlds(I,host,adapters);
@@ -22,11 +22,12 @@ export function install({ink,provide,original,load}){
   const prefix='KIT.procedural.sceneGraph.';
   fieldNodes(A,host.KIT.procedural.sceneGraph.sdfOperations,prefix,provide);
   // Independence from Studio alone is insufficient. Keep algorithms with
-  // JS control flow (e.g. clipping, winding, pose tracks and lens resolution)
+  // JS control flow (e.g. clipping, raster volumes and brick sampling)
   // partial, including their graph entry points.
-  const complete=new Set(['mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame']);
+  const complete=new Set(['light','lightOptions','spritePose','compileSpritePose','skinSprite',
+    'transform','camera','bindSprite','mesh','box','tube','measure','merge','object','sdfExtent','rasterFrame']);
   for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!complete.has(name)});
-  provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}),{partial:true});
+  provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}));
   provide(prefix+'operations.scene%2EcameraTrack.run',({definition,options},ctx)=>{
     const sample=A.cameraTrack(definition,{time:ctx.time,...options});
     return {value:sample.camera,sample};

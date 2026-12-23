@@ -77,12 +77,11 @@ export function trueTypeReader(I,font){
       metrics = hhea.u16(34),
       longLoc = head.i16(50);
     if (!numGlyphs || !metrics || metrics > numGlyphs || ![0, 1].includes(longLoc)) fail('invalid glyph metrics');
-    const locations = [];
-    for (let i = 0; i <= numGlyphs; i++) {
-      const p = longLoc ? loca.u32(i * 4) : loca.u16(i * 2) * 2;
-      if (p > glyf.length || (i && p < locations[i - 1])) fail('invalid loca range');
-      locations.push(p);
-    }
+    const locationTable=I.locations(Array.from(loca.bytes.subarray(0,(numGlyphs+1)*(longLoc?4:2))),
+      numGlyphs,!!longLoc,glyf.length);
+    if(locationTable.error===1)fail('truncated or invalid table offset');
+    if(locationTable.error)fail('invalid loca range');
+    const locations=locationTable.values;
     hmtx.slice(0, metrics * 4 + (numGlyphs - metrics) * 2);
     const advance = id => hmtx.u16(I.advanceOffset(id,metrics));
     const mappings = [];
@@ -102,42 +101,24 @@ export function trueTypeReader(I,font){
         mapping.offset,
         mapping.format === 12 ? cmap.u32(mapping.offset + 4) : cmap.u16(mapping.offset + 2)
       );
-    const gid = cp => {
-      let id = 0;
-      if (mapping.format === 12) {
-        let lo = 0,
-          hi = cm.u32(12) - 1;
-        if (hi > 1000000) fail('cmap group budget exceeded');
-        cm.slice(16, (hi + 1) * 12);
-        while (lo <= hi) {
-          const m = (lo + hi) >>> 1,
-            p = 16 + m * 12,
-            a = cm.u32(p),
-            b = cm.u32(p + 4);
-          if (cp < a) hi = m - 1;
-          else if (cp > b) lo = m + 1;
-          else {
-            id=I.format12(cp,a,cm.u32(p+8),numGlyphs);
-            break;
-          }
-        }
-      } else if (cp <= 65535) {
-        const n = cm.u16(6) / 2;
-        if (!Number.isInteger(n) || !n) fail('invalid cmap segments');
-        cm.slice(14, n * 8 + 2);
-        for (let i = 0; i < n; i++) {
-          if (cp > cm.u16(14 + i * 2)) continue;
-          const start = cm.u16(16 + n * 2 + i * 2);
-          if (cp < start) break;
-          const delta = cm.i16(16 + n * 4 + i * 2),
-            at = 16 + n * 6 + i * 2,
-            ro = cm.u16(at);
-          id = ro ? cm.u16(at + ro + (cp - start) * 2) : cp;
-          id=I.format4(id,delta,!!ro,numGlyphs);
-          break;
-        }
+    const gid=cp=>{
+      if(mapping.format===4){
+        const id=I.cmap4(Array.from(cm.bytes),+cp,numGlyphs);
+        if(id===-1)fail('truncated or invalid table offset');
+        if(id===-2)fail('invalid cmap segments');
+        return id;
       }
-      return id < numGlyphs ? id : 0;
+      const count=cm.u32(12);
+      if(count>1000001)fail('cmap group budget exceeded');
+      cm.slice(16,count*12);
+      let search={lo:0,hi:count-1};
+      do{
+        const first=I.cmapPage(search.lo,search.hi);
+        if(!count)return 0;
+        const page=cm.bytes.subarray(16+first*12,16+Math.min(count,first+256)*12);
+        search=I.cmap12(Array.from(page),first,+cp,numGlyphs,search.lo,search.hi);
+      }while(!search.done);
+      return search.id;
     };
     const cache = new Map();
     let totalPoints = 0;
@@ -305,16 +286,8 @@ export function trueTypeReader(I,font){
         if (Object.hasOwn(overrides, a + ',' + b)) return overrides[a + ',' + b];
         const x = gid(a.codePointAt(0)),
           y = gid(b.codePointAt(0));
-        let sum = 0,
-          found = false;
-        for (const lookup of pairLookups) {
-          const n = lookup(x, y);
-          if (n !== null) {
-            found = true;
-            sum += n;
-          }
-        }
-        return found ? sum : (legacy.get(I.pair(x,y)) ?? 0);
+        const values=pairLookups.map(lookup=>lookup(x,y)).filter(value=>value!==null);
+        return I.kerning(values,legacy.get(I.pair(x,y))??0);
       }
     });
   }
@@ -330,48 +303,17 @@ export function trueTypeReader(I,font){
       const f = features + g.u16(p + 4);
       for (let j = 0; j < g.u16(f + 2); j++) selected.add(g.u16(f + 4 + j * 2));
     }
-    const coverage = (base, id) => {
-      const format = g.u16(base),
-        n = g.u16(base + 2);
-      if (format === 1) {
-        for (let i = 0; i < n; i++) if (g.u16(base + 4 + i * 2) === id) return i;
-        return -1;
-      }
-      if (format === 2) {
-        for (let i = 0; i < n; i++) {
-          const p = base + 4 + i * 6;
-          if (id >= g.u16(p) && id <= g.u16(p + 2)) return g.u16(p + 4) + id - g.u16(p);
-        }
-        return -1;
-      }
-      fail('unsupported GPOS coverage');
-    };
-    const cls = (table, base, id) => {
-      const format = table.u16(base);
-      if (format === 1) {
-        const start = table.u16(base + 2),
-          n = table.u16(base + 4);
-        return id >= start && id < start + n ? table.u16(base + 6 + (id - start) * 2) : 0;
-      }
-      if (format === 2) {
-        for (let i = 0; i < table.u16(base + 2); i++) {
-          const p = base + 4 + i * 6;
-          if (id >= table.u16(p) && id <= table.u16(p + 2)) return table.u16(p + 4);
-        }
-        return 0;
-      }
-      fail('unsupported OpenType class definition');
-    };
-    const value = (p, format) => {
-      let x = 0;
-      for (let bit = 0; bit < 8; bit++)
-        if (format & (1 << bit)) {
-          if (bit === 2) x = g.i16(p);
-          else g.u16(p);
-          p += 2;
-        }
-      return { x, next: p };
-    };
+    function lookup(table,base,id,classes){
+      const format=table.u16(base);
+      const size=format===2?4+table.u16(base+2)*6:
+        format===1&&classes?6+table.u16(base+4)*2:classes?2:4+table.u16(base+2)*2;
+      const value=I.lookup(Array.from(table.bytes.subarray(base,base+size)),id,classes);
+      if(value===-2)fail('truncated or invalid table offset');
+      if(value===-3)fail(classes?'unsupported OpenType class definition':'unsupported GPOS coverage');
+      return value;
+    }
+    const coverage=(base,id)=>lookup(g,base,id,false);
+    const cls=(table,base,id)=>lookup(table,base,id,true);
     const pair = (p, a, b) => {
       const format = g.u16(p),
         index = coverage(p + g.u16(p + 2), a);
@@ -385,12 +327,14 @@ export function trueTypeReader(I,font){
         let at = p + g.u16(p + 10 + index * 2);
         const count = g.u16(at);
         at += 2;
-        for (let i = 0; i < count; i++) {
-          const second = g.u16(at),
-            v = value(at + 2, f1),
-            w = value(v.next, f2);
-          if (second === b) return v.x;
-          at = w.next;
+        const stride=2+I.valueFormat(f1).width+I.valueFormat(f2).width;
+        for(let left=count;left>0;left-=256){
+          const size=Math.min(256,left);
+          const bytes=g.bytes.subarray(at,at+size*stride);
+          const result=I.pairSet(Array.from(bytes),b,size,f1,f2);
+          if(!result.valid)fail('truncated or invalid table offset');
+          if(result.found)return result.value;
+          at+=size*stride;
         }
         return null;
       }
@@ -400,7 +344,9 @@ export function trueTypeReader(I,font){
           n1 = g.u16(p + 12),
           n2 = g.u16(p + 14);
         if (c1 >= n1 || c2 >= n2) fail('invalid GPOS class index');
-        return value(I.gpos(p,c1,c2,n2,f1,f2),f1).x;
+        const pos=I.gpos(p,c1,c2,n2,f1,f2),format=I.valueFormat(f1);
+        if(format.width)g.slice(pos,format.width);
+        return format.hasAdvance?g.i16(pos+format.advance):0;
       }
       return null;
     };

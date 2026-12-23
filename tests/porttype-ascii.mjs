@@ -23,4 +23,16 @@ picture.detail[0]=1;
 picture.rgb.fill(255,0,3);
 for(const o of [{colour:'ink',ink:1},{g:1,px:1,pal:Array.from({length:257},(_,i)=>i*65535)}])
   near(before.draw(picture,o),ports.draw(picture,o));
+for(const [w,h,g,px] of [[1,1,1,1],[9,31,1,3],[35,53,2,1],[11,29,1.5,2],[5,9,1,1.5],[21,97,1,4]]){
+  const source={w,h,px,rgb:Uint8Array.from({length:w*h*3},()=>random()*256),
+    detail:Uint8Array.from({length:w*h},()=>+(random()>.8))};
+  const options={g,colour:'scene',set:'braille',pal:[0x07161e,0xeec05c,0xffffff]};
+  assert.deepEqual(ports.draw(source,options),before.draw(source,options));
+}
+const sparse={w:18,h:29,rgb:new Uint8Array(18*29*3),detail:new Uint8Array(18*29)};
+for(const pos of [0,17,18*15+5,18*28+17]){
+  sparse.rgb.fill(255,pos*3,pos*3+3);
+  sparse.detail[pos]=1;
+}
+assert.deepEqual(ports.draw(sparse,{g:1}),before.draw(sparse,{g:1}));
 report();

@@ -29,7 +29,7 @@ export function schema(I){
     const size=typeof scale==='number'?[scale,scale,scale]:scale;
     if(!triple(at)||!triple(angles)||!triple(size)||size.some(v=>Math.abs(v)<1e-8))
       throw Error('Transforms need finite position/rotation and nonzero scale');
-    return {axes:I.localAxes(point(angles.map(Math.cos)),point(angles.map(Math.sin)),point(size)),offset:point(at)};
+    return {axes:I.eulerAxes(point(angles),point(size)),offset:point(at)};
   }
 
   function raster(source){
