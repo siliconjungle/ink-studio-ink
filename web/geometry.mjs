@@ -31,6 +31,7 @@ import {modelParts} from './geometry-model.mjs';
 import {modelFur} from './geometry-fur.mjs';
 import {sections} from './geometry-sections.mjs';
 import {outlines} from './geometry-outlines.mjs';
+import {recessedProfiles} from './geometry-recess.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -230,6 +231,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const planar={...triangulation(ink('geometry_delaunay'),data),...footprints.geometry,
     ...sections(compiledModule('geometry_sections'),data),
     ...outlines(ink('geometry_monotone'),ink('geometry_exterior'),data)};
+  planar.recessedProfile=recessedProfiles(compiledModule('geometry_recess'),compiledModule('geometry_recess_grid'),
+    data,procedures.builder,planar.triangulatePolygon);
   const sampled=sampledFields(ink('geometry_sampled'),ink('geometry_sampled_trace'),ink('geometry_sampled_tiles'));
   const indexed=indexedPaths(ink('geometry_paths'),load);
   provide('KIT.procedural.geometry.topology',indexed.topology);

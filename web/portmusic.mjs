@@ -1,3 +1,6 @@
+import {installRecall} from './portmusic-recall.mjs';
+import {installPhrasing} from './portmusic-phrasing.mjs';
+import {installArranging} from './portmusic-arranging.mjs';
 import {installComposer} from './portmusic-composer.mjs';
 import {installCriticism} from './portmusic-criticism.mjs';
 import {installMoves} from './portmusic-moves.mjs';
@@ -177,20 +180,23 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installRecall(ink('portmusic_recall'),provide,load);
+  installPhrasing(ink('portmusic_phrasing'),provide,load);
+  installArranging(ink('portmusic_arranging'),provide,load);
   const composer=installComposer(ink('portmusic_composer'),provide,load);
   installCriticism(ink('portmusic_criticism'),provide,load,composer);
   installMoves(ink('portmusic_moves'),provide,load);
   installProduction(ink('portmusic_production'),provide,load);
-  installPolyphony(ink('portmusic_polyphony'),provide);
+  installPolyphony(ink('portmusic_polyphony'),provide,load);
   installInstruments(ink('portmusic_instruments'),provide,load);
   installSubtractive(ink('portmusic_subtractive'),provide,load);
   installClap(ink('portmusic_clap'),provide,load);
   installReferences(ink('portmusic_references'),provide);
   installEvidence(ink('portmusic_evidence'),provide,load);
   installClips(ink('portmusic_clips'),provide,load,original);
-  installClock(ink('portmusic_clock'),provide,original);
+  installClock(ink('portmusic_clock'),provide,load);
   installLive(ink('portmusic_live'),provide,original);
-  installMotif(ink('portmusic_motif'),provide,original);
+  installMotif(ink('portmusic_motif'),provide,original,load);
   installExpression(ink('portmusic_expression'),provide);
   installEffects(ink('portmusic_effects'),provide);
   installSynth(ink('portmusic_synth'),provide);

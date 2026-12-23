@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime} from './portmusic-time.mjs';
 
 const check=(ok,msg)=>{if(!ok)throw new RangeError(msg);};
 const fields=(x,keys)=>x&&[Object.prototype,null].includes(Object.getPrototypeOf(x))&&Object.keys(x).every(k=>keys.includes(k));
@@ -15,7 +15,7 @@ const descriptions={
 
 export function installCriticism(I,provide,load,composer){
   const music=k=>load('KIT.procedural.music'+k);
-  const T=mediaTimecode(I);
+  const take=musicalTime(load);
   function measure(notes,start,end,x=I.measure(notes,start,end,0)){
     return {onsets:notes.length,occupied:round(x.occupied),longestRest:round(x.longestRest),
       velocity:notes.length?[round(x.low),round(x.high)]:null,gateBeats:notes.length?[round(x.short),round(x.long)]:null};
@@ -59,7 +59,7 @@ export function installCriticism(I,provide,load,composer){
       integer(sampleRate,8000,48000),'Choose an audio range within the arrangement, up to thirty seconds at 8–48 kHz');
     const rendered=music('Score.compile')(plan.score).audio({start,end,sampleRate,stems:true});
     const {firstSample,endSample}=rendered.report,clock=music('Timing.compile')(plan.score.tempoMap);
-    const rate=T.read(sampleRate);
+    const T=take(),rate=T.read(sampleRate);
     const at=bar=>I.sample(T.index(T.roundDown(T.mul(clock.resolve({bar}),rate))),firstSample,endSample);
     const low=Math.max(0,clock.sample(start).bar),high=clock.sample(end).bar,bars=[];
     function levels(samples,from,to){

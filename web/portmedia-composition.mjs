@@ -37,9 +37,16 @@ export function compositionAPI({kernels,fields,plain,id,int,range,check,T,midi,c
       work+=n;
       check(work<=200000,'Slice composition exceeds its expansion budget');
     }
-    function place(hits,child,at,path,length){
-      if(T.compare(at,zero)>=0&&(!length||T.compare(at,length)<0))hits.push({...child,at,path:path+'/'+child.path});
-      check(hits.length<=24576,'Slice composition exceeds its hit budget');
+    // Only the BigInt clock compares rational boundaries. Hit indices,
+    // ordering and expansion limits are evaluated by the Ink planner.
+    function lower(rows,point){
+      let left=0,right=rows.length;
+      while(left<right){
+        const mid=(left+right)>>>1;
+        if(T.compare(rows[mid].at,point)<0)left=mid+1;
+        else right=mid;
+      }
+      return left;
     }
     function phrase(name,x){
       check(fields(x,['op','length','hits']),'Invalid slice phrase');
@@ -66,11 +73,13 @@ export function compositionAPI({kernels,fields,plain,id,int,range,check,T,midi,c
       check(cycles<=4096&&T.seconds(length)<=512,'Slice repetition exceeds its cycle or length budget');
       const starts=Array.from({length:cycles},(_,i)=>T.add(phase,T.mul(period,integer(i)))).filter(t=>T.compare(t,length)<0);
       const plan=I.repeat_plan(starts.map((_,i)=>counts?.[i]??child.hits.length),work);
-      const hits=[];
-      for(const {cycle,index} of plan.rows){
+      const windows=starts.map(t=>({first:lower(child.hits,T.sub(zero,t)),last:lower(child.hits,T.sub(length,t))}));
+      const selected=I.visible(plan.rows,windows);
+      check(selected.length<=24576,'Slice composition exceeds its hit budget');
+      const hits=selected.map(({cycle,index})=>{
         const item=child.hits[index];
-        place(hits,item,T.add(starts[cycle],item.at),name+'/'+cycle,length);
-      }
+        return {...item,at:T.add(starts[cycle],item.at),path:name+'/'+cycle+'/'+item.path};
+      });
       work=plan.work;
       charge(0);
       return {length,hits};
@@ -78,10 +87,15 @@ export function compositionAPI({kernels,fields,plain,id,int,range,check,T,midi,c
     function cut(name,x){
       check(fields(x,['op','source','length','slots']),'Invalid slice cut-up');
       const child=resolve(x.source),length=span(x.length,'cut-up length'),keys=new Map();
-      for(const row of child.hits)keys.set(row.hit,keys.has(row.hit)?null:row);
-      const hits=distinct(list(x.slots,0,1024,'cut-up slots')).map(row=>{
+      const intern=name=>{if(!keys.has(name))keys.set(name,keys.size);return keys.get(name);};
+      const slots=distinct(list(x.slots,0,1024,'cut-up slots'));
+      const ids=child.hits.map(x=>intern(x.hit));
+      for(const row of slots)if(id(row?.pick))intern(row.pick);
+      const picks=I.cut_indices(ids,slots.map(row=>id(row?.pick)?keys.get(row.pick):
+        keys.size+(int(row?.pick,0,ids.length-1)?row.pick:ids.length)),keys.size);
+      const hits=slots.map((row,i)=>{
         check(fields(row,['id','pick','beat','gate'])&&id(row.id),'Invalid cut-up slot');
-        const item=id(row.pick)?keys.get(row.pick):child.hits[row.pick];
+        const item=child.hits[picks[i]-1];
         check(item&&(id(row.pick)||int(row.pick,0,child.hits.length-1)),
           'A cut-up slot needs an existing hit index or unambiguous hit ID');
         const at=rational(row.beat,0,512,'cut-up beat');
@@ -110,17 +124,23 @@ export function compositionAPI({kernels,fields,plain,id,int,range,check,T,midi,c
     function combine(name,x,sequence){
       check(fields(x,sequence?['op','sources','gap']:['op','layers']),'Invalid slice combination');
       const parts=sequence?list(x.sources,1,128,'sequence sources').map((source,i)=>[i,{source}]):table(x.layers,128,'stack layers');
-      const gap=rational(x.gap??0,0,64,'sequence gap'),hits=[];
+      const gap=rational(x.gap??0,0,64,'sequence gap'),segments=[];
       check(parts.length,'A slice combination needs at least one part');
       let length=zero;
       for(const [k,row] of parts){
         check(fields(row,['source','at']),'Invalid slice stack layer');
         const child=resolve(row.source),at=sequence?(k===0?zero:T.add(length,gap)):rational(row.at??0,0,512,'stack offset');
         const end=T.add(at,child.length);
-        charge(child.hits.length);
-        for(const item of child.hits)place(hits,item,T.add(at,item.at),name+'/'+k);
+        segments.push({child,at,k});
         if(T.compare(end,length)>0)length=end;
       }
+      const plan=I.assemble(segments.map(x=>x.child.hits.length),work);
+      check(!plan.issue,plan.issue===1?'Slice composition exceeds its expansion budget':'Slice composition exceeds its hit budget');
+      work=plan.work;
+      const hits=plan.rows.map(({part,index})=>{
+        const {child,at,k}=segments[part],item=child.hits[index];
+        return {...item,at:T.add(at,item.at),path:name+'/'+k+'/'+item.path};
+      });
       return {length,hits};
     }
     function resolve(name){
@@ -139,11 +159,12 @@ export function compositionAPI({kernels,fields,plain,id,int,range,check,T,midi,c
     const score=resolve(source.output),render={...source.render},clock=compile(render.map);
     const length=encode(score.length),tail=rational(source.tail??0,0,120,'composition tail in seconds');
     render.duration??=encode(T.add(clock.resolve({beat:length}),tail));
-    const keys=I.hashes(score.hits.flatMap(({path})=>[units(JSON.stringify([path])),units(JSON.stringify([...path].reverse()))]),2166136261);
+    const keys=I.slice_ids(score.hits.map(({path})=>units(JSON.stringify([path]))),
+      score.hits.map(({path})=>units(JSON.stringify([...path].reverse()))));
     const report=[];
     const rows=score.hits.map((row,i)=>{
       const {pad,note,articulation,play}=slices.get(row.slice);
-      const id='sc-'+keys[i*2].toString(36)+'-'+keys[i*2+1].toString(36),beat=encode(row.at),pitch=row.note??note;
+      const id='sc-'+keys[i][0].toString(36)+'-'+keys[i][1].toString(36),beat=encode(row.at),pitch=row.note??note;
       const optional=pitch===undefined?{}:{note:pitch};
       report.push({id,beat,slice:row.slice,phrase:row.phrase,hit:row.hit,path:row.path,pad,sample:play.sample,
         ...(row.gate&&{gate:encode(row.gate)}),...optional});

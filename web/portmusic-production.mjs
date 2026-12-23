@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime,sampleIndex} from './portmusic-time.mjs';
 
 const block=1024;
 const check=(ok,msg)=>{if(!ok)throw new RangeError(msg);};
@@ -10,7 +10,7 @@ const shape=(row,value)=>({from:row?.fadeFrom??row?.startTime??0,to:row?.fadeTo?
 const buffer=(sampleRate,samples)=>({sampleRate,channels:2,samples});
 
 export function installProduction(I,provide,load){
-  const T=mediaTimecode(I);
+  const take=musicalTime(load);
   const music=k=>load('KIT.procedural.music'+k);
   function open(musicScore,name,rate,{end=musicScore.end,withEcho=false,layer=1}={}){
     const track=musicScore.tracks[name],local=musicScore.cue?.perTrack[name],desk=track.mix;
@@ -103,10 +103,11 @@ export function installProduction(I,provide,load){
     check(record(options)&&Object.keys(options).every(k=>['start','end','sampleRate','stems','tail','layers'].includes(k)),
       'Invalid production render options');
     const {start:beginPoint=0,end:endPoint=score.end,sampleRate:rate=48000,stems=false,tail=0,layers={}}=options;
+    const T=take();
     const start=T.seconds(T.read(beginPoint)),end=T.seconds(T.read(endPoint));
     check(finite(start,0,score.end)&&finite(end,start,score.end)&&end>start&&Number.isSafeInteger(rate)&&
       finite(rate,8000,96000)&&typeof stems==='boolean'&&finite(tail,0,8),'Invalid production export range');
-    const sample=t=>T.index(T.roundDown(T.mul(T.read(t),[BigInt(rate),1n])));
+    const sample=sampleIndex(T,rate);
     const begin=sample(beginPoint),stop=sample(tail?end+tail:endPoint),names=Object.keys(score.tracks);
     const gateEnd=performanceEnd??end;
     check(record(layers)&&Object.entries(layers).every(([name,gain])=>names.includes(name)&&finite(gain,0,1)),

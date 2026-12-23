@@ -384,4 +384,13 @@ export function workloads(add){
       return ring.length+ring.at(-1)[0];
     };
   },{minSamples:8});
+  add('geometry/sample a recessed profile',({KIT:{procedural:{geometry}}})=>{
+    const outline=[[-1,-1],[1,-1],[1,1],[-1,1]],recess=[[-.4,-.3],[.4,-.3],[.4,.3],[-.4,.3]];
+    const door=geometry.recessedProfile({outline,recess,center:null,span:[-.2,.2],inset:.14});
+    return i=>{
+      let checksum=0;
+      door.sample(.12+(i%3)/100,([x,y,z])=>{checksum+=x*x+y*y+z*z;});
+      return checksum;
+    };
+  },{minSamples:8});
 }

@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime} from './portmusic-time.mjs';
 import {controls,expressionValidator} from './portmusic-expression.mjs';
 import {numberValue} from './numeric-values.mjs';
 
@@ -15,9 +15,9 @@ const noteFields=['id','beat','duration','degree','velocity','play','midi'];
 const playFields=[...Object.keys(ranges),'retrigger','articulation','curves'];
 const pack=events=>events.map(({beat,duration,degree,velocity})=>({beat,duration,degree,velocity}));
 
-export function installMotif(I,provide,original){
-  const T=mediaTimecode(I,original);
-  const real=value=>T.seconds(T.read(value));
+export function installMotif(I,provide,original,load){
+  const take=musicalTime(load);
+  const real=value=>take().seconds(take().read(value));
   const validate=expressionValidator(I);
   const key=parts=>I.seed(Array.from(JSON.stringify(parts),ch=>ch.charCodeAt(0)));
   function play(raw){

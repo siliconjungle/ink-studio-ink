@@ -407,3 +407,52 @@ fn edit_writes(ops:List<Edit>)->List<Write> {
     }
     return writes.freeze();
 }
+
+// Resolve slice references once. Duplicate authored names are ambiguous,
+// while numeric references always address the sorted hit list.
+pub fn cut_indices(ids:List<u32>,requests:List<u32>,keys:u32)->List<u32> {
+    var slots:Buffer<u32>=buffer_fill(keys,0);
+    var pos:u32=1;
+    let invalid=length(ids)+1;
+    for id in ids {
+        let next=if slots.at_or(id,0)==0 {pos} else {invalid};
+        slots=slots.set(id,next);
+        pos=pos+1;
+    }
+    let table=slots.freeze();
+    return requests.map(fn(key)=>if key<keys {table.at_or(key,0)} else {key-keys+1});
+}
+record Fragment {part:u32,index:u32,}
+record Assembly {rows:List<Fragment>,work:u32,issue:u32,}
+pub fn assemble(counts:List<u32>,prior:u32)->Assembly {
+    var work:u32=prior;
+    var total:u32=0;
+    var issue:u32=0;
+    var out:Buffer<Fragment>=Buffer.empty();
+    var part:u32=0;
+    for size in counts {
+        if issue==0 {
+            total=total+size;
+            work=work+size;
+            if work>200000 {issue=1;} else {
+                if total>24576 {issue=2;} else {
+                    for i in a.indices(size) {out=out.push(Fragment{part:part,index:i});}
+                }
+            }
+        }
+        part=part+1;
+    }
+    return Assembly{rows:out.freeze(),work:work,issue:issue};
+}
+record Window {first:u32,last:u32,}
+pub fn visible(rows:List<Placement>,windows:List<Window>)->List<Placement> {
+    var out:Buffer<Placement>=Buffer.empty();
+    for row in rows {
+        let range=windows.at_or(row.cycle,Window{first:0,last:0});
+        if row.index>=range.first && row.index<range.last {out=out.push(row);}
+    }
+    return out.freeze();
+}
+pub fn slice_ids(paths:List<List<f64>>,reversed:List<List<f64>>)->List<List<f64>> {
+    return paths.map_indexed(fn(i)=>fn(path)=>[hash(path,2166136261f64),hash(reversed.at_or(i,[]),2166136261f64)]);
+}

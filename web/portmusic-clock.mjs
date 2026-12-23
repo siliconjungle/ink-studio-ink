@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime} from './portmusic-time.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const record=x=>x!==null&&typeof x==='object'&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -9,7 +9,8 @@ const limit=1e9;
 const inRange=x=>Number.isFinite(x)&&x>=-limit&&x<=limit;
 const has=(row,k)=>Object.hasOwn(row,k);
 
-export function installClock(I,provide,original){
+export function installClock(I,provide,load){
+  const take=musicalTime(load);
   const isPosition=row=>record(row)&&I.position(true,has(row,'beat'),has(row,'bar'),has(row,'phrase'));
   function compile(map={}){
     if(!fields(map,['tempo','beatsPerBar','barsPerPhrase','swing','origin','changes']))
@@ -19,9 +20,8 @@ export function installClock(I,provide,original){
       throw new RangeError('Invalid musical meter or tempo map length');
     // Only issued take frames require Studio's private registry. Segment
     // durations and both swing factors are strictly positive divisors.
-    const T=mediaTimecode(I,original);
-    const {read,seconds,compare,add,sub,mul,roundDown}=T;
-    const div=(a,[n,d])=>mul(a,[d,n]);
+    const T=take();
+    const {read,seconds,compare,add,sub,mul,div,roundDown}=T;
     const zero=read(0),one=read(1),half=read(.5),two=read(2),minute=read(60);
     function checked(value,lo,hi,label){
       const x=read(value);

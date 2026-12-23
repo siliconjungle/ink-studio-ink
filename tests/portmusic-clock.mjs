@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portmusic/clock.mjs';
+import {mediaTimecode} from '../web/portmedia-time.mjs';
 import {installClock} from '../web/portmusic-clock.mjs';
 const {near,report}=suite('exact musical clock');
 const read=p=>p.split('.').reduce((a,k)=>a[k],original);
@@ -10,8 +11,11 @@ installClock(I,(path,f,opts)=>{
   assert.equal(!!opts?.partial,key!=='isPosition');
   api[key]=f;
 },path=>{
-  assert.equal(path,'KIT.procedural.takeTime.requireFrame');
-  return read(path);
+  assert.equal(path,'KIT.procedural.takeTime');
+  return mediaTimecode(I,key=>{
+    assert.equal(key,'KIT.procedural.takeTime.requireFrame');
+    return read(key);
+  });
 });
 const {musicTiming:ref,musicTimingEdits,takeTime}=original.KIT.procedural;
 function outcome(fn){try{return {result:fn()};}catch(e){return {error:e.name,message:e.message};}}

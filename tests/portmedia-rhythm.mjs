@@ -91,6 +91,16 @@ const patterns={
 const arrangement={id:'song',slices,patterns,output:'mix',tail:.2};
 compare('sliceComposition.compose',arrangement);
 compare('music.composeSlices',{source:arrangement});
+for(const final of [
+  {op:'cut',source:'doubled',length:2,slots:[{id:'s',pick:'x',beat:0}]},
+  {op:'cut',source:'doubled',length:2,slots:[{id:'s',pick:2,beat:0}]},
+  {op:'stack',layers:{z:{source:'main',at:.5},a:{source:'main'},c:{source:'main',at:0}}},
+  ...[-.5,-.125,0,.25].map(phase=>({op:'loop',source:'main',period:.75,length:2.25,phase}))
+]){
+  const source={...arrangement,output:'final',patterns:{...patterns,doubled:{op:'sequence',sources:['main','main']},final}};
+  compare('sliceComposition.compose',source);
+  compare('music.composeSlices',{source});
+}
 const points=[{lane:'a',beat:.02,velocity:.4,durationBeats:.23},{lane:'b',beat:1,articulation:'tap',midi:60},
   {lane:'a',time:1.01,duration:.16,velocity:.7},{lane:'a',beat:2.01,velocity:1},{lane:'a',beat:3.9},
   {lane:'b',beat:.124},{lane:'a',beat:-1}];

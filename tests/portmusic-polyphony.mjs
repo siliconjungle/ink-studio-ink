@@ -9,6 +9,9 @@ installPolyphony(I,(path,fn,options)=>{
   assert.equal(path,'KIT.procedural.musicScoreSynth.render');
   assert.ok(options.partial);
   render=fn;
+},path=>{
+  assert.equal(path,'KIT.procedural.takeTime');
+  return original.KIT.procedural.takeTime;
 });
 function run(f,options){
   const voices=['sine','triangle','saw','pulse','kick','hat','snare'].map((shape,i)=>({

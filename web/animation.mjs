@@ -25,6 +25,7 @@ import {routes} from './animation-route.mjs';
 import {stateGraph} from './animation-states.mjs';
 import {frameSystems} from './animation-frames.mjs';
 import {motionFx} from './animation-fx.mjs';
+import {timeline} from './animation-timeline.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -58,6 +59,7 @@ export function install({ink,provide,load,original}){
   const E=ink('animation_events');
   provide('KIT.anim.route',routes(ink('animation_route'),E));
   provide('KIT.anim.stateGraph.create',stateGraph(ink('animation_states'),E,load));
+  provide('KIT.anim.timeline.create',timeline(ink('animation_timeline'),E,anim,load));
   const events=animationEvents(E,load);
   for(const [name,fn] of Object.entries(events))
     provide('KIT.anim.animationEvents.'+name,fn);

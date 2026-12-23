@@ -1,3 +1,4 @@
+import {installEvaluation} from './portmedia-evaluation.mjs';
 import {installRhythm} from './portmedia-rhythm.mjs';
 import {installSession} from './portmedia-session.mjs';
 import {installSamples} from './portmedia-samples.mjs';
@@ -274,6 +275,7 @@ export function install({ink,provide,original,load}){
   installLive({I,T,events,register,plain,id,range,int,fail});
   installMonitor({I,register,op,audio,plain,range,int,fail});
   const {midi,stepsFor}=installMusic(op,()=>ink('portmedia_music'));
+  installEvaluation({ink,load:load??original,register});
   installRhythm({kernels:()=>ink('portmedia_rhythm'),load,original,register,plain,id:bank.takeId,int,range,T,midi,stepsFor,bank,events,audio});
   installSamples({kernels:()=>ink('portmedia_samples'),bank,register,plain,int,audio,original,midi,normalize});
   installStems({I,T,register,mediaTime,plain,range,int,fail,audio,layout,setup,windowData,events});

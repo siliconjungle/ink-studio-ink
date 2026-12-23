@@ -606,3 +606,78 @@ modelKernel('frame',numericArgs('time rate'),'return '+declaration(rhythmSource,
 const rhythmMath=[header,'module StudioMediaRhythmMath;','import "js_number.ink" as number;',
   'import "js_math.ink" as numeric;',...modelCode.slice(rhythmStart)];
 writeFileSync(new URL('src/portmedia_rhythmmath.ink',root),rhythmMath.join('\n')+'\n');
+
+// Lower multi-port graph operations to two Ink functions. Input operands
+// keep their public binding order. The Ink call stages reorder them for the
+// service, construct any record arguments and fan results out to ports.
+// Only ABI field reads are emitted as JS. No dynamic JS evaluation.
+const evaluationNames=('motif makeMotif makePhrase analyzeArrangement suggest arrange revise reference inspectProduction '+
+  'applyGroove cueMap voiceLead searchLockedArrangement composeWholePiece searchComposition loadInstrumentPack planPocket '+
+  'keepProducer blindCritique keepCritique planForegroundMix auditionForegroundMix packListenerCalibration applyCritiqueEdit '+
+  'tagListeningReference planPerformances developThemes rehearseTransitions regressAdaptiveScore reviseTransitions').split(' ');
+const evaluationInk=[header,'module StudioMediaEvaluation;',
+  'record Field {key:String,slot:u32,}',
+  'record Port {key:String,slot:u32,fields:List<Field>,service:String,}',
+  'record Call {service:String,args:List<Port>,}',
+  'fn read(values:List<u32>,i:u32)->u32 {return values.at_or(i,0);}',
+  'fn fallback(x:u32,y:u32)->u32 {return if x<=1 {y} else {x};}'];
+const evaluationABI=[header,'export const evaluators={'];
+function serviceName(node){
+  const text=node.getText();
+  if(!/^P\.music(?:Composer|Production)(?:\.[a-zA-Z]+)+$/.test(text))throw Error('Unreviewed music service '+text);
+  return JSON.stringify('KIT.procedural.'+text.slice(2));
+}
+for(const name of evaluationNames){
+  const run=get(get(ops,'music.'+name).initializer,'run');
+  const [begin,end]=run.body.statements;
+  if(run.parameters.length!==1||!ts.isObjectBindingPattern(run.parameters[0].name)||run.body.statements.length!==2||
+    !ts.isVariableStatement(begin)||begin.declarationList.declarations.length!==1||!ts.isReturnStatement(end)||
+    !ts.isObjectLiteralExpression(end.expression))throw Error('Changed graph program '+name);
+  const def=begin.declarationList.declarations[0],call=def.initializer;
+  const inputs=run.parameters[0].name.elements.map(x=>x.getText());
+  if(!inputs.every(x=>/^\w+$/.test(x)))throw Error('Changed inputs '+name);
+  const resultNames=ts.isObjectBindingPattern(def.name)?def.name.elements.map(x=>x.getText()):[def.name.getText()];
+  if(!resultNames.every(x=>/^\w+$/.test(x)))throw Error('Changed result ABI '+name);
+  function stage(values,known){
+    function scalar(node){
+      if(ts.isBinaryExpression(node)&&node.operatorToken.kind===ts.SyntaxKind.QuestionQuestionToken)
+        return 'fallback('+scalar(node.left)+','+scalar(node.right)+')';
+      const path=node.getText();
+      if(!/^\w+(?:\.\w+)*$/.test(path)||!known.includes(path.split('.')[0]))throw Error('Unsupported operand '+path);
+      if(!values.includes(path))values.push(path);
+      return 'read(values,'+values.indexOf(path)+')';
+    }
+    function fields(node,emit){
+      return node.properties.map(p=>{
+        if(ts.isSpreadAssignment(p))return emit('',p.expression);
+        if((!ts.isPropertyAssignment(p)&&!ts.isShorthandPropertyAssignment(p))||!ts.isIdentifier(p.name))
+          throw Error('Unreviewed port '+p.getText());
+        return emit(p.name.text,p.initializer??p.name);
+      });
+    }
+    function port(key,node){
+      let service='""',slot='0',parts=[];
+      if(ts.isObjectLiteralExpression(node)){
+        parts=fields(node,(k,x)=>'Field{key:'+JSON.stringify(k)+',slot:'+scalar(x)+'}');
+        if(!parts.length)throw Error('Empty projected record '+name);
+      }else if(ts.isCallExpression(node)){
+        if(node.arguments.length!==1)throw Error('Expected a unary follow-up service');
+        service=serviceName(node.expression);
+        slot=scalar(node.arguments[0]);
+      }else slot=scalar(node);
+      return 'Port{key:'+JSON.stringify(key)+',slot:'+slot+',fields:['+parts.join(',')+'],service:'+service+'}';
+    }
+    return {port,fields};
+  }
+  const operands=[...inputs],result=[...resultNames];
+  const args=stage(operands,inputs),ports=stage(result,resultNames);
+  const argsInk=call.arguments.map(x=>args.port('',x)),outputs=ports.fields(end.expression,ports.port);
+  evaluationInk.push('pub fn request_'+name+'(values:List<u32>)->Call {',
+    '    return Call{service:'+serviceName(call.expression)+',args:[','        '+argsInk.join(',\n        '), '    ]};','}',
+    'pub fn output_'+name+'(values:List<u32>)->List<Port> {','    return [','        '+outputs.join(',\n        '),'    ];','}');
+  evaluationABI.push('  '+name+':{inputs:('+run.parameters[0].getText()+')=>['+operands.join(',')+'],',
+    '    result:('+def.name.getText()+')=>['+result.join(',')+']},');
+}
+evaluationABI.push('};');
+writeFileSync(new URL('src/portmedia_evaluation.ink',root),evaluationInk.join('\n')+'\n');
+writeFileSync(new URL('web/portmedia-evaluators.mjs',root),evaluationABI.join('\n')+'\n');

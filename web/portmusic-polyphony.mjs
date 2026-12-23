@@ -1,10 +1,10 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime,sampleIndex} from './portmusic-time.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const block=1024;
 const silent={time:0,onset:0,phase:0,frequency:0,fade:0,hit:0,level:0};
-export function installPolyphony(I,provide){
-  const T=mediaTimecode(I);
+export function installPolyphony(I,provide,load){
+  const take=musicalTime(load);
   function render(score,options={}){
     if(!options||![Object.prototype,null].includes(Object.getPrototypeOf(options))||
         Object.keys(options).some(k=>!['start','end','sampleRate','gain','stems'].includes(k)))
@@ -14,7 +14,7 @@ export function installPolyphony(I,provide){
        !Number.isFinite(gain)||gain<0||gain>1||typeof stems!=='boolean')
       throw new RangeError('Invalid score audio rate, gain, or stem flag');
     const {voices,tracks,voiceAt,fadeEnd,windows,hitLevel}=score;
-    const sampleOf=t=>T.index(T.roundDown(T.mul(T.read(t),[BigInt(sampleRate),1n])));
+    const sampleOf=sampleIndex(take(),sampleRate);
     const firstSample=sampleOf(start),endSample=sampleOf(end);
     const bank=voices.map(v=>({gain:+v.gain,pan:+v.pan,kind:String(v.instrument),shape:String(v.shape),duty:+v.duty,
       harmonics:v.harmonics.map(([order,level])=>({order,level}))}));

@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime} from './portmusic-time.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const check=(ok,msg)=>{if(!ok)throw new RangeError(msg);};
@@ -8,6 +8,7 @@ function curve(points){
   return points.map(([at,value])=>({at:+at,value:+value}));
 }
 export function installClap(I,provide,load){
+  const take=musicalTime(load);
   function patch(raw){
     const {type,plugin,identity,state,parameters={}}=raw;
     const fields=load('KIT.procedural.musicInstruments.fields');
@@ -64,7 +65,7 @@ export function installClap(I,provide,load){
   }
   function open(raw,rate,map,host){
     const clock=load('KIT.procedural.musicTiming.compile')(map);
-    const T=mediaTimecode(I),sampleRate=T.read(rate),zero=T.read(0);
+    const T=take(),sampleRate=T.read(rate),zero=T.read(0);
     const fields=load('KIT.procedural.musicInstruments.fields');
     const id=load('KIT.procedural.musicInstruments.id');
     const record=load('KIT.procedural.musicInstruments.record');

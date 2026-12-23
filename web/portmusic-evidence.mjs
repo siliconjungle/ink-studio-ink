@@ -1,4 +1,4 @@
-import {mediaTimecode} from './portmedia-time.mjs';
+import {musicalTime,sampleIndex} from './portmusic-time.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const round=(value,digits=3)=>Number(num(value).toFixed(digits));
@@ -7,12 +7,10 @@ const chunk=4096;
 const slice=(values,start,end)=>Array.from(values.subarray?values.subarray(start,end):values.slice(start,end));
 
 export function installEvidence(I,provide,load){
-  const time=mediaTimecode(I);
+  const take=musicalTime(load);
   function address(score,rate,fromBeat,toBeat){
-    function samples(beat){
-      const exact=time.read(score.clock.timeAt({beat}));
-      return time.index(time.roundDown(time.mul(exact,[BigInt(rate),1n])));
-    }
+    const at=sampleIndex(take(),rate);
+    const samples=beat=>at(score.clock.timeAt({beat}));
     const firstSample=samples(fromBeat),endSample=samples(toBeat);
     const {start,end}=I.seconds(firstSample,endSample,rate);
     return {fromBeat,toBeat,firstSample,endSample,start:num(start),end:num(end)};

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portmusic/motif.mjs';
+import {mediaTimecode} from '../web/portmedia-time.mjs';
 import {installMotif} from '../web/portmusic-motif.mjs';
 const {near,report}=suite('music motifs');
 const lookup=path=>path.split('.').reduce((v,k)=>v[k],original);
@@ -11,6 +12,9 @@ installMotif(I,(path,fn,options)=>{
 },path=>{
   assert.equal(path,'KIT.procedural.data.freeze');
   return lookup(path);
+},path=>{
+  assert.equal(path,'KIT.procedural.takeTime');
+  return mediaTimecode(I);
 });
 assert.equal(methods.size,14);
 function call(fn,args){

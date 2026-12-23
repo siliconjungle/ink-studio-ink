@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portmedia/core.mjs';
+import {evaluationPaths} from '../web/portmedia-evaluation.mjs';
 import {install} from '../web/portmedia.mjs';
 
 const {near,report,vec}=suite('mediaGraph');
@@ -22,6 +23,7 @@ const rhythmPaths=new Set(['padPattern.perform','padPattern.capture','padPattern
 for(const path of rhythmPaths)partial.add(path);
 rhythmPaths.add('sampleKit.route');
 rhythmPaths.add('operations.music%2ErouteSampleKit.run');
+for(const path of evaluationPaths)partial.add(path);
 const services=new Set();
 let active='';
 function guarded(path){
@@ -325,7 +327,7 @@ for(const invoke of [f=>f({now:1}),f=>f({origin:1}).write([],0),f=>f({origin:0})
 const isolated=new Map();
 install({ink:()=>I,original(path){assert.fail('Unexpected service '+path);},
   provide(path,fn){isolated.set(path.slice(base.length),fn);}});
-assert.equal(isolated.size,118);
+assert.equal(isolated.size,151);
 const offline=(name,...args)=>isolated.get(name)(...args);
 for(const name of ['audioWindow','analyze','fft','series']){
   const options={fps,channel:'mix',offset:.001};

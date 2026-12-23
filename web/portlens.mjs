@@ -1,3 +1,8 @@
+import {renderer} from './portlens-path.mjs';
+import {lightingRoom} from './portlens-room.mjs';
+import {headless} from './portlens-headless.mjs';
+import {captures} from './portlens-capture.mjs';
+import {transport} from './portlens-transport.mjs';
 import {graphUtilities} from './portlens-graph.mjs';
 import {effects} from './portlens-effects.mjs';
 import {lightFields} from './portlens-fieldsolve.mjs';
@@ -164,7 +169,31 @@ export function installGraphUtilities({ink,load,provide}){
   for(const [key,fn] of Object.entries(graphUtilities(ink('portlens_graph'),load)))
     provide('KIT.renderGraph.'+key,fn);
 }
+export function installTransport({ink,load,provide}){
+  for(const [key,fn] of Object.entries(transport(ink('portlens_transport'),load)))
+    provide('studio.'+key,fn,{partial:true});
+}
+export function installCaptures({ink,load,provide}){
+  for(const [key,fn] of Object.entries(captures(ink('portlens_capture'),load)))
+    provide('studio.'+key,fn,{partial:true});
+}
+export function installHeadless({ink,load,provide}){
+  for(const [key,fn] of Object.entries(headless(ink('portlens_headless'),ink('portlens_capture'),load)))
+    provide('studio.'+key,fn,{partial:true});
+}
+export function installRoom({ink,load,provide}){
+  provide('studio.createLightingRoom',lightingRoom(ink('portlens_room'),load),{partial:true});
+}
+export function installRenderer({ink,load,original,provide}){
+  const api=renderer(ink('portlens_path'),ink('portlens_headless'),load,original('studio.render'));
+  for(const [key,fn] of Object.entries(api)) provide('studio.'+key,fn,{partial:true});
+}
 export function install(studio){
+  installRenderer(studio);
+  installRoom(studio);
+  installHeadless(studio);
+  installCaptures(studio);
+  installTransport(studio);
   installGraphUtilities(studio);
   installEffects(studio);
   installLightFields(studio);

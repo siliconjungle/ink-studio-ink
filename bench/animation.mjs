@@ -5,6 +5,13 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / looped timeline scrub',K=>{
+    const world={anim:{},cam:{yaw:0,target:zeros}},puppet={anim:world.anim,parts:{body:{}},setPoseSampler(){}};
+    const clip=K.anim.clip({dur:1,tracks:{'body.pos':[[0,zeros],[.25,axis],[.75,zeros],[1,axis]]}});
+    const shot=K.anim.timeline.create({world,puppet,clip});
+    shot.set({loop:{start:.7,end:.4,wraps:true},stage:'spline'});
+    return i=>shot.sample(shot.timeAt(i*dt)).body.pos[1];
+  },128));
   add(...setup('Animation / pose history and ghost models',K=>{
     const builder={P:[[0,0,0],[100,67,153]],count:()=>5,iso(){}};
     const fx=K.anim.motionFx.create(builder,{duration:1,capacity:24,effects:[
