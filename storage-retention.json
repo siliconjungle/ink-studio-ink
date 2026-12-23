@@ -7684,6 +7684,18 @@
     {
       "path": "web/portlook-swatches.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_lattice.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-lattice.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-lattice.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

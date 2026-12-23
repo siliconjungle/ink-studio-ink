@@ -11,13 +11,13 @@ import {voxelNodes} from './portscene-voxels.mjs';
 import {paperNodes} from './portscene-paper.mjs';
 import {textileNodes} from './portscene-textile.mjs';
 
-export function install({ink,provide,original,load}){
+export function install({ink,provide,original,load,compiledModule}){
   installConstruction({ink,provide,load,original});
   installServices({ink,provide,load});
   const I=ink('portscene_core');
   const host={load,KIT:original('KIT'),AreaLights:{prepare:(...args)=>load('AreaLights.prepare')(...args)}};
   const adapters=scene(I,host), {A}=adapters;
-  adapters.fieldPlan=signedFields(I,host,adapters);
+  adapters.fieldPlan=signedFields(I,host,adapters,compiledModule?.('geometry_lattice'));
   cameras(I,host,A);
   adapters.facets=facets(I,host,adapters);
   worlds(I,host,adapters);

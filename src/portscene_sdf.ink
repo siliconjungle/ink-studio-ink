@@ -4,7 +4,7 @@ import "geometry_math.ink" as g;
 import "geometry_spatial.ink" as spatial;
 import "js_math.ink" as math;
 
-// Evaluate small analytic graphs as a stack of distances and surface owners.
+// Evaluate analytic graphs as a stack of distances and surface owners.
 // Each transform saves its input point and applies its scale on the way out.
 // The native lattice compiler takes over at the 16-work-unit boundary.
 // The host retains the exact frozen pigment and constant tag objects.
@@ -24,8 +24,9 @@ pub fn primitive(kind:String,dims:r.Point,rounding:f64)->Plan {
 pub fn transform(plan:Plan,pose:r.Transform)->Plan {
     let start=instruction("enter");
     let finish=instruction("leave");
-    let enter=Op{..start,pose:r.Transform{axes:g.inv(pose.axes),offset:pose.offset}};
-    let leave=Op{..finish,scale:spatial.distanceScale(pose.axes)};
+    let scale=spatial.distanceScale(pose.axes);
+    let enter=Op{..start,pose:r.Transform{axes:g.inv(pose.axes),offset:pose.offset},scale:scale};
+    let leave=Op{..finish,scale:scale};
     return Plan{..plan,work:plan.work+1,ops:[enter].concat(plan.ops).concat([leave])};
 }
 pub fn bound(plan:Plan)->Plan { return Plan{..plan,work:plan.work+1}; }
@@ -55,7 +56,7 @@ pub fn combine(plans:List<Plan>,kind:String)->Plan {
     var count:u32=0;
     for p in plans {
         work=work+p.work;
-        if work<16 {
+        if work<=4096 {
             if count==0 || !subtract { objects=objects.concat(p.objects); }
             materials=materials.concat(p.materials);
             tagged=tagged || p.tagged;

@@ -43,6 +43,7 @@ import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
 import {profiles,shapeExtensions} from './geometry-profile.mjs';
 import {makeSculpt} from './geometry-sdf.mjs';
 import {voxelModels} from './geometry-voxels.mjs';
+import {latticeGrid,brickSampler} from './geometry-lattice.mjs';
 import {spatial,transforms,worldSpatial} from './geometry-spatial.mjs';
 import {point,xyz,axes,rows} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
@@ -261,11 +262,12 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const trajectories=flow(ink('geometry_flow'),data,space);
   const domains=gridDomains(ink('geometry_domain'),data);
   provide('KIT.procedural.fields.potential',potentialFields(ink('geometry_potential'),ink('geometry_constraints'),domains.gridDomain,load));
-  const buildTree=octree(ink('geometry_octree'),samples,data,space);
+  const buildTree=octree(ink('geometry_octree'),samples,data,space,brickSampler);
   provide('KIT.procedural.geometry.octree',buildTree);
   const levels=transitions(ink('geometry_transitions'),samples,data,buildTree);
   for(const [key,fn] of Object.entries(levels))provide('KIT.procedural.geometry.'+key,fn);
-  const dual=dualSurfaces(ink('geometry_dual'),samples,data,space,field=>load('KIT.procedural.geometry.sdfSampling.grid')(field));
+  const dual=dualSurfaces(ink('geometry_dual'),samples,data,space,
+    field=>latticeGrid(field,f=>load('KIT.procedural.geometry.sdfSampling.grid')(f)));
   // Some authored SDFs still supply their optimized lattice sampler via
   // Studio's private registry. Both paths share the same Ink extraction.
   for(const [key,fn] of Object.entries(dual))provide('KIT.procedural.geometry.'+key,fn,{partial:true});

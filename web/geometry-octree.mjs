@@ -22,7 +22,7 @@ function gather(root){
 
 // Resolve an Ink path against the public tree so lookups return the same
 // frozen leaf objects. This closure does not retain the field sample cache.
-function expose(I,data,g,bounds,root,leaves,work,field,iso,normal,refine){
+function expose(I,data,g,bounds,root,leaves,work,field,iso,normal,refine,readField){
   function leaf(path){
     if(!path.valid)return null;
     let node=root;
@@ -43,10 +43,10 @@ function expose(I,data,g,bounds,root,leaves,work,field,iso,normal,refine){
     return node?numberValue(I.interpolate(node.values,compact(node),path.point,iso)):null;
   }
   return data.freeze({bounds,edge:numberValue(g.edge),spacing:coords(g.spacing),root,leaves,work,lookup,at,
-    grid:{find,world,zero:numberValue(g.zero),field,iso,normal,refine}});
+    grid:{find,world,zero:numberValue(g.zero),field,iso,normal,refine,...(field===readField?{}:{readField})}});
 }
 
-export function octree(I,H,data,space){
+export function octree(I,H,data,space,brickSampler){
   return function octree(field,rawBounds,{
     minDepth=2,maxDepth=7,tolerance=.027,variation=.23,lipschitz=1,iso=0,normal,surfaceDepth,
     refine=1,maxNodes=190000,maxSamples=6500000,maxBalance=4800000
@@ -59,13 +59,14 @@ export function octree(I,H,data,space){
       !integer(refine,0,8)||!integer(maxNodes,9,520000)||!integer(maxSamples,1,16000000)||
       !integer(maxBalance,1,20000000))
       throw Error('Signed octrees need a bounded field, depth and refinement controls');
+    const readField=brickSampler?.(field)??field;
     const g=I.grid(point(bounds.min),point(bounds.max),maxDepth);
     const epsilon=numberValue(g.epsilon);
     const work={nodes:0,samples:0,balance:0,splits:0},cache=new Map();
     function evaluate(x,y,z){
       if(work.samples>=maxSamples)throw Error('Signed octree exceeds its field sample budget');
       work.samples++;
-      const d=field(x,y,z)-iso;
+      const d=readField(x,y,z)-iso;
       if(!Number.isFinite(d))throw Error('Signed octree field must be finite');
       return d;
     }
@@ -113,7 +114,7 @@ export function octree(I,H,data,space){
       const {used,coarse}=I.balance(links,g.edge,maxBalance-work.balance);
       work.balance+=used;
       if(work.balance>maxBalance)throw Error('Signed octree exceeds its balancing budget');
-      if(!coarse.length)return expose(I,data,g,bounds,root,leaves,work,field,iso,normal,refine);
+      if(!coarse.length)return expose(I,data,g,bounds,root,leaves,work,field,iso,normal,refine,readField);
       for(const i of coarse){
         subdivide(nodes[i]);
         work.splits++;

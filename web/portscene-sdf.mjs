@@ -1,18 +1,20 @@
 import {point} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
+import {rememberLattice,checkedLattice} from './geometry-lattice.mjs';
 
 // Publish the actual Studio handle. Native interval tracing, lattice grids and
 // consumers outside this installer look up that exact function in private maps.
 // Never substitute an equivalent closure or retain a field after it is released.
-export function signedFields(I,{KIT},{A,types,color}){
+export function signedFields(I,{KIT},{A,types,color},lattice){
   const native=KIT.procedural.sceneGraph;
   const plans=new WeakMap();
   const empty=Object.freeze({objectId:'',materialId:'',color:null});
   let nextSlot=2;
   function remember(field,plan,slots=new Map()){
-    // Native brick pruning starts here. Its compiled sampler is itself the
-    // key of a private lattice cache, so it must be passed through unchanged.
-    if(plan.work<16)plans.set(field,{plan,slots});
+    if(plan.work<16||lattice){
+      plans.set(field,{plan,slots});
+      rememberLattice(lattice,field,plan);
+    }
     return field;
   }
 
@@ -54,6 +56,7 @@ export function signedFields(I,{KIT},{A,types,color}){
     if(!data)return native.sdfSampler(source,time);
     if(!Number.isFinite(time))throw new TypeError('Signed distance sampling needs a field and finite time');
     const {plan}=data;
+    if(plan.work>=16)return checkedLattice(source,time);
     let remaining=120e6;
     return (x,y,z)=>{
       remaining=I.sdfCharge(remaining,plan.work);
@@ -89,7 +92,8 @@ export function signedFields(I,{KIT},{A,types,color}){
     return {objects,materials,objectIndex:index(objects),materialIndex:index(materials)};
   }
   Object.assign(A,{shape,transformSDF,boundSDF,tagSDF,combineSDF,sdfSampler,sdfTags,sdfTagCatalog});
-  return source=>plans.get(source);
+  // Large fields must pass the charged sampler even during slice rendering.
+  return source=>plans.get(source)?.plan.work<16?plans.get(source):undefined;
 }
 
 export function fieldNodes(A,specs,prefix,provide){
