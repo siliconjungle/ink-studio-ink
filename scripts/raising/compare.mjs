@@ -1,6 +1,8 @@
 import {decodeVector,matchesShape} from '../../web/geometry-vectors.mjs';
 import {inferStringTypes,stringSamples} from './strings.mjs';
 import {inferVectorTypes,vectorShape} from './vectors.mjs';
+import {inferRecordTypes} from './infer-records.mjs';
+import {recordShape} from '../../web/record-shapes.mjs';
 // Discover single-function candidates. The numeric domain is provisional for
 // this experiment. Only opt-in signatures in kernels.mjs may enter the API.
 import ts from 'typescript';
@@ -11,6 +13,9 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {emitScalarInk} from './scalar.mjs';
 const require=createRequire(import.meta.url);
+const records=process.argv.includes('--records');
+const stride=Number(process.argv.find(a=>a.startsWith('--stride='))?.slice(9)??1);
+if(!Number.isSafeInteger(stride)||stride<1)throw Error('Expected --stride=positive-integer');
 const strings=process.argv.includes('--strings');
 const vectors=process.argv.includes('--vectors'),link=process.argv.includes('--linked');
 const parent=vectors?'build/geometry':'build/raising';
@@ -29,28 +34,38 @@ function visit(node){
       if(link||!seen.has('\n'+key)){
         const id='candidate_'+candidates.length;
         try{
-          let types=vectors?inferVectorTypes(node):undefined;
-          if(strings)types=inferStringTypes(node,types);
+          let types=vectors||records?inferVectorTypes(node):undefined;
+          if(strings||records)types=inferStringTypes(node,types);
+          if(records){
+            // Count a gain only if the same candidate failed without records.
+            try{
+              emitScalarInk(node,id,{types,link});
+              return ts.forEachChild(node,visit);
+            }catch(error){if(!(error instanceof SyntaxError))throw error;}
+            types=inferRecordTypes(node,types);
+            if(!types.some(recordShape))return ts.forEachChild(node,visit);
+          }
           const program=emitScalarInk(node,id,{types,link});
-          if(strings!==Boolean(program.types.some(t=>t.startsWith('string'))||program.result.startsWith('string')))return ts.forEachChild(node,visit);
+          if(!records&&strings!==Boolean(program.types.some(t=>t.startsWith('string'))||program.result.startsWith('string')))return ts.forEachChild(node,visit);
           const fingerprint=program.captures+'\n'+key;
           if(seen.has(fingerprint))return ts.forEachChild(node,visit);
           seen.set(fingerprint,true);
-          if(!vectors&&vectorShape(program.result))return ts.forEachChild(node,visit);
+          if(!records&&!vectors&&vectorShape(program.result))return ts.forEachChild(node,visit);
           if(vectors&&!vectorShape(program.result)&&!types.some(vectorShape))return ts.forEachChild(node,visit);
           let math=false;
           try{emitScalarInk(node,id,{types,link,math:false});}catch{math=true;}
           const file=node.getSourceFile();
           const line=file.getLineAndCharacterOfPosition(node.getStart()).line+1;
-          candidates.push({id,key,samples:strings?stringSamples(node):[],captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
+          candidates.push({id,key,samples:strings||records?stringSamples(node):[],captures:program.captures,source:program.source,types:program.types,result:program.result,math,location:relative(input,file.fileName)+':'+line});
         }catch(error){if(!(error instanceof SyntaxError))throw error;}
       }
     }
   }
   ts.forEachChild(node,visit);
 }
-for(const file of readdirSync(input,{recursive:true}).sort()){
-  if(!/\.m?js$/.test(file))continue;
+const paths=readdirSync(input,{recursive:true}).filter(f=>/\.m?js$/.test(f)).sort();
+for(let i=0;i<paths.length;i+=stride){
+  const file=paths[i];
   const path=resolve(input,file);
   const script=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   if(script.parseDiagnostics.length) throw Error('Parse failed in '+file);
@@ -64,7 +79,7 @@ const rng=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296-.5)*12;
 const close=(a,b)=>a&&typeof a==='object'&&!Array.isArray(a)?
   !!b&&typeof b==='object'&&!Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
     Object.keys(a).every((k,i)=>Object.keys(b)[i]===k&&close(a[k],b[k])):
-  Array.isArray(a)?Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>close(x,b[i])):Object.is(a,b)||((!vectors||a!==0||b!==0)&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=2e-12*Math.max(1,Math.abs(a),Math.abs(b)));
+  Array.isArray(a)?Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>close(x,b[i])):Object.is(a,b)||((!vectors&&!records||a!==0||b!==0)&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=2e-12*Math.max(1,Math.abs(a),Math.abs(b)));
 const edge=[0,-0,-1,1,.5,2,-.5,NaN,Infinity,-Infinity,Number.MIN_VALUE,-Number.MIN_VALUE,Number.MAX_VALUE,
   -Number.MAX_VALUE,2**-1022,1e-12,-1e-12,Math.PI,-Math.PI,1e20,-1e20,2**53,-(2**53),.9999999999999999];
 const emitted=[];
@@ -85,17 +100,19 @@ for(let i=0;i<candidates.length;i+=140){
     let ok=true;
     for(let j=0;j<(vectors?128:96);j++){
       const sample=(type,k)=>{
+        const fields=recordShape(type);
+        if(fields)return Object.fromEntries([...fields].map(([key,t],i)=>[key,sample(t,k+i)]));
         const shape=vectorShape(type);
         if(shape)return Array.from({length:shape.length},(_,i)=>sample(shape.element,i+k));
         if(type==='string')return samples[(j+k*7)%samples.length];
         if(type==='boolean')return !!((j+k)%2);
-        if(vectors&&j<edge.length)return edge[(j+k)%edge.length];
+        if((vectors||records)&&j<edge.length)return edge[(j+k)%edge.length];
         return j<6?[0,-0,-1,1,.5,2][(j+k)%6]:rng();
       };
       const args=types.map(sample);
       const expected=fn(...args),actual=decodeVector(impl(...args));
       pairs++;
-      if(!close(expected,actual)||vectors&&!matchesShape(actual,result)){
+      if(!close(expected,actual)||(vectors||records)&&!matchesShape(actual,result)){
         console.error('Rejected',location,{args,expected,actual});ok=false;break;
       }
     }

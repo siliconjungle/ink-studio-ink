@@ -8,8 +8,32 @@ import {emitScalarInk} from '../scripts/raising/scalar.mjs';
 import {extractFunction} from '../scripts/raising/vectors.mjs';
 import {decodeVector,matchesShape} from '../web/geometry-vectors.mjs';
 import {recordShape} from '../web/record-shapes.mjs';
+import {inferRecordTypes} from '../scripts/raising/infer-records.mjs';
+import {inferVectorTypes} from '../scripts/raising/vectors.mjs';
 const P='{x:number,y:number}',C='{point:'+P+',visible:boolean,label:string}';
 const emit=(fn,types,id='probe')=>emitScalarInk(extractFunction(fn),id,{types,link:true});
+
+test('discovery proposes exact nested fields without replacing existing array signatures',()=>{
+  const examples=[
+    [p=>p.x+p.y,[P]],
+    [({x:dx,y})=>dx-y,[P]],
+    [p=>{const {x,y}=p;return y*x;},[P]],
+    [(p,q)=>p.at.x+p.at['y']+q[1],['{at:'+P+'}','number[2]']],
+    [p=>p.axis[2]+p.axis[0],['{axis:number[3]}']],
+    [p=>p.kind==='mark'&&p.hidden!==true,['{kind:string,hidden:boolean}']],
+    [p=>p.x===true&&p.x==='x',['number']],
+    [p=>p.__proto__,['number']],
+    [p=>p.read(),['number']],
+    [p=>p?.missing,['number']]
+  ];
+  for(const [fn,types] of examples){
+    const node=extractFunction(fn);
+    const got=inferRecordTypes(node,inferVectorTypes(node));
+    assert.deepEqual(got,types,String(fn));
+    if(got.some(recordShape))emitScalarInk(node,'probe',{types:got});
+    else assert.throws(()=>emitScalarInk(node,'probe',{types:got}),SyntaxError);
+  }
+});
 
 test('record checks reject getters, symbol keys, unknown fields and malformed types',()=>{
   let count=0;

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {emitScalarInk} from './scalar.mjs';
 import {inventory,pathFields} from '../../web/bridge.mjs';
 import {inferVectorTypes} from './vectors.mjs';
+import {inferRecordTypes} from './infer-records.mjs';
 const require=createRequire(import.meta.url);
 const source=join(dirname(require.resolve('ink-studio')),'src');
 // Let each source file and its syntax tree go as soon as the callback returns.
@@ -48,8 +49,14 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   const candidates=[];
   const counts=visitCallables(reference,missing,(path,node)=>{
     try{
-      const types=inferStringTypes(node,inferVectorTypes(node));
-      const program=emitScalarInk(node,'candidate',{types,link:true});
+      let types=inferStringTypes(node,inferVectorTypes(node)),program;
+      try{program=emitScalarInk(node,'candidate',{types,link:true});}
+      catch(error){
+        if(!(error instanceof SyntaxError))throw error;
+        types=inferRecordTypes(node,types);
+        if(!types.some(t=>t.startsWith('{')))throw error;
+        program=emitScalarInk(node,'candidate',{types,link:true});
+      }
       candidates.push({path,types,result:program.result,source:node.getText(),file:node.getSourceFile().fileName});
     }catch(error){if(!(error instanceof SyntaxError))throw error;}
   });
