@@ -368,4 +368,11 @@ export function workloads(add){
       return coat.at(-1).points.length+coat[0].points[0][0];
     };
   },{minSamples:8});
+  add('geometry/query a swept cylinder section',({KIT:{procedural:{geometry}}})=>{
+    const outline=[[-1,-1],[1,-1],[1,1],[.3,1],[.3,-.4],[-.3,-.4],[-.3,1],[-1,1]];
+    const frame={R:[1,0,0,0,1,0,0,0,1],t:[0,0,0]};
+    const cylinder={origin:[0,0,-1],cosine:[.9,0,0],sine:[0,.9,0],axis:[0,0,2]};
+    const section=geometry.profileCylinderSection({outline,frame,span:[-.25,.5],cylinder});
+    return i=>section.at((i%128)/128)[0]?.[1]??0;
+  },{minSamples:32});
 }
