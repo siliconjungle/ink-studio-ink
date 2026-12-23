@@ -118,6 +118,23 @@ export function workloads(add){
       return clocks.read('simulation').tick+clocks.read('camera').sampleTime;
     };
   },128));
+  add(...setup('Animation / creature skin weights and joint poses',K=>{
+    const r=K.creature({norm:K.V.norm},{}),points=Array.from({length:5},(_,i)=>[0,.25*i,.1*i]);
+    const tail=r.spine('tail',points);
+    points.forEach((_,i)=>r.bone('tail#'+i));
+    r.bind({count:0,data:new Float32Array(0)});
+    return i=>{
+      const pose=points.map(([x,y,z],j)=>[x+.15*Math.sin(i*.012+j*.15),y,z]);
+      const tangent=tail.pose(pose),weights=r.modelWeights('tail',track(i));
+      return weights[0][1]+tangent[0]+tail.JT[4].at(axis)[2];
+    };
+  }));
+  add(...setup('Animation / creature cutaway material sampling',K=>{
+    const field=K.rot({n3:(x,y,z)=>.5+.25*Math.sin(x+y+z)},{pick:()=>3},
+      [[.2,1,0,.35],[.5,1,.1,.25,.45,.14]],[3]);
+    const skin=field.skin({tex:()=>1}),under=field.under({tex:()=>2},.3);
+    return i=>skin.tex(...track(i),1,.3,0,0)+under.tex(...track(i),1,.3,0,0);
+  }));
   add(...setup('Animation / two-bone IK',K=>i=>{
     const {mid,tip}=K.ik2(zeros,track(i),.58,.52,axis);
     return mid[1]+tip[0];

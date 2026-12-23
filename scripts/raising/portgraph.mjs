@@ -1656,3 +1656,308 @@ pub fn graph_render(g:Region,r:Reduction,values:List<f64>,scope:List<Bool>,valid
 `);
 writeFileSync(new URL('src/portgraph_nodes.ink',root),output.join('\n').trimEnd()+'\n');
 }
+
+// Service-backed graph nodes. Only opaque objects cross the bridge. Lower
+// ordered calls, named intermediates, receiver methods and result bindings.
+{
+output.splice(0,output.length,output[0],'module StudioGraphServices;',...output.slice(2,5));
+output.push(`
+record Invocation {service:String,receiver:String,args:List<String>,slot:String,}
+record Route {inputs:List<String>,steps:List<Invocation>,keys:List<String>,values:List<String>,}
+`);
+function route(file,name,services){
+  const path=new URL('node_modules/ink-studio/src/kit/'+file+'.js',root);
+  const tree=ts.createSourceFile(file,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  let method;
+  function visit(node){
+    if(ts.isPropertyAssignment(node)&&node.name.text===name){
+      const obj=ts.isCallExpression(node.initializer)?node.initializer.arguments[0]:node.initializer;
+      method=obj.properties.find(p=>p.name.text==='run');
+    }else ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  if(!method)throw Error('Unknown graph service '+name);
+  const inputs=method.parameters[0].name.elements.map(e=>e.name.text);
+  const seen=new Set(inputs),steps=[],keys=[],values=[],quote=JSON.stringify;
+  function lower(expr,dest){
+    if(ts.isIdentifier(expr)&&seen.has(expr.text)&&!dest)return expr.text;
+    if(ts.isObjectLiteralExpression(expr)&&expr.properties.length===2&&ts.isSpreadAssignment(expr.properties[0])&&
+        ts.isShorthandPropertyAssignment(expr.properties[1])){
+      const args=[lower(expr.properties[0].expression),lower(expr.properties[1].name)];
+      const slot='temp'+steps.length;
+      steps.push('Invocation{service:"@overlay",receiver:"",args:'+quote(args)+',slot:'+quote(slot)+'}');
+      seen.add(slot);
+      return slot;
+    }
+    if(ts.isArrowFunction(expr)&&ts.isCallExpression(expr.body)&&expr.parameters.length===1&&expr.body.arguments.length===1&&
+        expr.body.arguments[0].getText()===expr.parameters[0].name.text&&ts.isPropertyAccessExpression(expr.body.expression)){
+      const target=expr.body.expression,receiver=lower(target.expression),slot='temp'+steps.length;
+      steps.push('Invocation{service:"@callback",receiver:'+quote(receiver)+',args:['+quote(target.name.text)+'],slot:'+quote(slot)+'}');
+      seen.add(slot);
+      return slot;
+    }
+    if(!ts.isCallExpression(expr))throw Error('Unsupported graph expression '+expr.getText());
+    const callee=expr.expression;
+    let service=services[callee.getText()],receiver='';
+    if(!service&&ts.isPropertyAccessExpression(callee)&&(ts.isCallExpression(callee.expression)||seen.has(callee.expression.text))){
+      receiver=lower(callee.expression);
+      service=callee.name.text;
+    }
+    if(!service)throw Error('Unsupported graph callee '+callee.getText());
+    const args=expr.arguments.map(a=>lower(a));
+    const slot=dest??'temp'+steps.length;
+    steps.push('Invocation{service:'+quote(service)+',receiver:'+quote(receiver)+',args:'+quote(args)+',slot:'+quote(slot)+'}');
+    seen.add(slot);
+    return slot;
+  }
+  for(const stmt of method.body.statements){
+    if(ts.isVariableStatement(stmt)){
+      for(const decl of stmt.declarationList.declarations)lower(decl.initializer,decl.name.text);
+    }else if(ts.isReturnStatement(stmt)){
+      const result=stmt.expression;
+      if(ts.isObjectLiteralExpression(result))for(const field of result.properties){
+        keys.push(field.name.text);
+        values.push(lower(field.initializer??field.name));
+      }else values.push(lower(result));
+    }else throw Error('Unexpected graph service statement '+stmt.getText());
+  }
+  output.push('pub fn graph_route__'+name.replaceAll('.','__')+'()->Route {',
+    '    return Route{inputs:'+quote(inputs)+',steps:['+steps.join(',')+'],keys:'+quote(keys)+',values:'+quote(values)+'};','}');
+}
+route('puij-physical-audio-signals','audio.physicalSignal',{fromTrace:'KIT.world.physicalSignals.fromTrace'});
+route('puik-physical-audio','audio.physical',{render:'KIT.world.physicalAudio.render'});
+route('puio-picture-signals','scene.bindControls',{bind:'KIT.world.pictureSignals.bind'});
+route('puic-input-score-playback','input.compile',{'B.compile':'KIT.world.inputScoreData.compile',prepare:'KIT.world.inputCompilers.prepare'});
+route('par-graph-assets','meshPaths',{'P.geometry.meshPaths':'KIT.procedural.geometry.meshPaths'});
+raise('densityBounds',`(lo,hi,pitch)=>({
+  min:[lo[0]-pitch,lo[1]-pitch,lo[2]-pitch],max:[hi[0]+pitch,hi[1]+pitch,hi[2]+pitch],
+  center:[(lo[0]+hi[0])*.5,(lo[1]+hi[1])*.5,(lo[2]+hi[2])*.5]
+})`,['number[3]','number[3]','number']);
+raise('densityTest','(value,minimum)=>value>=minimum');
+raise('densityDistance','(iso,value)=>iso-value');
+raise('fitBudget','(tick,budget)=>Number.isSafeInteger(budget)&&budget>=1&&budget<=4096&&tick*budget<=2000000');
+raise('fitShape',`(vector,count)=>vector?count===3?'vec3':'':'number'`,['boolean','number']);
+output.push(`
+record TickBinding {slot:u32,tick:f64,advance:Bool,}
+// Up to 32 observations. Stable rank preserves the original declaration
+// order within one tick and advances the world once per distinct tick.
+pub fn graph_bindTicks(ticks:List<f64>)->List<TickBinding> {
+    var order:Buffer<TickBinding>=buffer_fill(length(ticks),TickBinding{slot:0,tick:0f64,advance:false});
+    var i:u32=0;
+    for tick in ticks {
+        var rank:u32=0;
+        var j:u32=0;
+        var first:Bool=true;
+        for other in ticks {
+            if other<tick||other==tick&&j<i {rank=rank+1;}
+            if other==tick&&j<i {first=false;}
+            j=j+1;
+        }
+        order=order.set(rank,TickBinding{slot:i,tick:tick,advance:first});
+        i=i+1;
+    }
+    return order.freeze();
+}
+record Command {tick:f64,action:String,args:Input,}
+record Input {port:String,value:f64,}
+pub fn graph_commands(ports:List<String>,values:List<f64>)->List<Command> {
+    return ports.map_indexed(fn(i)=>fn(port)=>Command{tick:1f64,action:"world/input",args:Input{port:port,value:values.at_or(i,0f64)}});
+}
+`);
+raise('sheet','s=>({open:s.changed===true,exact:s.take===true})',undefined,'{changed:boolean,take:boolean}');
+raise('balance',`(value,threshold,mode)=>({
+  available:mode!=='ratio'||threshold>0||value===0,
+  value:mode==='ratio'?(threshold>0?Math.abs(value)/threshold:0):mode==='signed'?value:Math.abs(value)
+})`,['number','number','string']);
+raise('gate',`s=>{
+  const tolerance=Math.max(s.absolute,s.relative*Math.abs(s.expected));
+  const passed=s.available&&(s.exact?Math.abs(s.value-s.expected)<=tolerance:
+    (!s.lower||s.value>=s.min)&&(!s.upper||s.value<=s.max));
+  return {tolerance,passed,status:s.available?(passed?'pass':'out-of-bounds'):'unavailable'};
+}`,['{absolute:number,relative:number,expected:number,available:boolean,exact:boolean,value:number,lower:boolean,min:number,upper:boolean,max:number}']);
+raise('sampleLocation','(from,index,start,rate)=>{const sample=from+index-start;return {sample,time:sample/rate};}');
+raise('windowError','(time,from,to,value,target)=>({inside:time>=from&&time<to,error:value-target})');
+output.push(`
+record Candidate {shader:Bool,selected:Bool,}
+pub fn graph_shader(rows:List<Candidate>)->u32 {
+    var result:u32=length(rows);
+    var index:u32=0;
+    for row in rows {
+        if row.shader&&row.selected {result=index;}
+        index=index+1;
+    }
+    return result;
+}
+record Stats {count:f64,peak:f64,squares:f64,mean:f64,worst:f64,signed:f64,}
+fn accumulate(s:Stats,x:f64,absolute:Bool,index:f64)->Stats {
+    let magnitude=numeric.abs(x);
+    let change=s.count==0f64||magnitude>s.peak;
+    let target=if absolute {magnitude} else {x};
+    let mean=s.mean*(s.count/(s.count+1f64))+target/(s.count+1f64);
+    var squares:f64=s.squares;
+    if magnitude>s.peak {
+        let scale=s.peak/magnitude;
+        squares=squares*(scale*scale)+1f64;
+    } else {
+        if s.peak>0f64 {
+            let scale=magnitude/s.peak;
+            squares=squares+scale*scale;
+        }
+    }
+    return Stats{count:s.count+1f64,peak:numeric.max(s.peak,magnitude),squares:squares,mean:mean,
+        worst:if change {index} else {s.worst},signed:if change {x} else {s.signed}};
+}
+pub fn graph_observe(s:Stats,values:List<f64>,target:f64,mode:String,first:f64)->Stats {
+    var current:Stats=s;
+    var index:f64=first;
+    for value in values {
+        current=accumulate(current,value-target,mode=="mean-absolute",index);
+        index=index+1f64;
+    }
+    return current;
+}
+pub fn graph_summary(s:Stats,mode:String)->f64 {
+    if mode=="peak" {return s.peak;}
+    if mode=="rms" {return s.peak*sqrt(s.squares/numeric.max(1f64,s.count));}
+    return s.mean;
+}
+pub fn graph_passed(flags:List<Bool>)->Bool {
+    var ok:Bool=true;
+    for flag in flags {ok=ok&&flag;}
+    return ok;
+}
+`);
+writeFileSync(new URL('src/portgraph_services.ink',root),output.join('\n').trimEnd()+'\n');
+}
+
+// The graph retains user operation closures, opaque resource identities,
+// asynchronous workers and preview snapshots. Keep their ABI in a generated
+// adapter, and specialize decisions and scheduling into Ink below.
+{
+output.splice(0,output.length,output[0],'module StudioGraphRuntime;',...output.slice(2,5));
+raise('pure','s=>s.builtin===true||s.typed===true||s.call===true||s.sdf===true',
+  undefined,'{builtin:boolean,typed:boolean,call:boolean,sdf:boolean}');
+raise('link',`(kind,declared,plan)=>({forbidden:declared&&kind==='track',check:kind!=='value'&&(kind!=='track'||plan),
+  quantity:kind==='node'||kind==='input',literal:kind==='value'})`,['string','boolean','boolean']);
+raise('configuration',`s=>({stock:s.stock&&!s.factory,local:s.local&&!s.factory,nested:s.group||s.worker})`,
+  ['{stock:boolean,factory:boolean,local:boolean,group:boolean,worker:boolean}']);
+raise('dispatch',`s=>s.asyncRun===true?2:s.nested===true&&s.workers===true?1:0`,undefined,
+  '{asyncRun:boolean,nested:boolean,workers:boolean}');
+raise('acceptGraph','(time,seed)=>Number.isFinite(time)&&Number.isSafeInteger(seed)');
+output.push(`
+record Node {allowed:Bool,deps:List<u32>,}
+record Placement {local:Bool,start:Bool,level:u32,}
+pub fn graph_layout(nodes:List<Node>)->List<Placement> {
+    var levels:Buffer<u32>=buffer_fill(length(nodes),0);
+    var out:Buffer<Placement>=Buffer.empty();
+    var first:u32=0;
+    var i:u32=0;
+    for node in nodes {
+        var level:u32=0;
+        if node.allowed {
+            for dep in node.deps {
+                if dep>=first {
+                    let next=levels.at_or(dep,0)+1;
+                    if next>level {level=next;}
+                }
+            }
+            levels=levels.set(i,level);
+        } else {first=i+1;}
+        out=out.push(Placement{local:!node.allowed,start:i==first,level:level});
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Cache {cold:Bool,seed:Bool,diagnostics:Bool,clock:Bool,time:Bool,take:Bool,sequence:Bool,system:Bool,}
+record Decision {reused:Bool,reasons:List<String>,sockets:List<u32>,}
+pub fn graph_invalidate(c:Cache,equal:List<Bool>,trace:Bool)->Decision {
+    if c.cold {
+        return Decision{reused:false,reasons:if trace {["cold"]} else {[]},sockets:[]};
+    }
+    let time=c.clock&&c.time;
+    let take=c.clock&&c.take;
+    let sequence=c.clock&&c.sequence;
+    var reasons:Buffer<String>=Buffer.empty();
+    if trace {
+        if c.seed {reasons=reasons.push("seed");}
+        if time {reasons=reasons.push("time");}
+        if take {reasons=reasons.push("take");}
+        if sequence {reasons=reasons.push("sequence");}
+        if c.system {reasons=reasons.push("system");}
+    }
+    var sockets:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    var same:Bool=!(c.seed||c.diagnostics||time||take||sequence||c.system);
+    for matchValue in equal {
+        if !matchValue {
+            same=false;
+            if trace {sockets=sockets.push(i);}
+        }
+        i=i+1;
+    }
+    return Decision{reused:same,reasons:reasons.freeze(),sockets:sockets.freeze()};
+}
+`);
+writeFileSync(new URL('src/portgraph_runtime.ink',root),output.join('\n').trimEnd()+'\n');
+const file='kit/paq-node-graph.js';
+const text=readFileSync(new URL('node_modules/ink-studio/src/'+file,root),'utf8');
+const tree=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const body=tree.statements[0].expression.expression.expression.body;
+const fn=body.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text==='create');
+let host=fn.getText();
+function replace(before,after){
+  if(host.split(before).length!==2)throw Error('Review graph adapter lowering '+before.slice(0,60));
+  host=host.replace(before,()=>after);
+}
+function span(start,end,code){
+  const a=host.indexOf(start),b=host.indexOf(end,a);
+  if(a<0||b<a)throw Error('Review graph adapter span '+start);
+  replace(host.slice(a,b),code);
+}
+replace('    const stored =',`    const K=load('KIT'), P=K.procedural, U=K.quantities;
+    const {validator, compatible, description, conversion}=P.graphTypes;
+    const operationSchema=P.graph.operationSchema;
+    const schema=inputs=>operationSchema({inputs}).inputs;
+    const stored =`);
+span('      const template =','      if (declared) {',`      const template = resolveOperation(K,original,spec.op,operations,groups);
+`);
+replace('fn.operations[spec.op] === template','sameOperation(K,original,spec.op,template,"graphFunctions")');
+replace("template === P.graph.arrays.operations['data.typed']","sameOperation(K,original,spec.op,template,'arrays')");
+replace('P.sceneGraph.sdfOperations[spec.op] === template','sameOperation(K,original,spec.op,template,"sdf")');
+replace('!fnOp && !typedValue && !fnCall && !sdfOp','!I.pure({builtin:fnOp,typed:typedValue,call:fnCall,sdf:sdfOp})');
+replace("if (declared && link.kind === 'track')",`const rule=I.link(link.kind,declared,!!planOnly);
+        if (rule.forbidden)`);
+replace("link.kind !== 'value' && (link.kind !== 'track' || planOnly) && !linkTypes", "rule.check && !linkTypes");
+replace("if (link.kind === 'node' || link.kind === 'input')","if (rule.quantity)");
+replace("if (link.kind === 'value' && !valid(link.value))","if (rule.literal && !valid(link.value))");
+span('        stock: template ===','      order.push(name);',`        ...I.configuration({stock:template===P.graph.operations?.[spec.op],factory:!!operation.instantiate,
+          local:operation.workerLocal===true,group:Object.hasOwn(groups,spec.op)&&groups[spec.op]===template,
+          worker:operation.workerGroup===true}) });
+`);
+span('      let block, depth;','      return schedule;',`      scheduleWorkers(I,workers,schedule,order,configs);
+`);
+replace('!Number.isFinite(time) || !Number.isSafeInteger(seed)',"typeof time!=='number'||typeof seed!=='number'||!I.acceptGraph(time,seed)");
+span('        const reused =','        const work =',`        const {reused,receipt}=invalidation(I,previous,bindings,comparable,matches,
+          {seed,diagnostics,clock,time,take,sequence,sameSystem,trace});
+`);
+replace('P.data.hash(name, seed)',"hash(Array.from(name,c=>c.charCodeAt(0)),seed)");
+replace(`          if (asynchronous && run.async) return run.async(inputs, context);
+          return nested && workers ? run(inputs, context, workers) : run(inputs, context);`,`          const mode=I.dispatch({asyncRun:!!(asynchronous&&run.async),nested,workers:!!workers});
+          if(mode===2)return run.async(inputs,context);
+          return mode===1?run(inputs,context,workers):run(inputs,context);`);
+const adapter=`// Generated from kit/paq-node-graph.js by scripts/raising/portgraph.mjs.
+// The bridge owns host objects, user callbacks, workers and snapshot lifetimes.
+import {resolveOperation,sameOperation,scheduleWorkers,invalidation} from './portgraph-execution.mjs';
+
+export function installRuntime({ink,provide,load,original}){
+  const I=Object.fromEntries(Object.entries(ink('portgraph_runtime')).filter(([name])=>name.startsWith('graph_'))
+    .map(([name,fn])=>[name.slice(6),fn]));
+  const hash=(codes,seed)=>ink('portgraph_groups').graph_hash(seed>>>0,codes);
+  ${body.statements[1].getText()}
+  ${body.statements[2].getText()}
+  ${host}
+  provide('KIT.procedural.graph.create',create,{partial:true});
+}
+`;
+writeFileSync(new URL('web/portgraph-runtime.mjs',root),adapter);
+}

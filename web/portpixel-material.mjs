@@ -5,6 +5,19 @@ export function installMaterials({ink,original,load,provide}){
   const I=ink('portpixel_material'),pixel=original('KIT.pixel');
   const point=(v,i=0)=>({x:+v[i],y:+v[i+1],z:+v[i+2]});
   const norm=v=>xyz(I.normal(point(v))).map(num);
+  // Object identities (including non-serializable specs) stay on the host.
+  const handles=new Map(),variants=new Map();
+  function handle(value){
+    if(!handles.has(value))handles.set(value,handles.size+1);
+    return handles.get(value);
+  }
+  function withEdge(spec,mp){
+    const edge=mp&&mp.edge;
+    const key=I.edge_key(edge?handle(spec):0,edge?handle(edge):0);
+    if(!key)return spec;
+    if(!variants.has(key))variants.set(key,Object.assign({},spec,{edge}));
+    return variants.get(key);
+  }
   const leafSpecs=new Map(),needleSpecs=new Map();
   const leafSpec=o=>{
     const sun=norm(o.sun||[.4,.8,.4]);
@@ -192,6 +205,6 @@ export function installMaterials({ink,original,load,provide}){
     return { any, per, sprites: sprites.slice(0, 64) };
   };
 
-  for(const [key,fn] of Object.entries({leafSpec,needlesSpec,leaves,anchors,gpu,edge,edgeTable}))
+  for(const [key,fn] of Object.entries({leafSpec,needlesSpec,leaves,anchors,gpu,edge,edgeTable,withEdge}))
     provide('KIT.pixel.'+key,fn);
 }

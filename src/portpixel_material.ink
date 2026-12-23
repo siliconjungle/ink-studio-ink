@@ -4,6 +4,11 @@ import "js_number.ink" as n;
 import "js_math.ink" as m;
 import "rig.ink" as r;
 
+// Host identity handles start at one. Reserve zero for an unchanged spec.
+pub fn edge_key(spec:u32,edge:u32)->u64 {
+    if edge==0 { return 0; }
+    return word_widen_u32_to_u64(spec)*4294967296+word_widen_u32_to_u64(edge);
+}
 pub fn tier(x:f64)->f64 { return n.remainder(x,8f64); }
 pub fn normal(v:r.Point)->r.Point {
     let size=m.hypot_all([v.x,v.y,v.z]);

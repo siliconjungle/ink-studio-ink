@@ -7,8 +7,10 @@ import {installCells,installCore} from '../web/portcurve.mjs';
 const {near,report}=suite('cellular rules, grids and graph domains');
 const same=(a,b,key)=>near(a,b,key,0);
 const load=path=>path.split('.').reduce((obj,k)=>obj[k],original);
+let batches=0;
+const measured={...I,blockRun(...args){batches++;return I.blockRun(...args);}};
 const host={};
-const studio={load,original:load,ink:name=>({portcurve_cells:I,portcurve_core:core})[name],
+const studio={load,original:load,ink:name=>({portcurve_cells:measured,portcurve_core:core})[name],
   provide(path,fn){
     assert.equal(typeof load(path),'function',path);
     const parts=path.split('.'),key=parts.pop();
@@ -53,6 +55,28 @@ for(const [key,options,states] of [['life',undefined,2],['life',{birth:[1,4],sur
     return out;
   });
 }
+compare('reversible batches and invalidation',c=>{
+  const gas=c.rules.blockGas(),rotate=c.rules.blockRotate();
+  const run=c.create({width:32,height:32,boundary:'wrap',rule:gas,initial:({x,y})=>Number((x*17+y*23)%13<5)});
+  const images=[],before=batches;
+  for(let j=0;j<4;j++){
+    run.step(7);
+    images.push(run.snapshot());
+    run.back(7);
+  }
+  if(c===both[1])assert.equal(batches-before,1);
+  run.step(3);
+  run.edit([{x:3,y:5,state:1},{x:7,y:13,locked:true}]);
+  run.back(2);
+  images.push(run.snapshot());
+  run.step(2,rotate);
+  run.back(2,gas);
+  images.push(run.snapshot());
+  run.restore(images[0]);
+  run.back(7);
+  images.push(run.snapshot(),run.revision);
+  return images;
+});
 for(const boundary of ['empty','wrap']){
   for(const name of ['blockRotate','blockGas','margolus'])compare(name,c=>{
     const rule=name==='margolus'?c.rules.margolus(Uint8Array.from({length:16},(_,i)=>(i*7+3)%16)):c.rules[name]();

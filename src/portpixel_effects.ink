@@ -33,6 +33,12 @@ pub fn stride(address:f64,columns:f64,full:f64,offset:f64,step:f64,limit:f64,bou
 }
 pub fn magnitude(x:f64,y:f64)->f64 { return m.hypot(x,y); }
 pub fn seconds(i:f64,fps:f64)->f64 { return i/fps; }
+pub fn clip_times(start:f64,end:f64,fps:f64,w:f64,h:f64,budget:f64)->List<f64> {
+    let count=end-start;
+    if w*h*count>budget { return []; }
+    let ticks:Buffer<u32>=buffer_fill(n.uint32(count),0);
+    return ticks.freeze().map_indexed(fn(i)=>fn(tick)=>seconds(f64_from_u32(i),fps));
+}
 pub fn duration(last:f64,fps:f64)->f64 { return last+1f64/fps; }
 pub fn present(time:f64,origin:f64)->f64 { return time-origin; }
 pub fn target(present:f64,offset:Bool,bias:f64,value:f64,scale:f64,mask:f64,valid:Bool)->f64 {

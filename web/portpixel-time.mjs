@@ -17,11 +17,12 @@ export function installTime({ink,load,provide},{view,size,center,raster,sampler,
 
   function frames(source,{tag='all',layers}={}) {
     const asset=load('KIT.procedural.graph.raster')(source), clip=asset.clipInfo(tag);
-    const {start,end,fps,loop}=clip,count=end-start;
+    const {start,end,fps,loop}=clip;
     size(asset.width,asset.height);
-    if (asset.width*asset.height*count>budget) throw new RangeError('Raster clip exceeds its time sampling budget');
-    const value=Array.from({length:count},(_,i)=>asset.composite(num(I.seconds(i,fps)),{tag,layers}));
-    return {value,fps,times:value.map((_,i)=>num(I.seconds(i,fps))),loop};
+    const times=I.clip_times(start,end,fps,asset.width,asset.height,budget).map(num);
+    if(!times.length)throw new RangeError('Raster clip exceeds its time sampling budget');
+    const value=times.map(time=>asset.composite(time,{tag,layers}));
+    return {value,fps,times,loop};
   }
 
   function prepareTime(source,options={},cache) {
@@ -112,6 +113,6 @@ export function installTime({ink,load,provide},{view,size,center,raster,sampler,
   const prefix='KIT.procedural.rasterWarp.';
   provide(prefix+'timeRemap',timeRemap);
   provide(prefix+'operations.warp%2EtimeRemap.instantiate',instantiate);
-  provide(prefix+'frames',frames,{partial:true});
-  provide(prefix+'operations.warp%2Eframes.run',({source,options})=>frames(source,options),{partial:true});
+  provide(prefix+'frames',frames);
+  provide(prefix+'operations.warp%2Eframes.run',({source,options})=>frames(source,options));
 }

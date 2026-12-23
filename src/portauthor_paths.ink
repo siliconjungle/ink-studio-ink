@@ -167,3 +167,59 @@ fn appendTrack(rows:Buffer<ImageMap>,track:u32,clips:List<List<Bool>>)->Buffer<I
     }
     return out;
 }
+
+// Story manifests use a stricter first character than world IDs. The
+// remaining ASCII alphabet is identical, with a separate 100-byte limit.
+pub fn storyKind(format:String)->String {
+    if format=="ink-studio/story-pack" {return "story-pack";}
+    return if format=="ink-studio/story-run" {"story-run"} else {""};
+}
+pub fn storyName(name:String)->Bool {
+    let size=string_byte_len(name);
+    if size==0 || size>100 || !records.safe(name) {return false;}
+    var ok:Bool=true;
+    for i in 0..100 {
+        if i<size {
+            let c=string_byte_at(name,i).fold(fn(x)=>x,fn(unit)=>0);
+            ok=ok && ((c>=65 && c<=90) || (c>=97 && c<=122) ||
+                (i>0 && ((c>=48 && c<=57) || c==95 || c==46 || c==45)));
+        }
+    }
+    return ok;
+}
+fn storyField(key:String,pack:Bool)->Bool {
+    if key=="format" || key=="version" || key=="id" || key=="revision" || key=="inputs" || key=="media" {return true;}
+    if !pack {return key=="pack" || key=="events" || key=="recording";}
+    return key=="documents" || key=="templates" || key=="assetRegistry" || key=="assets" || key=="assetPacks";
+}
+pub fn storyHeader(kind:String,fields:List<String>,version:f64,id:String,revision:f64)->Bool {
+    var ok:Bool=kind!="" && version==1f64 && storyName(id) && records.validCounter(revision) && revision>0f64;
+    for field in fields {ok=ok && storyField(field,kind=="story-pack");}
+    return ok;
+}
+pub fn storyPath(size:u32,trimmed:Bool,json:Bool,extension:String)->Bool {
+    return trimmed && size<=4096 && (!json || extension==".json");
+}
+pub fn storySection(names:List<String>)->Bool {
+    if length(names)>256 {return false;}
+    var ok:Bool=true;
+    for name in names {ok=ok && storyName(name);}
+    return ok;
+}
+pub fn storyFileCount(size:u32,assets:Bool)->Bool {
+    return if assets {size<=128} else {size<=32};
+}
+pub fn storyFiles(size:u32,unique:u32,valid:List<Bool>)->Bool {
+    var ok:Bool=size==unique;
+    for file in valid {ok=ok && file;}
+    return ok;
+}
+pub fn storySources(files:u32,templates:u32)->Bool {
+    return files+templates>0 && templates<=32;
+}
+pub fn storyRegistry(assets:u32,present:Bool,valid:Bool,files:Bool)->Bool {
+    return files && (if present {valid} else {assets==0});
+}
+pub fn storyRun(events:Bool,hasPack:Bool,pack:Bool,hasRecording:Bool,recording:Bool)->Bool {
+    return events && (!hasPack || pack) && (!hasRecording || recording);
+}

@@ -1,3 +1,7 @@
+import {portals} from './portagents-portals.mjs';
+import {phonemes} from './portagents-phonemes.mjs';
+import {cels} from './portagents-cels.mjs';
+import {mouth} from './portagents-mouth.mjs';
 import {phases} from './portagents-phases.mjs';
 import {signals} from './portagents-signals.mjs';
 import {meshContacts} from './portagents-mesh.mjs';
@@ -86,8 +90,8 @@ export function installInteraction({ink,provide,original}){
   }
 }
 
-export function installInput({ink,provide,original}){
-  const methods=input(functions(ink('portagents_input')),original('KIT'));
+export function installInput({ink,provide,original,load}){
+  const methods=input(functions(ink('portagents_input')),original('KIT'),load);
   for(const [group,entries] of Object.entries(methods))
     for(const [name,fn] of Object.entries(entries))
       provide('KIT.world.'+group+'.'+name,fn,{partial:!['channelId','lane','numeric','header','decode','decodeMIDI'].includes(name)});
@@ -174,7 +178,7 @@ export function installVolumes({ink,load,provide}){
 export function installMeshContacts({compiledModule,load,provide}){
   const api=meshContacts(compiledModule('portagents_mesh'),value=>load('KIT.procedural.data.freeze')(value));
   for(const [key,fn] of Object.entries(api))
-    provide('KIT.procedural.contacts.'+key,fn,{partial:key!=='clipCurve'});
+    provide('KIT.procedural.contacts.'+key,fn,{partial:key==='index'});
 }
 
 export function installSignals({ink,original,provide,load}){
@@ -189,7 +193,33 @@ export function installPhases({ink,load,provide}){
     value=>load('KIT.procedural.data.freeze')(value)),{partial:false});
 }
 
+export function installMouth({ink,load,provide}){
+  const api=mouth(ink('portagents_mouth'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.world.mouthAlignment.'+key,fn,{partial:key==='pronounce'});
+}
+
+export function installCels({ink,load,provide}){
+  const api=cels(ink('portagents_cels'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.world.mouthCels.'+key,fn,{partial:true});
+}
+
+export function installPhonemes({ink,load,provide}){
+  provide('KIT.world.inputPhonemes.compile',phonemes(ink('portagents_phonemes'),load),{partial:true});
+}
+
+export function installPortals({ink,load,provide}){
+  const api=portals(ink('portagents_portals'),load);
+  for(const [key,fn] of Object.entries(api))
+    provide('KIT.world.portals.'+key,fn,{partial:false});
+}
+
 export function install(studio){
+  installPortals(studio);
+  installPhonemes(studio);
+  installCels(studio);
+  installMouth(studio);
   installPhases(studio);
   installSignals(studio);
   installMeshContacts(studio);

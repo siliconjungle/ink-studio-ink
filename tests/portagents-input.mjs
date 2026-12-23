@@ -5,7 +5,9 @@ import {installInput} from '../web/portagents.mjs';
 
 const {near,report}=suite('world input scores');
 const W=original.KIT.world,installed={},pending=new Set();
+let speechLoads=0;
 installInput({ink(name){assert.equal(name,'portagents_input');return I;},
+  load(path){assert.equal(path,'KIT.world.inputPhonemes.compile');speechLoads++;return W.inputPhonemes.compile;},
   original(path){assert.equal(path,'KIT');return original.KIT;},
   provide(path,fn,{partial}){
     const [, ,group,key]=path.split('.');
@@ -130,5 +132,8 @@ for(const patch of [
   {op:'set',id:'stage.a',patch:{time:2}},{op:'add',id:'stage.a',event:{}},
   {op:'delete',id:'stage.b'},{op:'move',id:'stage.a',timecode:{numerator:1,denominator:3}}
 ])score('edit',mix,[patch]);
+assert.equal(speechLoads,0);
+const spoken=score('compile',{...plan,sources:{line:{kind:'ipa',text:'ˈʃuː'},read:{kind:'text',text:'more',fallback:'english'}}});
+assert(spoken.events.length>1);assert.equal(speechLoads,2);
 assert.deepEqual([...pending],[]);
 report();

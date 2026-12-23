@@ -13,6 +13,7 @@ import {installLandmarks} from './animation-landmarks.mjs';
 import {contactSurfaces} from './animation-contact-surfaces.mjs';
 import {authoredContacts,inspectPoses} from './animation-contacts.mjs';
 import {bones} from './animation-bones.mjs';
+import {creatureRig,cutaways} from './animation-creature.mjs';
 import {puppets} from './animation-puppet.mjs';
 import {correctives} from './animation-correctives.mjs';
 import {viewPoses} from './animation-view-poses.mjs';
@@ -115,6 +116,9 @@ export function install({ink,provide,load,original}){
   provide('KIT.anim.contacts.create',authoredContacts(ink('animation_contacts'),raised,contact,deform,geometry,load));
   const skinning=bones(ink('animation_bones'),deform,load);
   for(const [name,fn] of Object.entries(skinning))provide('KIT.bones.'+name,fn);
+  const creature=ink('animation_creature');
+  provide('KIT.creature',creatureRig(creature,raised,geometry,skinning));
+  provide('KIT.rot',cutaways(creature));
   const corrective=correctives(ink('animation_correctives'),skinning,load);
   provide('KIT.poseCorrectives.bind',corrective.bind);
   provide('KIT.poseCorrectives.forWorld',corrective.forWorld);

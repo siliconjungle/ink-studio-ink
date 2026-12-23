@@ -8,7 +8,7 @@ installMeshContacts({compiledModule(key){assert.equal(key,'portagents_mesh');ret
   load(key){assert.equal(key,'KIT.procedural.data.freeze');return P.data.freeze;},
   provide(path,fn,{partial}){
     const key=path.split('.').at(-1);
-    assert.equal(path,'KIT.procedural.contacts.'+key);assert.equal(partial,key!=='clipCurve');assert(!api[key]);api[key]=fn;
+    assert.equal(path,'KIT.procedural.contacts.'+key);assert.equal(partial,key==='index');assert(!api[key]);api[key]=fn;
   }});
 function check(key,run){
   const expected=run(P.contacts),actual=run(api);
@@ -57,6 +57,14 @@ check('intersections',C=>{
   return [C.intersections(a,b),C.intersections(b,a),C.intersections(a,split),C.intersections(plane,a),
     C.intersections(a,a),C.intersections(plane,plane),C.intersections(C.index(empty),a),
     C.intersections(C.index(cube(8)),a),fail(()=>C.intersections(a,b,{maxPairs:1}))];
+});
+check('shared surface labels',C=>{
+  const a=cube(),b=cube(.45,.51,.8);
+  const names=['z','a','😀','z',undefined,{layer:1}];
+  a.groups.forEach((g,i)=>{g.surface=names[i];});
+  b.groups.forEach((g,i)=>{g.surface=names[5-i];});
+  const left=C.index(a),right=C.index(b);
+  return [C.intersections(left,right),C.intersections(right,left)];
 });
 check('clipCurve',C=>{
   const a=C.index(cube()),b=C.index(cube(1)),e=C.index(empty);

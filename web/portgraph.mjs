@@ -1,3 +1,5 @@
+import {installRuntime} from './portgraph-runtime.mjs';
+import {installServices} from './portgraph-services.mjs';
 import {installNodes} from './portgraph-nodes.mjs';
 import {installTimeline} from './portgraph-timeline.mjs';
 import {installAssets} from './portgraph-assets.mjs';
@@ -208,6 +210,8 @@ export function installCore({ink,provide}){
   provide(prefix+'arrays.broadcast',(arrays,{mode,limit}={})=>broadcast(K,{arrays,mode,limit}).value);
 }
 export function install(bridge){
+  installRuntime(bridge);
+  installServices(bridge);
   installNodes(bridge);
   installTimeline(bridge);
   installAssets(bridge);

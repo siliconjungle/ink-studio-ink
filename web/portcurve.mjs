@@ -1,3 +1,4 @@
+import {fabric} from './portcurve-fabric.mjs';
 import {point,xyz} from './geometry-values.mjs';
 import {installCellular} from './portcurve-cellular.mjs';
 import {filters} from './portcurve-filters.mjs';
@@ -303,6 +304,7 @@ export function install(studio){
   installStreets(studio);
   installMotion(studio);
   installRouting(studio);
+  installFabric(studio);
   installLattice(studio);
   installCultures(studio);
   installEcology(studio);
@@ -342,6 +344,13 @@ export function installVisibility({ink,provide,load}){
   const api=visibility({...ink('portcurve_visibility'),...ink('portcurve_bands')},load);
   for(const [key,fn] of Object.entries(api))
     provide('KIT.procedural.routes.'+key,fn,{partial:key!=='fitHeightBands'});
+}
+
+export function installFabric({ink,provide,load}){
+  const {surface,textile}=fabric({...ink('portcurve_fabric'),...ink('portcurve_weights')},load);
+  for(const key of ['create','inspect','edit','mesh','sample'])
+    provide('KIT.procedural.rationalSurface.'+key,surface[key],{partial:true});
+  for(const [key,fn] of Object.entries(textile))provide('KIT.textile.'+key,fn,{partial:true});
 }
 
 export function installRouting({ink,provide,load}){

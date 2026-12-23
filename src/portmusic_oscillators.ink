@@ -4,33 +4,33 @@ import "js_number.ink" as number;
 import "js_math.ink" as numeric;
 
 pub fn strike(web_local_0:String,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
-let web_local_4:f64=number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904));
+let web_local_4:f64=number.multiply(3.141592653589793f64,2f64);
 if (web_local_0=="kick") {
-return number.multiply(numeric.sin(number.multiply(web_local_4,number.add(number.multiply(f64_from_bits(4631952216750555136),web_local_1),number.divide(number.multiply(f64_from_bits(4638074297494011904),number.subtract(f64_from_bits(4607182418800017408),numeric.exp(number.multiply(number.negate(f64_from_bits(4632515166703976448)),web_local_1)))),f64_from_bits(4632515166703976448))))),numeric.exp(number.multiply(number.negate(f64_from_bits(4623507967449235456)),web_local_1)));
+return number.multiply(numeric.sin(number.multiply(web_local_4,number.add(number.multiply(48f64,web_local_1),number.divide(number.multiply(119f64,number.subtract(1f64,numeric.exp(number.multiply(number.negate(52f64),web_local_1)))),52f64)))),numeric.exp(number.multiply(number.negate(13f64),web_local_1)));
 }
 let web_local_5:f64=web_local_2;
 let web_local_6:f64=number.subtract(web_local_5,web_local_3);
 if (web_local_0=="hat") {
-return number.multiply(number.multiply(web_local_6,f64_from_bits(4602138387217362452)),numeric.exp(number.multiply(number.negate(f64_from_bits(4629841154425225216)),web_local_1)));
+return number.multiply(number.multiply(web_local_6,0.47f64),numeric.exp(number.multiply(number.negate(33f64),web_local_1)));
 }
-return number.multiply(number.add(number.add(number.multiply(f64_from_bits(4603219251127931372),web_local_5),number.multiply(f64_from_bits(4595653203753948938),web_local_6)),number.multiply(number.multiply(f64_from_bits(4597454643604897137),numeric.sin(number.multiply(number.multiply(web_local_4,f64_from_bits(4640466834796052480)),web_local_1))),numeric.exp(number.multiply(number.negate(f64_from_bits(4626604192193052672)),web_local_1)))),numeric.exp(number.multiply(number.negate(f64_from_bits(4625196817309499392)),web_local_1)));
+return number.multiply(number.add(number.add(number.multiply(0.56f64,web_local_5),number.multiply(0.18f64,web_local_6)),number.multiply(number.multiply(0.23f64,numeric.sin(number.multiply(number.multiply(web_local_4,178f64),web_local_1))),numeric.exp(number.multiply(number.negate(21f64),web_local_1)))),numeric.exp(number.multiply(number.negate(16f64),web_local_1)));
 }
 
 pub fn blep(web_local_0:f64,web_local_1:f64)->f64 {
 if (web_local_0<web_local_1) {
 let web_local_2:f64=number.divide(web_local_0,web_local_1);
-return number.subtract(number.subtract(number.add(web_local_2,web_local_2),number.multiply(web_local_2,web_local_2)),f64_from_bits(4607182418800017408));
+return number.subtract(number.subtract(number.add(web_local_2,web_local_2),number.multiply(web_local_2,web_local_2)),1f64);
 }
-if (web_local_0>number.subtract(f64_from_bits(4607182418800017408),web_local_1)) {
-let web_local_3:f64=number.divide(number.subtract(web_local_0,f64_from_bits(4607182418800017408)),web_local_1);
-return number.add(number.add(number.add(number.multiply(web_local_3,web_local_3),web_local_3),web_local_3),f64_from_bits(4607182418800017408));
+if (web_local_0>number.subtract(1f64,web_local_1)) {
+let web_local_3:f64=number.divide(number.subtract(web_local_0,1f64),web_local_1);
+return number.add(number.add(number.add(number.multiply(web_local_3,web_local_3),web_local_3),web_local_3),1f64);
 }
-return f64_from_bits(0);
+return 0f64;
 }
 
 record Shape_stereo_0 {left:f64,right:f64,}
 pub fn stereo(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Shape_stereo_0 {
-return Shape_stereo_0{left:number.multiply(number.multiply(web_local_0,web_local_1),sqrt(number.divide(number.subtract(f64_from_bits(4607182418800017408),web_local_2),f64_from_bits(4611686018427387904)))),right:number.multiply(number.multiply(web_local_0,web_local_1),sqrt(number.divide(number.add(f64_from_bits(4607182418800017408),web_local_2),f64_from_bits(4611686018427387904))))};
+return Shape_stereo_0{left:number.multiply(number.multiply(web_local_0,web_local_1),sqrt(number.divide(number.subtract(1f64,web_local_2),2f64))),right:number.multiply(number.multiply(web_local_0,web_local_1),sqrt(number.divide(number.add(1f64,web_local_2),2f64)))};
 }
 
 record Shape_oscillator_0 {saw:f64,pulse:f64,sub:f64,pulseWidth:f64,color:f64,}

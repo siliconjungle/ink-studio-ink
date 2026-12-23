@@ -370,3 +370,47 @@ phaseFormula('energy','moved,heat,liquid,ice',fieldExpr('energy').replaceAll('[f
 const exchange=findOne(phaseFile,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='exchangeAt').initializer;
 phaseFormula('exchange','temperature,temp,rate,dt',exchange.body.whenTrue.getText().replaceAll('zone.',''));
 writeFileSync(new URL('src/portagents_phasemath.ink',root),phaseMath.join('\n')+'\n');
+
+// Extract the acoustic penalties and timing cost from the mouth aligner.
+const speechFile=ts.createSourceFile('mouth.js',read('puiwa-mouth-alignment'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const acousticMath=['// Generated from puiwa-mouth-alignment by scripts/raising/portagents.mjs',
+  'module StudioAcousticMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function acousticFormula(name,args,expr){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+args+'){return '+expr+';}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(expr);
+  acousticMath.push(emitScalarInk(file.statements[0],name,{types:args.split(',').map(()=>'number')}).source.trimEnd());
+}
+const speechVar=name=>findOne(speechFile,node=>ts.isVariableDeclaration(node)&&node.name.getText()===name).initializer;
+const penalties=findOne(speechFile,n=>ts.isFunctionDeclaration(n)&&n.name.text==='penalty').body.statements;
+['pause','vowel','fricative','stop','sonorant'].forEach((name,i)=>{
+  const row=penalties[i];
+  acousticFormula(name,'energy,bright,voiced',(row.thenStatement??row).expression.getText());
+});
+acousticFormula('db','value',speechVar('rmsDb').body.getText());
+acousticFormula('deviation','length,expected',speechVar('deviation').getText());
+acousticFormula('cost','previous,finish,begin,deviation',speechVar('cost').getText()
+  .replace('previous[start]','previous').replace('running[end]','finish').replace('running[start]','begin'));
+acousticFormula('threshold','peak,level',speechVar('floor').getText());
+acousticFormula('hop','rate',speechVar('hop').getText());
+acousticFormula('stride','rate',speechVar('stride').getText());
+acousticFormula('center','k,hop,stride',speechVar('center').getText());
+acousticFormula('reach','rate,stride',speechVar('reach').getText());
+writeFileSync(new URL('src/portagents_acousticmath.ink',root),acousticMath.join('\n')+'\n');
+
+// Split lookup tables into small Ink functions to keep match depth bounded.
+const phonemeFile=ts.createSourceFile('phonemes.js',read('pui9-input-phonemes'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const spelling=['// Generated from pui9-input-phonemes by scripts/raising/portagents.mjs','module StudioSpelling;'];
+for(const name of ['digraphs','letters']){
+  const table=findOne(phonemeFile,n=>ts.isVariableDeclaration(n)&&n.name.getText()===name).initializer;
+  const entries=table.properties.map(item=>[item.name.getText(),item.initializer.text]);
+  let fallback=name==='letters'?'key':'""';
+  for(let i=Math.floor((entries.length-1)/6)*6;i>=0;i-=6){
+    const fn=i?name+i:name;
+    spelling.push((i?'':'pub ')+'fn '+fn+'(key:String)->String {');
+    for(const [key,value] of entries.slice(i,i+6))
+      spelling.push('    if key=='+JSON.stringify(key)+' {return '+JSON.stringify(value)+';}');
+    spelling.push('    return '+fallback+';','}');
+    fallback=fn+'(key)';
+  }
+}
+writeFileSync(new URL('src/portagents_spelling.ink',root),spelling.join('\n')+'\n');

@@ -19,6 +19,18 @@ for(const options of [{},{sun:[0,0,0],mix:0,seed:11},{sun:[-.3,.7,.2],cluster:2,
   });
 }
 const sprite={w:1,h:2,cells:[8,7]},edge={up:[sprite],side:[],down:[sprite]};
+assert.equal(I.edge_key(0xffffffff,1),I.edge_key(0xffffffff,1));
+assert.notEqual(I.edge_key(0xffffffff,1),I.edge_key(0xffffffff,2));
+compare('withEdge',f=>{
+  const spec={kind:'plain',o:{},edge:0};
+  for(const mp of [undefined,null,{},false,{edge:0}])assert.equal(f(spec,mp),spec);
+  const first=f(spec,{edge});
+  assert.equal(first.edge,edge);assert.equal(first.o,spec.o);
+  assert.equal(f(spec,{edge}),first);
+  assert.notEqual(f({...spec},{edge}),first);
+  assert.notEqual(f(spec,{edge:{...edge}}),first);
+  return [first,f(null,{edge}),f(spec,{edge:'custom'})];
+});
 call('edge',{r:[2,3]},{up:sprite,share:0});
 call('edge',{pat:{kind:'rock'}},{up:'grass',seed:19,down:'ivy'});
 assert.throws(()=>api.edge({},{up:{w:8,cells:[]}}),/sprite/);

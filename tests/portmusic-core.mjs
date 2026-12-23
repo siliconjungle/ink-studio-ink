@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import studio from 'ink-studio';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portmusic/core.mjs';
 import {install} from '../web/portmusic.mjs';
@@ -11,15 +12,15 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
   if(path.endsWith('.intervals'))intervals=fn;
   assert.ok(!registered.has(path),path);
   registered.add(path);
-  assert.equal(typeof path.split('.').reduce((v,k)=>v[k],original),'function',path);
+  assert.equal(typeof path.split('.').reduce((v,k)=>v[k],path.startsWith('studio.')?{studio}:original),'function',path);
   assert.equal(typeof fn,'function',path);
   if(path.includes('HarmonicBridge.'))bridge[path.split('.').at(-1)]=fn;
   if(!path.includes('armony.'))return;
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,218);
-const expectedPartial=new Set();
+assert.equal(registered.size,223);
+const expectedPartial=new Set(['studio.decodeWav','studio.readWav']);
 for(const name of ['KIT.music.composer','KIT.procedural.musicComposer'])
   for(const key of ['makePhrase','compose','reference','revise','locks','audition','analyze','suggest'])
     expectedPartial.add(name+'.'+key);
@@ -31,7 +32,7 @@ for(const name of ['KIT.music.production','KIT.procedural.musicProduction'])
   for(const fn of ['applyChokes','prepareVoice','meters','loudness','live.fromTrace','live.openReplay','live.replay',
     'scoreStrip','renderCompiled','render','renderSessionSource','mapGroove','revise','suggest','analyze','audition'])
     expectedPartial.add(name+'.'+fn);
-for(const key of ['WholeForm.brief','WholeForm.round','CompositionMoves.round','ArrangementLocks.round',
+for(const key of ['LiveStreams.open','ComparisonPCM.mix','WholeForm.brief','WholeForm.round','CompositionMoves.round','ArrangementLocks.round',
   'TimingEdits.address','TimingEdits.key','PhraseRoutes.create','PhraseRoutes.signature','PhraseRoutes.sharesGrid',
   'PhrasePerformance.compile','PhrasePerformance.comp','MotifRecall.history','MotifRecall.realize','Phrasing.apply','Phrasing.releases','CompositionMoves.intervals','HarmonicBridge.chord','NoteExpression.compile','LayerGain.curves',
   'NoteClips.clip','NoteClips.edit','NoteClips.rows','Gestures.perform','Gestures.automate','CueMap.cursor','CueMap.equalizer',

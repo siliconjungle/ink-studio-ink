@@ -11,12 +11,17 @@ import {installTiles} from '../web/portpixel-tiles.mjs';
 import {installTime} from '../web/portpixel-time.mjs';
 const {near,report,random}=suite('pixel tile and frame effects');
 const lookup=path=>path.split('.').reduce((v,k)=>v[decodeURIComponent(k)],original);
+import {installAssets} from '../web/portgraph-assets.mjs';
+import {functions as assets} from '../build/portgraph/assets.mjs';
+const graph={};
+installAssets({ink:()=>assets,provide:(path,fn)=>graph[path]=fn,original:lookup,load:lookup});
+assert.equal(typeof graph['KIT.procedural.graph.raster'],'function');
 const ports=new Map(),seen=new Set();
 const studio={ink:key=>({portpixel_effects:E,portpixel_raised:K,portpixel_core:I})[key],
-  load:key=>key==='KIT.grow.dice'?seed=>dice(D,seed):lookup(key),provide(){}};
+  load:key=>key==='KIT.grow.dice'?seed=>dice(D,seed):graph[key]??lookup(key),provide(){}};
 const register={...studio,provide(path,fn,{partial=false}={}){
   assert.ok(!ports.has(path));assert.equal(typeof lookup(path),'function');
-  assert.equal(partial,path.endsWith('.frames')||path.includes('%2Eframes.'));
+  assert.equal(partial,false);
   ports.set(path,fn);
 }};
 installTiles(register,installIndexed(studio));installTime(register,installWarp(studio));

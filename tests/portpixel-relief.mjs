@@ -13,6 +13,8 @@ import {functions as portpixel_vision} from '../build/portpixel/vision.mjs';
 import {installBlocks} from '../web/portpixel-blocks.mjs';
 import {functions as portpixel_blocks} from '../build/portpixel/blocks.mjs';
 import {installVision} from '../web/portpixel-vision.mjs';
+import {functions as portpixel_move} from '../build/portpixel/move.mjs';
+import {installMove} from '../web/portpixel-move.mjs';
 import {installRelief} from '../web/portpixel-relief.mjs';
 const {near,report,random}=suite('pixel relief effects');
 const R=raster(RI,RO),G=distances(D),A=masks(M,G.distanceTransform);
@@ -22,10 +24,11 @@ const load=path=>{
   const [group,name]=path.split('.').slice(-2);
   return ({raster:R,geometry:G,materials:A})[group]?.[name]??lookup(path);
 };
-const studio={ink:k=>({portpixel_relief,portpixel_rows,portpixel_vision,portpixel_blocks})[k],load,
+const studio={ink:k=>({portpixel_relief,portpixel_rows,portpixel_move,portpixel_vision,portpixel_blocks})[k],load,
   provide(path,fn){assert.equal(typeof lookup(path),'function');api[path]=fn;}};
 const relief=installRelief(studio);
 installBlocks(studio,relief);
+installMove(studio,relief);
 installVision(studio,relief);
 function call(name,source,options){
   for(const [key,args] of [[name,[source,options]],['operations.fx%2E'+name+'.run',[{source,options,banks:options.banks},{seed:12,time:.7}]]]){
@@ -75,5 +78,29 @@ for(const channels of [1,2,3,4]){
 const sample={width:109,height:156,channels:4,data:Uint8Array.from({length:109*156*4},()=>random()*256)};
 call('repair',sample,{method:'bridge',maxGap:3});
 call('blockSubstitute',sample,{blocks:Array(4000).fill({rect:[0,0,109,156]})});
-assert.equal(seen.size,16);
+function move(source,labels,transforms,options){
+  for(const [name,args] of [['moveRegions',[source,labels,transforms,options]],
+    ['operations.fx%2EmoveRegions.run',[{source,labels,transforms,options}]]]){
+    const path='KIT.procedural.pixelEffects.'+name;
+    let expected;
+    try{expected=lookup(path)(...args);}catch(e){assert.throws(()=>api[path](...args),{name:e.name,message:e.message});continue;}
+    near(expected,api[path](...args),name,0);seen.add(name);
+  }
+}
+for(const channels of [1,2,3,4]){
+  const source={width:13,height:9,channels,pivot:[2,4],data:Uint8Array.from({length:117*channels},()=>random()*256)};
+  const labels={width:13,height:9,channels:1,data:Float64Array.from({length:117},(_,i)=>[-1,4294967295,1,0,4,7][i%6])};
+  move(source,labels);
+  for(const filter of ['linear','nearest'])for(const keepUnlabeled of [true,false]){
+    const transforms=[{id:-1,offset:[1,2],opacity:.3},{id:4294967295,scale:[-1,2],angle:Math.PI/2},
+      {id:1,angle:.37,scale:.9,opacity:.7,pivot:[3,1],depth:2},{id:4,offset:[.5,-1.25],depth:-1},{id:7,opacity:0}];
+    move(source,labels,transforms,{filter,keepUnlabeled});
+  }
+  move(source,labels,[{id:0,offset:[3,2]}],{background:-1});
+  move(source,labels,[{id:1},{id:1}]);
+  move(source,labels,[{id:3,scale:0}]);
+  labels.data[0]=.5;
+  move(source,labels);
+}
+assert.equal(seen.size,18);
 report();

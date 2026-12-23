@@ -29,10 +29,10 @@ export function lookTemplate(I,value,params){
   return values[0];
 }
 
-export function styleResolver(I,K){
+export function styleResolver(I,K,documentView=K.authoring.data.documentView){
   const catalogs=new WeakMap();
   return function resolveStyle(source,id){
-    const view=K.authoring.data.documentView(typeof source.snapshot==='function'?source.snapshot():source);
+    const view=documentView(typeof source.snapshot==='function'?source.snapshot():source);
     if(!catalogs.has(view.styles))catalogs.set(view.styles,K.procedural.styles.catalog(view.styles));
     const catalog=catalogs.get(view.styles),layers=view.environment.styleRef?[view.environment.styleRef]:[];
     if(!id)return catalog.resolve(...layers);

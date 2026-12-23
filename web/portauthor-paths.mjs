@@ -116,9 +116,47 @@ export function installPaths(I,provide){
       typeof key==='number'&&I.pathNumber(key)))))throw Error('Invalid edit path');
     return path;
   }
+  const kindOf=format=>I.storyKind(text(format))||undefined;
+  const storyPath=(value,json=false)=>{
+    const path=text(value);
+    return I.storyPath(path.length,!!path.trim(),json,path.slice(-5).toLowerCase());
+  };
+  const jsonPath=value=>storyPath(value,true);
+  function storyEntries(map,valid,section){
+    const names=record(map)&&Object.keys(map);
+    if(!names||!I.storySection(names)||!names.every(key=>valid(map[key])))
+      throw new TypeError('Invalid story exchange '+section);
+    return names.length;
+  }
+  // Sparse lists skip holes in every(), but Set counts undefined once.
+  const files=(values,assets)=>Array.isArray(values)&&I.storyFileCount(values.length,assets)&&
+    I.storyFiles(values.length,new Set(values).size,values.flatMap(path=>[jsonPath(path)]));
+  function validate(manifest){
+    const kind=kindOf(manifest?.format);
+    if(!kind||!record(manifest)||!I.storyHeader(kind,Object.keys(manifest),
+        typeof manifest.version==='number'?manifest.version:0,text(manifest.id),
+        manifest.revision==null?1:typeof manifest.revision==='number'?manifest.revision:0))
+      throw new TypeError('Expected a version 1 story pack or run recipe with an ID and positive revision');
+    const {inputs={},media={}}=manifest;
+    storyEntries(inputs,value=>storyPath(value),'inputs');
+    storyEntries(media,value=>storyPath(value),'media');
+    if(kind==='story-pack'){
+      const {documents=[],templates={},assets={},assetPacks=[],assetRegistry}=manifest;
+      if(!files(documents,false))throw new TypeError('Story pack needs up to 32 distinct story document files');
+      const count=storyEntries(templates,jsonPath,'templates');
+      if(!I.storySources(documents.length,count))throw new TypeError('Story pack needs story documents or templates');
+      const pinned=storyEntries(assets,validRef,'pinned assets');
+      if(!I.storyRegistry(pinned,assetRegistry!==undefined,jsonPath(assetRegistry),files(assetPacks,true)))
+        throw new TypeError('Story pack assets need a locked registry or distinct native asset-pack files');
+    }else if(!I.storyRun(jsonPath(manifest.events),manifest.pack!==undefined,jsonPath(manifest.pack),
+        manifest.recording!==undefined,jsonPath(manifest.recording)))
+      throw new TypeError('Story run needs an event log and optional story pack and native recording files');
+    return manifest;
+  }
+  const storyExchange={kindOf,validate};
   const assetReferences={compile,isRef,validRef,validSlots,visual,restoreScene,key,localFile};
   const projectBundles={resolvePath,mapAtlasImages};
-  for(const [domain,methods] of Object.entries({assetReferences,projectBundles}))
+  for(const [domain,methods] of Object.entries({assetReferences,projectBundles,storyExchange}))
     for(const [name,fn] of Object.entries(methods))
       provide('KIT.authoring.'+domain+'.'+name,fn,{partial:['visual','restoreScene'].includes(name)});
   return {selector,assetReferences,projectBundles};

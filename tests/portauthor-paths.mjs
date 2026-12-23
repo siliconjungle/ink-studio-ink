@@ -82,5 +82,24 @@ const shared=atlas.metadata.cels.transitions;
 const mapped=api.mapAtlasImages({metadata:{cels:{transitions:shared,silhouettes:shared}},images:{}},x=>x+1);
 assert.notEqual(mapped.metadata.cels.transitions[0].frames,mapped.metadata.cels.silhouettes[0].frames);
 api.mapAtlasImages(atlas,()=>{throw Error('cancel')});
-assert.equal(covered.size,12);
+const pack={format:'ink-studio/story-pack',version:1,id:'Market.night',documents:['story.JSON']};
+const run={format:'ink-studio/story-run',version:1,id:'run',events:'events.json'};
+for(const format of [pack.format,run.format,'pack',null,1,undefined])api.kindOf(format);
+const names=count=>Object.fromEntries(Array.from({length:count},(_,i)=>['k'+i,'asset.json']));
+const files=count=>Array.from({length:count},(_,i)=>'asset'+i+'.json');
+for(const item of [pack,run,{...pack,assetRegistry:'registry.json',assets:{gate:ref},assetPacks:['a.json','b.json']},
+  {...pack,documents:[],templates:{rain:'template.json'},media:{bg:'bg.png'},inputs:{team:'team.dat'}},
+  {...run,pack:'package.json',recording:'replay.json',revision:2}])
+  assert.equal(api.validate(item),item);
+for(const patch of [{format:'x'},{id:'1gate'},{id:'x'.repeat(100)},{id:'x'.repeat(101)},
+  {id:'__proto__'},{id:'constructor'},{id:'g💡'},{revision:null},{revision:1.2},{revision:'1'},{version:2},
+  {inputs:names(257)},{media:{clip:' '}},{inputs:{path:'a'.repeat(4096)}},{inputs:{path:'a'.repeat(4097)}},
+  {documents:files(32)},{documents:files(33)},{documents:[]},{documents:['a.json','a.json']},
+  {templates:names(33)},{templates:{rain:'template'}},{assetPacks:files(129)},{assetPacks:['a.json','a.json']},
+  {assets:{rig:ref}},{assets:{rig:{...ref,revision:0}}},{events:'events.json'},{assetRegistry:null}])
+  api.validate({...pack,...patch});
+for(const patch of [{events:null},{pack:'x'},{recording:1},{templates:{}},{media:[]},{inputs:{'bad name':'x'}}])
+  api.validate({...run,...patch});
+api.validate(null);
+assert.equal(covered.size,14);
 report();

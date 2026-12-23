@@ -90,29 +90,21 @@ export function meshContacts(module,freeze){
     return result;
   }
 
+  const units=text=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i));
   function intersections(a,b,{maxPairs=1000000}={}){
     check(indexes.has(a)&&indexes.has(b)&&Number.isSafeInteger(maxPairs)&&maxPairs>=1&&maxPairs<=10000000,
       'Contact intersections need mesh indices and a valid pair budget');
-    const left=indexes.get(a),right=indexes.get(b),groups=new Map();
+    const left=indexes.get(a),right=indexes.get(b);
     const {segments,exceeded}=I.intersections(left.data,right.data,maxPairs);
     check(!exceeded,'Contact intersections exceed their pair budget');
-    for(const s of segments){
-      const key=JSON.stringify([left.groups[s.left].surface,right.groups[s.right].surface]);
-      if(!groups.has(key))groups.set(key,{points:new Map(),links:[]});
-      const {points,links}=groups.get(key);
-      const start=coords(s.keyA).join(','),end=coords(s.keyB).join(',');
-      if(!points.has(start))points.set(start,coords(s.a));
-      if(!points.has(end))points.set(end,coords(s.end));
-      links.push([start,end]);
-    }
-    const out=[];
-    for(const [key,{points,links}] of groups){
-      const [surfaceA,surfaceB]=JSON.parse(key);
-      const keys=[...points.keys()].sort(),ids=new Map(keys.map((key,i)=>[key,i]));
-      const paths=I.stitch(keys.length,links.map(([a,b])=>({a:ids.get(a),b:ids.get(b)})));
-      for(const path of paths)out.push({surfaceA,surfaceB,points:path.map(i=>points.get(keys[i]))});
-    }
-    return out;
+    // Serialize dynamic Studio surface labels and JS numeric point keys.
+    const labels=segments.map(s=>JSON.stringify([left.groups[s.left].surface,right.groups[s.right].surface]));
+    const keys=segments.flatMap(s=>[units(coords(s.keyA).join(',')),units(coords(s.keyB).join(','))]);
+    const points=segments.flatMap(s=>[coords(s.a),coords(s.end)]);
+    return I.routes(labels.map(units),keys).flatMap(({surface,paths})=>{
+      const [surfaceA,surfaceB]=JSON.parse(labels[surface]);
+      return paths.map(path=>({surfaceA,surfaceB,points:path.map(i=>points[i])}));
+    });
   }
   function clipCurve(points,solids){
     check(Array.isArray(points)&&points.length>=2&&points.length<=4097&&points.every(valid),
@@ -120,7 +112,7 @@ export function meshContacts(module,freeze){
     check(Array.isArray(solids)&&solids.length<=4096&&solids.every(s=>indexes.has(s?.index)&&typeof s.id==='string'&&s.id),
       'Curve clipping needs a bounded list of indexed solids with ids');
     const rows=solids.map(s=>({index:indexes.get(s.index).data,boundary:s.boundaryInside===undefined||!!s.boundaryInside}));
-    const names=solids.map(({id})=>Array.from({length:id.length},(_,i)=>id.charCodeAt(i)));
+    const names=solids.map(({id})=>units(id));
     return I.clipCurve(points.map(point),rows,names).map(row=>({points:row.points.map(coords),
       start:[row.first,row.lo],end:[row.last,row.hi],after:row.after.map(i=>solids[i].id)}));
   }

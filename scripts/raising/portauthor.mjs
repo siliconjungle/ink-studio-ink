@@ -1825,7 +1825,7 @@ export function installPackages(I,original,provide,data,catalog){
   const A={assets,looks,physicalMaterials:catalog.physicalMaterials,environments:catalog.environments};
 `+packs+`  const assetPacks={create,manifest,bundle,merge,reviseFamily,reviseLook,reviseEnvironment,savePaletteLook};
   provide('KIT.authoring.assets',assets,{partial:true});
-  provide('KIT.authoring.styles.resolve',styleResolver(I,original('KIT')),{partial:true});
+  provide('KIT.authoring.styles.resolve',styleResolver(I,original('KIT'),data.documentView),{partial:true});
   for(const [domain,methods] of Object.entries({assetPacks,looks}))
     for(const [name,fn] of Object.entries(methods))
       provide('KIT.authoring.'+domain+'.'+name,fn,{partial:name!=='override'});
@@ -2487,6 +2487,359 @@ export function installBrushes(functions,K,provide,services=K.authoring){
     }
   }
   return A;
+}
+`);
+}
+
+{
+  // Keep Studio's method descriptors, callbacks, journaling and error strings.
+  // Lower record ownership, dependency closure and history decisions to Ink.
+  const file='p23-authoring-document';
+  const setup=portion(file,'  const FORMAT =','  const { clone: json');
+  const utilities=adapterSection(file,'  const documentSnapshots =','  function validate(spec)',[
+    [['  const documentSnapshots =','  const same ='],
+      `  if(!viewCaches.has(host))viewCaches.set(host,{documentSnapshots:new WeakSet(),validatedViews:new WeakSet()});
+  const {documentSnapshots,validatedViews}=viewCaches.get(host);
+`],
+    [['  const derivedId =','  const record ='],"  const idOK=id=>typeof id==='string'&&I.named(id);\n"]
+  ]);
+  const views=adapterSection(file,'  function documentView(', '  function buildRecord(',[
+    [['    if (documentSnapshots.has(spec)) {','    const value = freeze(read(spec))'],
+      `    const action=viewState(spec);
+    if(action){
+      if(action===1){
+        validate(spec);
+        validatedViews.add(spec);
+      }
+      return spec;
+    }
+`],
+    [['    if (!record(metadata)',"      throw new Error('Invalid document view patch')"],
+      `    const array=Array.isArray(removed);
+    if(!I.validPatch(!!record(metadata),!!record(upserts),!!metadata&&own(metadata,'entities'),array,
+        array?removed.flatMap(id=>[text(id)]):[]))
+`],
+    [['    const entities = { ...before.entities','    const next = freeze(validate('],
+      `    const incoming=json(upserts),erased=new Set(removed);
+    const keys=[...new Set([...Object.keys(before.entities),...Object.keys(incoming)])];
+    const writes=I.patchWrites(keys.map(key=>({incoming:own(incoming,key),removed:erased.has(key)})));
+    const entities=Object.fromEntries(writes.map(({index,action})=>{
+      const id=keys[index];
+      return [id,(action?incoming:before.entities)[id]];
+    }));
+`]
+  ]);
+  const derive=adapterSection(file,'  function buildRecord(', '  A.data = {',[
+    [['    const doomed = new Set(ids);','  }\n  function deriveRecords'],
+      `    if(!ids.length)return [];
+    const keys=Object.keys(entities),index=new Map(keys.map((key,i)=>[key,i]));
+    const slot=id=>index.get(id)??keys.length;
+    const links=keys.map(key=>{
+      const e=entities[key];
+      return {parent:slot(e.parent),anchor:slot(e.anchor?.host),owner:slot(e.derived?.owner)};
+    });
+    return I.cascade(links,ids.map(slot)).map(i=>keys[i]);
+`],
+    [['      if (!idOK(key) || seen.has(key))','      const fields = Object.assign('],
+      `      const valid=idOK(key)&&!seen.has(key);
+      const id=valid?derivedId(ownerId,rule,key):undefined;
+      const old=valid&&state.entities[id];
+      const action=I.generation(text(key),seen.has(key),!!(valid&&owner.overrides.suppressed?.[slot(rule,key)]),!!old,!!old?.derived);
+      if(!action)throw new Error('Missing or duplicate generated key: '+key);
+      seen.add(key);
+      if(action===1)continue;
+`],
+    ['      if (old) {','      if (action===3) {'],
+    [['    erase(\n      Object.values(state.entities)', '    return result;\n  }\n  // Pure procedural'],
+      `    const rows=Object.values(state.entities);
+    const retired=I.obsolete(rows.map(e=>({owner:e.derived?.owner===ownerId,rule:e.derived?.rule===rule,wanted:wanted.has(e.id)})));
+    erase(retired.map(i=>rows[i].id));
+`],
+    ['  A.projectDerived =','  const projectDerived ='],
+    [['    const changed = [];\n    for (const id of new Set(', '  }\n  A.data = {'],
+      `    const ids=[...new Set([...Object.keys(before.entities),...Object.keys(after.entities)])];
+    return I.changedKeys(ids.map(id=>same(before.entities[id],after.entities[id]))).map(i=>ids[i]).sort();
+`]
+  ]);
+  const document=adapterSection(file,'  A.document =','})(KIT);',[
+    ['  A.document =','  const document ='],
+    ['!Number.isSafeInteger(limit) || limit < 0','!I.validCounter(num(limit))'],
+    ['!Number.isSafeInteger(backups) || backups < 0','!I.validCounter(num(backups))'],
+    ['journal.length ? journal[journal.length - 1].serial + 1 : 1','I.nextSerial(journal.at(-1)?.serial??0)'],
+    ['journal.concat([item]).slice(-binding.backups - 1)','journal.concat([item]).slice(I.backupStart(journal.length+1,binding.backups))'],
+    ['entries.slice(-backups - 1)','entries.slice(I.backupStart(entries.length,backups))'],
+    ["!Number.isSafeInteger(entry.serial) || entry.serial <= last || entry.id !== 'save-' + entry.serial",
+      "!I.serialValid(last,num(entry.serial),entry.id==='save-'+entry.serial)"],
+    [['      if (transaction) {\n        const result = fn();','      return doc.transact(label, fn);'],
+      `      const action=I.editMode(!!transaction,resolving);
+      if(action){
+        const result=fn();
+        if(action===2)sessionChanged();
+        return result;
+      }
+`],
+    [["      if (saved?.format !== 'ink-studio/authoring-session'", "        throw new Error('Invalid authoring session or incompatible history limit')"],
+      `      if(!I.session(text(saved?.format),num(saved?.version),limit,num(saved?.historyLimit),num(saved?.revision),
+          Array.isArray(saved?.undo)?saved.undo.length:-1,Array.isArray(saved?.redo)?saved.redo.length:-1))
+`],
+    [['      if (sameDocument(tx.before, state)) {','      save(tx.label);'],
+      `      const update=I.commit(sameDocument(tx.before,state),limit,past.length,revision);
+      if(!update.changed){
+        sessionChanged();
+        return false;
+      }
+      if(update.save)past.push({label:tx.label,before:tx.before,after:checkpoint(state)});
+      if(update.discard)past.shift();
+      future.length=0;
+      revision=update.revision;
+`],
+    ["!transaction||transaction.scheduled||resolving||typeof resolver!=='function'",
+      "!I.schedule(!!transaction,!!transaction?.scheduled,resolving,typeof resolver==='function')"],
+    ["      if (transaction) throw new Error('Finish the active transaction before ' + type);\n      if (!from.length) return false;",
+      "      const action=I.travel(!!transaction,!!from.length);\n      if(!action)throw new Error('Finish the active transaction before '+type);\n      if(action===1)return false;"],
+    ["      revision++;\n      save(entry.label);","      revision=I.nextSerial(revision);\n      save(entry.label);"],
+    [["        for (const key of ['id', 'type', 'seed', 'derived'])","        const next = merge(e, p);"],
+      `        const key=I.restrictedField(own(p,'id'),own(p,'type'),own(p,'seed'),own(p,'derived'));
+        if(key)throw new Error('Cannot update identity field: '+key);
+`]
+  ]);
+  writeFileSync('web/portauthor-documents.mjs',banner+`
+const text=x=>typeof x==='string'?x:'';
+const num=x=>typeof x==='number'?x:NaN;
+// Share identity across installers using the same Studio data service.
+const viewCaches=new WeakMap();
+export function installDocuments(I,host,{data,validateOwned:validate},provide){
+  const {clone:json,hash,merge,derivedId,validate:read}=data;
+  const {freeze}=host;
+`+setup+utilities+`
+  // Studio editor snapshots live in a private WeakSet. Local snapshots have
+  // their own validation status and remain reusable across transactions.
+  const viewState=value=>I.viewState(documentSnapshots.has(value),host.isDocumentView(value),validatedViews.has(value));
+  const isDocumentView=value=>viewState(value)!==0;
+`+views+derive+document+`
+  const views={isDocumentView,documentView,patchDocumentView};
+  for(const [name,fn] of Object.entries(views))provide('KIT.authoring.data.'+name,fn,{partial:true});
+  provide('KIT.authoring.projectDerived',projectDerived,{partial:true});
+  provide('KIT.authoring.document',document,{partial:true});
+  return {document,projectDerived,...views};
+}
+`);
+}
+
+{
+  const file='p24a-construction-lights',delivery='p23-delivery-helpers';
+  catalog('Fixtures',[
+    ['resolution','(masked,attached,posed)=>masked?0:!attached?1:posed?2:0',[b,b,b]],
+    ['pose','index=>[index*12,index*12+9,index*12+12]',[n]],
+    ['edit','(existing,assigned,empty,parent)=>parent?3:assigned&&!empty?2:!assigned&&existing?1:0',[b,b,b,b]],
+    ['binding','(status,kind)=>status==="bound"&&(kind==="socket"||kind==="bone")',[s,s]],
+    ['fixture','(brush,mounted,aimed)=>!brush||!(mounted||aimed)',[b,b,b]],
+    ['point','value=>Number.isFinite(value)&&Math.abs(value)<=1e8',[n]],
+    ['reference','(present,count,trimmed)=>!present||count<=512&&trimmed',[b,n,b]],
+    ['socketName','(id,socket)=>id+"/"+socket',[s,s]]
+  ],`
+pub fn unit(value:List<f64>)->List<f64> {
+    let magnitude=g.len(value);
+    if !is_finite(magnitude) || magnitude<1e-8f64 {return [];}
+    return g.scale(value,1f64/magnitude);
+}
+pub fn normal(value:List<f64>)->List<f64> {
+    let magnitude=g.len(value);
+    return if magnitude>1e-9f64 {g.normalize(value,magnitude)} else {[0f64,1f64,0f64]};
+}
+fn component(v:List<f64>,i:u32)->f64 {return v.at_or(i,0f64);}
+pub fn localMatrix(r:List<f64>,s:List<f64>)->List<f64> {
+    var small:Bool=false;
+    for n in s {small=small || numeric.abs(n)<1e-8f64;}
+    if small {return [];}
+    let x=g.rot([1f64,0f64,0f64],component(r,0));
+    let y=g.rot([0f64,1f64,0f64],component(r,1));
+    let z=g.rot([0f64,0f64,1f64],component(r,2));
+    return g.mul(g.mul(z,g.mul(y,x)),[component(s,0),0f64,0f64,0f64,component(s,1),0f64,0f64,0f64,component(s,2)]);
+}
+fn columns(x:List<f64>,y:List<f64>,z:List<f64>)->List<f64> {
+    return [component(x,0),component(y,0),component(z,0),component(x,1),component(y,1),component(z,1),
+        component(x,2),component(y,2),component(z,2)];
+}
+pub fn anchorBasis(mode:String,n:List<f64>,tangent:List<f64>,bitangent:List<f64>)->List<f64> {
+    if mode=="upright" {
+        let t=[component(tangent,0),0f64,component(tangent,2)];
+        let up=[0f64,1f64,0f64];
+        let direction=normal(if g.len(t)>1e-8f64 {t} else {g.cross(up,n)});
+        let x=if g.len(direction)<1e-8f64 {[1f64,0f64,0f64]} else {direction};
+        return columns(x,up,g.cross(x,up));
+    }
+    let axis=normal(n);
+    if mode=="normal" {
+        let tangentX=normal(tangent);
+        return columns(tangentX,axis,normal(g.cross(tangentX,axis)));
+    }
+    let right=normal(g.cross(bitangent,axis));
+    return columns(right,g.cross(axis,right),axis);
+}
+record Pose {matrix:List<f64>,position:List<f64>,}
+pub fn composeChain(chain:List<Pose>,origin:Pose)->Pose {
+    var current:Pose=origin;
+    var i:u32=length(chain);
+    for item in chain {
+        i=i-1;
+        let child=chain.at_or(i,item);
+        current=Pose{matrix:g.mul(current.matrix,child.matrix),position:g.add(g.app(current.matrix,child.position),current.position)};
+    }
+    return current;
+}
+pub fn transpose(matrix:List<f64>)->List<f64> {return g.tr(matrix);}
+pub fn elevation(origin:List<f64>,axis:List<f64>,height:f64)->List<f64> {return g.mad(origin,axis,height);}
+fn guide(matrix:List<f64>,up:List<f64>,axis:List<f64>)->List<f64> {
+    var result:List<f64>=[];
+    for hint in [up,[1f64,0f64,0f64],[0f64,1f64,0f64],[0f64,0f64,1f64]] {
+        if length(result)==0 {
+            let vector=normal(g.app(matrix,hint));
+            if g.len(g.cross(vector,axis))>1e-6f64 {result=vector;}
+        }
+    }
+    return result;
+}
+fn lightStatus(mount:Bool,visible:Bool,coincident:Bool)->String {
+    if !mount {return "mount-unavailable";}
+    if !visible {return "target-unavailable";}
+    return if coincident {"coincident-target"} else {"active"};
+}
+record Facing {normal:List<f64>,up:List<f64>,status:String,}
+pub fn facing(matrix:List<f64>,inverse:List<f64>,position:List<f64>,target:List<f64>,direction:List<f64>,up:List<f64>,mount:Bool,visible:Bool)->Facing {
+    let fallback=g.app(g.tr(inverse),direction);
+    let delta=if length(target)>0 {g.sub(target,position)} else {[]};
+    let aligned=length(delta)>0 && g.len(delta)>1e-8f64;
+    let axis=normal(if aligned {delta} else {fallback});
+    return Facing{normal:axis,up:guide(matrix,up,axis),status:lightStatus(mount,visible,length(target)>0 && !aligned)};
+}
+pub fn shadows(rows:List<Bool>,count:u32)->Bool {
+    var result:Bool=false;
+    var i:u32=0;
+    for row in rows {
+        result=result || (i+count>=length(rows) && row);
+        i=i+1;
+    }
+    return result;
+}
+pub fn roles(socket:Bool,marker:Bool,collision:Bool)->List<String> {
+    var out:Buffer<String>=Buffer.empty();
+    if socket {out=out.push("socketId");}
+    if marker {out=out.push("markerId");}
+    if collision {out=out.push("collisionRef");}
+    return out.freeze();
+}
+record Candidate {helper:Bool,hidden:Bool,}
+pub fn delivered(rows:List<Candidate>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if row.helper && !row.hidden {out=out.push(i);}
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn ownerMap(count:u32,groups:List<List<u32>>)->List<u32> {
+    var owners:Buffer<u32>=buffer_fill(count,length(groups));
+    var i:u32=0;
+    for group in groups {
+        for index in group {if index<count {owners=owners.set(index,i);}}
+        i=i+1;
+    }
+    return owners.freeze();
+}
+`,['import "portauthor_space.ink" as g;']);
+  const lights=adapterSection(file,'  const fields =','  A.constructionLights =',[
+    ['K.world.data','worldData'],
+    [['    const length = xyz(value)','  };\n\n  function anchor'],
+      `    const result=xyz(value)&&I.unit(value);
+    if(!result?.length)throw new TypeError(label+' needs a finite, nonzero XYZ direction');
+    return result;
+`],
+    ['V.mad(','I.elevation('],['M.tr(plane.axes.flat())','I.transpose(plane.axes.flat())'],
+    ["binding?.status==='bound' && ['socket','bone'].includes(binding.kind)","I.binding(text(binding?.status),text(binding?.kind))"],
+    ['spec.brushRegion != null && (mount.part || aim?.part)','!I.fixture(spec.brushRegion!=null,!!mount.part,!!aim?.part)'],
+    [['    const attached = samples.slice','  }\n\n  function resolve'],
+      '    return {rows,shadows:I.shadows(samples.map(light=>!!(light.shadows&&light.intensity)),rows.length)};\n'],
+    [['    if (masked) return','    try {\n      return {frame:G.compose(pose,rest)'],
+      `    const action=I.resolution(!!masked,!!part,!!(!masked&&part&&rig?.has(part)));
+    if(action!==2)return {frame:rest,visible:action===1};
+    const [start,middle,end]=I.pose(rig.names.indexOf(part));
+    const pose={matrix:rig.M.subarray(start,middle),position:rig.M.subarray(middle,end)};
+`],
+    [['  function facing(frame, row, target)', '  function bind(world, prepared'],''],
+    [['      const {normal,up,coincident} = facing','      return {id:row.id,status,at:position'],
+      `      const {normal,up,status}=I.facing(Array.from(frame.matrix),Array.from(G.inverse(frame).matrix),
+        Array.from(position),target?Array.from(target):[],row.direction,row.up,!!mount.visible,!aim||!!aim.visible);
+`],
+    ['    let after = fixture === undefined ? before : clone(fixture);\n    if (parent !== undefined) {',
+      `    const edit=I.edit(before!==null,fixture!==undefined,fixture===null,parent!==undefined);
+    let after=edit===0?null:edit===1?before:clone(fixture);
+    if(edit===3){`]
+  ]);
+  const helpers=adapterSection(delivery,'  const roles =','  A.deliveryHelpers =',[
+    ['K.world.data','worldData'],
+    [["        row.collisionRef !== undefined &&", "      throw new TypeError('Invalid delivery helper"],
+      "        !I.reference(row.collisionRef!==undefined,text(row.collisionRef).length,!!text(row.collisionRef).trim()))\n"],
+    ['Number.isFinite(n) && Math.abs(n) <= 1e8',"typeof n==='number'&&I.point(n)"],
+    ['roles.filter(key => row[key] !== undefined)','I.roles(...roles.map(key=>row[key]!==undefined))'],
+    [['    const owners = new Map()', '    function add(id, row'],
+      `    const helpers=[],graph=K.sceneGraph,base=graph.transform();
+    const names=new Map(),groups=[],owners=[];
+    function slot(id){
+      if(!names.has(id))names.set(id,names.size);
+      return names.get(id);
+    }
+    for(const [instanceId,link] of instances){
+      owners.push({instanceId,prefabId:link.instance.prefab});
+      groups.push([...link.solids,...Array.from(link.meshes.values(),row=>row.object)].map(slot));
+    }
+    const ownerIndex=I.ownerMap(names.size,groups);
+`],
+    ['...owners.get(id)','...owners[ownerIndex[names.get(id)]]'],
+    ["name: id + '/' + socketId","name:I.socketName(''+id,socketId)"],
+    ['    for (const solid of spec.solids) if (solid.deliveryHelper !== undefined) {',
+      `    const solids=Array.from(spec.solids);
+    for(const index of I.delivered(solids.map(row=>({helper:row.deliveryHelper!==undefined,hidden:false})))){
+      const solid=solids[index];`],
+    [['    for (const [id, row] of Object.entries(spec.topologyMeshes','    return helpers;'],
+      `    const meshes=Object.entries(spec.topologyMeshes??{});
+    for(const index of I.delivered(meshes.map(([id,row])=>({helper:row.deliveryHelper!==undefined,
+      hidden:!!(row.deliveryHelper!==undefined&&hidden?.meshes.has(id))})))){
+      const [id,row]=meshes[index];
+      add(id,row,meshPlacements.get(id)??base,row.pivot??base.position,row.points);
+    }
+`]
+  ]);
+  const local=adapterSection('p01-procedural-surfaces','  function local(raw)', '  const point = (pose, p)',[
+    [['    if (!vector(t) || !vector(r)', '  }\n  const point = (pose, p)'],
+      `    const matrix=vector(t)&&vector(r)&&vector(s)&&I.localMatrix(Array.from(r,Number),Array.from(s,Number));
+    if(!matrix?.length)throw new Error('Transforms need finite position/rotation and nonzero scale');
+    return {matrix,position:Array.from(t,Number)};
+`]
+  ]);
+  const frames=adapterSection('p25-authoring-bindings','  function worldFrame(', '  A.styles =',[
+    ['P.transforms.local(', 'local('],
+    ['origin = anchoredFrame(anchor(entity.anchor), align);',
+      `const hit=anchor(entity.anchor);
+        origin={matrix:I.anchorBasis(align,Array.from(hit.n),align==='surface'?[]:Array.from(hit.tangent),
+          align==='surface'?Array.from(hit.bitangent):[]),position:Array.from(hit.p)};`],
+    ['return chain.reverse().reduce(P.transforms.combine, origin);',
+      'const pose=I.composeChain(chain,origin);\n    return {R:pose.matrix.map(numberValue),t:pose.position.map(numberValue)};']
+  ]);
+  writeFileSync('web/portauthor-fixtures.mjs',banner+`
+import {numberValue} from './numeric-values.mjs';
+import {numericKernels} from './portauthor-values.mjs';
+const text=value=>typeof value==='string'?value:'';
+export function installFixtures(functions,K,AreaLights,provide,A=K.authoring,worldData=K.world.data,clone=K.procedural.data.clone){
+  const I=numericKernels(functions),G=K.sceneGraph,{freeze}=K.procedural.data;
+  const vector=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+`+local+frames+lights+helpers+`
+  provide('KIT.authoring.worldFrame',worldFrame,{partial:true});
+  const methods={constructionLights:{prepare,bind,plan},deliveryHelpers:{read,collect}};
+  for(const [domain,api] of Object.entries(methods))
+    for(const [name,fn] of Object.entries(api))provide('KIT.authoring.'+domain+'.'+name,fn,{partial:name!=='read'});
+  return {...methods,worldFrame};
 }
 `);
 }

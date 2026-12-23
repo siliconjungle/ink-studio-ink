@@ -225,15 +225,19 @@ const Grid = (function (K) {
       if (edits.length) revision++;
     }
 
-    function advance(steps, work, evolve, direction = 1) {
+    function advance(steps, work, evolve, direction = 1, spec) {
       available();
       check(integer(steps, 1, 10000) && steps * work <= maxWork, 'updates exceed the step budget');
       const end = tick + direction * steps;
       check(integer(end, 0, Number.MAX_SAFE_INTEGER), 'updates would rewind before tick zero or exceed the tick range');
       busy = true;
       try {
-        let next = cells.slice();
-        for (let j = 1; j <= steps; j++) next = evolve(next, tick + direction * j);
+        let next;
+        if(spec)next=blockRun(steps,direction,spec);
+        else {
+          next=cells.slice();
+          for(let j=1;j<=steps;j++)next=evolve(next,tick+direction*j);
+        }
         cells = next;
         tick = end;
         revision++;
@@ -252,13 +256,25 @@ const Grid = (function (K) {
         data.set(I.links(shape,periodic,deltas,start,Math.min(1024,size-start)),start*offsets.length);
       return data;
     }
-    function blockStep(current,phase,table){
-      return Uint8Array.from(I.blocks(shape,periodic,phase,table,Array.from(current),Array.from(locked),Array.from(blocked)));
+    // A reversible transition can be undone without resampling the lattice.
+    // A revision change from any other operation invalidates both endpoints.
+    let inverse;
+    function blockRun(steps,direction,spec){
+      let next;
+      if(inverse?.revision===revision&&inverse.spec===spec&&inverse.steps===steps&&inverse.direction===direction){
+        next=inverse.cells;
+      }else{
+        const phase=direction===1?tick%2:(tick-1)%2;
+        const table=direction===1?spec.forward:spec.backward;
+        next=Uint8Array.from(I.blockRun(shape,periodic,phase,steps,table,cells,locked,blocked));
+      }
+      inverse={revision:revision+1,spec,steps,direction:-direction,cells};
+      return next;
     }
 
     function step(steps = 1, update = rule) {
       const spec = checkRule(update);
-      if (spec?.block) return advance(steps, size, (current, tick) => blockStep(current, (tick - 1) % 2, spec.forward));
+      if (spec?.block) return advance(steps,size,null,1,spec);
       return advance(steps, size * (offsets.length + 1), (current, tick) => {
         const plan=builtins.get(update);
         if(plan)return Uint8Array.from(I.evolve({shape,periodic,deltas},plan,Array.from(current),Array.from(locked),Array.from(blocked)));
@@ -278,7 +294,7 @@ const Grid = (function (K) {
     function back(steps = 1, update = rule) {
       const spec = checkRule(update);
       check(spec?.block, 'rewind needs a reversible block rule');
-      return advance(steps, size, (current, tick) => blockStep(current, tick % 2, spec.backward), -1);
+      return advance(steps,size,null,-1,spec);
     }
 
     // The overlap excludes the cell being updated, so locks provide evidence instead of self-coupling.

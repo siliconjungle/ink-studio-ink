@@ -365,7 +365,7 @@ export function installPackages(I,original,provide,data,catalog){
   }
   const assetPacks={create,manifest,bundle,merge,reviseFamily,reviseLook,reviseEnvironment,savePaletteLook};
   provide('KIT.authoring.assets',assets,{partial:true});
-  provide('KIT.authoring.styles.resolve',styleResolver(I,original('KIT')),{partial:true});
+  provide('KIT.authoring.styles.resolve',styleResolver(I,original('KIT'),data.documentView),{partial:true});
   for(const [domain,methods] of Object.entries({assetPacks,looks}))
     for(const [name,fn] of Object.entries(methods))
       provide('KIT.authoring.'+domain+'.'+name,fn,{partial:name!=='override'});

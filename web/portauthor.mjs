@@ -1,3 +1,5 @@
+import {installFixtures} from './portauthor-fixtures.mjs';
+import {installDocuments} from './portauthor-documents.mjs';
 import {installBrushes} from './portauthor-brushes.mjs';
 import {installLayout} from './portauthor-layout.mjs';
 import {installHybrid} from './portauthor-hybrid.mjs';
@@ -20,14 +22,15 @@ import {geometry,wrapEdits} from './portauthor-geometry.mjs';
 import {installTiles} from './portauthor-tiles.mjs';
 
 export function install({ink,provide,original}){
-  const K=original('KIT'),records=installRecords(ink('portauthor_records'),provide);
+  const K=original('KIT'),recordKernels=ink('portauthor_records'),records=installRecords(recordKernels,provide);
+  const views=installDocuments(recordKernels,K.authoring.data,records,provide);
+  records.data.documentView=views.documentView;
   installMeshes(ink('portauthor_pixels'),K,provide,records.data,original);
   installRevisions(ink('portauthor_revisions'),K,provide);
   const catalog=installCatalog(ink('portauthor_catalog'),original,provide,records.data);
   installHybrid(ink('portauthor_hybrid'),original,provide);
   installPackages(ink('portauthor_packages'),original,provide,records.data,catalog);
   installCache(ink('portauthor_cache'),provide);
-  installGroups(ink('portauthor_groups'),K.authoring,records.data,provide);
   const paths=installPaths(ink('portauthor_paths'),provide);
   records.world.selector=paths.selector;
   installPropertyPlan(ink('portauthor_records'),K,records,provide);
@@ -49,6 +52,8 @@ export function install({ink,provide,original}){
     world:{data:records.world},diorama:{solidBounds:K.diorama.solidBounds,solidFrames:{inverse:prefabs.inverse}}};
   Object.assign(services,installCore({ink,provide,original},sheets,prefabs,localKit),{tilesets:sheets});
   installLayout(ink('portauthor_layout'),K,provide,services);
+  const {worldFrame}=installFixtures(ink('portauthor_fixtures'),K,original('AreaLights'),provide,services,records.world,records.data.clone);
+  installGroups(ink('portauthor_groups'),{data:{freeze:K.authoring.data.freeze,documentView:views.documentView},worldFrame},records.data,provide);
   services.sceneLayers=installEdits(ink('portauthor_edits'),localKit,provideTile,services);
   installBrushes(ink('portauthor_brushes'),K,provide,{...services,...tiles,
     meshTopologyScene:K.authoring.meshTopologyScene,assetReferences:paths.assetReferences});

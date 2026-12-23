@@ -1,3 +1,5 @@
+import {installStreams} from './portmusic-streams.mjs';
+import {installWav} from './portmusic-wav.mjs';
 import {installForm} from './portmusic-form.mjs';
 import {installRoutes} from './portmusic-routes.mjs';
 import {installPerformance} from './portmusic-performance.mjs';
@@ -183,6 +185,8 @@ for(const base of ['KIT.music.production','KIT.procedural.musicProduction']){
 }
 export function install({ink,provide:register,original,load}){
   const provide=(path,fn,options)=>register(path,fn,mixed.has(path)?{partial:true}:options);
+  installStreams(ink('portmusic_streams'),provide,load);
+  installWav(ink('portmusic_wav'),provide);
   installForm(ink('portmusic_form'),provide,load);
   installRoutes(ink('portmusic_routes'),provide,load);
   installPerformance(ink('portmusic_performance'),provide,load);

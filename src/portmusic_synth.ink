@@ -24,27 +24,27 @@ return number.add(number.add(number.multiply(web_local_8,web_local_6),web_local_
 }
 
 pub fn sine(web_local_0:f64,web_local_1:f64)->f64 {
-let web_local_2:f64=number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904));
+let web_local_2:f64=number.multiply(3.141592653589793f64,2f64);
 let web_local_3:f64=number.subtract(web_local_0,floor(web_local_0));
 return numeric.sin(number.multiply(web_local_2,web_local_3));
 }
 
 pub fn triangle(web_local_0:f64,web_local_1:f64)->f64 {
-let web_local_2:f64=number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904));
+let web_local_2:f64=number.multiply(3.141592653589793f64,2f64);
 let web_local_3:f64=number.subtract(web_local_0,floor(web_local_0));
-return number.subtract(f64_from_bits(4607182418800017408),number.multiply(f64_from_bits(4616189618054758400),numeric.abs(number.subtract(web_local_3,f64_from_bits(4602678819172646912)))));
+return number.subtract(1f64,number.multiply(4f64,numeric.abs(number.subtract(web_local_3,0.5f64))));
 }
 
 pub fn saw(web_local_0:f64,web_local_1:f64)->f64 {
-let web_local_2:f64=number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904));
+let web_local_2:f64=number.multiply(3.141592653589793f64,2f64);
 let web_local_3:f64=number.subtract(web_local_0,floor(web_local_0));
-return number.subtract(number.multiply(web_local_3,f64_from_bits(4611686018427387904)),f64_from_bits(4607182418800017408));
+return number.subtract(number.multiply(web_local_3,2f64),1f64);
 }
 
 pub fn pulse(web_local_0:f64,web_local_1:f64)->f64 {
-let web_local_2:f64=number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904));
+let web_local_2:f64=number.multiply(3.141592653589793f64,2f64);
 let web_local_3:f64=number.subtract(web_local_0,floor(web_local_0));
-return choose((web_local_3<web_local_1),f64_from_bits(4607182418800017408),number.negate(f64_from_bits(4607182418800017408)));
+return choose((web_local_3<web_local_1),1f64,number.negate(1f64));
 }
 
 pub fn coefficients(web_local_0:f64,web_local_1:f64,web_local_2:f64)->List<f64> {

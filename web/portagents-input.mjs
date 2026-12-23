@@ -1,7 +1,7 @@
 import {midiDecoder} from './portagents-midi.mjs';
 // Adapted from puia, puib and puic. Keep exact BigInt time pairs and
 // immutable Studio media objects on the host side of the scalar ABI.
-export function input(I,K){
+export function input(I,K,load){
   const W=K.world,P=K.procedural,T=P.takeTime,A=P.mediaGraph;
   const {copy}=W.data,{freeze,hash}=P.data;
   const id=name=>typeof name==='string'&&I.id(name);
@@ -12,7 +12,7 @@ export function input(I,K){
   const integer=(n,lo,hi)=>typeof n==='number'&&I.integer(n,lo,hi);
   const finite=Number.isFinite;
   const format='ink-studio/input-score',planFormat='ink-studio/input-compile-plan';
-  const maxEvents=48000,maxChannels=1024,maxControls=100000,zero=T.read(0);
+  const maxEvents=48000,maxChannels=1024,maxControls=100000,zero=[0n,1n];
   const channelId=name=>typeof name==='string'&&I.channelId(name);
   const revision=n=>typeof n==='number'&&I.revision(n);
 
@@ -150,7 +150,9 @@ export function input(I,K){
         },
         warn(warning){if(warnings.length<512)warnings.push({source:name,...warning});}
       };
-      const extent=offset((kind==='text'||kind==='ipa'?W.inputPhonemes.compile:adapters[kind])(source,emit));
+      const adapter=kind==='text'||kind==='ipa'?
+        load('KIT.world.inputPhonemes.compile'):adapters[kind];
+      const extent=offset(adapter(source,emit));
       if(T.compare(extent,stop)>0)stop=extent;
       sources[name]={kind,...stamp(shift,'offset','offsetTimecode'),importedEvents:keying.size};
     }

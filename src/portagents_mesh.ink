@@ -297,3 +297,57 @@ pub fn clipCurve(points:List<r.Point>,input:List<Solid>,names:List<List<u32>>)->
     return runs.map(fn(run)=>Run{points:run.points,first:run.first,lo:run.lo,last:run.last,hi:run.hi,
         after:run.after.map(fn(i)=>ids.at_or(i,0))});
 }
+
+// Preserve first occurrence of every surface pair and endpoint, even when
+// several differently rounded intersections share an endpoint key.
+record Route {surface:u32,paths:List<List<u32>>,}
+record Nodes {source:List<u32>,ids:List<u32>,}
+fn sameKey(a:List<u32>,other:List<u32>)->Bool {
+    if length(a)!=length(other) {return false;}
+    return repeat_until(length(a),true,fn(ok)=>!ok,fn(i)=>fn(ok)=>a.at_or(i,0)==other.at_or(i,0));
+}
+fn nodes(keys:List<List<u32>>,refs:List<u32>)->Nodes {
+    var ids:Buffer<u32>=buffer_fill(length(keys),0);
+    var source:Buffer<u32>=Buffer.empty();
+    var prior:List<u32>=[];
+    var count:u32=0;
+    for i in lexical.order(keys) {
+        let key=keys.at_or(i,[]);
+        if count==0||!sameKey(prior,key) {
+            count=count+1;
+            source=source.push(refs.at_or(i,0));
+            prior=key;
+        }
+        ids=ids.set(i,count-1);
+    }
+    return Nodes{source:source.freeze(),ids:ids.freeze()};
+}
+fn route(segments:List<u32>,keys:List<List<u32>>)->Route {
+    var refs:Buffer<u32>=Buffer.empty();
+    for i in segments {refs=refs.push(i*2).push(i*2+1);}
+    let values=refs.freeze();
+    let points=nodes(values.map(fn(i)=>keys.at_or(i,[])),values);
+    let links=segments.map_indexed(fn(i)=>fn(unused)=>contour.Link{a:points.ids.at_or(i*2,0),b:points.ids.at_or(i*2+1,0)});
+    let paths=stitch(length(points.source),links);
+    return Route{surface:segments.at_or(0,0),paths:paths.map(fn(path)=>path.map(fn(i)=>points.source.at_or(i,0)))};
+}
+pub fn routes(surfaces:List<List<u32>>,keys:List<List<u32>>)->List<Route> {
+    var grouped:Buffer<Route>=buffer_fill(length(surfaces),Route{surface:0,paths:[]});
+    var prior:List<u32>=[];
+    var group:Buffer<u32>=Buffer.empty();
+    for i in lexical.order(surfaces) {
+        let key=surfaces.at_or(i,[]);
+        if !sameKey(prior,key)&&length(prior)>0 {
+            let r0=route(group.freeze(),keys);
+            grouped=grouped.set(r0.surface,r0);
+            group=Buffer.empty();
+        }
+        group=group.push(i);
+        prior=key;
+    }
+    if length(prior)>0 {
+        let last=route(group.freeze(),keys);
+        grouped=grouped.set(last.surface,last);
+    }
+    return grouped.freeze().filter(fn(row)=>length(row.paths)>0);
+}

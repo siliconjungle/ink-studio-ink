@@ -407,6 +407,11 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// kf-creature.js scl
+pub fn creature_scale(web_local_0:f64,web_local_1:f64,web_local_2:f64)->List<f64> {
+return [web_local_0,f64_from_bits(0),f64_from_bits(0),f64_from_bits(0),web_local_1,f64_from_bits(0),f64_from_bits(0),f64_from_bits(0),web_local_2];
+}
+
 // kn-frame-splats.js palette
 pub fn frame_color(web_local_0:List<f64>)->f64 {
 return number.add(number.add(vectors.atNumber(web_local_0,0),number.multiply(vectors.atNumber(web_local_0,1),f64_from_bits(4643211215818981376))),number.multiply(vectors.atNumber(web_local_0,2),f64_from_bits(4679240012837945344)));

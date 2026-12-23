@@ -70,6 +70,11 @@ raise('kit/par-effects-raster-patches',{clipBlock:undefined},src=>{
   return src+'\nfunction clipBlock(x,y,w,h,u,v,width,height,dw,dh){'+clip+
     'return [dx,dy,left,right,top,bottom];}';
 });
+// Keep the irradiance and falloff expressions in lockstep with Studio.
+raise('kit/par-effects-raster-relight',{luma:undefined,lightWeight:undefined},src=>{
+  const weight=src.match(/const weight=(strength[^;]+);/)[1];
+  return src+'\nfunction lightWeight(strength,facing,distance,radius){return '+weight+';}';
+});
 // Scalarize one RGB triplet per iteration of the native craft scan.
 raise('pixel-craft',{colOf:undefined,lumOf:undefined},src=>src
   .replaceAll('(rgb, i) =>','(r, g, b) =>')

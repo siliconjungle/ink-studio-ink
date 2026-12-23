@@ -77,7 +77,9 @@ export function recordServices(I){
   }
   const derivedId=(owner,rule,key)=>I.derived(...[owner,rule,key].map(encodeURIComponent));
   function validate(spec){
-    const doc=clone(typeof spec==='string'?JSON.parse(spec):spec);
+    return validateOwned(clone(typeof spec==='string'?JSON.parse(spec):spec));
+  }
+  function validateOwned(doc){
     if(!doc||doc.format!=='ink-studio/authoring')throw Error('Not an ink-studio authoring document');
     if(doc.version!==1)throw Error('Unsupported authoring document version: '+doc.version);
     if(!I.identity(text(doc.id),numeric(doc.seed),numeric(doc.nextId)))throw Error('Invalid document identity, seed or nextId');
@@ -183,6 +185,6 @@ export function recordServices(I){
     });
     return {values:Object.fromEntries(values),differences};
   }
-  return {schema,data:{clone,merge,hash,derivedId,validate},
+  return {schema,validateOwned,data:{clone,merge,hash,derivedId,validate},
     customProperties:{project,validate:validateProperties,resolve,patchMap,stored,combine},world:{id,record,equal,own}};
 }

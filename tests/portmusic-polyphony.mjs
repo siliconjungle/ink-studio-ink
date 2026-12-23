@@ -36,4 +36,29 @@ for(const options of [{sampleRate:8000,stems:true,end:.19},{sampleRate:8000,star
   assert.deepEqual(b.error,a.error);
   if(a.value){near(a.value,b.value,'pcm',0);assert.deepEqual(b.value,a.value);}
 }
+// Exercise the short, tone-only mix independently of the stem/percussion path.
+function tones(f,frames,windows,stems=false){
+  const voices=['sine','pulse','saw'].map((shape,i)=>({id:'v'+i,instrument:'tone',shape,duty:.46,
+    gain:.3,pan:i-1,harmonics:[[2,.1],[3,.04]]}));
+  const tracks=voices.map((_,i)=>[{onset:0,frequency:220+i*110}]);
+  const calls=[];
+  const score={voices,tracks,end:frames/8000,
+    fadeEnd(t){calls.push(t);return windows?1-t:1;},
+    windows(v){calls.push(v.id);return windows?[{start:.001,end:.011},{start:.016,end:.4}]:null;},
+    hitLevel(w,t){calls.push(w.end);return t-w.start;},
+    voiceAt(row,t,state){
+      calls.push(row.frequency);
+      state.frequency=row.frequency;
+      state.phase=(t*row.frequency)%1;
+      state.level=windows&&t>.24?0:.7;
+      return state;
+    }};
+  return {output:f(score,{sampleRate:8000,stems}),calls};
+}
+for(const [frames,windows,stems] of [[1024,false,false],[1024,false,true],[2113,true,false],[4097,false,false]]){
+  const a=tones(ref,frames,windows,stems),b=tones(render,frames,windows,stems);
+  assert.deepEqual(b.calls,a.calls);
+  near(a.output,b.output,'three voices',0);
+  assert.deepEqual(b.output,a.output);
+}
 report();

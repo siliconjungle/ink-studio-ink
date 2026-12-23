@@ -261,3 +261,117 @@ pub fn entity(e:Entity)->u32 {
     if !e.owner {return 8;}
     return if e.stable {0} else {9};
 }
+
+// Document views keep their JS identities. 0 requests a detached clone,
+// 1 validates an editor snapshot in place and 2 reuses a validated view.
+pub fn viewState(local:Bool,external:Bool,validated:Bool)->u32 {
+    if !local && !external {return 0;}
+    return if validated {2} else {1};
+}
+pub fn validPatch(metadata:Bool,upserts:Bool,entities:Bool,removed:Bool,ids:List<String>)->Bool {
+    var ok:Bool=metadata && upserts && !entities && removed;
+    for id in ids {ok=ok && named(id);}
+    return ok;
+}
+// Preserve key order for replacements. Removals win over simultaneous upserts.
+record Edit {incoming:Bool,removed:Bool,}
+pub fn patchWrites(rows:List<Edit>)->List<Write> {
+    var writes:Buffer<Write>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if !row.removed {writes=writes.push(Write{index:i,action:if row.incoming {1} else {0}});}
+        i=i+1;
+    }
+    return writes.freeze();
+}
+pub fn changedKeys(same:List<Bool>)->List<u32> {
+    var changes:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for equal in same {
+        if !equal {changes=changes.push(i);}
+        i=i+1;
+    }
+    return changes.freeze();
+}
+pub fn generation(key:String,seen:Bool,suppressed:Bool,existing:Bool,derivedChild:Bool)->u32 {
+    if !named(key) || seen {return 0;}
+    if suppressed || (existing && !derivedChild) {return 1;}
+    return if existing {3} else {2};
+}
+record Generated {owner:Bool,rule:Bool,wanted:Bool,}
+pub fn obsolete(rows:List<Generated>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if row.owner && row.rule && !row.wanted {out=out.push(i);}
+        i=i+1;
+    }
+    return out.freeze();
+}
+// Like Studio, discover dependents in successive insertion-order sweeps.
+// A forward edge may resolve in the current sweep, a back edge in the next.
+record Cascade {seen:Buffer<Bool>,order:Buffer<u32>,dirty:Bool,}
+record Links {parent:u32,anchor:u32,owner:u32,}
+fn sweep(rows:List<Links>,state:Cascade)->Cascade {
+    var seen:Buffer<Bool>=state.seen;
+    var order:Buffer<u32>=state.order;
+    var dirty:Bool=false;
+    var i:u32=0;
+    for row in rows {
+        if !seen.at_or(i,false) && (seen.at_or(row.parent,false) || seen.at_or(row.anchor,false) || seen.at_or(row.owner,false)) {
+            seen=seen.set(i,true);
+            order=order.push(i);
+            dirty=true;
+        }
+        i=i+1;
+    }
+    return Cascade{seen:seen,order:order,dirty:dirty};
+}
+pub fn cascade(rows:List<Links>,roots:List<u32>)->List<u32> {
+    var seen:Buffer<Bool>=buffer_fill(length(rows),false);
+    var order:Buffer<u32>=Buffer.empty();
+    for root in roots {
+        if !seen.at_or(root,true) {
+            seen=seen.set(root,true);
+            order=order.push(root);
+        }
+    }
+    let start=Cascade{seen:seen,order:order,dirty:length(roots)>0};
+    let end=repeat_until(length(rows),start,fn(state)=>!state.dirty,fn(step)=>fn(state)=>sweep(rows,state));
+    return end.order.freeze();
+}
+pub fn restrictedField(id:Bool,kind:Bool,seed:Bool,derivedField:Bool)->String {
+    if id {return "id";}
+    if kind {return "type";}
+    if seed {return "seed";}
+    return if derivedField {"derived"} else {""};
+}
+pub fn validCounter(n:f64)->Bool {
+    return is_finite(n) && n>=0f64 && n<=9007199254740991f64 && floor(n)==n;
+}
+pub fn session(format:String,version:f64,limit:f64,stored:f64,revision:f64,undo:f64,redo:f64)->Bool {
+    return format=="ink-studio/authoring-session" && version==1f64 && limit==stored &&
+        validCounter(revision) && undo>=0f64 && redo>=0f64 && undo+redo<=limit;
+}
+pub fn schedule(active:Bool,pending:Bool,resolving:Bool,callable:Bool)->Bool {
+    return active && !pending && !resolving && callable;
+}
+pub fn editMode(active:Bool,resolving:Bool)->u32 {
+    if !active {return 0;}
+    return if resolving {1} else {2};
+}
+record Commit {changed:Bool,save:Bool,discard:Bool,revision:f64,}
+pub fn commit(unchanged:Bool,limit:f64,count:f64,revision:f64)->Commit {
+    let save=!unchanged && limit>0f64;
+    return Commit{changed:!unchanged,save:save,discard:save && count>=limit,
+        revision:if unchanged {revision} else {revision+1f64}};
+}
+pub fn travel(active:Bool,available:Bool)->u32 {
+    if active {return 0;}
+    return if available {2} else {1};
+}
+pub fn nextSerial(previous:f64)->f64 {return previous+1f64;}
+pub fn backupStart(count:f64,backups:f64)->f64 {return math.max(0f64,count-backups-1f64);}
+pub fn serialValid(previous:f64,current:f64,id:Bool)->Bool {
+    return validCounter(current) && current>previous && id;
+}

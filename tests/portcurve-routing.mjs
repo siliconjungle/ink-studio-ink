@@ -6,7 +6,12 @@ import {installRouting} from '../web/portcurve.mjs';
 
 const {near,report}=suite('terrain, fast marching, adaptive transport, parcels and projected roads');
 const ref=original.KIT.procedural.routes,api={projected:{}},registered=new Set();
-installRouting({ink:k=>({portcurve_routing:routing,portcurve_transport:transport})[k],
+let installing=true;
+const guarded=module=>Object.fromEntries(Object.entries(module).map(([name,fn])=>[name,(...args)=>{
+  assert(!installing,'eager Ink call '+name);
+  return fn(...args);
+}]));
+installRouting({ink:k=>guarded(({portcurve_routing:routing,portcurve_transport:transport})[k]),
   load:key=>key.split('.').reduce((v,k)=>v[k],original),
   provide(path,fn,meta){
     const k=path.split('.').pop(),projected=k==='create';
@@ -17,6 +22,7 @@ installRouting({ink:k=>({portcurve_routing:routing,portcurve_transport:transport
     assert.equal(fn.length,(projected?ref.projected:ref)[k].length);
     (projected?api.projected:api)[k]=fn;
   }});
+installing=false;
 assert.equal(registered.size,8);
 const compare=(name,exercise)=>near(exercise(ref),exercise(api),name,0);
 const unpack=({route,...row})=>({...row,route:route&&[route.length,route.points]});

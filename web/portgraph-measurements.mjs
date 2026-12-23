@@ -13,7 +13,7 @@ function projectionSpec(K,project){
   check(Number.isFinite(length)&&length>0,'Use a scalar, magnitude, component or projection axis');
   return {projection:'axis',axis:K.axis(project,length)};
 }
-function projection(K,project){
+export function projection(K,project){
   const {projection,axis}=projectionSpec(K,project);
   if(projection==='scalar')return v=>v;
   if(projection==='magnitude')return v=>vector(v)?numberValue(K.magnitude(Array.from(v))):null;

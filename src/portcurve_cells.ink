@@ -87,34 +87,45 @@ pub fn links(g:Grid,periodic:Bool,offsets:List<Delta>,start:u32,n:u32)->List<f64
     }
     return out.freeze();
 }
-fn permutation(corners:List<f64>,table:List<u32>,cells:List<u32>,locked:List<u32>,blocked:List<u32>)->u32 {
-    var bits:u32=0;
-    var valid:Bool=true;
-    var k:u32=0;
-    for p in corners {
-        let i=js.uint32(p);
-        if p<0f64 || locked.at_or(i,1)==1 || blocked.at_or(i,1)==1 {valid=false;}
-        bits=bits | wrapping_shl(cells.at_or(i,0),k);
-        k=k+1;
-    }
-    return if valid {table.at_or(bits,0)} else {16};
+record Block {a:u32,b:u32,c:u32,d:u32,}
+record Partition {g:Grid,wrap:Bool,table:List<u32>,locked:List<u32>,blocked:List<u32>,}
+fn free(p:Partition,i:u32)->Bool {return p.locked.at_or(i,1)==0 && p.blocked.at_or(i,1)==0;}
+fn applyBlock(p:Partition,q:Block,cells:List<u32>,output:Buffer<u32>)->Buffer<u32> {
+    if !free(p,q.a) || !free(p,q.b) || !free(p,q.c) || !free(p,q.d) {return output;}
+    let code=cells.at_or(q.a,0)+2*cells.at_or(q.b,0)+4*cells.at_or(q.c,0)+8*cells.at_or(q.d,0);
+    let value=p.table.at_or(code,0);
+    var out:Buffer<u32>=output;
+    out=out.set(q.a,value & 1);
+    out=out.set(q.b,wrapping_shr(value,1) & 1);
+    out=out.set(q.c,wrapping_shr(value,2) & 1);
+    return out.set(q.d,wrapping_shr(value,3) & 1);
 }
-pub fn blocks(g:Grid,periodic:Bool,phase:f64,table:List<u32>,cells:List<u32>,locked:List<u32>,blocked:List<u32>)->List<u32> {
+fn corners(g:Grid,x:u32,y:u32,phase:u32)->Block {
+    let left=if x<phase {g.w-1} else {x-phase};
+    let top=if y<phase {g.h-1} else {y-phase};
+    let right=x+1-phase;
+    let bottom=y+1-phase;
+    return Block{a:top*g.w+left,b:top*g.w+right,c:bottom*g.w+right,d:bottom*g.w+left};
+}
+fn partition(p:Partition,phase:u32,cells:List<u32>)->List<u32> {
     var out:Buffer<u32>=Buffer.empty();
     for v in cells {out=out.push(v);}
-    for y in ids(quot_or(g.h,2,0)) {
-        for x in ids(quot_or(g.w,2,0)) {
-            let a=f64_from_u32(2*x)-phase;
-            let b=f64_from_u32(2*y)-phase;
-            let corners=[target(g,a,b,0f64,periodic),target(g,a+1f64,b,0f64,periodic),target(g,a+1f64,b+1f64,0f64,periodic),target(g,a,b+1f64,0f64,periodic)];
-            let value=permutation(corners,table,cells,locked,blocked);
-            if value<16 {
-                var j:u32=0;
-                for p in corners {out=out.set(js.uint32(p),wrapping_shr(value,j) & 1);j=j+1;}
+    let columns=ids(quot_or(p.g.w,2,0));
+    for y in ids(quot_or(p.g.h,2,0)) {
+        for x in columns {
+            if p.wrap || phase==0 || (x>0 && y>0) {
+                out=applyBlock(p,corners(p.g,x*2,y*2,phase),cells,out);
             }
         }
     }
     return out.freeze();
+}
+pub fn blockRun(g:Grid,periodic:Bool,phase:u32,steps:u32,table:List<u32>,cells:List<u32>,locked:List<u32>,blocked:List<u32>)->List<u32> {
+    let p=Partition{g:g,wrap:periodic,table:table,locked:locked,blocked:blocked};
+    return repeat_until(steps,cells,fn(s)=>false,fn(i)=>fn(s)=>partition(p,(phase+i) & 1,s));
+}
+pub fn blocks(g:Grid,periodic:Bool,phase:f64,table:List<u32>,cells:List<u32>,locked:List<u32>,blocked:List<u32>)->List<u32> {
+    return blockRun(g,periodic,js.uint32(phase),1,table,cells,locked,blocked);
 }
 pub fn times(tick:f64,delays:List<f64>)->List<f64> {return delays.map(fn(d)=>tick-d);}
 pub fn uv(x:f64,y:f64,w:f64,h:f64)->List<f64> {return [(x+0.5f64)/w,(y+0.5f64)/h];}

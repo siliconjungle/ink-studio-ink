@@ -93,6 +93,14 @@ let web_local_14:f64=numeric.max(numeric.max(web_local_1,f64_from_bits(0)),numbe
 let web_local_15:f64=numeric.min(numeric.min(number.add(web_local_1,web_local_3),web_local_7),number.subtract(web_local_9,web_local_11));
 return [web_local_10,web_local_11,web_local_12,web_local_13,web_local_14,web_local_15];
 }
+// kit/par-effects-raster-relight luma
+pub fn luma(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+return number.add(number.add(number.multiply(f64_from_bits(4596827742536767164),web_local_0),number.multiply(f64_from_bits(4604617168452267173),web_local_1)),number.multiply(f64_from_bits(4589866978952703325),web_local_2));
+}
+// kit/par-effects-raster-relight lightWeight
+pub fn lightWeight(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->f64 {
+return number.multiply(number.multiply(web_local_0,number.divide(web_local_1,web_local_2)),numeric.pow(number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_2,web_local_3)),f64_from_bits(4611686018427387904)));
+}
 // pixel-craft lumOf
 pub fn lumOf(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.divide(number.add(number.add(number.multiply(web_local_0,f64_from_bits(4599057925072241033)),number.multiply(web_local_1,f64_from_bits(4603462445507809378))),number.multiply(web_local_2,f64_from_bits(4592878986383488713))),f64_from_bits(4643176031446892544));

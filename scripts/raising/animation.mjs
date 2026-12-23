@@ -47,6 +47,7 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
+  ['kf-creature.js','scl','creature_scale',[N,N,N]],
   ['kn-frame-splats.js','palette','frame_color',['number[3]'],'map'],
   ['phe-motion-fx.js','inRange','fx_range',[N,N,N]],
   ['phg-animation-timeline.js','mod','timeline_mod',[N,N]],

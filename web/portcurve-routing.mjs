@@ -57,7 +57,6 @@ export function routing(I,load){
   const P = K.procedural,
     EPS = 1e-8,
     directions = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]],
-    slots = numberValue(I.routingExpr3(+(directions.length))),
     pinHeading = directions.length,
     exhausted = Symbol('sample budget'),
     horizontal = (a, b) => numberValue(I.routingExpr4(+(b[0]),+(a[0]),+(b[2]),+(a[2]))),
@@ -147,6 +146,7 @@ export function routing(I,load){
   }
 
   function terrain(start, end, spec = {}) {
+    const slots=numberValue(I.routingExpr3(+(directions.length)));
     const {
       bounds, height, clearance, keepOut, cost, cell = 0.5, sampleStep = numberValue(I.routingExpr20(+(cell))),
       minClearance = 0, maxSlope = Infinity, slopeCost = 0, turnCost = 0, maxDeviation = Infinity,

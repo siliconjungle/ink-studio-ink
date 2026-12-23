@@ -21,40 +21,67 @@ export function installPolyphony(I,provide,load){
     const plan=I.plan(bank,firstSample,endSample,+score.end,sampleRate,gain,stems);
     if(!plan.allowed)throw new RangeError('Score audio exceeds its sample or synthesis budget');
     const samples=new Float32Array(plan.count*2),buffers={},stop=num(plan.stop);
+    // Keep callback order even on the small-buffer path. Bound the extra
+    // storage to five doubles per frame per voice, at most 640 KiB.
+    const size=stop-firstSample;
+    const batch=!stems&&size>0&&size<=4096&&size*bank.length<=16384&&bank.every(v=>v.kind==='tone');
+    const shared=batch?I.times(firstSample,size,sampleRate):null,columns=[];
     for(const [index,voice] of voices.entries()){
       const {id}=voice,track=tracks[index],scratch={};
       const hits=stop>firstSample?windows(voice,firstSample/sampleRate,stop/sampleRate):[];
       const dry=stems?new Float32Array(samples.length):null;
       if(dry)buffers[id]={sampleRate,channels:2,samples:dry};
-      const key=I.salt(id.split('').map(c=>c.charCodeAt(0)));
+      const key=batch?0:I.salt(id.split('').map(c=>c.charCodeAt(0)));
       let segment=0,hit=0;
       // Consume stateful score callbacks in their original voice-major order.
       // Each block rounds back to Float32 before mixing the next voice.
-      for(let at=firstSample;at<stop;at+=block){
-        const times=I.times(at,Math.min(block,stop-at),sampleRate);
-        const frames=times.map(time=>{
+      for(let at=firstSample;at<stop;at+=batch?size:block){
+        const times=shared??I.times(at,Math.min(block,stop-at),sampleRate);
+        const frames=batch?new Float64Array(5*size):new Array(times.length);
+        for(let i=0;i<times.length;i++){
+          const time=times[i];
           while(segment+1<track.length&&track[segment+1].time<=time)segment++;
           const fade=fadeEnd(time);
           let onset=track[segment].onset,amount=1;
           if(hits){
             while(hit<hits.length&&hits[hit].end<=time)hit++;
             const window=hits[hit];
-            if(!window||time<window.start)return silent;
+            if(!window||time<window.start){
+              if(!batch)frames[i]=silent;
+              continue;
+            }
             amount=hitLevel(window,time);
             onset=window.start;
           }
           const {phase,frequency,level}=voiceAt(track[segment],time,scratch);
-          return {time,onset:+onset,phase:+phase,frequency:+frequency,fade:+fade,hit:+amount,level:+level};
-        });
+          if(batch){
+            const p=i*5;
+            frames[p]=frequency;
+            frames[p+1]=level;
+            frames[p+2]=phase;
+            frames[p+3]=fade;
+            frames[p+4]=amount;
+          }else frames[i]={time,onset:+onset,phase:+phase,frequency:+frequency,fade:+fade,hit:+amount,level:+level};
+        }
+        if(batch){
+          columns.push({voice:bank[index],frames});
+          continue;
+        }
         const offset=(at-firstSample)*2;
         const out=I.mix(bank[index],key,at,sampleRate,plan.headroom,frames,
-          Array.from(samples.subarray(offset,offset+frames.length*2)));
+          samples.subarray(offset,offset+frames.length*2));
         samples.set(out.wet.map(num),offset);
         if(dry)dry.set(out.dry.map(num),offset);
       }
     }
     let peak=0;
-    for(let i=0;i<samples.length;i+=block)peak=num(I.peak(Array.from(samples.subarray(i,i+block)),peak));
+    if(batch){
+      const out=I.batch(columns,size,sampleRate,plan.headroom);
+      peak=num(out.peak);
+      samples.set(Number.isFinite(peak)?out.samples:out.samples.map(num));
+    }else{
+      for(let i=0;i<samples.length;i+=block)peak=num(I.peak(samples.subarray(i,i+block),peak));
+    }
     return {value:{sampleRate,channels:2,samples},stems:buffers,report:{sampleRate,channels:2,firstSample,endSample,peak}};
   }
   provide('KIT.procedural.musicScoreSynth.render',render,{partial:true});
