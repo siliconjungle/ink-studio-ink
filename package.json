@@ -14,6 +14,7 @@
     "bench": "node scripts/bench-studio.mjs",
     "audit:api": "node scripts/API.mjs",
     "compare:linked": "node scripts/raising/compare.mjs --linked && node scripts/raising/compare.mjs --vectors --linked",
+    "audit:coverage": "node scripts/raising/coverage.mjs",
     "audit:priorities": "node scripts/raising/priorities.mjs",
     "compare:scalars": "node scripts/raising/compare.mjs",
     "compare:closures": "node scripts/raising/compare.mjs --closures",
