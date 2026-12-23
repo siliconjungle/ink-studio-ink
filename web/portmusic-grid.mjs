@@ -61,15 +61,12 @@ export function installGrid(I,provide){
   }
   register('LayerGain',{at,curves});
 
+  const packTails=rows=>Array.from(rows,r=>({start:+r.startTime,end:+r.endTime,span:+r.seconds}));
   function tailLimit(rows,release,end){
     if(end<=release)return null;
-    for(const row of rows){
-      if(row.endTime<=release)continue;
-      if(row.startTime>=end)break;
-      const stop=num(I.stop(release,row.startTime,row.seconds));
-      if(stop<end)return {stop,fade:row.fadeSeconds};
-    }
-    return null;
+    const list=Array.from(rows);
+    const {slot,stop}=I.tail(packTails(list),release,end);
+    return slot?{stop:num(stop),fade:list[slot-1].fadeSeconds}:null;
   }
   register('CueMap',{tailLimit});
   function grooveAt(profile,beat){
@@ -101,14 +98,11 @@ export function installGrid(I,provide){
     const cropped=note.performance?.release&&gate.cropped;
     const sound=track.play.prepare(cropped?{...note,suppressRelease:true}:note,sampleRate,held);
     const {attackFade=0,releaseLimit=Infinity}=note.play??{};
-    let shortened,endTime,last,releaseFade;
+    let voice,tailFade;
     function bounds(duration,noteGate,notatedEnd){
-      const b=I.bounds(start,duration,note.choke??Infinity,noteGate,releaseLimit);
-      const limited=num(b.limited);
-      shortened=tails?.length?tailLimit(tails,notatedEnd,limited):null;
-      endTime=shortened?.stop??limited;
-      releaseFade=num(I.release_fade(num(b.natural),limited,endTime,releaseLimit));
-      last=num(I.end_frame(endTime,sampleRate));
+      const rows=tails?.length?Array.from(tails):[];
+      voice=I.voice(start,duration,note.choke??Infinity,noteGate,releaseLimit,packTails(rows),notatedEnd,sampleRate);
+      tailFade=voice.slot?rows[voice.slot-1].fadeSeconds:undefined;
     }
     bounds(sound.duration,held,note.time+note.gate);
     function extend(until){
@@ -118,23 +112,23 @@ export function installGrid(I,provide){
       const duration=sound.extendGate(nextGate);
       if(duration===null)return null;
       bounds(duration,nextGate,end);
-      return last;
+      return num(voice.last);
     }
     const gain=note.renderGain??1,entry=note.renderFade;
     function read(at,out){
-      if(at<first||at>=last){out[0]=out[1]=0;return;}
-      const kind=shortened?2:note.choke!==endTime?0:note.chokeFade?2:1;
-      const f=I.frame(at,first,sampleRate,start,endTime,{kind,span:shortened?.fade??note.chokeFade??0,
-        gain,entry:!!entry,at:entry?.at??0,duration:entry?.duration??0,attack:attackFade,release:releaseFade});
+      if(!I.sounding_frame(at,first,voice)){out[0]=out[1]=0;return;}
+      const kind=I.fade_kind(voice,+note.choke,note.chokeFade??0);
+      const f=I.frame(at,first,sampleRate,start,voice.end,{kind,span:voice.slot?+tailFade:note.chokeFade??0,
+        gain,entry:!!entry,at:entry?.at??0,duration:entry?.duration??0,attack:attackFade,release:voice.release});
       const channel=c=>num(I.render(sound.signal(num(f.t),num(f.index),c),f));
       out[0]=channel(0);
       out[1]=sound.stereo?channel(1):out[0];
     }
-    return {first,last,asset:sound.asset,read,
+    return {first,last:num(voice.last),asset:sound.asset,read,
       ...(sound.extendGate&&!note.performance?.release&&!tails?.length&&{extend}),
       write(data,from,to){
         const out=[0,0];
-        for(let at=first;at<Math.min(last,to);at++){
+        for(let at=first;at<Math.min(num(voice.last),to);at++){
           read(at,out);
           data[2*(at-from)]+=out[0];
           data[2*(at-from)+1]+=out[1];

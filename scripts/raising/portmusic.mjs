@@ -1,5 +1,5 @@
 // Specialize the pinned oscillator and filter closures to scalar calls. Host
-// adapters unpack options, call pitchTime, and retain the two filter delays.
+// adapters unpack options and call pitchTime. Ink updates both filter delays.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import ts from 'typescript';
@@ -54,10 +54,33 @@ const coefficients=filter[0].thenStatement.statements.slice(2);
 assert.deepEqual(coefficients.map(n=>n.expression.left.text),['damping','g','a','b','c']);
 raise('coefficients','rate,hertz,q',coefficients.map(n=>'const '+n.getText()).join('\n')+'return [damping,a,b,c];');
 const [z1,z2,signal]=[filter[4].expression.right,filter[5].expression.right,filter[6].expression];
-raise('filter_step','mode,input,z1,z2,damping,a,b,c',filter.slice(1,4).map(x=>x.getText()).join('\n')+
-  'return ['+[z1,z2,signal].map(n=>n.getText()).join(',')+'];',['string',...Array(7).fill('number')]);
+raise('filter_step','mode,input,state','const {z1,z2,damping,a,b,c}=state;'+filter.slice(1,4).map(x=>x.getText()).join('\n')+
+  'return {...state,z1:'+z1.getText()+',z2:'+z2.getText()+',signal:'+signal.getText()+'};',
+  ['string','number','{z1:number,z2:number,damping:number,a:number,b:number,c:number,signal:number}']);
 const expression=kit('p06gb-music-note-expression')('duration');
 const midpoint=expression[2].statement.statements[0].declarationList.declarations[0].initializer;
 assert.equal(midpoint.getText(),expression[3].expression.getText());
 raise('midpoint','lo,hi','return '+midpoint.getText()+';');
+output.push(`
+record Filter {lastHz:f64,lastQ:f64,delays:Shape_filter_step_0,}
+pub fn init_filter()->Filter {
+    let nan=f64_from_bits(9221120237041090560);
+    return Filter{lastHz:nan,lastQ:nan,delays:Shape_filter_step_0{z1:0f64,z2:0f64,damping:nan,a:nan,b:nan,c:nan,signal:0f64}};
+}
+pub fn tick(state:Filter,mode:String,rate:f64,input:f64,hz:f64,q:f64)->Filter {
+    let old=state.delays;
+    var next:Shape_filter_step_0=old;
+    if hz!=state.lastHz || q!=state.lastQ {
+        let coeff=coefficients(rate,hz,q);
+        next=Shape_filter_step_0{z1:old.z1,z2:old.z2,damping:coeff.at_or(0,0f64),a:coeff.at_or(1,0f64),
+            b:coeff.at_or(2,0f64),c:coeff.at_or(3,0f64),signal:0f64};
+    }
+    return Filter{lastHz:hz,lastQ:q,delays:filter_step(mode,input,next)};
+}
+record Bounds {lo:f64,hi:f64,mid:f64,}
+fn bounds(lo:f64,hi:f64)->Bounds {return Bounds{lo:lo,hi:hi,mid:midpoint(lo,hi)};}
+pub fn duration_start(span:f64)->Bounds {return bounds(0f64,span*2f64);}
+pub fn duration_step(old:Bounds,travel:f64,span:f64)->Bounds {
+    return if travel<span {bounds(old.mid,old.hi)} else {bounds(old.lo,old.mid)};
+}`);
 writeFileSync(new URL('src/portmusic_synth.ink',root),output.join('\n')+'\n');

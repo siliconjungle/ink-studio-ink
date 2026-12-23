@@ -1,3 +1,6 @@
+import {installExpression} from './portmusic-expression.mjs';
+import {installEffects} from './portmusic-effects.mjs';
+import {installMotif} from './portmusic-motif.mjs';
 import {installSynth} from './portmusic-synth.mjs';
 import {installMeters} from './portmusic-meters.mjs';
 import {installGrid} from './portmusic-grid.mjs';
@@ -151,11 +154,20 @@ function harmonicBridge(I){
   return {compile,chord,line};
 }
 
-export function install({ink,provide}){
+export function install({ink,provide,original}){
+  installMotif(ink('portmusic_motif'),provide,original);
+  installExpression(ink('portmusic_expression'),provide);
+  installEffects(ink('portmusic_effects'),provide);
   installSynth(ink('portmusic_synth'),provide);
   installMeters(ink('portmusic_meters'),provide);
   installGrid(ink('portmusic_grid'),provide);
   const core=ink('portmusic_core'),api=harmony(core);
+  provide('KIT.procedural.musicCompositionMoves.intervals',(chord,score)=>{
+    if(!chord)return [];
+    const spec=score.arrangement.score.harmonies[chord.harmony];
+    const notes=spec.notes?spec.notes.filter(v=>v!==null).map(api.midi):api.chord(chord.root,chord.quality);
+    return [...new Set((notes.length?notes:[api.midi(chord.root)]).map(n=>core.pc(n)))];
+  });
   for(const [key,fn] of Object.entries(harmonicBridge(core)))provide('KIT.procedural.musicHarmonicBridge.'+key,fn);
   for(const base of ['KIT.music.score.harmony','KIT.procedural.musicScore.harmony','KIT.procedural.musicHarmony'])
     for(const [name,fn] of Object.entries(api))provide(base+'.'+name,fn);

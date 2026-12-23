@@ -56,13 +56,37 @@ let web_local_7:f64=number.multiply(web_local_4,web_local_6);
 return [web_local_3,web_local_5,web_local_6,web_local_7];
 }
 
-pub fn filter_step(web_local_0:String,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->List<f64> {
-let web_local_8:f64=number.subtract(web_local_1,web_local_3);
-let web_local_9:f64=number.add(number.multiply(web_local_5,web_local_2),number.multiply(web_local_6,web_local_8));
-let web_local_10:f64=number.add(number.add(web_local_3,number.multiply(web_local_6,web_local_2)),number.multiply(web_local_7,web_local_8));
-return [number.subtract(number.multiply(f64_from_bits(4611686018427387904),web_local_9),web_local_2),number.subtract(number.multiply(f64_from_bits(4611686018427387904),web_local_10),web_local_3),choose((web_local_0=="bandpass"),web_local_9,choose((web_local_0=="highpass"),number.subtract(number.subtract(web_local_1,number.multiply(web_local_4,web_local_9)),web_local_10),web_local_10))];
+record Shape_filter_step_0 {z1:f64,z2:f64,damping:f64,a:f64,b:f64,c:f64,signal:f64,}
+pub fn filter_step(web_local_0:String,web_local_1:f64,web_local_2:Shape_filter_step_0)->Shape_filter_step_0 {
+let web_local_3:Shape_filter_step_0=web_local_2;
+let web_local_4:f64=number.subtract(web_local_1,(web_local_3).z2);
+let web_local_5:f64=number.add(number.multiply((web_local_3).a,(web_local_3).z1),number.multiply((web_local_3).b,web_local_4));
+let web_local_6:f64=number.add(number.add((web_local_3).z2,number.multiply((web_local_3).b,(web_local_3).z1)),number.multiply((web_local_3).c,web_local_4));
+return Shape_filter_step_0{z1:number.subtract(number.multiply(f64_from_bits(4611686018427387904),web_local_5),(web_local_3).z1),z2:number.subtract(number.multiply(f64_from_bits(4611686018427387904),web_local_6),(web_local_3).z2),damping:(web_local_2).damping,a:(web_local_2).a,b:(web_local_2).b,c:(web_local_2).c,signal:choose((web_local_0=="bandpass"),web_local_5,choose((web_local_0=="highpass"),number.subtract(number.subtract(web_local_1,number.multiply((web_local_3).damping,web_local_5)),web_local_6),web_local_6))};
 }
 
 pub fn midpoint(web_local_0:f64,web_local_1:f64)->f64 {
 return number.multiply(number.add(web_local_0,web_local_1),f64_from_bits(4602678819172646912));
+}
+
+record Filter {lastHz:f64,lastQ:f64,delays:Shape_filter_step_0,}
+pub fn init_filter()->Filter {
+    let nan=f64_from_bits(9221120237041090560);
+    return Filter{lastHz:nan,lastQ:nan,delays:Shape_filter_step_0{z1:0f64,z2:0f64,damping:nan,a:nan,b:nan,c:nan,signal:0f64}};
+}
+pub fn tick(state:Filter,mode:String,rate:f64,input:f64,hz:f64,q:f64)->Filter {
+    let old=state.delays;
+    var next:Shape_filter_step_0=old;
+    if hz!=state.lastHz || q!=state.lastQ {
+        let coeff=coefficients(rate,hz,q);
+        next=Shape_filter_step_0{z1:old.z1,z2:old.z2,damping:coeff.at_or(0,0f64),a:coeff.at_or(1,0f64),
+            b:coeff.at_or(2,0f64),c:coeff.at_or(3,0f64),signal:0f64};
+    }
+    return Filter{lastHz:hz,lastQ:q,delays:filter_step(mode,input,next)};
+}
+record Bounds {lo:f64,hi:f64,mid:f64,}
+fn bounds(lo:f64,hi:f64)->Bounds {return Bounds{lo:lo,hi:hi,mid:midpoint(lo,hi)};}
+pub fn duration_start(span:f64)->Bounds {return bounds(0f64,span*2f64);}
+pub fn duration_step(old:Bounds,travel:f64,span:f64)->Bounds {
+    return if travel<span {bounds(old.mid,old.hi)} else {bounds(old.lo,old.mid)};
 }

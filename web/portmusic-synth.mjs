@@ -22,27 +22,16 @@ export function installSynth(I,provide){
   }
   function duration(travel,span){
     if(!travel||span===0)return span;
-    let lo=0,hi=span*2;
-    for(let i=0;i<38;i++){
-      const middle=num(I.midpoint(lo,hi));
-      if(travel(middle)<span)lo=middle;
-      else hi=middle;
-    }
-    return num(I.midpoint(lo,hi));
+    let state=I.duration_start(+span);
+    for(let i=0;i<38;i++)state=I.duration_step(state,+travel(num(state.mid)),+span);
+    return num(state.mid);
   }
   function filterState(rate,mode,resonance){
     const kind=mode==='bandpass'||mode==='highpass'?mode:'lowpass';
-    let z1=0,z2=0,lastHz,lastQ,coeff=[NaN,NaN,NaN,NaN];
+    let state=I.init_filter();
     return (input,hertz,q=resonance)=>{
-      if(hertz!==lastHz||q!==lastQ){
-        lastHz=hertz;
-        lastQ=q;
-        coeff=I.coefficients(+rate,+hertz,+q).map(num);
-      }
-      const state=I.filter_step(kind,+input,z1,z2,...coeff);
-      z1=num(state[0]);
-      z2=num(state[1]);
-      return num(state[2]);
+      state=I.tick(state,kind,+rate,+input,+hertz,+q);
+      return num(state.delays.signal);
     };
   }
   provide('KIT.music.score.waveform',waveform);

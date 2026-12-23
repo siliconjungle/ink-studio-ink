@@ -4,8 +4,11 @@ import {functions as I} from '../build/portmusic/core.mjs';
 import {install} from '../web/portmusic.mjs';
 
 const {near,report,random}=suite('music harmony');
-const entries=new Map(),bridge={},registered=new Set();
-install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn){
+const entries=new Map(),bridge={},registered=new Set(),partial=new Set();
+let intervals;
+install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn,options){
+  if(options?.partial)partial.add(path);
+  if(path.endsWith('.intervals'))intervals=fn;
   assert.ok(!registered.has(path),path);
   registered.add(path);
   assert.equal(typeof path.split('.').reduce((v,k)=>v[k],original),'function',path);
@@ -15,7 +18,16 @@ install({ink:name=>name==='portmusic_core'?I:{},provide(path,fn){
   assert.ok(!entries.has(path));
   entries.set(path,fn);
 }});
-assert.equal(registered.size,69);
+assert.equal(registered.size,93);
+assert.equal(partial.size,14);
+for(const path of partial)assert.match(path,/\.makePhrase$|\.motif\.|\.musicMotif\./);
+for(const notes of [undefined,[],[null],['C4',60,'D5',null,74],['G#9']]){
+  const score={arrangement:{score:{harmonies:{key:{notes}}}}};
+  for(const chord of [null,{harmony:'key',root:'B3',quality:'dominant7'}]){
+    const run=f=>{try{return f(chord,score);}catch(e){return [e.name,e.message];}};
+    assert.deepEqual(run(intervals),run(original.KIT.procedural.musicCompositionMoves.intervals));
+  }
+}
 assert.equal(entries.size,42);
 const outcome=f=>{
   try{return {value:f()};}catch(e){return {type:e.name,message:e.message};}

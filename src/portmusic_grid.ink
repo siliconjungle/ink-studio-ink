@@ -85,3 +85,37 @@ pub fn frame(at:f64,first:f64,rate:f64,start:f64,end:f64,f:Fades)->Frame {
     return Frame{t:t,index:at-first,fade:fade,placement:placement,attack:attack,release:release};
 }
 pub fn render(signal:f64,f:Frame)->f64 {return signal*f.fade*f.placement*f.attack*f.release;}
+
+record Tail {start:f64,end:f64,span:f64,}
+record Cut {slot:u32,stop:f64,}
+pub fn tail(rows:List<Tail>,release:f64,end:f64)->Cut {
+    var cut:Cut=Cut{slot:0,stop:end};
+    var i:u32=0;
+    var searching:Bool=!(end<=release);
+    for row in rows {
+        i=i+1;
+        if searching && !(row.end<=release) {
+            if row.start>=end {searching=false;}
+            let finish=stop(release,row.start,row.span);
+            if searching && finish<end {
+                cut=Cut{slot:i,stop:finish};
+                searching=false;
+            }
+        }
+    }
+    return cut;
+}
+record Voice {slot:u32,end:f64,last:f64,release:f64,}
+pub fn voice(start:f64,duration:f64,choke_at:f64,held:f64,limit:f64,
+    rows:List<Tail>,notated:f64,rate:f64)->Voice {
+    let b=bounds(start,duration,choke_at,held,limit);
+    let cut=tail(rows,notated,b.limited);
+    return Voice{slot:cut.slot,end:cut.stop,last:end_frame(cut.stop,rate),
+        release:release_fade(b.natural,b.limited,cut.stop,limit)};
+}
+pub fn fade_kind(v:Voice,choke_at:f64,fade:f64)->u32 {
+    if v.slot!=0 {return 2;}
+    if choke_at!=v.end {return 0;}
+    return if number.truthy(fade) {2} else {1};
+}
+pub fn sounding_frame(at:f64,first:f64,v:Voice)->Bool {return !(at<first || at>=v.last);}
