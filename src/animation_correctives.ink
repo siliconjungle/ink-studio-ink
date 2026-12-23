@@ -1,6 +1,7 @@
 module StudioAnimationCorrectives;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
+import "animation_raised.ink" as raised;
 import "js_math.ink" as math;
 import "js_number.ink" as number;
 
@@ -32,7 +33,7 @@ fn angle(a:r.Matrix,b:r.Matrix)->f64 {
 pub fn weight(joints:List<Driver>)->f64 {
     var d:f64=0f64;
     for row in joints {
-        let v=angle(row.pose,row.at)/(row.radius*r.pi()/180f64);
+        let v=angle(row.pose,row.at)/raised.corrective_scale(row.radius);
         d=d+v*v;
     }
     let t=1f64-math.min(1f64,sqrt(d));

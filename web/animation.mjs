@@ -15,6 +15,7 @@ import {authoredContacts,inspectPoses} from './animation-contacts.mjs';
 import {bones} from './animation-bones.mjs';
 import {puppets} from './animation-puppet.mjs';
 import {correctives} from './animation-correctives.mjs';
+import {viewPoses} from './animation-view-poses.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -78,7 +79,9 @@ export function install({ink,provide,load}){
   provide('KIT.poseCorrectives.bind',corrective.bind);
   provide('KIT.poseCorrectives.forWorld',corrective.forWorld);
   for(const [name,fn] of Object.entries(corrective.kernel))provide('KIT.poseCorrectives.kernel.'+name,fn);
-  provide('KIT.puppet',puppets(ink('animation_puppet'),deform,skinning,geometry,load),{partial:true});
+  const views=viewPoses(ink('animation_view_poses'),skinning);
+  for(const [name,fn] of Object.entries(views))provide('KIT.viewPoses.'+name,fn);
+  provide('KIT.puppet',puppets(ink('animation_puppet'),deform,skinning,geometry,load));
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);
   const movement=motion(ink('animation_motion'),{kf,matching,xpbd:xpbd(ink('physics_xpbd'))});

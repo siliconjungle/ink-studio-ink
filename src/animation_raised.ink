@@ -396,6 +396,16 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// kj-pose-correctives.js scaleFor
+pub fn corrective_scale(web_local_0:f64)->f64 {
+return number.divide(number.multiply(web_local_0,f64_from_bits(4614256656552045848)),f64_from_bits(4640537203540230144));
+}
+
+// kj-view-poses.js angle
+pub fn view_angle(web_local_0:f64)->f64 {
+return number.subtract(number.remainder(number.add(number.remainder(number.add(web_local_0,f64_from_bits(4640537203540230144)),f64_from_bits(4645040803167600640)),f64_from_bits(4645040803167600640)),f64_from_bits(4645040803167600640)),f64_from_bits(4640537203540230144));
+}
+
 // par-deformation-motion.js coordinate
 pub fn landmark_coordinate(web_local_0:f64)->Bool {
 return ((is_finite(web_local_0))&&(numeric.abs(web_local_0)<=f64_from_bits(4696837146684686336)));

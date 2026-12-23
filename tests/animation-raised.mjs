@@ -12,6 +12,7 @@ import {generateAnimation,emitNumberTable,signatures as generatedSignatures} fro
 import {functions as raised} from '../build/animation/raised.mjs';
 import {bindParameters,bindKernel} from '../web/animation-parameters.mjs';
 import {signatures} from '../web/animation-signatures.mjs';
+import {numberValue} from '../web/numeric-values.mjs';
 
 const src=new URL('../src/animation_raised.ink',import.meta.url);
 const layouts={};
@@ -54,6 +55,8 @@ isolated.tree.amplitude=0;
 assert.equal(Math.abs(follow(.2)),0);
 for(const key of ['stretch','stretchX','Scale','scale','scale3','rot','show','scale🌳',''])near(a.multiplies(key),b.multiplies(key),key);
 for(const a0 of [0,-0,180,-180,Infinity,-Infinity,NaN,-721,1e86,-1e121,-1e-20,.125,1e-9,Number.MAX_VALUE]){
+  near(a0*Math.PI/180,numberValue(raised.corrective_scale(a0)),'corrective radius',0);
+  near(((a0+180)%360+360)%360-180,numberValue(raised.view_angle(a0)),'camera-relative yaw',0);
   for(const a1 of [0,-0,180,-180,Infinity,-Infinity,NaN,-1,1.5,540,123.5,1e140,-1e220]){
     near(a.shortAngle(a0,a1),b.shortAngle(a0,a1),'short angle',0);
     near(a.wave(a0,a1,5,2),b.wave(a0,a1,5,2),'wave');

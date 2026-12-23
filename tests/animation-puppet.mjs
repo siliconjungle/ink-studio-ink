@@ -4,6 +4,7 @@ import {install} from '../web/animation.mjs';
 import {functions as animation_puppet} from '../build/animation/puppet.mjs';
 import {functions as animation_bones} from '../build/animation/bones.mjs';
 import {functions as animation_correctives} from '../build/animation/correctives.mjs';
+import {functions as animation_view_poses} from '../build/animation/view_poses.mjs';
 import {functions as animation_surface} from '../build/animation/surface.mjs';
 import {functions as animation_deform} from '../build/animation/deform.mjs';
 import {functions as animation_rig} from '../build/animation/rig.mjs';
@@ -12,17 +13,17 @@ import {functions as geometry_math} from '../build/geometry/math.mjs';
 import {functions as targets} from '../build/lighting/targets.mjs';
 import {selectors} from '../web/lighting-targets.mjs';
 
-const modules={animation_puppet,animation_bones,animation_correctives,animation_surface,animation_deform,
+const modules={animation_puppet,animation_bones,animation_correctives,animation_view_poses,animation_surface,animation_deform,
   animation_rig,animation_raised,geometry_math};
 const registered=new Map(),load=path=>{
   if(registered.has(path))return registered.get(path);
   const ref=path.split('.').reduce((v,k)=>v[k],original);
-  if(typeof ref==='function')assert.equal(path,'KIT.viewPoses.bind');
+  assert.notEqual(typeof ref,'function','Unported puppet dependency '+path);
   return ref;
 };
 install({ink:name=>modules[name]??{},load,provide:(path,fn)=>registered.set(path,fn)});
 for(const [name,fn] of Object.entries(selectors(targets)))registered.set('TargetSelectors.'+name,fn);
-const {near,vec,number,report}=suite('Puppet constraints, hierarchy, motion, skinning, stage and pose correctives');
+const {near,vec,number,report}=suite('Puppet constraints, hierarchy, motion, stage, corrective skin and camera-relative poses');
 const K=original.KIT,A=K.puppet,B=load('KIT.puppet');
 
 function actor(build,staged=false,n=12){
@@ -234,4 +235,67 @@ function validation(build){
   return {failures,displayed:world.data};
 }
 near(validation(A),validation(B),'invalid sculpts and rebaking in a displayed world');
+const viewAPI=Object.fromEntries(Object.keys(K.viewPoses).map(key=>[key,load('KIT.viewPoses.'+key)]));
+function views(build,api){
+  const {puppet:p,world}=actor(build),editor=p.viewPoses;
+  const camera={ortho:true,back:[0,0,1]},arm={upper:'upper',lower:'fore',wrist:'hand',point:[1.08,1.19,.03],grip:'loose'};
+  const definition={format:'ink-studio/view-poses',version:1,anchor:'body',
+    chains:{arm},locks:{other:{part:'other',point:[-.52,1,.02]}},sectors:[
+      {id:'front',yaw:360,width:118,elbows:{arm:44},props:{loose:{move:[.24,.2,.1],rotation:[0,30,10]}}},
+      {id:'right',yaw:30,width:160,elbows:{arm:-61},props:{loose:{move:[.01,0,.01]}}},
+      {id:'rear',yaw:180,width:90,elbows:{arm:123}}
+    ]};
+  assert.equal(api.forWorld(world),editor);
+  assert.equal(api.frame(world,camera),world);
+  assert.equal(editor.sample(camera),null);
+  assert.equal(editor.asset(),undefined);
+  assert.throws(()=>editor.sample({eye:[1,1,1]}),/resolved camera/);
+  assert.equal(editor.set(definition),editor);
+  assert.equal(editor.active,true);
+  for(const extra of [{anchor:'invalid'},{version:2},{anchor:'hand'},{sectors:[]},
+    {sectors:[{id:'empty',yaw:0,width:1}]},{chains:{arm:{...arm,wrist:'other'}}},
+    {chains:{arm,mirror:arm}},{chains:{arm:{...arm,grip:'body'}}},
+    {locks:{lock:{part:'fore',point:[0,0,0]}}},{sectors:[{id:'x',yaw:0,width:90,elbows:{arm:205}}]},
+    {sectors:[{id:'x',yaw:0,width:90,props:{loose:{rotation:[0,91,0]}}}]}])
+    assert.throws(()=>editor.set({...definition,...extra}),RangeError);
+  assert.deepEqual(editor.asset(),definition);
+  assert.notEqual(editor.asset().chains.arm.point,arm.point);
+  p.pose.body={scale:[1.14,.99,.86],rot:[0,6,0]};
+  p.pose.fore={rot:[0,0,38]};
+  p.flush();
+  p.correctives.set([p.correctives.capture({id:'wrist',drivers:[{part:'hand',radius:90}],
+    strokes:[{at:[1,1,0],move:[.02,.03,-.01],radius:1.2}]})]);
+  const previous=p.pose,body=p.pose.body,originalBones=p.bones.slice(),samples=[];
+  for(const view of [camera,{eye:[1,1,3],back:[.1,0,.9]},{ortho:true,back:[0,1,0]},
+    ...[[.001,1,.04],[1,0,0],[0,0,-1],[-1,0,0],[-.01,0,-1],[0,0,0]].map(back=>({ortho:true,back}))]){
+    samples.push(editor.sample(view));
+    assert.equal(p.pose,previous);
+    assert.equal(p.pose.body,body);
+    assert.deepEqual(p.bones,originalBones);
+  }
+  assert.equal(samples[0].report.applied,true);
+  assert.equal(samples[0].report.limited,'prop reach');
+  assert.equal(samples[2].report.yaw,null);
+  assert.equal(samples[2].bones,null);
+  const rendered=api.frame(world,camera),headless=api.frame(rendered,camera,{headless:true});
+  const restored=api.frame(headless,null,{enabled:false,headless:true});
+  assert.notEqual(rendered,world);
+  assert.equal(api.forWorld(headless),editor);
+  assert.equal(api.source(headless),world);
+  assert.equal(restored.anim.bones,world.anim.bones);
+  assert.equal(headless.rest,world.data);
+  const originalRotate=p.rotate;
+  p.rotate=()=>{throw new Error('user callback');};
+  assert.throws(()=>editor.sample(camera),/user callback/);
+  p.rotate=originalRotate;
+  assert.equal(p.pose,previous);
+  editor.set({...definition,chains:{arm:{...arm,grip:undefined}},sectors:[{id:'free',yaw:0,width:180,elbows:{arm:59}}]});
+  samples.push(editor.sample(camera));
+  assert.equal(samples.at(-1).report.contacts.arm.kind,'wrist');
+  editor.set(false);
+  assert.equal(editor.active,false);
+  assert.equal(editor.asset(),null);
+  return {samples,rendered:rendered.anim.bones,headless:headless.data,restored:restored.data};
+}
+near(views(A,K.viewPoses),views(B,viewAPI),'camera-relative joints, reach limits, grips and view restoration');
 report();

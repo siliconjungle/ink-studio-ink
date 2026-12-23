@@ -4056,6 +4056,14 @@
     {
       "path": "web/portpixel-stamp.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_view_poses.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-view-poses.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

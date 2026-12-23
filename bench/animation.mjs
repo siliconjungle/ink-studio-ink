@@ -175,4 +175,20 @@ export function workloads(add){
       return field?field.delta[0]+field.change[4]:0;
     };
   },128));
+  add(...setup('Animation / camera relative elbow sector',K=>{
+    const pivots=[[0,.5,0],[.08,1,.1],[.55,1.17,.05],[.98,1,.05]],data=new Float32Array(pivots.length*16);
+    const names=['body','upper','fore','hand'];
+    const parts=Object.fromEntries(names.map((name,i)=>{
+      data.set(pivots[i],i*16);
+      return [name,{pivot:pivots[i],parent:names[i-1],ids:[i],pieces:[pivots[i]]}];
+    }));
+    const rig=K.puppet({count:pivots.length,data},{parts}).flush();
+    rig.viewPoses.set({format:'ink-studio/view-poses',version:1,anchor:'body',
+      chains:{arm:{upper:'upper',lower:'fore',wrist:'hand',point:[1.02,1,.05]}},
+      sectors:[{id:'front',yaw:0,width:180,elbows:{arm:46}}]});
+    return i=>{
+      const {report}=rig.viewPoses.sample({ortho:true,back:[Math.sin(i*.02),.05,1]});
+      return report.elbows.arm.to[0]+report.contacts.arm.error;
+    };
+  }));
 }

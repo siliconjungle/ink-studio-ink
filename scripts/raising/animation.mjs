@@ -45,6 +45,8 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
+  ['kj-pose-correctives.js','scaleFor','corrective_scale',[N]],
+  ['kj-view-poses.js','angle','view_angle',[N]],
   ['par-deformation-motion.js','coordinate','landmark_coordinate',[N]],
   ['phd-authored-contacts.js','unit','contact_weight',[N]],
   ['phd-authored-contacts.js','phase','transfer_phase',[N,'{reachStart:number,time:number,settleEnd:number}']]
