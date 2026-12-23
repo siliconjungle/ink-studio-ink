@@ -27,6 +27,7 @@ import {frameSystems} from './animation-frames.mjs';
 import {motionFx} from './animation-fx.mjs';
 import {timeline} from './animation-timeline.mjs';
 import {retarget} from './animation-retarget.mjs';
+import {hybridCage} from './animation-cage.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -92,6 +93,7 @@ export function install({ink,provide,load,original}){
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   deform.inspectPoses=inspectPoses;
+  deform.hybridCage=hybridCage(ink('animation_cage'),deform,geometry.V,load);
   const {pool,frameSplats}=frameSystems(ink('animation_frames'),deform);
   provide('KIT.pool',pool);
   provide('KIT.frameSplats',frameSplats);

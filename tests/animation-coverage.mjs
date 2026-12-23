@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {install} from '../web/animation.mjs';
+import {installTimeline} from '../web/portgraph-timeline.mjs';
 import {installLinked} from '../web/studio-linked.mjs';
 import {functions as animation_acts} from '../build/animation/acts.mjs';
 import {functions as animation_reactions} from '../build/animation/reactions.mjs';
@@ -17,9 +18,12 @@ import {functions as geometry_math} from '../build/geometry/math.mjs';
 const modules={animation_acts,animation_reactions,animation_raised,animation_pose,animation_timing,
   animation_deform,animation_presentation,studio_linked,geometry_math};
 const provideAct=new Map(),prefix='KIT.acts.';
+const registered=new Map();
 const bridge={
   ink:name=>modules[name]??{},
   provide(path,fn,options){
+    assert.ok(!registered.has(path),'Duplicate implementation of '+path);
+    registered.set(path,{fn,partial:!!options?.partial});
     if(!path.startsWith(prefix))return;
     assert.equal(typeof fn,'function',path);
     assert.ok(!options?.partial,'Partial implementation of '+path);
@@ -35,9 +39,31 @@ const bridge={
 };
 installLinked(bridge);
 install(bridge);
+installTimeline(bridge);
+// Include nested public methods, while skipping immutable key tables.
+const missing=[],partial=[],covered=[];
+function inventory(value,path){
+  if(typeof value==='function'){
+    const item=registered.get(path);
+    if(typeof item?.fn!=='function')missing.push(path);
+    else if(item.partial)partial.push(path);
+    else covered.push(path);
+  }else if(value&&typeof value==='object'&&!Array.isArray(value)&&!ArrayBuffer.isView(value)){
+    for(const [key,entry] of Object.entries(value))inventory(entry,path+'.'+key.replaceAll('.','%2E'));
+  }
+}
+for(const key of ['anim','acts','deform','bones','viewPoses','poseCorrectives','cameraImpulses','timeDomains','frameSplats','pool',
+  'motionMatching','puppet','rig','spine','ik2'])inventory(original.KIT[key],'KIT.'+key);
+inventory(original.KIT.frameSplats.capture,'KIT.frameSplats.capture');
+inventory(original.KIT.rig.fromGroups,'KIT.rig.fromGroups');
+for(const key of ['takeTime','motionDeformation'])inventory(original.KIT.procedural[key],'KIT.procedural.'+key);
+assert.deepEqual(missing,[],'Missing public motion methods');
+assert.deepEqual(partial,[],'Partial public motion methods');
+assert.equal(registered.get('KIT.timeDomains.take').fn,registered.get('KIT.procedural.takeTime.create').fn);
+assert.equal(registered.get('KIT.deform.motion').fn,registered.get('KIT.procedural.motionDeformation.map3D').fn);
 const A=original.KIT.acts,B=Object.fromEntries([...provideAct].map(([key,value])=>[key.slice(prefix.length),value]));
 assert.deepEqual(Object.keys(B).sort(),Object.keys(A).filter(name=>typeof A[name]==='function').sort());
-const {near,report}=suite('Public KIT.acts registration and composed calls');
+const {near,report}=suite(covered.length+' public motion registrations and composed KIT.acts calls');
 const methods={
   poseAt:[A.SEQUENCES.attack,.5],frames:['dodge',-1],tracks:['press'],
   breathe:[.3],hit:[.2,'stone'],reaction:['idea'],envelope:[.65],accent:[{age:.32,id:'idea'}],

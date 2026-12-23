@@ -5,6 +5,14 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / cage preview and strain',K=>{
+    const mesh=K.sceneMeshes.create({id:'sheet',positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2],
+      uvs:[0,0,1,0,0,1],materials:[{id:'ink',color:0x283a65}]});
+    const actor=K.deform.hybridCage({count:0,data:new Float32Array(0),meshes:[mesh]},
+      {mesh:'sheet',size:[3,3,2],bounds:{min:[0,0,-.5],max:[1,1,.5]}});
+    return i=>actor.preview({format:'ink-studio/hybrid-cage-pose',version:1,id:'lift',cage:'sheet',
+      moves:[{handle:'1:1:1',offset:[0,0,.1*Math.sin(i*.06)]}]}).report.cells.minDeterminant;
+  }));
   add(...setup('Animation / retargeted shoulder and root',K=>{
     const rig=size=>({puppet:{parts:{root:{pivot:zeros},arm:{pivot:axis},hand:{pivot:[size,1,.2]}}}});
     const profile={root:'root',roles:{root:{},arm:{aim:'hand'},hand:{marker:true}},scaleChains:[['root','arm','hand']]};

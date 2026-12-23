@@ -393,4 +393,12 @@ export function workloads(add){
       return checksum;
     };
   },{minSamples:8});
+  add('geometry/quadric error preview',({KIT:{procedural:{geometry}}})=>{
+    const points=Array.from({length:64},(_,i)=>[i%8,i>>3,.25*Math.sin(i*.8)]),triangles=[];
+    for(let i=0;i<56;i++)if(i%8!==7)triangles.push([i,i+1,i+9],[i,i+9,i+8]);
+    return i=>{
+      const result=geometry.simplifyQEM({points,triangles},{target:50+i%8});
+      return result.work.maxError+result.work.collapsed;
+    };
+  },{minSamples:8});
 }
