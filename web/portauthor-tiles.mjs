@@ -94,4 +94,5 @@ export function installTiles(functions,provide){
     tilesets:{validId,dimensions,positiveScale,scalePatch},tilesetFaces:{sourceCorners,cropSource},
     tilesetEyedrop:{orientationOf,recover},tilesetAtlasSelection:{touches}
   }))for(const [key,fn] of Object.entries(methods))provide('KIT.authoring.'+api+'.'+key,fn);
+  return {dimensions,positiveScale};
 }

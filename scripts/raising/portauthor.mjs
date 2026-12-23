@@ -128,6 +128,10 @@ function adapter(file,api){
       {'frame.matrix':m,'row.position':v,'frame.position':v});
     extract('guide','Math.abs(back[1])>.9 ? [1,0,0] : [0,1,0]',['back[1]']);
     extract('tooFar','Math.abs(n)>1e8',['n']);
+    replace("K.world.data.record(value)","value!==null && typeof value==='object' && !Array.isArray(value)");
+    replace('const {id,record} = K.world.data;',`const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+    const id=name=>!['__proto__','prototype','constructor'].includes(name) && name.length<=96 &&
+      I.worldId(Array.from(name,ch=>ch.charCodeAt(0)));`);
     extract('tooMany','Object.keys(points).length>128',['Object.keys(points).length']);
     extract('changed','edits.length>0',['edits.length']);
     formula('conflict','(mirror,member,external)=>mirror?1:member?2:external?3:0',[b,b,b]);
@@ -140,7 +144,413 @@ function adapter(file,api){
   }
   return 'export function '+api+'(I,K,TargetSelectors,CameraLens){'+body.replace(/\b[VM]\./g,'I.')+'\n}\n';
 }
+output.push(`pub fn worldId(units:List<f64>)->Bool {
+    var valid:Bool=length(units)>0 && length(units)<=96;
+    var first:Bool=true;
+    for c in units {
+        let alpha=(c>=65f64 && c<=90f64) || (c>=97f64 && c<=122f64);
+        valid=valid && (alpha || (c>=48f64 && c<=57f64) || c==95f64 || (!first && (c==46f64 || c==45f64)));
+        first=false;
+    }
+    return valid;
+}`);
 const planes=adapter('p23-construction-plane','constructionPlane');
 const points=adapter('p23-object-points','objectPoints');
 writeFileSync('src/portauthor_core.ink',banner+output.join('\n')+'\n');
 writeFileSync('web/portauthor-adapters.mjs',banner+planes+points);
+
+// Each catalog entry pairs a Studio function with a fixed record or scalar
+// signature. Keep object access, optional fields, callbacks and identity in JS.
+function catalog(module,entries,extra=''){
+  const lines=['module StudioAuthor'+module+';',...output.slice(1,4)];
+  for(const [name,expression,types] of entries){
+    const tree=parse('const kernel='+expression);
+    const fn=tree.statements[0].declarationList.declarations[0].initializer;
+    lines.push(emitScalarInk(fn,name,{types}).source);
+  }
+  writeFileSync('src/portauthor_'+module.toLowerCase()+'.ink',banner+lines.join('\n')+'\n'+extra);
+}
+function rewrite(text,changes){
+  for(const [before,after] of changes){
+    if(!text.includes(before))throw Error('Missing Studio pattern '+before);
+    text=text.replaceAll(before,()=>after);
+  }
+  return text;
+}
+function portion(file,from,until){
+  const body=source(file), start=body.indexOf(from), end=body.indexOf(until,start);
+  if(start<0||end<0)throw Error('Missing Studio section '+file+': '+from);
+  return body.slice(start,end);
+}
+const size='{width:number,height:number}', rect='{x:number,y:number,width:number,height:number}';
+const selection=portion('../tileset-selection','  function pick(','  function between(');
+const paint=portion('../tileset-selection','  function paintOrientation(','  // Forward transform');
+const grid=portion('../tileset-selection','  const layoutKeys','  function block(');
+const sampler=portion('p00-procedural','    let h = hash(text, seed);','\n  }');
+catalog('Sheets',[
+  ['texels','({width,height})=>width*height',[size]],
+  ['layout','({width,height},indexed)=>{const bytes=width*height*(indexed?1:4);return {bytes,padding:(3-bytes%3)%3,encoded:4*Math.ceil(bytes/3)}}',[size,b]],
+  ['fits','({width,height},{x,y,width:w,height:h})=>x>=0 && y>=0 && w>=1 && h>=1 && w<=width-x && h<=height-y',[size,rect]],
+  ['gridFits','({width,height},{x,y,width:w,height:h})=>x+w<=width && y+h<=height',[size,rect]],
+  ['rowSpan','({width},{x,y,width:w},row,channels)=>{const start=((y+row)*width+x)*channels;return {start,end:start+w*channels}}',[size,rect,n,n]],
+  ['channel','(rgb,alpha)=>[rgb>>16,(rgb>>8)&255,rgb&255,alpha]',[n,n]],
+  ['validBand','(x,limit)=>x>=0 && x<=limit',[n,n]],
+  ['colorRange','(x)=>x>=0 && x<=0xffffff',[n]],
+  ['gain','({emissiveGain,alphaCutoff})=>emissiveGain>=0 && emissiveGain<=64 && alphaCutoff>=0 && alphaCutoff<=1',['{emissiveGain:number,alphaCutoff:number}']],
+  ['swatchFields','rows=>({labels:rows.filter(row=>row.named).map(row=>row.index),locks:rows.filter(row=>row.locked).map(row=>row.index)})',
+   ['{index:number,named:boolean,locked:boolean}[]']],
+  ['occupied','(ids,key)=>ids.includes(key)',['string[]','string']],
+  ['tailStart','length=>64-length',[n]],
+  ['paletteSize','(count,max)=>count>0 && count<=max',[n,n]],
+  ['rampSize','(size,distinct)=>size>=2 && distinct===size',[n,n]],
+  ['roll','h=>{'+sampler.replace('    let h = hash(text, seed);','')+'}',[n]],
+  ['turn','(roll,size)=>Math.floor(roll*size)',[n,n]],
+  ['sequenceIndex','(step,count)=>step%count',[n,n]],
+  ['probability','(weight,max,total)=>(weight/max)/total',[n,n,n]],
+  ['transform','(x,y,angle,flipX,flipY)=>{const u=flipX?1-x:x,v=flipY?1-y:y;const a=angle===90?1-v:angle===180?1-u:angle===270?v:u;const d=angle===90?u:angle===180?1-v:angle===270?1-u:v;return d?a:3-a}',[n,n,n,b,b]],
+  ['angle','a=>a===0 || a===90 || a===180 || a===270',[n]],
+  ['weight','value=>value>=0',[n]]
+],`
+pub fn hashText(units:List<f64>)->f64 {
+    var h:f64=2166136261f64;
+    for unit in units { h=numeric.imul(number.bit_xor(h,unit),16777619f64); }
+    return number.unsigned_right(h,0f64);
+}
+pub fn totals(weights:List<f64>)->List<f64> {
+    var largest:f64=0f64;
+    for weight in weights { largest=numeric.max(largest,weight); }
+    var total:f64=0f64;
+    for weight in weights { total=total+weight/largest; }
+    return [largest,total];
+}
+pub fn chooseEntry(probabilities:List<f64>,rollValue:f64)->u32 {
+    var index:u32=0;
+    var selected:u32=0;
+    var remaining:f64=rollValue;
+    for probabilityValue in probabilities {
+        if remaining>=0f64 && probabilityValue>0f64 {
+            selected=index;
+            remaining=remaining-probabilityValue;
+        }
+        index=index+1;
+    }
+    return selected;
+}
+pub fn validName(units:List<f64>)->Bool {
+    var ok:Bool=length(units)>0 && length(units)<=64;
+    var first:Bool=true;
+    for c in units {
+        ok=ok && ((c>=97f64 && c<=122f64) || (!first && ((c>=48f64 && c<=57f64) || c==45f64)));
+        first=false;
+    }
+    return ok;
+}
+`);
+
+const idPattern="typeof value === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(value)";
+const palette=portion('../pixel-palette','  const format','  const unlocked')+
+  portion('../pixel-palette','  function validate(','  function fromExtraction(');
+const material=portion('../sprite-surface','  const tilesetMaterialDefaults','  const tilesetLight');
+const color=portion('../drawing-primitives','  function color(','  function vector(');
+const library=rewrite(palette+material+color+selection+paint+grid,[
+  [idPattern,'validName(value)'],
+  ['!source.swatches.length || source.swatches.length > max','!I.paletteSize(source.swatches.length,max)'],
+  ['row.swatches.length >= 2 &&',''],
+  ['new Set(row.swatches).size === row.swatches.length','I.rampSize(row.swatches.length,new Set(row.swatches).size)'],
+  [portion('../pixel-palette','    const swatchLabels = Object.fromEntries','    return { ...(Object.keys(swatchLabels)'),
+    `    const rows=swatches.flatMap((row,index)=>[{index,named:row.label!==undefined,locked:!!row.locked}]);
+    const {labels,locks}=I.swatchFields(rows);
+    const swatchLabels=Object.fromEntries(labels.map(i=>[swatches[i].id,swatches[i].label]));
+    const lockedSwatches=locks.map(i=>swatches[i].id);
+`],
+  ['ramps.length > 255','!I.validBand(ramps.length,255)'],
+  ['emissiveGain<0 || emissiveGain>64 ||',''],
+  ['alphaCutoff<0 || alphaCutoff>1','!I.gain({emissiveGain,alphaCutoff})'],
+  ['x < 0 || y < 0 || width < 1 || height < 1 ||\n        width > grid.width-x || height > grid.height-y','!I.fits(shape(grid),{x,y,width,height})'],
+  ['![0,90,180,270].includes(rotation)',"typeof rotation!=='number' || !I.angle(rotation)"],
+  ['value>=1 && value<=2048','I.validBand(value,2048) && value!==0'],
+  ['value<0 || value>2048','!I.validBand(value,2048)'],
+  ['(size.offsetX ?? 0)+size.width <= grid.width && (size.offsetY ?? 0)+size.height <= grid.height',
+    'I.gridFits(shape(grid),{x:size.offsetX ?? 0,y:size.offsetY ?? 0,...shape(size)})']
+]);
+const sheets=rewrite(portion('p23-tilesets','  const maxEdge','  function dimensions(')+
+  portion('p23-tilesets','  const tileDimensions','  function positiveScale(')+
+  portion('p23-tilesets','  function blank(','  function scalePatch('),[
+  [idPattern,'validName(value)'],
+  ['value >= 0 && value <= 255','I.validBand(value,255)'],
+  ['pixel.repeat(width*height)','pixel.repeat(I.texels({width,height}))'],
+  ['function packed(value, length) {\n    const padding = (3-length%3)%3;', 'function packed(value, {padding,encoded}) {'],
+  ['value.length === 4*Math.ceil(length/3)','value.length === encoded'],
+  ['packed(data,width*height*(indexed ? 1 : 4))','packed(data,I.layout({width,height},indexed))'],
+  ['while (ids.includes(next))',`const strings=ids.filter(id=>typeof id==='string');
+    while (typeof next==='string'?I.occupied(strings,next):ids.includes(next))`],
+  ['64-tail.length','I.tailStart(tail.length)'],
+  ['!palette.length || palette.length > 256','!I.paletteSize(palette.length,256)'],
+  ['color >= 0 && color <= 0xffffff','I.colorRange(color)'],
+  ['width*height*4','I.texels({width,height})*4'],
+  [portion('p23-tilesets','            for (let i=0;i<bytes.length;i++) {','\n          }'),
+   `            const table = palette.map((color,i)=>I.channel(color,alpha?.[i] ?? 255));
+            for (let i=0;i<bytes.length;i++) pixels.set(table[bytes.charCodeAt(i)],i*4);`],
+  ['const start = ((y+row)*source.width+x)*channels;', 'const {start,end}=I.rowSpan(shape(source),{x,y,width,height},row,channels);'],
+  ['pixels.slice(start,start+width*channels)','pixels.slice(start,end)']
+]);
+const collections=rewrite(portion('p23-tileset-collections','  const format','  A.tilesetCollections ='),[
+  [idPattern,'validName(value)'],
+  ['!list.length || list.length > 8','!I.paletteSize(list.length,8)'],
+  ['entry.weight < 0','!I.weight(entry.weight)'],
+  [portion('p23-tileset-collections','    const max = collection.entries','    return freeze({collection,entries:'),'    const [max,total]=I.totals(collection.entries.map(entry=>entry.weight));\n'],
+  ['(entry.weight/max)/total','I.probability(entry.weight,max,total)'],
+  ['Math.floor(roll*orientations.length)','I.turn(roll,orientations.length)'],
+  ['step%entries.length','I.sequenceIndex(step,entries.length)'],
+  [portion('p23-tileset-collections','      let remaining =','      return freeze(oriented(collection,{collection:'),
+   '      const roll=hash01(JSON.stringify([collection.id,seed,key]));\n      const selected=entries[I.chooseEntry(probabilities,roll)];\n'],
+  ['    function at(key)', '    const probabilities=entries.map(entry=>entry.probability);\n    function at(key)']
+]);
+writeFileSync('web/portauthor-sheets.mjs',banner+`
+const shape=({width,height})=>({width,height});
+const units=text=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i));
+
+export function sheetServices(I){
+  const validName=value=>typeof value==='string' && value.length<=64 && I.validName(units(value));
+  const check=(ok,message)=>{if(!ok)throw new TypeError(message)};
+`+library.replace(/[ \t]+$/gm,'')+`
+  function paintCorners(uvs,{rotation,flipX,flipY}){
+    const result=[];
+    for(const [i,[x,y]] of [[0,1],[1,1],[1,0],[0,0]].entries())
+      result[I.transform(x,y,rotation,flipX,flipY)]=uvs[i];
+    return result;
+  }
+  return {validName,PixelPalette:{fromStamp,stampMetadata},SpriteSurface:{tilesetMaterial},
+    DrawingPrimitives:{color},TilesetSelection:{pick,paintOrientation,paintCorners,tileSize,layoutKeys,gridFits}};
+}
+
+export function imageSheets(I,freeze,{dimensions,positiveScale},services){
+  const {validName,PixelPalette,SpriteSurface,DrawingPrimitives,TilesetSelection}=services;
+`+sheets.replace(/[ \t]+$/gm,'')+`
+  return {namedPalette,paletteMetadata,appendSwatch,blank,prepare,register,extract,gridPatch};
+}
+export function tileCollections(I,freeze,tilesets,{validName,TilesetSelection}){
+  const A={tilesets};
+  const hash01=text=>I.roll(I.hashText(units(text)));
+`+collections+`
+  return {create,inspect,sample,prepareWeighted,prepareSequence,play};
+}
+`);
+
+const s='string',pair='number[2]';
+const rules=[
+  ['validWrap','(repeats,offset)=>repeats[0]>0&&repeats[0]<=4096&&repeats[1]>0&&repeats[1]<=4096&&Math.abs(offset[0])<=4096&&Math.abs(offset[1])<=4096',[pair,pair]],
+  ['wrapEligible','(source,review,flagged,exists)=>source&&!review&&!flagged&&exists',[b,b,b,b]],
+  ['sameAtlas','(a,b)=>a.width===b.width && a.height===b.height',[size,size]],
+  ['triangles','count=>count-2',[n]],
+  ['sameJSON','(a,b)=>a===b',[s,s]],
+  ['pickFits','({width,height},{x,y,width:w,height:h})=>x>=0 && y>=0 && w>=1 && h>=1 && w<=width-x && h<=height-y',[size,rect]],
+  ['interpolate','(p,q,r,u,v)=>[p[0]+(q[0]-p[0])*u+(r[0]-p[0])*v,p[1]+(q[1]-p[1])*u+(r[1]-p[1])*v]',[pair,pair,pair,n,n]],
+  ['lattice','(a,b,c,n,x,y)=>['+[0,1,2].map(i=>'n*a['+i+']+(b['+i+']-a['+i+'])*x+(c['+i+']-a['+i+'])*y').join(',')+']',[v,v,v,n,n,n]],
+  ['normalizeGrid','(p,n)=>[p[0]/n,p[1]/n,p[2]/n]',[v,n]],
+  ['normalizedPair','(x,y,n)=>[x/n,y/n]',[n,n,n]],
+  ['radial','(i,n)=>[Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)]',[n,n]],
+  ['profile','(j,m,sphere,cone)=>{const t=j/m;const s=sphere?Math.sin(Math.PI*t):cone?1-t:1;const h=sphere?(1-Math.cos(Math.PI*t))/2:t;return {s,h}}',[n,n,b,b]],
+  ['ringPoint','(s,x,y,h)=>[(1+s*x)/2,(1+s*y)/2,h]',[n,n,n,n]],
+  ['capUV','p=>[(1+p[0])/2,(1-p[1])/2]',[pair]],
+  ['wallUV','(i,j,n,m)=>{const a=i/n,b=(i+1)/n;return {next:(i+1)%n,a,b,v0:1-j/m,v1:1-(j+1)/m,mid:(a+b)/2}}',[n,n,n,n]],
+  ['worldVertex','(p,axes,uvw,size)=>['+[0,1,2].map(i=>'p['+i+']'+[0,1,2].map(k=>'+axes['+k+']['+i+']*(uvw['+k+']*size['+k+'])').join('')).join(',')+']',[v,'number[3][3]',v,v]],
+  ['sourceFace',"(domain,format,version)=>domain==='faces' && format==='ink-studio/tileset-face-source' && version===1",[s,s,n]],
+  ['editable','(source,sameSheet,whole)=>source && sameSheet && whole',[b,b,b]],
+  ['changedBinding','(present,same)=>present && !same',[b,b]],
+  ['sourceId',"face=>'tileset/'+face",[s]],
+  ['suffix',"(base,i)=>base+'/'+i",[s,s]],
+  ['cornerId',"(face,i)=>face+'/c'+i",[s,s]],
+  ['vertexId',"(face,i)=>face+'/v'+i",[s,s]],
+  ['uvKey',"set=>'uv/'+set",[s]],
+  ['paired','i=>3-i',[n]],
+  ['cornerRoute','(primary,same)=>({base:!primary,attribute:same})',[b,b]],
+  ['pickSource','(preferred,count)=>preferred>=0?preferred:count===1?0:-1',[n,n]],
+  ['stampPoint','(p,a,s)=>[p[0]+a[0]*s,p[1]+a[1]*s,p[2]+a[2]*s]',[v,v,n]],
+  ['conflictReason',"(kind,taken)=>taken?kind+'-id-in-use':''",[s,b]],
+  ['layerState','(visible,parent)=>({visible,effectiveVisible:visible && parent})',[b,b]],
+  ['layerLimit','size=>size<=256',[n]],
+  ['labelSize','size=>size<=160',[n]],
+  ['inBranch','(hidden,visible,root,empty,member)=>(hidden || visible) && (root?empty:member)',[b,b,b,b,b]],
+  ['scope',"(given,action)=>given && (action==='inspect'||action==='center'||action==='set-origins')",[b,s]],
+  ['canEdit','(set,scoped,valid,root)=>!(set||scoped) || valid || root',[b,b,b,b]],
+  ['move','(same,explicit)=>!same||!explicit',[b,b]],
+  ['revision','(inspect,same)=>!inspect && !same',[b,b]],
+  ['keepPart',"(key,solid,part)=>key.startsWith('solid:')?solid:key.startsWith('part:')?part:true",[s,b,b]],
+  ['targetSize','(length,trimmed)=>length<=256 && trimmed>0',[n,n]],
+  ['domainMask',`edit=>edit==='inspect'||edit==='snap-origin'?15:edit==='eyedrop'||edit==='reskin'?1:
+    edit==='grow'||edit==='tilt-plane'?2:edit==='move-vertex'?4:edit==='mesh-transform'?7:
+    edit==='stamp'||edit==='place'||edit==='stroke'||edit==='rectangle'||edit==='brush-run'||edit==='primitive'?0:-1`,[s]],
+  ['enabled','(mask,index)=>(mask & (1<<index))!==0',[n,n]],
+  ['seedAll',"(traverse,region,ids,from)=>(traverse!=='normal-patch'||region)&&!ids&&!from",[s,b,b,b]],
+  ['conversion',"(tiles,into)=>tiles && (into==='edges'||into==='vertices')",[b,s]],
+  ['center','({min,max})=>[min[0]+(max[0]-min[0])*.5,min[1]+(max[1]-min[1])*.5,min[2]+(max[2]-min[2])*.5]',
+    ['{min:number[3],max:number[3]}']],
+  ['extend','(lo,hi,p)=>({low:Math.min(lo,p),high:Math.max(hi,p)})',[n,n,n]],
+  ['distance','(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])',[v,v]],
+  ['beyond','(distance,p)=>distance>1e-8*Math.max(1,Math.abs(p[0]),Math.abs(p[1]),Math.abs(p[2]))',[n,v]],
+  ['moved','distance=>distance>1e-10',[n]]
+];
+catalog('Edits',rules,`
+pub fn compareKeys(a:List<f64>,b:List<f64>)->f64 {
+    var order:f64=0f64;
+    var i:u32=0;
+    for unit in a {
+        if order==0f64 {
+            order=unit-b.at_or(i,-1f64);
+        }
+        i=i+1;
+    }
+    if order!=0f64 {return order;}
+    return f64_from_u32(length(a))-f64_from_u32(length(b));
+}
+pub fn fraction(index:f64,count:f64)->List<f64> {
+    var a:f64=index;
+    var b:f64=count;
+    // Consecutive Fibonacci numbers bound Euclid's steps for safe integers.
+    for step in 0..80 {
+        if b!=0f64 {
+            let next=number.remainder(a,b);
+            a=b; b=next;
+        }
+    }
+    return [index/a,count/a];
+}
+`);
+const faceFile='p23-tileset-faces',layerFile='p23-scene-layers',frameFile='p23-scene-layer-frames';
+const faces=rewrite(portion(faceFile,'  function sourceBindings(','  function splitSources(')+
+  portion(faceFile,'  function extrusionUpdates(','  function prepare(')+
+  portion(faceFile,'  function cornersFor(','  function append(')+
+  portion('p23-tileset-eyedrop','  function sourceBinding(','  function recover('),[
+  ["!isSourceBinding(binding) ||\n          pick?.tileset !== id || ![pick.x,pick.y,pick.width,pick.height].every(Number.isSafeInteger)",
+    "!I.editable(isSourceBinding(binding),pick?.tileset===id,!!pick && [pick.x,pick.y,pick.width,pick.height].every(Number.isSafeInteger))"],
+  ['!after || after === before','!I.changedBinding(!!after,after===before)'],
+  ["'tileset/'+face","I.sourceId(''+face)"],
+  ["base+'/'+n","I.suffix(base,String(n))"],
+  ["face+'/c'+i","I.cornerId(''+face,String(i))"],
+  ["face+'/v'+i","I.vertexId(''+face,String(i))"],
+  ["uv:uvSet ? unitUV[slot] : pigmentUV[slot]","uv:I.cornerRoute(!!uvSet,false).base ? pigmentUV[slot] : unitUV[slot]"],
+  ["MaterialUV.key(set),set === uvSet","I.uvKey(''+set),I.cornerRoute(!!uvSet,set===uvSet).attribute"],
+  ['K.V.mad(','I.stampPoint('],['[3-i]','[I.paired(i)]'],
+  [portion(faceFile,'    if (brush.faceIds.has(face))','    return {polygon,binding,vertices,conflicts};'),
+   `    function check(kind,id,used){
+      const reason=I.conflictReason(kind,used.has(id));
+      if(reason)conflicts.push({reason,[kind]:id});
+    }
+    check('face',face,brush.faceIds);
+    check('binding',binding.id,brush.bindingIds);
+    for(const {id} of vertices)check('vertex',id,vertexIds);
+    for(const {id} of corners)check('corner',id,cornerIds);
+`],
+  ["A.tilesetFaces.isSourceBinding","isSourceBinding"],
+  ["return candidates.find(item=>item.id === I.sourceId(''+face)) ?? (candidates.length === 1 ? candidates[0] : undefined);",
+   "return candidates[I.pickSource(candidates.findIndex(item=>item.id === I.sourceId(''+face)),candidates.length)];"]
+]);
+const layers=rewrite(portion(layerFile,'  const fields','  A.sceneLayers ='),[
+  ['Object.keys(layers).length>256','!I.layerLimit(Object.keys(layers).length)'],
+  ['row.label.length>160','!I.labelSize(row.label.length)'],
+  ['visible:row.visible !== false,\n        effectiveVisible:row.visible !== false && (parent?.effectiveVisible ?? true)',
+   '...I.layerState(row.visible!==false,parent?.effectiveVisible??true)'],
+  ['(includeHidden || isVisible(key)) &&\n          (layer === null ? assigned === null : branches.get(assigned)?.path.includes(layer))',
+   'I.inBranch(!!includeHidden,isVisible(key),layer===null,assigned===null,!!branches.get(assigned)?.path.includes(layer))'],
+  ["layer !== undefined && ['inspect','center','set-origins'].includes(action)","I.scope(layer!==undefined,text(action))"],
+  ["((action !== 'inspect' || scoped) && !(id(layer) || layer === null && action !== 'set'))",
+   "!I.canEdit(action!=='inspect',scoped,id(layer),layer===null && action!=='set')"],
+  ['previous.layerOf(key)!==layer || !own(before.members,key)','I.move(previous.layerOf(key)===layer,own(before.members,key))'],
+  ["action!=='inspect' && !equal(next,{...before,layers:before.layers ?? {},members:before.members ?? {}})",
+   "I.revision(action==='inspect',action==='inspect'||equal(next,{...before,layers:before.layers ?? {},members:before.members ?? {}}))"],
+  ["ref.startsWith('solid:') ? solids.has(ref.slice(6)) : ref.startsWith('part:') ? parts.has(ref.slice(5)) : true",
+   "I.keepPart(ref,solids.has(ref.slice(6)),parts.has(ref.slice(5)))"]
+]);
+const frames=rewrite(portion(frameFile,'  function envelope(','  A.sceneLayerFrames ='),[
+  ['min[i] = Math.min(min[i],point[i]);\n          max[i] = Math.max(max[i],point[i]);',
+   'const {low,high}=I.extend(min[i],max[i],point[i]);\n          min[i]=low; max[i]=high;'],
+  ['V.lerp(box.min,box.max,.5)','I.center(box)'],
+  ['V.dist(after,point)>1e-8*Math.max(1,...point.map(Math.abs))','I.beyond(I.distance(after,point),point)'],
+  ['V.dist(module.localOrigin,local)>1e-10','I.moved(I.distance(module.localOrigin,local))']
+]);
+const components=rewrite(portion('p23-tileset-component-selection','  const record','  A.tilesetComponentSelection ='),[
+  ["!Object.hasOwn(edits,edit)","I.domainMask(edit)<0"],
+  ["const supported = edits[edit];","const mask=I.domainMask(edit);\n    if(!cache.has(edit))cache.set(edit,freeze(domains.filter((_,i)=>I.enabled(mask,i))));\n    const supported=cache.get(edit);"],
+  ["query.traverse !== 'normal-patch' || query.region !== undefined","I.seedAll(text(query.traverse),query.region!==undefined,query.ids!==undefined,query.from!==undefined)"],
+  ["tiles && seedAllTiles && query.ids === undefined && query.from === undefined","tiles && seedAllTiles"],
+  ["tiles && ['edges','vertices'].includes(convert)","I.conversion(!!tiles,text(convert))"],
+  ['A.tilesetFaces.isSourceBinding','isSourceBinding'],
+  ['TargetSelectors.name','targetName']
+]);
+writeFileSync('web/portauthor-edits.mjs',banner+`
+const text=value=>typeof value==='string'?value:'';
+export function faceEdits(I){
+  const quadCorners=[0,1,2,3];
+  const isSourceBinding=binding=>I.sourceFace(text(binding.domain),text(binding.data?.format),
+    typeof binding.data?.version==='number'?binding.data.version:0);
+`+faces+`
+  return {tilesetFaces:{isSourceBinding,sourceBindings,extrusionUpdates,cornersFor,stamp,polygonStamp},
+    tilesetEyedrop:{sourceBinding}};
+}
+export function layerFrames(I,K,A){
+  const meshPivot={xyz:value=>Array.isArray(value)&&value.length===3&&Array.from(value).every(Number.isFinite)};
+`+frames+`
+  return {measure,plan};
+}
+export function sceneLayers(I,K,A,freeze){
+`+layers+`
+  return {prepare,plan,reconcile,visibility,visibleBreakables};
+}
+export function componentSelection(I,K,A,freeze,isSourceBinding){
+  const domains=['tiles','edges','vertices','instances'],cache=new Map();
+  const targetName=value=>typeof value==='string'&&I.targetSize(value.length,value.trim().length);
+`+components+`
+  return {select,selectionDomains};
+}
+`);
+const primitiveFile='p23-tileset-primitive-geometry';
+const primitives=rewrite(portion('p23-tileset-blocks','  const sides','  const name')+
+  portion(primitiveFile,'  const quad','  A.tilesetPrimitiveGeometry ='),[
+  ['A.tilesetBlocks.boxTopology','{positions:unitBox,sides:boxSides}'],
+  ['const sides =','const boxSides ='],
+  ['(p,q,r,u,v)=>p.map((value,i)=>value+(q[i]-value)*u+(r[i]-value)*v)','I.interpolate'],
+  ['[x/n,y/n]','I.normalizedPair(x,y,n)'],
+  ['a.map((value,i)=>n*value+(b[i]-value)*x+(c[i]-value)*y)','I.lattice(a,b,c,n,x,y)'],
+  ['integers.map(value=>value/n)','I.normalizeGrid(integers,n)'],
+  [portion(primitiveFile,'    let a=index','\n  }'),"    return I.fraction(index,count).join('-');"],
+  ['[Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)]','I.radial(i,n)'],
+  [portion(primitiveFile,'      const t = j/m;','      return revolution.map'),'      const {s,h}=I.profile(j,m,sphere,cone);\n'],
+  ['[(1+s*x)/2,(1+s*y)/2,h]','I.ringPoint(s,x,y,h)'],
+  ['[(1+revolution[i][0])/2,(1-revolution[i][1])/2]','I.capUV(revolution[i])'],
+  [portion(primitiveFile,'      const next =','      const name ='),'      const {next,a,b,v0,v1,mid}=I.wallUV(i,j,n,m);\n'],
+  ['(a+b)/2','mid'],
+  ['uvw.reduce((point,n,i)=>V.mad(point,frame.axes[i],n*size[i]),frame.origin)','I.worldVertex(frame.origin,frame.axes,uvw,size)']
+]);
+const wraps=rewrite(portion('../sprite-surface','  const wrapModes','  const textureAxes')+
+  portion('../sprite-surface','  function tileWrap(','  function tileWrapRegion(')+selection+
+  portion(faceFile,'  function sameMaterial(','  function matchingJoinSource(')+
+  portion(faceFile,'  function activeWraps(','  A.tilesetFaces ='),[
+  ['repeats.some(count=>count<=0 || count>4096) || offset.some(at=>Math.abs(at)>4096)','!I.validWrap(repeats,offset)'],
+  ['x < 0 || y < 0 || width < 1 || height < 1 ||\n        width > grid.width-x || height > grid.height-y',
+   '!I.pickFits({width:grid.width,height:grid.height},{x,y,width,height})'],
+  ['Object.keys(value).sort()', 'Object.keys(value).sort((a,b)=>I.compareKeys(codes(a),codes(b)))'],
+  ['return JSON.stringify(a,ordered) === JSON.stringify(b,ordered);',
+   "const left=JSON.stringify(a,ordered),right=JSON.stringify(b,ordered);\n    return I.sameJSON(left??'',right??'');"],
+  ['isSourceBinding(binding) && !binding.review && !binding.data.review && binding.data.wrap!==undefined',
+   'I.wrapEligible(isSourceBinding(binding),!!binding.review,!!binding.data?.review,binding.data?.wrap!==undefined)'],
+  ['SpriteSurface.tileWrap(','tileWrap('],['TilesetSelection.pick(','pick('],
+  ['asset.width!==atlasSize?.[0] || asset.height!==atlasSize?.[1]','!sameAtlas(asset,atlasSize)'],
+  ['triangles=polygon.corners.length-2','triangles=I.triangles(polygon.corners.length)']
+]);
+writeFileSync('web/portauthor-geometry.mjs',banner+`
+export function geometry(I){
+`+primitives+`
+  return {build};
+}
+export function wrapEdits(I,topology,freeze,tilesets,isSourceBinding){
+  const A={tilesets};
+  const codes=text=>Array.from({length:text.length},(_,i)=>text.charCodeAt(i));
+  const name=value=>typeof value==='string'&&I.targetSize(value.length,value.trim().length)&&
+    !['__proto__','prototype','constructor'].includes(value);
+  const sameAtlas=({width,height},size)=>typeof size?.[0]==='number'&&typeof size?.[1]==='number'&&
+    I.sameAtlas({width,height},{width:size[0],height:size[1]});
+`+wraps+`
+  return {activeWraps,planWrap,sameMaterial};
+}
+`);

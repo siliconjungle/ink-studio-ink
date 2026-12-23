@@ -7,7 +7,11 @@ const {near,report,vec,number}=suite('authoring construction planes and object p
 const api=new Map(), covered=new Set();
 const lookup=path=>path.split('.').reduce((o,k)=>o[k],original);
 install({ink:key=>{assert.equal(key,'portauthor_core');return I},original:lookup,
-  provide(path,fn){assert.ok(!api.has(path));api.set(path,fn)}});
+  provide(path,fn,{partial}){
+    assert.ok(!api.has(path));
+    assert.equal(partial,!['point','project','quantize','transform','read','socketFrames'].includes(path.split('.').at(-1)));
+    api.set(path,fn)
+  }});
 assert.equal(api.size,16);
 function compare(domain){
   return (name,...args)=>{
@@ -94,6 +98,10 @@ for(const request of [{kind:'vertex',object:'mesh',vertex:'b'},{kind:'object-poi
   plane('snapOrigin',scene,request);
 }
 points('read');
+for(const name of ['_tip','0', '.bad','a.b-c','constructor','prototype','__proto__','A'.repeat(96),'a'.repeat(97),'ž']){
+  points('read',{[name]:local});
+  points('socketFrames',{[name]:local});
+}
 for(const map of [null,{p:local},{p:{position:[1e9,0,0]}},{p:{position:[1,2,3],direction:[0,0,0]}},
   {'':local},Object.fromEntries(Array.from({length:129},(_,i)=>['p'+i,local]))]){
   points('read',map);

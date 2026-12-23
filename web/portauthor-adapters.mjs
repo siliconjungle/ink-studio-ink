@@ -288,7 +288,7 @@ export function objectPoints(I,K,TargetSelectors,CameraLens){
   const {freeze} = K.procedural.data;
   const forward = [0,0,1];
   const xyz = value => Array.isArray(value) && value.length === 3 && Array.from(value).every(Number.isFinite);
-  const fields = (value,keys) => K.world.data.record(value) && Object.keys(value).every(key => keys.includes(key));
+  const fields = (value,keys) => value!==null && typeof value==='object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 
   function normalize(direction) {
     const length = xyz(direction) && I.len(direction);
@@ -303,7 +303,9 @@ export function objectPoints(I,K,TargetSelectors,CameraLens){
   }
 
   function read(points = {}) {
-    const {id,record} = K.world.data;
+    const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+    const id=name=>!['__proto__','prototype','constructor'].includes(name) && name.length<=96 &&
+      I.worldId(Array.from(name,ch=>ch.charCodeAt(0)));
     if (!record(points) || I.tooMany(Object.keys(points).length))
       throw new TypeError('Object points need a map of up to 128 named records');
     return Object.fromEntries(Object.entries(points).map(([name,value]) => {

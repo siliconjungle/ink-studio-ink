@@ -2364,6 +2364,102 @@
     {
       "path": "web/portworld.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "scripts/raising/splats.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/lighting_targets.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portauthor_edits.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/portauthor_sheets.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_curve.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_drivers.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_provenance.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/splats_strands.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/lighting-targets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portauthor-edits.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/portauthor-sheets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-curve.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-drivers.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-provenance.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-registrations.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/splats-strokes.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/lighting-targets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portauthor-edits.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portauthor-geometry.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/portauthor-sheets.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-curve.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-drivers.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-provenance.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/splats-strokes.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

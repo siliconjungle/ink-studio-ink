@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/lighting/schedule.mjs';
 import {schedule,relight} from '../web/lighting-schedule.mjs';
+import {functions as T} from '../build/lighting/targets.mjs';
+import {selectors,rigs} from '../web/lighting-targets.mjs';
 
 const {calls,near,vec,random,report}=suite('Point lighting, daylight and relative splat RGB');
 const A=original.KIT.procedural.lightSchedule,B=schedule(I),check=calls(A,B);
@@ -21,12 +23,22 @@ for(const daylight of [0,.4,1])for(const duskOnly of [false,true]){
   check('transfer',selected,...vec());
 }
 check('transfer',[],0,0,0);
-const R=original.KIT.splatRelighting,rows=relight(I,original.TargetSelectors);
+const R=original.KIT.splatRelighting,target=selectors(T),rows=relight(I,target);
+const live=rigs(T,target,original.CelestialTracks);
 const world={count:8,data:new Float32Array(128)};
 for(let i=0;i<8;i++)world.data[i*16+3]=i===2?0:1;
 world.data[11]=32;
 world.data[27]=256;
 const sample=i=>({normal:i===3?null:[0,1,0],position:()=>[0,i===4?-31:i-5,0]});
+world.renderMetadata={objects:[null,'wall'],objectIds:[0,0,1,0,1,1,0,0],
+  targetIds:[0,0,0,0,0,1,1,0],targets:[null,{tags:['detail']}]};
+const authored={...world,relighting:{sun:{direction:[0,1,0]},select:{object:'wall'}}};
+const options={relighting:{lights:{blue:{at:[0,1,0],color:'#0044ff',select:{tag:'detail'}}}}};
+const expectedRig=R.frame(authored,options),actualRig=live.frame(authored,options);
+near(expectedRig,actualRig);
+const expectedRows=R.rows(world,expectedRig,sample);
+assert.equal(expectedRows[5*4+3],1);
+near(expectedRows,rows(world,actualRig,sample));
 // A zero-intensity reference retains RGB channels for the reference row sampler.
 const rig=R.frame({...world,relighting:{sun:{direction:[0,1,0],intensity:0}}},{
   relighting:{ambient:.8,sun:{direction:[0,1,1],color:'#ffcc00'},strength:.75,

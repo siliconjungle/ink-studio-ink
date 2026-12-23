@@ -2,10 +2,24 @@ import {installCodec} from './splats-codec.mjs';
 import {installFootprints} from './splats-footprints.mjs';
 import {splatFields} from './splats-fields.mjs';
 import {frames} from './splats-frames.mjs';
+import {installProvenance} from './splats-provenance.mjs';
+import {installCurve} from './splats-curve.mjs';
+import {installDrivers} from './splats-drivers.mjs';
+import {strokes} from './splats-strokes.mjs';
 
 export function install(studio){
   const {ink,load,provide}=studio;
   installCodec(studio,ink('splats_codec'));
+  installProvenance(studio,ink('splats_provenance'));
+  installCurve(studio);
+  installDrivers(studio);
+  let stroke;
+  for(const name of ['surfacePath','carve']){
+    provide('KIT.curveSplats.'+name,(...args)=>{
+      stroke??=strokes(ink('splats_drivers'),load('KIT.procedural.surface'));
+      return stroke[name](...args);
+    });
+  }
   installFootprints(studio,ink('splats_footprints'));
   const packed=frames(ink('splats_frames'),studio.original('SurfaceLook'));
   for(const [key,fn] of Object.entries(packed))provide('KIT.splatFrames.'+key,fn);

@@ -43,6 +43,16 @@ return choose((web_local_1>f64_from_bits(4472406533629990549)),[number.divide(ve
 pub fn magnitude(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
 return numeric.max(numeric.max(numeric.max(numeric.max(numeric.max(numeric.abs(vectors.atNumber(web_local_0,0)),numeric.abs(vectors.atNumber(web_local_0,1))),numeric.abs(vectors.atNumber(web_local_0,2))),numeric.abs(vectors.atNumber(web_local_1,0))),numeric.abs(vectors.atNumber(web_local_1,1))),numeric.abs(vectors.atNumber(web_local_1,2)));
 }
+pub fn worldId(units:List<f64>)->Bool {
+    var valid:Bool=length(units)>0 && length(units)<=96;
+    var first:Bool=true;
+    for c in units {
+        let alpha=(c>=65f64 && c<=90f64) || (c>=97f64 && c<=122f64);
+        valid=valid && (alpha || (c>=48f64 && c<=57f64) || c==95f64 || (!first && (c==46f64 || c==45f64)));
+        first=false;
+    }
+    return valid;
+}
 pub fn outside(web_local_0:f64)->Bool {
 return ((web_local_0<f64_from_bits(0))||(web_local_0>f64_from_bits(4607182418800017408)));
 }
