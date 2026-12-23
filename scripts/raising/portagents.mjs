@@ -233,3 +233,47 @@ const ledger=findOne(flow,node=>ts.isFunctionDeclaration(node)&&node.name.text==
 const residual=findOne(ledger,node=>ts.isPropertyAssignment(node)&&node.name.getText()==='error');
 formula('residual','total,initial,produced,consumed,received,sent',residual.initializer.getText().replaceAll('[i]',''));
 writeFileSync(new URL('src/portagents_flowmath.ink',root),formulas.join('\n')+'\n');
+
+// Compile mixer expressions from the pinned functions. Pass fixed endpoints
+// as scalars so mapRange can also accept typed arrays at the JS boundary.
+const motionFile=ts.createSourceFile('motion.js',read('puin-motion-sound'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const motion=['// Generated from puin-motion-sound by scripts/raising/portagents.mjs',
+  'module StudioMotionMath;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;'];
+function lowerMotion(name,params,body){
+  const file=ts.createSourceFile(name+'.js','function '+name+'('+params+'){'+body+'}',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(file.parseDiagnostics.length)throw Error(body);
+  const types=params.split(',').map(key=>key==='shape'?'string':'number');
+  motion.push(emitScalarInk(file.statements[0],name,{types}).source);
+}
+const mapping=findOne(motionFile,node=>ts.isFunctionDeclaration(node)&&node.name.text==='mapRange');
+lowerMotion('mapRange','value,inLow,inHigh,outLow,outHigh,shape,exponent',
+  mapping.body.statements.map(row=>row.getText()).join('\n')
+    .replaceAll('input[0]','inLow').replaceAll('input[1]','inHigh')
+    .replaceAll('output[0]','outLow').replaceAll('output[1]','outHigh'));
+const smoothing=findOne(motionFile,node=>ts.isBinaryExpression(node)&&node.left.getText()==='state'&&
+  node.operatorToken.kind===ts.SyntaxKind.EqualsToken&&node.right.getText().includes('Math.expm1'));
+lowerMotion('smooth','state,target,tau,sample,previousSample,rate','return '+smoothing.right.getText()+';');
+const sampleFn=findOne(motionFile,node=>ts.isFunctionDeclaration(node)&&node.name.text==='sample');
+const interpolation=findOne(sampleFn,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='value').initializer.whenFalse;
+lowerMotion('interpolate','left,right,position,start,end','return '+interpolation.getText()
+  .replaceAll('a.value','left').replaceAll('b.value','right').replaceAll('a.at','start').replaceAll('b.at','end')+';');
+writeFileSync(new URL('src/portagents_motionmath.ink',root),motion.join('\n')+'\n');
+
+// The geometry kernel supplies the signed forward speed. Lower the vehicle
+// dynamics between that projection and the final orientation rotation.
+const controllers=ts.createSourceFile('controllers.js',read('pu88-character-controllers'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const drive=findOne(controllers,node=>ts.isFunctionDeclaration(node)&&node.name.text==='drive');
+const clamp=findOne(controllers,node=>ts.isVariableDeclaration(node)&&node.name.getText()==='clamp');
+const dynamics=drive.body.statements.slice(2,8).map(s=>s.getText()).join('\n')
+  .replace('speed=V.dot(actor.velocity,forward), ','');
+if(!dynamics.startsWith('const target=')||!dynamics.endsWith('sin=Math.sin(yaw);'))throw Error('Unexpected drive body');
+const vehicle=ts.createSourceFile('vehicle.js','const '+clamp.getText()+';\n'+
+  'function dynamics(speed,throttle,steer,driver,traction,dt){'+dynamics+'return {next,cos,sin};}',
+  ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+const driver='{speed:number,reverseSpeed:number,braking:number,acceleration:number,turnRate:number}';
+const dynamicsInk=emitScalarInk(vehicle.statements[1],'dynamics',{link:true,
+  types:['number','number','number',driver,'number','number']});
+writeFileSync(new URL('src/portagents_vehicle.ink',root),[
+  '// Generated from pu88-character-controllers by scripts/raising/portagents.mjs',
+  'module StudioVehicle;', 'import "js_number.ink" as number;', 'import "js_math.ink" as numeric;',
+  dynamicsInk.source.trimEnd()].join('\n')+'\n');

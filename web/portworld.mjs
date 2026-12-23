@@ -10,6 +10,7 @@ import {causality} from './portworld-causal.mjs';
 import {simulation} from './portworld-forecast.mjs';
 import {installPhysics} from './portworld-physics.mjs';
 import {installState} from './portworld-state.mjs';
+import {installDynamics} from './portworld-dynamics.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -20,6 +21,7 @@ export function install(studio){
   installCore(studio);
   installPhysics(studio);
   installState(studio);
+  installDynamics(studio);
 }
 
 export function installCore({ink,provide,original}){

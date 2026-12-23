@@ -3,21 +3,29 @@
 export function supplyQuery(I){
   return function create(layout,system){
     const {accounts,processes,routes,resources,processIndex,routeIndex,accountIndex}=layout;
-    const pin=i=>system+'/'+accounts[i].key;
-    const table=(kind,rows)=>rows.map((row,i)=>({kind,i,row,id:kind+'/'+row.key}));
+    const keys=rows=>rows.map(row=>row.key);
+    const pins=I.names(system,keys(accounts));
+    const pin=i=>pins[i]??I.pin(system,accounts[i].key);
+    const table=(kind,rows)=>{
+      const ids=I.names(kind,keys(rows));
+      return rows.map((row,i)=>({kind,i,row,id:ids[i]}));
+    };
     const entries=[...table('stock',accounts),...table('process',processes),...table('link',routes)];
     const offset={stock:0,process:accounts.length,link:accounts.length+processes.length};
     const id=i=>entries[i].id;
+    const maps={link:routeIndex,stock:accountIndex,process:processIndex};
+    const text=value=>typeof value==='string'?value:'';
+    const arg=value=>({present:value!==undefined,defined:value!=null,key:text(value)});
     function resolve(args,target){
-      const key=args.process??args.link??args.account??target?.entity;
-      if(args.link!==undefined)return ['link',routeIndex.get(key)];
-      if(args.account!==undefined)return ['stock',accountIndex.get(
-        typeof key==='string'&&key.startsWith(system+'/')?key.slice(system.length+1):key)];
-      if(args.container!==undefined&&args.resource!==undefined){
-        const i=accountIndex.get(args.container+'.'+args.resource);
-        return ['stock',accounts[i]?.container===args.container&&resources[accounts[i].resource].key===args.resource?i:undefined];
+      const query={process:arg(args.process),link:arg(args.link),account:arg(args.account),
+        container:arg(args.container),resource:arg(args.resource),entity:text(target?.entity)};
+      const {kind,key,checkPair}=I.resolve(system,query);
+      const index=maps[kind].get(key);
+      if(checkPair&&index!==undefined){
+        const row=accounts[index];
+        if(!I.matchPair(query,row.container,resources[row.resource].key))return [kind,undefined];
       }
-      return ['process',processIndex.get(key)];
+      return [kind,index];
     }
     function supply({state,target,args}){
       const [kind,index]=resolve(args,target);

@@ -1,3 +1,6 @@
+import {movement} from './portagents-movement.mjs';
+import {motion} from './portagents-motion.mjs';
+import {stream} from './portagents-stream.mjs';
 import {supplyQuery} from './portagents-supply.mjs';
 import {flow} from './portagents-flow.mjs';
 import {bonds} from './portagents-bonds.mjs';
@@ -114,10 +117,33 @@ export function installFlow({ink,original,provide}){
 }
 
 export function installSupply({ink,provide}){
-  provide('KIT.world.logisticsQuery.create',supplyQuery(functions(ink('portagents_supply'))),{partial:true});
+  provide('KIT.world.logisticsQuery.create',supplyQuery(functions(ink('portagents_supply'))),{partial:false});
+}
+
+export function installStream({ink,original,provide}){
+  const groups=stream(functions(ink('portagents_stream')),original('KIT'));
+  for(const [group,methods] of Object.entries(groups))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:key==='create'||key==='receiver'});
+}
+
+export function installMotion({ink,original,provide}){
+  const methods=motion(functions(ink('portagents_motion')),original('KIT'));
+  for(const [key,fn] of Object.entries(methods))
+    provide('KIT.world.motionSound.'+key,fn,{partial:key!=='mapRange'});
+}
+
+export function installMovement({ink,original,provide}){
+  const groups=movement(functions(ink('portagents_movement')),original('KIT'));
+  for(const [group,methods] of Object.entries(groups))
+    for(const [key,fn] of Object.entries(methods))
+      provide('KIT.world.'+group+'.'+key,fn,{partial:group==='movement'||key==='compile'});
 }
 
 export function install(studio){
+  installMovement(studio);
+  installMotion(studio);
+  installStream(studio);
   installSupply(studio);
   installFlow(studio);
   installBonds(studio);

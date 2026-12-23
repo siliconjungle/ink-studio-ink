@@ -14,7 +14,7 @@ const layout=W.logisticsLayout.compile({
 });
 let api;
 installSupply({ink(key){assert.equal(key,'portagents_supply');return I;},provide(path,fn,{partial}){
-  assert.equal(path,'KIT.world.logisticsQuery.create');assert(partial);api=fn(layout,'plant');
+  assert.equal(path,'KIT.world.logisticsQuery.create');assert(!partial);api=fn(layout,'plant');
 }});
 const ref=W.logisticsQuery.create(layout,'plant');
 for(const i of layout.accounts.keys())assert.equal(api.pin(i),ref.pin(i));
@@ -29,6 +29,9 @@ for(const args of [{},{account:'a.metal'},{account:'plant/a.metal'},{container:'
   {link:'haul'},{link:'sell'},{process:'mill'},{account:'unknown'},{link:'unknown'},{container:'b',resource:'missing'}])
   for(const limit of [1,2,4,512])compare({...args,limit});
 compare({},state,{entity:'mill'});
+for(const args of [{process:'sell',link:'haul'},{process:'plant/a.metal',account:'other'},
+  {account:null},{link:null},{account:4},{process:3},{account:'a.metal',link:'unknown'},
+  {container:'a',resource:'metal',process:'mill'},{account:'other/a.metal'}])compare(args,state,{entity:'mill'});
 compare({process:'mill'},{...state,jobs:[.3]});
 for(const status of ['paused','disabled','batch-limit','blocked']){
   const blocked=[{reason:'missing-stock',account:1,amount:2,available:0},

@@ -104,3 +104,34 @@ pub fn trace(rows:List<Row>,accounts:u32,root:u32,limit:u32)->SupplyReport {
     }
     return SupplyReport{nodes:nodes.freeze(),edges:walk.edges.freeze(),stops:stops.freeze(),truncated:walk.truncated};
 }
+
+// Root selection is separate from graph traversal. A caller may specify
+// an explicit link or account even when the key comes from another field.
+record Argument {present:Bool,defined:Bool,key:String,}
+record Query {process:Argument,link:Argument,account:Argument,container:Argument,resource:Argument,entity:String,}
+record Address {kind:String,key:String,checkPair:Bool,}
+pub fn pin(prefix:String,key:String)->String {return string_concat(prefix,string_concat("/",key));}
+pub fn names(prefix:String,keys:List<String>)->List<String> {
+    return keys.map(fn(key)=>pin(prefix,key));
+}
+fn unqualify(key:String,system:String)->String {
+    let prefix=string_concat(system,"/");
+    let start=string_byte_len(prefix);
+    if string_find(key,prefix,0).fold(fn(i)=>i==0,fn(u)=>false) {
+        return string_slice(key,start,string_byte_len(key)).fold(fn(s)=>s,fn(u)=>"");
+    }
+    return key;
+}
+pub fn resolve(system:String,q:Query)->Address {
+    let key=if q.process.defined {q.process.key} else {if q.link.defined {q.link.key} else {
+        if q.account.defined {q.account.key} else {q.entity}}};
+    if q.link.present {return Address{kind:"link",key:key,checkPair:false};}
+    if q.account.present {return Address{kind:"stock",key:unqualify(key,system),checkPair:false};}
+    if q.container.present&&q.resource.present {
+        return Address{kind:"stock",key:string_concat(q.container.key,string_concat(".",q.resource.key)),checkPair:true};
+    }
+    return Address{kind:"process",key:key,checkPair:false};
+}
+pub fn matchPair(q:Query,container:String,resource:String)->Bool {
+    return q.container.key==container&&q.resource.key==resource;
+}
