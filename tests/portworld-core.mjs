@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portworld/core.mjs';
-import {install} from '../web/portworld.mjs';
+import {installCore as install} from '../web/portworld.mjs';
 import {checkStorage} from './portworld-storage.mjs';
 import {checkCausal} from './portworld-causal.mjs';
 

@@ -8,13 +8,19 @@ import {worldData} from './portworld-data.mjs';
 import {storage} from './portworld-storage.mjs';
 import {causality} from './portworld-causal.mjs';
 import {simulation} from './portworld-forecast.mjs';
+import {installPhysics} from './portworld-physics.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 
 const unpack=v=>xyz(v).map(num);
 
-export function install({ink,provide,original}){
+export function install(studio){
+  installCore(studio);
+  installPhysics(studio);
+}
+
+export function installCore({ink,provide,original}){
   const I=ink('portworld_core');
   function publish(group,methods,partial=[]){
     for(const [name,fn] of Object.entries(methods))

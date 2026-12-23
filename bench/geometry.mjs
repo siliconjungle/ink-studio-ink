@@ -271,4 +271,12 @@ export function workloads(add){
     const wake=motion.obstacleWake((x,y,z)=>Math.hypot(x,y,z)-.3);
     return i=>wake.vorticity(.35,.03,0,(i&255)/256)[1];
   },{minSamples:8});
+  add('geometry/periodic signed distance volume',({KIT:{procedural:{geometry}}})=>{
+    const mask=Uint8Array.from({length:16*12*4},(_,i)=>i%31===0);
+    const options={size:[16,12,4],spacing:[.25,.4,.75],wrap:[true,false,true],signed:true};
+    return i=>{
+      const field=geometry.distanceTransform(mask,options),k=i%mask.length;
+      return field.distance[k]+field.nearest[k];
+    };
+  },{minSamples:4});
 }
