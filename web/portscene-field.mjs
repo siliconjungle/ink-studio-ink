@@ -5,7 +5,25 @@ export function fields(I,{KIT:K,AreaLights,CameraLens,SceneOptics},{A,color,inte
   const P=K.procedural, V=K.V;
   // Keep native fields and their WeakMap-backed sampling, interval and tag plans.
   const {sdfSampler:sampler,sdfTags:tagSampler,sdfTagCatalog:tagCatalog,transformSDF,tagSDF:tag,
-    combineSDF,rasterFrame}=P.sceneGraph;
+    combineSDF}=P.sceneGraph;
+  function rasterFrame({w,h,rgb,alpha}){
+    const size=w*h,data=new Uint8Array(size*4);
+    for(let base=0;base<size;base+=2048){
+      const count=Math.min(2048,Math.ceil(size-base));
+      const colors=new Uint8Array(count*3),coverage=new Uint8Array(count);
+      for(let j=0;j<count;j++){
+        const k=(base+j)*3;
+        colors[j*3]=rgb[k];
+        colors[j*3+1]=rgb[k+1];
+        colors[j*3+2]=rgb[k+2];
+        coverage[j]=alpha?.[base+j]??255;
+      }
+      const packed=I.packFrame(colors,coverage);
+      data.set(packed.slice(0,data.length-base*4),base*4);
+    }
+    return {width:w,height:h,channels:4,data};
+  }
+  A.rasterFrame=rasterFrame;
   const extent=A.sdfExtent;
   const emptyTags={objectId:'',materialId:'',color:null};
   const sliceAxes={x:([x,y,z])=>[z,y,x],y:([x,y,z])=>[x,z,y],z:p=>p};

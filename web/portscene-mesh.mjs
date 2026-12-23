@@ -1,10 +1,11 @@
-import {point as vec,xyz,transform as frame} from './geometry-values.mjs';
+import {clipMesh} from './portscene-clip.mjs';
+import {polygon} from './portscene-polygon.mjs';
+import {schema,make,record,list,shell} from './portscene-schema.mjs';
+import {point as vec,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 
-// Keep Studio's typed buffers, streams, graph descriptors and host validators.
-// The reference services are resolved from the pinned kit at installation.
-export function scene(I,{KIT:K,AreaLights}) {
-  const P=K.procedural, G=P.geometry, M=K.mesh, T=P.transforms;
+export function scene(I,{AreaLights}) {
+  const triangulatePolygon=polygon(I), types=schema(I);
   const A={};
   const length=p=>Math.hypot(p[0],p[1],p[2]);
   const normalize=p=>xyz(I.normalize(vec(p),length(p)));
@@ -12,9 +13,6 @@ export function scene(I,{KIT:K,AreaLights}) {
   const range = (n, lo, hi) => Number.isFinite(n) && I.within(n, lo, hi);
   const coordinate = n => range(n, -1e6, 1e6);
   const vector = (value, n) => Array.isArray(value) && value.length === n && Array.from(value).every(coordinate);
-  const list = value => Array.isArray(value) || ArrayBuffer.isView(value) && typeof value.length === 'number';
-  const record = P.graphTypes.validator('record');
-
   function color(value) {
     if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
       const rgb = parseInt(value.slice(1), 16);
@@ -33,7 +31,7 @@ export function scene(I,{KIT:K,AreaLights}) {
 
 
   function indexed(source) {
-    const { points, faces } = G.topology(source);
+    const { points, faces } = types.topology(source);
     if (!faces.length || faces.some(face => face.length !== 3) || !points.every(p => vector(p, 3)))
       throw new RangeError('Expected finite XYZ triangle geometry');
     const { vcol, tmat, mats, uvs, normals } = source;
@@ -46,42 +44,19 @@ export function scene(I,{KIT:K,AreaLights}) {
         !channel(vcol, I.countFor(points.length, 3), n => range(n, 0, 1)) ||
         !channel(uvs, I.countFor(points.length, 2), coordinate) || !channel(normals, I.countFor(points.length, 3), coordinate))
       throw new RangeError('Invalid mesh material, color, normal or UV buffer');
-    const mesh = M.make(points.flat(), faces.flatMap(face => Array.from(face)), vcol, tmat,
+    const mesh = make(points.flat(), faces.flatMap(face => Array.from(face)), vcol, tmat,
       materials.map(({ name, rgb }) => ({ name, rgb: color(rgb) })));
     if (uvs) mesh.uvs = Float32Array.from(uvs);
     if (normals) mesh.normals = Float32Array.from(normals);
     return mesh;
   }
 
-  function fromStream(stream, materials) {
-    if (!stream.positions.length) throw new RangeError('Geometry has no triangles');
-    const indices = Uint32Array.from({ length: stream.positions.length / 3 }, (_, i) => i);
-    const tmat = new Uint16Array(indices.length / 3);
-    for (const group of stream.groups) tmat.fill(Number(group.material) || 0, group.start / 3, (group.start + group.count) / 3);
-    const mesh = M.make(stream.positions, indices, null, tmat, materials);
-    mesh.uvs = stream.uv;
-    mesh.normals = stream.normals;
-    return mesh;
-  }
-
-  function toStream(mesh) {
-    const out = G.builder(), { pos, tri, uvs, normals, tmat } = mesh;
-    const tuple = (values, i, n) => Array.from(values.subarray(i * n, i * n + n));
-    for (let i = 0; i < tri.length; i += 3) {
-      const ids = [tri[i], tri[i + 1], tri[i + 2]], points = ids.map(j => tuple(pos, j, 3));
-      out.triangle(...points, { material: String(tmat[i / 3]) },
-        uvs && ids.map(j => tuple(uvs, j, 2)), normals && ids.map(j => tuple(normals, j, 3)));
-    }
-    return out.finish();
-  }
-
-
   function box({ center = [0, 0, 0], half = [.5, .5, .5], color: tint = '#b7bccb' } = {}) {
     if (!vector(center, 3) || !vector(half, 3) || half.some(n => n <= 0)) throw new RangeError('Box needs a center and positive half sizes');
     const vertices=[];
     for(const z of [-1,1])for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,1]])
       vertices.push(xyz(I.boxCorner(vec(center),vec(half),x,y,z)));
-    return G.toKitMesh(P.pieces.convex(vertices,P.pieces.boxFaces).mesh, () => color(tint));
+    return shell(I,vertices,[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]], () => color(tint));
   }
 
   function tube(start, end, { radius = .2, sides = 12, color: tint = '#b7bccb' } = {}) {
@@ -100,17 +75,17 @@ export function scene(I,{KIT:K,AreaLights}) {
       polygons[1].push(i+sides);
       polygons.push([i,j,j+sides,i+sides]);
     }
-    return G.toKitMesh(P.pieces.convex(vertices,polygons).mesh, () => color(tint));
+    return shell(I,vertices,polygons, () => color(tint));
   }
 
   function triangulate(rings, { z = 0, color: tint = '#b7bccb' } = {}) {
     if (!range(z, -1e6, 1e6)) throw new RangeError('Invalid triangulation Z coordinate');
-    const { points, triangles } = G.triangulatePolygon(rings);
+    const { points, triangles } = triangulatePolygon(rings);
     return indexed({ points: points.map(p => [...p, z]), faces: triangles, mats: [{ name: 'surface', rgb: color(tint) }] });
   }
 
   function measure(source) {
-    const { points, faces } = G.topology(source);
+    const { points, faces } = types.topology(source);
     const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity];
     for (const p of points) for (let i=0;i<3;i++) {
       const n = +p[i];
@@ -137,7 +112,7 @@ export function scene(I,{KIT:K,AreaLights}) {
   }
 
   function transform(source, options = {}) {
-    const mesh = indexed(source), pose = frame(T.local(options)), det = numberValue(I.determinant(pose.axes));
+    const mesh = indexed(source), pose = types.local(options), det = numberValue(I.determinant(pose.axes));
     if (!Number.isFinite(det) || !det) throw new RangeError('Mesh transform must be invertible');
     const point = (data, fn) => {
       for (let i = 0; i < data.length; i += 3) {
@@ -184,7 +159,7 @@ export function scene(I,{KIT:K,AreaLights}) {
     // Vertex colors take precedence over face materials in native mesh shading.
     if (hasVertexColor && sources.some(source => !source.vcol))
       throw new TypeError('Merged meshes need either vertex colors on all inputs or face materials on all inputs');
-    const result = K.mesh.make(pos, tri, hasVertexColor ? colors : null, tmat, mats);
+    const result = make(pos, tri, hasVertexColor ? colors : null, tmat, mats);
     if (hasUV) result.uvs = Float32Array.from(uvs);
     if (hasNormals) result.normals = Float32Array.from(normals);
     return result;
@@ -196,13 +171,9 @@ export function scene(I,{KIT:K,AreaLights}) {
       throw new RangeError('Clipping needs planes with finite normals and offsets');
     const mesh = indexed(source);
     if (mesh.vcol) throw new TypeError('Clipping requires mesh face materials');
-    const stream = toStream(mesh);
     if (cap && mesh.mats.length === 65535) throw new RangeError('Convex cap exceeds the material budget');
-    const material = String(mesh.mats.length);
-    const result = cap ? G.clipConvex(stream, planes, { material }) : G.clipSurface(stream, planes);
-    return fromStream(result, cap ? [...mesh.mats, { name: 'cap', rgb: color(capColor) }] : mesh.mats);
+    return clipMesh(I,mesh,planes,cap,()=>color(capColor));
   }
-
 
   const probesPerCell = 16;
 
@@ -236,6 +207,12 @@ export function scene(I,{KIT:K,AreaLights}) {
         for (let n = 0; n < Math.min(cell.length, probesPerCell); n++) yield cell[(start + n) % cell.length];
       }
     };
+  }
+
+  function randomStream(label,seed){
+    const origin=I.seedFor(Array.from(label,c=>c.charCodeAt(0)),seed>>>0)||1;
+    let index=0;
+    return ()=>I.draw(origin,index++);
   }
 
   function scrambleIndices(source, options = {}) {
@@ -287,11 +264,11 @@ export function scene(I,{KIT:K,AreaLights}) {
       attemptedFaces = I.attempts(maxFaces,amount,eligible.length);
       if (attemptedFaces) {
         const near = donorGrid(points, donors, inside, maxDisplacement);
-        const dice = K.grow.dice(P.data.hash('mesh-index-selection', seed));
+        const dice = randomStream('mesh-index-selection',seed);
         for (let i = 0; i < attemptedFaces; i++) {
           const pick = I.pick(i,eligible.length,dice());
           [eligible[i], eligible[pick]] = [eligible[pick], eligible[i]];
-          const face = eligible[i], local = K.grow.dice(P.data.hash('mesh-index:' + face, seed));
+          const face = eligible[i], local = randomStream('mesh-index:'+face,seed);
           const start = I.pick(0,3,local());
           for (let n = 0; n < 3; n++) {
             const corner = (start + n) % 3;
@@ -377,5 +354,5 @@ export function scene(I,{KIT:K,AreaLights}) {
   }
   Object.assign(A,{mesh:indexed,box,tube,triangulate,measure,transform,merge,clip,scrambleIndices,
     light,lightOptions,object,sdfExtent});
-  return {A,color,integer,range,vector,record,list};
+  return {A,color,integer,range,vector,record,list,types};
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portcurve/core.mjs';
-import {install} from '../web/portcurve.mjs';
+import {installCore as install} from '../web/portcurve.mjs';
 
 const {near:compare,vec,report}=suite('portcurve');
 const near=(expected,actual,label)=>compare(expected,actual,label,0);

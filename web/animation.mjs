@@ -10,6 +10,7 @@ import {cameraImpulses} from './animation-camera.mjs';
 import {actions} from './animation-acts.mjs';
 import {reactionPlayers} from './animation-reactions.mjs';
 import {installLandmarks} from './animation-landmarks.mjs';
+import {contactSurfaces} from './animation-contact-surfaces.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -62,6 +63,9 @@ export function install({ink,provide,load}){
   Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
   installLandmarks({ink,provide,load},deform);
+  const contact=contactSurfaces(ink('animation_contact_surfaces'),deform,load);
+  for(const [name,fn] of Object.entries(contact))provide('KIT.anim.contactSurfaces.'+name,fn);
+  provide('KIT.anim.contacts.project',contact.project);
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);
   const movement=motion(ink('animation_motion'),{kf,matching,xpbd:xpbd(ink('physics_xpbd'))});

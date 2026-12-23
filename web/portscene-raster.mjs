@@ -1,7 +1,10 @@
-import {point as vec,xyz as unpack,transform as frame} from './geometry-values.mjs';
+import {poseTrack} from './portscene-track.mjs';
+import {make} from './portscene-schema.mjs';
+import {point as vec,xyz as unpack} from './geometry-values.mjs';
 
-export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,record,list}) {
-  const P=K.procedural, R=P.raster, T=P.transforms;
+export function raster(I,{load},{A,color,integer,range,vector,record,list,types}) {
+  const service=name=>load('KIT.procedural.'+name);
+  const valid=types.raster;
   function pixels(width, height, max = 1048576) {
     if (!integer(width, 1, 4096) || !integer(height, 1, 4096) || I.countFor(width,height) > max)
       throw new RangeError('3D graph image exceeds its pixel budget');
@@ -39,13 +42,13 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
     channel = 'alpha', edgeColor, extrude = false } = {}) {
     const { width, height } = slices?.[0] ?? {}, count = slices?.length;
     const size = typeof pixelSize === 'number' ? [pixelSize, pixelSize] : pixelSize;
-    const valid = P.graphTypes.validator('raster');
     if (!Array.isArray(slices) || !integer(count, 1, 256) || !integer(width, 1, 1024) || !integer(height, 1, 1024) ||
         I.countFor(I.countFor(width,height),count) > 131072 || !Array.from(slices).every(image => image?.width === width && image?.height === height && valid(image)) ||
         !vector(size, 2) || size.some(n => !range(n, 1e-5, 1e3)) || !range(spacing, 1e-5, 1e3) || !vector(center, 3) ||
         !Object.hasOwn(orient, axis) || !integer(alphaThreshold, 1, 255))
       throw new RangeError('Slice mesh needs aligned rasters within its voxel budget, positive spacing and a valid axis');
-    const pixels = slices.map(R.rgba), masks = slices.map(slice => R.channel(slice, { channel }).data);
+    const colors=slices.map(service('raster.rgba'));
+    const masks=slices.map(slice=>service('raster.channel')(slice,{channel}).data);
     const at = (x, y) => I.pixel(x,y,width,height);
     const filled = (x, y, z) => x >= 0 && x < width && y >= 0 && y < height && z >= 0 && z < count &&
       masks[z][at(x, y)] >= alphaThreshold;
@@ -86,7 +89,7 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
     for (let z = 0; z < count; z++) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       if (!filled(x, y, z)) continue;
       solid++;
-      const i = at(x, y) * 4, rgb = Array.from(pixels[z].data.subarray(i, i + 3), n => I.channel(n));
+      const i = at(x, y) * 4, rgb = Array.from(colors[z].data.subarray(i, i + 3), n => I.channel(n));
       for (const [side, [dx, dy, dz]] of offsets.entries()) {
         if (filled(x + dx, y + dy, z + dz)) continue;
         if (tri.length >= 1500000) throw new RangeError('Slice mesh exceeds the triangle budget');
@@ -101,10 +104,15 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
       }
     }
     if (!solid) throw new RangeError('No raster cells meet the slice threshold');
-    const mesh = K.mesh.make(pos, tri, null, tmat, materials);
+    const mesh = make(pos, tri, null, tmat, materials);
     mesh.uvs = Float32Array.from(uv);
     const report = { solid, slices: count, vertices: pos.length / 3, triangles: tri.length / 3, axis };
-    const { lo, hi } = K.mesh.box(mesh);
+    const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+    for(const [i,n] of mesh.pos.entries()){
+      const a=i%3;
+      if(I.ordered(n,lo[a]))lo[a]=n;
+      if(I.ordered(hi[a],n))hi[a]=n;
+    }
     const result = { value: mesh, bounds: { min: lo, max: hi }, report };
     if (extrude) {
       const frontPositions = [], frontUV = [], vertices = new Map();
@@ -116,7 +124,7 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
         }
         return vertices.get(id);
       });
-      result.front = K.mesh.make(frontPositions, frontIndices, null, frontMaterials, materials);
+      result.front = make(frontPositions, frontIndices, null, frontMaterials, materials);
       result.front.uvs = Float32Array.from(frontUV);
     }
     return result;
@@ -131,7 +139,6 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
   }
 
 
-  const valid = P.graphTypes.validator('raster');
   const name = value => typeof value === 'string' && /^[a-z][\w.-]{0,99}$/i.test(value) &&
     !['__proto__', 'constructor', 'prototype'].includes(value);
   const restVector = ([x, y]) => [x, y, 0];
@@ -163,11 +170,11 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
   function spriteGeometry(width, height, mesh, segments) {
     if (mesh === undefined) {
       if (!vector(segments, 2) || !segments.every(n => integer(n, 1, 64))) throw new RangeError('Sprite grid segments must be 1 to 64');
-      const grid = TexturedSurface.grid({ segments, point: (u, v) => [I.countFor(u,width), I.countFor(v,height), 0] });
-      return {
-        points: Array.from({ length: grid.points.length / 3 }, (_, i) => Array.from(grid.points.slice(i * 3, i * 3 + 2))),
-        triangles: Array.from(grid.triangles)
-      };
+      const [nx,ny]=segments, size=(nx+1)*(ny+1);
+      const uv=I.gridCoordinates(nx,ny,size);
+      return {points:Array.from({length:size},(_,i)=>[
+        Math.fround(I.countFor(uv[2*i],width)),Math.fround(I.countFor(uv[2*i+1],height))]),
+        triangles:Array.from(I.gridTriangles(nx,nx*ny))};
     }
     const { points, triangles } = mesh;
     if (!Array.isArray(points) || !integer(points.length, 3, 16384) || !Array.from(points).every(p => vector(p, 2)) ||
@@ -234,11 +241,11 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
       if (!name(id) || !Array.isArray(rows) || !integer(rows.length, 1, 4096))
         throw new RangeError('Sprite bone track needs an ID and 1 to 4096 keys');
       const keys = Array.from(rows, ({ time, ease, ...value }) => ({ time, ease, value: poseRow(value) }));
-      return [id, K.anim.keyframeTrack.create({ angle: 'radians', translate: 'vector', scale: 'positive' }, keys)];
+      return [id, poseTrack(I,keys)];
     });
     return (time = 0) => {
       if (!Number.isFinite(time)) throw new RangeError('Sprite pose needs bounded tracks and finite time');
-      return Object.fromEntries(compiled.map(([id, track]) => [id, track.sample(time)]));
+      return Object.fromEntries(compiled.map(([id, track]) => [id, track(time)]));
     };
   }
 
@@ -252,21 +259,21 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
     const { width = source.width, height = source.height, filter = 'nearest', motion, ...settings } = options;
     pixels(width, height);
     const geometry = bindSprite(source, bind.bones, { mesh: { points: bind.points, triangles: bind.triangles }, weights: bind.weights });
-    const deform = motion === undefined ? point => point : P.motionDeformation.map2D(motion);
-    if (motion !== undefined) P.motionDeformation.visitBudget(geometry.points.length + 2 * geometry.bones.length, deform);
+    const deform = motion === undefined ? point => point : service('motionDeformation.map2D')(motion);
+    if (motion !== undefined) service('motionDeformation.visitBudget')(geometry.points.length + 2 * geometry.bones.length, deform);
     const bones = new Map(), ids = new Set(geometry.bones.map(bone => bone.id));
     if (Object.keys(pose).some(id => !ids.has(id))) throw new RangeError('Sprite pose references an unknown bone');
     for (const { id, pivot, parent } of geometry.bones) {
       const { angle, translate, scale } = poseRow(Object.hasOwn(pose, id) ? pose[id] : undefined), xyz = restVector(pivot);
-      const local = T.local({ rotation: [0, 0, angle], scale: [scale, scale, 1] });
-      local.t = unpack(I.offset(frame(local),vec(xyz),vec(restVector(translate))));
-      bones.set(id, parent === undefined ? local : T.combine(bones.get(parent), local));
+      const local = types.local({ rotation: [0, 0, angle], scale: [scale, scale, 1] });
+      local.offset = I.offset(local,vec(xyz),vec(restVector(translate)));
+      bones.set(id, parent === undefined ? local : I.combineFrames(bones.get(parent), local));
     }
     const points = geometry.points.map((point, i) => {
       let out = vec([0,0,0]);
       const xyz = vec(restVector(point));
       for (const [id, weight] of Object.entries(geometry.weights[i])) {
-        out = I.blend(out,frame(bones.get(id)),xyz,weight);
+        out = I.blend(out,bones.get(id),xyz,weight);
       }
       const moved = deform([out.x,out.y]);
       if (!vector(moved, 2)) throw new RangeError('Sprite deformation exceeds coordinate limits');
@@ -274,11 +281,11 @@ export function raster(I,{KIT:K,TexturedSurface},{A,color,integer,range,vector,r
     });
     const from = geometry.points.map(([x, y]) => [I.ratio(x,source.width), I.ratio(y,source.height)]);
     const to = points.map(([x, y]) => [I.ratio(x,width), I.ratio(y,height)]);
-    const result = P.rasterWarp.mesh(source, { from, to, triangles: geometry.triangles },
+    const result = service('rasterWarp.mesh')(source, { from, to, triangles: geometry.triangles },
       { ...settings, width, height, filter, edge: settings.edge ?? 'transparent' });
     const joints = Object.fromEntries(geometry.bones.map(({ id, pivot, tip }) => [id, {
-      pivot: deform(unpack(I.position(frame(bones.get(id)),vec(restVector(pivot)))).slice(0, 2)),
-      tip: deform(unpack(I.position(frame(bones.get(id)),vec(restVector(tip)))).slice(0, 2))
+      pivot: deform(unpack(I.position(bones.get(id),vec(restVector(pivot)))).slice(0, 2)),
+      tip: deform(unpack(I.position(bones.get(id),vec(restVector(tip)))).slice(0, 2))
     }]));
     return { ...result, points, joints };
   }

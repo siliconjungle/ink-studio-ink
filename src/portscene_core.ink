@@ -1,5 +1,175 @@
 module StudioSceneGraph;
 import "rig.ink" as r;
+import "geometry_mesh.ink" as mesh;
+import "geometry_grid.ink" as grid;
+import "noise.ink" as noise;
+import "portscene_raised.ink" as predicates;
+
+pub fn facing2(a:List<f64>,b:List<f64>,c:List<f64>)->f64 {
+    return predicates.orient(a,b,c);
+}
+pub fn incircle(a:List<f64>,b:List<f64>,c:List<f64>,d:List<f64>)->f64 {
+    return predicates.circle(a,b,c,d);
+}
+pub fn mean3(a:f64,b:f64,c:f64)->f64 { return (a+b+c)/3f64; }
+pub fn packed(rgb:r.Point)->f64 { return (byte(rgb.x)*256f64+byte(rgb.y))*256f64+byte(rgb.z); }
+pub fn colorDistance(a:r.Point,b:r.Point)->f64 {
+    let d=r.sub(a,b);
+    return r.dot(d,d);
+}
+pub fn rampSlot(level:f64,count:f64)->f64 {
+    return r.min(r.max(floor(level*count),0f64),count-1f64);
+}
+pub fn facetChannel(a:f64,b:f64,c:f64)->f64 { return (a+b+c)*255f64/3f64; }
+pub fn addArea(total:f64,length:f64)->f64 { return total+0.5f64*length; }
+record Bake { work:f64, triangles:f64, cells:f64, }
+pub fn bakeCost(total:Bake,facets:Bool,indices:f64,area:f64,resolution:f64,cells:f64)->Bake {
+    let count=indices/3f64;
+    let work=if facets { count } else { area/(0.8f64*(resolution*resolution)) };
+    let n=cells+7f64;
+    let cost=if facets { 0f64 } else { n*n*n };
+    return Bake{work:total.work+work,triangles:total.triangles+count,cells:total.cells+cost};
+}
+pub fn bakeAllowed(total:Bake)->Bool {
+    return total.work<=220000f64 && total.triangles<=180000f64 && total.cells<=12000000f64;
+}
+pub fn sceneRadius(distance:f64)->f64 { return r.max(0.5f64,distance/2f64); }
+pub fn sceneDistance(radius:f64)->f64 { return r.max(1f64,radius*3.65f64); }
+// Interleave the authored coverage plane in bounded batches. Channel
+// coercion follows Uint8Array assignment at the JavaScript boundary.
+pub fn packFrame(rgb:List<u32>,alpha:List<u32>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for a in alpha {
+        out=out.push(rgb.at_or(i,0)).push(rgb.at_or(i+1,0)).push(rgb.at_or(i+2,0)).push(a);
+        i=i+3;
+    }
+    return out.freeze();
+}
+pub fn crosses(x:f64,y:f64,ax:f64,ay:f64,bx:f64,by:f64)->Bool {
+    return (ay>y)!=(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax;
+}
+
+pub fn seedFor(units:List<u32>,seed:u32)->u32 {
+    return foldl(units,seed,fn(c)=>fn(h)=>(h^c)*16777619);
+}
+pub fn draw(seed:u32,index:u32)->f64 { return noise.fraction(noise.random_word(seed,index)); }
+pub fn gridCoordinates(x:u32,y:u32,n:u32)->List<f64> { return grid.coordinates(x,y,0,n); }
+pub fn gridTriangles(x:u32,n:u32)->List<u32> { return grid.triangles(x,0,n,false); }
+pub fn validFace(ids:List<f64>,size:f64)->Bool {
+    return foldl(ids,true,fn(i)=>fn(ok)=>ok && i>=0f64 && i<size && floor(i)==i);
+}
+pub fn weld(points:List<r.Point>)->mesh.Indexed { return mesh.weld(points); }
+pub fn centroid(vertices:List<r.Point>,size:f64)->r.Point {
+    return r.scale(foldl(vertices,r.zero(),fn(p)=>fn(sum)=>r.add(sum,p)),1f64/size);
+}
+pub fn faceCross(a:r.Point,b:r.Point,c:r.Point)->r.Point {
+    return r.cross(r.sub(b,a),r.sub(c,a));
+}
+pub fn outward(n:r.Point,at:r.Point,center:r.Point)->Bool {
+    return r.dot(n,r.sub(at,center))>=0f64;
+}
+pub fn planeOffset(n:r.Point,p:r.Point)->f64 { return r.dot(n,p); }
+pub fn scale(v:r.Point,s:f64)->r.Point { return r.scale(v,s); }
+pub fn cutCenter(points:List<r.Point>,size:f64)->r.Point {
+    return foldl(points,r.zero(),fn(v)=>fn(sum)=>r.add(sum,r.scale(v,1f64/size)));
+}
+pub fn average(points:List<r.Point>,size:f64)->r.Point {
+    return divide(foldl(points,r.zero(),fn(v)=>fn(sum)=>r.add(sum,v)),size);
+}
+record ClipVertex { p:r.Point, uv:r.Point, n:r.Point, }
+record EdgeTest { inside:Bool, crossing:Bool, t:f64, }
+pub fn edgeTest(a:r.Point,b:r.Point,n:r.Point,d:f64)->EdgeTest {
+    let da=r.dot(n,a)-d;
+    let db=r.dot(n,b)-d;
+    let inside=da<=1e-7f64;
+    let crossing=inside!=(db<=1e-7f64);
+    return EdgeTest{inside:inside,crossing:crossing,t:if crossing { r.sat(da/(da-db)) } else { 0f64 }};
+}
+fn lerp(a:r.Point,b:r.Point,t:f64)->r.Point { return r.add(a,r.scale(r.sub(b,a),t)); }
+pub fn cut(a:ClipVertex,b:ClipVertex,t:f64)->ClipVertex {
+    return ClipVertex{p:lerp(a.p,b.p,t),uv:lerp(a.uv,b.uv,t),n:lerp(a.n,b.n,t)};
+}
+pub fn project(p:r.Point,center:r.Point,x:r.Point,y:r.Point)->r.Point {
+    let q=r.sub(p,center);
+    return r.point(r.dot(q,x),r.dot(q,y),0f64);
+}
+pub fn cutAxis(n:r.Point)->r.Point {
+    let refAxis=if n.x > -0.8f64 && n.x<0.8f64 { r.identity().x } else { r.identity().y };
+    return r.cross(refAxis,n);
+}
+
+fn curve(a:f64,b:f64,t:f64)->f64 {
+    let s=1f64-t;
+    return t*(3f64*s*s*a+3f64*s*t*b+t*t);
+}
+pub fn bezier(x1:f64,y1:f64,x2:f64,y2:f64,progress:f64)->f64 {
+    var t:f64=progress;
+    var active:Bool=true;
+    var solved:Bool=false;
+    for i in 0..8 {
+        if active {
+            let s=1f64-t;
+            let err=curve(x1,x2,t)-progress;
+            if err > -1e-4f64 && err<1e-4f64 { solved=true; active=false; }
+            else {
+                let slope=3f64*(s*s*x1+2f64*s*t*(x2-x1)+t*t*(1f64-x2));
+                t=t-err/slope;
+                active=t>0f64 && t<1f64;
+            }
+        }
+    }
+    if solved { return curve(y1,y2,t); }
+    var lo:f64=0f64;
+    var hi:f64=1f64;
+    for i in 0..24 {
+        t=(lo+hi)*0.5f64;
+        if curve(x1,x2,t)<progress { lo=t; } else { hi=t; }
+    }
+    return curve(y1,y2,t);
+}
+pub fn progress(a:f64,b:f64,t:f64)->f64 { return (t-a)/(b-a); }
+pub fn blendKey(a:f64,b:f64,t:f64)->f64 { return (1f64-t)*a+t*b; }
+pub fn smoothKey(t:f64)->f64 { return t*t*(3f64-2f64*t); }
+pub fn enclosed(vertices:List<r.Point>,face:List<r.Point>,n:r.Point,offset:f64)->Bool {
+    let eps=1e-7f64*10f64;
+    let inside=foldl(vertices,true,fn(p)=>fn(ok)=>ok && r.dot(n,p)<=offset+eps);
+    return inside && foldl(face,true,fn(p)=>fn(ok)=>ok && within(r.dot(n,p)-offset,-eps,eps));
+}
+pub fn planeInside(n:r.Point,p:r.Point,offset:f64)->Bool { return r.dot(n,p)<offset-1e-7f64; }
+fn rotate(axis:r.Point,c:f64,s:f64)->r.Matrix {
+    let t=1f64-c;
+    let x=axis.x;
+    let y=axis.y;
+    let z=axis.z;
+    return r.axes(r.point(t*x*x+c,t*x*y-s*z,t*x*z+s*y),
+        r.point(t*x*y+s*z,t*y*y+c,t*y*z-s*x),r.point(t*x*z-s*y,t*y*z+s*x,t*z*z+c));
+}
+pub fn rotation(c:r.Point,s:r.Point)->r.Matrix {
+    let basis=r.identity();
+    let xy=r.multiply(rotate(basis.y,c.y,s.y),rotate(basis.x,c.x,s.x));
+    return r.multiply(rotate(basis.z,c.z,s.z),xy);
+}
+pub fn localAxes(c:r.Point,s:r.Point,size:r.Point)->r.Matrix {
+    return r.multiply(rotation(c,s),r.diagonal(size.x,size.y,size.z));
+}
+fn product(a:r.Point,b:r.Point)->r.Point { return r.point(a.x*b.x,a.y*b.y,a.z*b.z); }
+pub fn facetWorld(axes:r.Matrix,at:r.Point,cell:r.Point,p:r.Point)->r.Point {
+    return r.add(at,r.apply(axes,product(p,cell)));
+}
+pub fn facetLocal(axes:r.Matrix,at:r.Point,cell:r.Point,p:r.Point)->r.Point {
+    let q=r.apply(r.transpose(axes),r.sub(p,at));
+    return r.point(q.x/cell.x,q.y/cell.y,q.z/cell.z);
+}
+pub fn facetNormal(axes:r.Matrix,cell:r.Point,n:r.Point)->r.Point {
+    return product(r.apply(r.transpose(axes),n),cell);
+}
+pub fn combineFrames(a:r.Transform,b:r.Transform)->r.Transform {
+    return r.Transform{axes:r.multiply(a.axes,b.axes),offset:r.place(a,b.offset)};
+}
+pub fn rasterShape(w:f64,h:f64,channels:f64,size:f64)->Bool {
+    return w>0f64 && h>0f64 && w*h<=9007199254740991f64 && channels>=1f64 && channels<=4f64 && w*h*channels==size;
+}
 
 pub fn within(n:f64,lo:f64,hi:f64)->Bool { return n>=lo && n<=hi; }
 pub fn channel(n:f64)->f64 { return n/255f64; }
@@ -62,7 +232,11 @@ pub fn displacement(a:r.Point,b:r.Point,prev:r.Point,next:r.Point,lo:f64,hi:f64)
 }
 pub fn cell(n:f64,size:f64)->f64 { return floor(n/size); }
 pub fn pick(start:f64,end:f64,dice:f64)->f64 { return start+floor(dice*(end-start)); }
-pub fn attempts(limit:f64,amount:f64,count:f64)->f64 { return r.min(limit,-floor(-(amount*count))); }
+pub fn attempts(limit:f64,amount:f64,count:f64)->f64 {
+    let neg=0f64-amount*count;
+    let whole=floor(neg);
+    return r.min(limit,0f64-whole);
+}
 pub fn replaceCandidate(dice:f64,matches:f64)->Bool { return dice*matches<1f64; }
 
 pub fn ordered(a:f64,b:f64)->Bool { return a<b; }

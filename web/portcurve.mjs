@@ -1,5 +1,10 @@
 import {point,xyz} from './geometry-values.mjs';
 import {installCellular} from './portcurve-cellular.mjs';
+import {sampling} from './portcurve-sampling.mjs';
+import {forms} from './portcurve-forms.mjs';
+import {forms as growthForms} from './portcurve-growth.mjs';
+import {forms as land} from './portcurve-land.mjs';
+import {forms as stone} from './portcurve-stone.mjs';
 import {numberValue as num} from './numeric-values.mjs';
 
 const vector=p=>xyz(p).map(num);
@@ -236,7 +241,52 @@ function growth(I,dice){
   return {arrange,put,ray,scatterIn,scatter,branch};
 }
 
-export function install({ink,provide,load,original}){
+export function install(studio){
+  installCore(studio);
+  installSampling(studio);
+  installForms(studio,'forms');
+  installForms(studio,'stone');
+  installForms(studio,'land');
+  installForms(studio,'growth');
+}
+
+export function installForms({ink,provide,load},group){
+  const factory={forms,stone,land,growth:growthForms}[group];
+  const host={
+    get curve(){return load('KIT.curve');},get grow(){return load('KIT.grow');},
+    get sweep(){return load('KIT.sweep');},get tex(){return load('KIT.tex');},
+    get form(){return load('KIT.form');},get sdfgrid(){return load('KIT.sdfgrid');}
+  };
+  const partial=new Set(['rosette','coral','shingle','geode','flowstone','strata','arch','hoodoo','leaves','vine']);
+  for(const [name,fn] of Object.entries(factory(ink('portcurve_'+group),host)))
+    provide((group==='growth'?'KIT.grow.':'KIT.form.')+name,fn,{partial:partial.has(name)});
+}
+
+export function installSampling({ink,provide,load}){
+  // Resolve sibling Ink services after the bridge has finished binding its branches.
+  const curve={frames:(...args)=>load('KIT.curve.frames')(...args)};
+  Object.defineProperty(curve,'retained',{get:()=>load('KIT.curve.retained')});
+  const host={
+    curve,
+    get V(){return load('KIT.V');},get M(){return load('KIT.M');},
+    get Q(){return load('KIT.Q');},get clamp(){return load('KIT.clamp');},
+    get procedural(){return load('KIT.procedural');},get poly2(){return load('KIT.poly2');}
+  };
+  let api;
+  const names=['path','create','recursive','adaptive','interpolate','closest','curvature','drawOnPath','text',
+    'clothoid','torusKnot','lissajous','logSpiral','superellipse','flower','archimedeanSpiral','fermatSpiral',
+    'cycloid','epitrochoid','hypotrochoid','koch','dragon','hilbert','peano'];
+  // Frozen graph identity lives in procedural.data's WeakSet. Retained definitions
+  // and glyph outlines also need the package services until those ports land.
+  for(const name of names){
+    const fn=(...args)=>(api??=sampling(ink('portcurve_sampling'),host))[name](...args);
+    Object.defineProperty(fn,'length',{value:['closest','curvature','drawOnPath','text'].includes(name)?2:
+      ['path','create','recursive','adaptive','interpolate'].includes(name)?1:0});
+    provide('KIT.curve.'+name,fn,{partial:true});
+  }
+}
+
+export function installCore({ink,provide,load,original}){
   const I=ink('portcurve_core');
   installCellular(I,provide,original);
   for(const [name,fn] of Object.entries(growth(I,seed=>load('KIT.grow.dice')(seed))))provide('KIT.grow.'+name,fn);

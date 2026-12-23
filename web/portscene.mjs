@@ -2,16 +2,23 @@ import {scene} from './portscene-mesh.mjs';
 import {raster} from './portscene-raster.mjs';
 import {fields} from './portscene-field.mjs';
 import {cameras} from './portscene-camera.mjs';
+import {worlds} from './portscene-world.mjs';
+import {facets} from './portscene-facets.mjs';
 
-export function install({ink,provide,original}){
+export function install({ink,provide,original,load}){
   const I=ink('portscene_core');
-  const host={KIT:original('KIT'),AreaLights:original('AreaLights'),TexturedSurface:original('TexturedSurface')};
+  const host={load,KIT:original('KIT'),AreaLights:original('AreaLights')};
   const adapters=scene(I,host), {A}=adapters;
   cameras(I,host,A);
+  worlds(I,host,adapters);
+  facets(I,host,adapters);
   adapters.pixels=raster(I,host,adapters);
   fields(I,{...host,CameraLens:original('CameraLens'),SceneOptics:original('SceneOptics')},adapters);
   const prefix='KIT.procedural.sceneGraph.';
-  for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:name!=='sdfExtent'&&name!=='camera'});
+  const independent=new Set(['mesh','box','tube','triangulate','measure','transform','merge','clip',
+    'scrambleIndices','object','extrudeImage','sliceStack','bindSprite','compileSpritePose',
+    'spritePose','skinSprite','camera','sdfExtent','rasterFrame']);
+  for(const [name,fn] of Object.entries(A))provide(prefix+name,fn,{partial:!independent.has(name)});
   provide(prefix+'operations.scene%2Ecamera.run',({options},ctx)=>({value:A.camera(options)}));
   provide(prefix+'operations.scene%2EcameraTrack.run',({definition,options},ctx)=>{
     const sample=A.cameraTrack(definition,{time:ctx.time,...options});
@@ -20,7 +27,11 @@ export function install({ink,provide,original}){
 
   // Preserve option precedence and descriptor sharing for specialized graph nodes.
   const path=name=>prefix+'operations.'+name.replace('.','%2E')+'.';
-  const run=(name,fn)=>provide(path(name)+'run',fn,{partial:true});
+  function run(name,fn){
+    const [group,method]=name.split('.');
+    const direct=name==='rig.pose'?'spritePose':method;
+    provide(path(name)+'run',fn,{partial:group==='sdf'||!independent.has(direct)});
+  }
   const value=(name,fn)=>run(name,(inputs,ctx)=>({value:fn(inputs,ctx)}));
   function geometry(name,keys,build){
     const {inputs}=host.KIT.procedural.sceneGraph.operations[name];
@@ -36,7 +47,7 @@ export function install({ink,provide,original}){
       }};
     }
     run(name,specialize().run);
-    provide(path(name)+'specialize',specialize,{partial:true});
+    provide(path(name)+'specialize',specialize);
   }
   geometry('geo.box',['center','half'],(_,settings)=>A.box(settings));
   geometry('geo.tube',['radius','sides'],({start,end},settings)=>A.tube(start,end,settings));
@@ -54,6 +65,7 @@ export function install({ink,provide,original}){
   run('geo.sliceStack',({slices,options})=>A.sliceStack(slices,options));
   value('scene.light',({kind,options},{node})=>A.light(kind,{id:node,...options}));
   value('scene.object',({source,options},{node})=>A.object(source,{id:node,...options}));
+  value('scene.world',({objects,meshes,options},{seed})=>A.world(objects,{seed,...options,meshes}));
   value('rig.bindSprite',({source,bones,options})=>A.bindSprite(source,bones,options));
   value('rig.pose',({tracks,options},{time})=>A.spritePose(tracks,options.time??time));
   run('rig.skinSprite',({source,bind,pose,motion,options})=>
@@ -71,6 +83,7 @@ export function install({ink,provide,original}){
     provide(base+'symmetry.run',symmetry,{partial:true});
   }
   run('sdf.slices',({source,options},ctx)=>A.sdfSlices(source,{time:ctx.time,...options}));
+  run('sdf.facets',({source,options},ctx)=>A.facetedSDF(source,{time:ctx.time,...options}));
   run('sdf.mesh',({source,options},ctx)=>({value:A.sdfMesh(source,{time:ctx.time,...options,onModelingWork:ctx.recordWork})}));
   run('sdf.render',({source,camera,lights,options},ctx)=>A.renderSDF(source,{time:ctx.time,...options,camera,lights}));
 }
