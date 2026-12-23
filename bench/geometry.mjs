@@ -431,4 +431,12 @@ export function workloads(add){
       return sum;
     };
   },{minSamples:8});
+  add('sculpt/distance across voxel materials',kit=>{
+    const S=kit.makeSculpt(kit.makeBuilder(184));
+    const model=S.vox({front:['.ah/aha/.aa','aaa/aha/aaa'],key:{a:1,h:2},mirror:'xo',cell:.12});
+    return i=>{
+      const x=(i%96-48)*.007;
+      return model[0].sd(x,.15,.02)+model[1].sd(x,.15,.02);
+    };
+  },{minSamples:32});
 }

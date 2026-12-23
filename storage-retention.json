@@ -7332,6 +7332,22 @@
     {
       "path": "web/portpixel-track.mjs",
       "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_voxel_samples.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_voxels.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-voxels.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-voxels.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

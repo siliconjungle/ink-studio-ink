@@ -19,13 +19,15 @@ function maxRadius(sample){
 
 // Materials, draw submission and arbitrary user callbacks remain with the
 // renderer. The same native model drives sampling and distance evaluation.
-export function makeSculpt(I,metadata,math,create,ground){
+export function makeSculpt(I,metadata,math,create,ground,vox){
   return function build(B,options){
     const positive=options?.positive||[],negative=options?.negative||[];
     const S=create(B,{...options,positive,negative});
     const measure=options?.measureBounds===true;
     const ghosts=bindMetadata(metadata,S,positive,negative,measure);
     bindGround(ground,S,B.fbm);
+    const local=S.solid;
+    S.vox=(spec,o)=>vox.add(local,S,spec,o);
     function solid(model,mat,o,half,ellipsoid=false){
       const item={
         bc:xyz(model.center),br:model.bound,

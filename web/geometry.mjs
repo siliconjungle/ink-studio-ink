@@ -42,6 +42,7 @@ import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
 import {profiles,shapeExtensions} from './geometry-profile.mjs';
 import {makeSculpt} from './geometry-sdf.mjs';
+import {voxelModels} from './geometry-voxels.mjs';
 import {spatial,transforms,worldSpatial} from './geometry-spatial.mjs';
 import {point,xyz,axes,rows} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
@@ -191,8 +192,10 @@ export function install({ink,compiledModule,provide:register,original,load}){
   for(const [path,fn] of compiled)register(path,fn);
   const kit=math(ink('geometry_math'));
   kit.Q=quaternion(ink('geometry_quaternion'),kit.V);
+  const vox=voxelModels(compiledModule('geometry_voxels'),compiledModule('geometry_voxel_samples'));
+  for(const [name,fn] of Object.entries(vox))provide('KIT.vox.'+name,fn);
   provide('makeSculpt',makeSculpt(ink('geometry_sdf'),ink('geometry_metadata'),kit,original('makeSculpt'),
-    ink('geometry_ground')),{partial:true});
+    ink('geometry_ground'),vox),{partial:true});
   const profile=ink('geometry_profile');
   const {poly2,JOIN,geometry,revolvePoint}=profiles(profile,d=>load('KIT.svgPath')(d));
   provide('KIT.revolvePoint',revolvePoint);
