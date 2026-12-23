@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {math,quaternion} from '../web/geometry.mjs';
+import {numberValue} from '../web/numeric-values.mjs';
 import {functions as m} from '../build/geometry/math.mjs';
 import {functions as q} from '../build/geometry/quaternion.mjs';
 
@@ -11,6 +12,19 @@ const V=calls(J.V,K.V),M=calls(J.M,K.M),Q=calls(J.Q,K.Q),scalar=calls(J,K),ease=
 for(const name of ['V','M','Q','ease'])assert.deepEqual(Object.keys(K[name]).sort(),Object.keys(J[name]).sort());
 M('id');Q('id');
 M('polar',new Float32Array([.322,.2,.9,-1,.4,.7,.1,.7,.21]));
+for(const value of [Infinity,-Infinity,NaN,-0,0]){
+  for(const op of ['sin','cos'])assert.equal(numberValue(m[op](value)),Math[op](value));
+}
+for(const value of [Infinity,-Infinity,NaN,Number.MAX_VALUE,-Number.MAX_VALUE]){
+  scalar('wobble',value,2);
+  scalar('wobble',.5,value);
+  scalar('settle',.5,2,value,1.3);
+  for(const args of [[value,1,0],[1,value,0],[1,0,value],[value,value,value]]){
+    near(J.hash(...args),numberValue(m.hash(...args)),'non-finite hash');
+    near(J.hash(...args),K.hash(...args),'public hash');
+  }
+}
+scalar('hash');
 for(let exponent=19;exponent<=1023;exponent+=3)for(const sign of [-1,1]){
   const value=sign*2**exponent*1.2356711;
   near(Math.sin(value),m.sin(value),'wide sine',3e-15);

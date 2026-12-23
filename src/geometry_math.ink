@@ -129,6 +129,10 @@ fn wideTrig(angle:f64,offset:f64)->f64 {
     return if quadrant>=2f64 { -value } else { value };
 }
 fn trig(angle:f64,offset:f64)->f64 {
+    // The wide reducer assumes a finite significand. An infinity has the
+    // same fraction bits as a power of two and must not enter that path.
+    if !is_finite(angle) {return angle-angle;}
+    if angle==0f64&&offset==0f64 {return angle;}
     if abs(angle)>1000000f64 { return wideTrig(angle,offset); }
     let k=floor(angle*0.6366197723675814f64+0.5f64);
     let head=angle-k*1.5707963267341256f64;
@@ -260,7 +264,11 @@ pub fn rnd(value:u32)->Draw {
     let c=b^wrapping_shl(b,5);
     return Draw{state:c,value:f64_from_u32(c)/4294967296f64};
 }
-pub fn hash(a:f64,b:f64,c:f64)->f64 { return frac(sin(a*127.1f64+b*311.7f64+c*74.7f64)*43758.5453f64); }
+fn defaultCoordinate(x:f64)->f64 {return if is_nan(x)||x==0f64 {0f64} else {x};}
+pub fn hash(a:f64,b:f64,c:f64)->f64 {
+    let phase=a*127.1f64+defaultCoordinate(b)*311.7f64+defaultCoordinate(c)*74.7f64;
+    return frac(sin(phase)*43758.5453f64);
+}
 fn cube(x:f64)->f64 { return x*x*x; }
 fn bounce(x:f64)->f64 {
     let k=7.5625f64;
@@ -292,8 +300,9 @@ pub fn ease(kind:String,value:f64)->f64 {
     return r.smooth(x);
 }
 pub fn wobble(t:f64,cycles:f64)->f64 {
-    if t<=0f64 || t>=1f64 { return 0f64; }
-    return sin(r.tau()*cycles*t)*(1f64-t)*(1f64-t);
+    if !(t>0f64&&t<1f64) { return 0f64; }
+    let decay=1f64-t;
+    return sin(r.tau()*cycles*t)*(decay*decay);
 }
 record Key { time:f64,value:f64,curve:String, }
 pub fn kf(p:f64,first:Key,keys:List<Key>)->f64 {

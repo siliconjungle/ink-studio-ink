@@ -18,6 +18,7 @@ import {profiles,shapeExtensions} from './geometry-profile.mjs';
 import {makeSculpt} from './geometry-sdf.mjs';
 import {spatial,transforms,worldSpatial} from './geometry-spatial.mjs';
 import {point,xyz,axes,rows} from './geometry-values.mjs';
+import {numberValue} from './numeric-values.mjs';
 
 export function math(I){
   const V = {
@@ -89,10 +90,12 @@ export function math(I){
     return body;
   }
   return {
-    V,M,clamp:I.clamp,frac:I.frac,mix:I.mix,TAU:I.tau(),ease,kf,spring,settle:I.settle,
+    V,M,clamp:I.clamp,frac:I.frac,mix:I.mix,TAU:I.tau(),ease,kf,spring,
+    settle:(age,duration,speed,damping)=>numberValue(I.settle(age,duration,speed,damping)),
     seed(n){state=I.seed(n>>>0);},
     rnd(){const draw=I.rnd(state);state=draw.state;return draw.value;},
-    hash:(a,b,c)=>I.hash(a,b||0,c||0),wobble:(t,cycles=2)=>I.wobble(t,cycles)
+    hash:(a,b,c)=>numberValue(I.hash(a===undefined?NaN:a,b||0,c||0)),
+    wobble:(t,cycles=2)=>numberValue(I.wobble(t,cycles))
   };
 }
 
