@@ -5,6 +5,15 @@ const track=i=>[Math.sin(i*.021),.9+.2*Math.cos(i*.032),.33*Math.cos(i*.05)];
 const setup=(label,fn,minSamples=32)=>[label,({KIT})=>fn(KIT),{minSamples}];
 
 export function workloads(add){
+  add(...setup('Animation / mirrored pose blending',K=>{
+    const shelf=K.anim.poseShelf.create({pairs:[['left','right']]});
+    shelf.save('reach',{left:{pos:[.1,.7,.05],rot:[-171,24,40],scale:[.9,1,1]},body:{stretch:.9}});
+    const base={right:{pos:zeros,rot:[170,0,0],scale:1}};
+    return i=>{
+      const result=shelf.apply('reach',{base,mirror:true,weight:(i%100)/100});
+      return result.right.pos[0]+result.right.rot[0];
+    };
+  },128));
   add(...setup('Animation / fractional frame and sample clock',K=>{
     const take=K.timeDomains.take({fps:{numerator:30000,denominator:1001},simulationRate:60,sampleRate:48000});
     return i=>{

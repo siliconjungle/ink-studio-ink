@@ -22,6 +22,7 @@ import {implicit} from './geometry-implicit.mjs';
 import {distances} from './geometry-distance.mjs';
 import {planeClipping} from './geometry-planes.mjs';
 import {meshClipping} from './geometry-trim.mjs';
+import {triangulation} from './geometry-delaunay.mjs';
 import {flow} from './geometry-flow.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
@@ -213,6 +214,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const tetrahedra=implicit(ink('geometry_implicit'),data,procedures.builder);
   const lattices=distances(ink('geometry_distance'));
   const clipping={...planeClipping(ink('geometry_planes')),...meshClipping(ink('geometry_trim'),procedures.builder)};
+  const planar=triangulation(ink('geometry_delaunay'),data);
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);
@@ -234,7 +236,7 @@ export function install({ink,compiledModule,provide:register,original,load}){
     ['KIT.procedural.masks',masks(inkMasks,data)],['KIT.procedural.surfaceMasks',paint],
     ['KIT.procedural.periodicCoordinates',coordinates],['KIT.procedural.motion',{...motion,...trajectories}],
     ['KIT.mesh',methods],['KIT.mesh.gltfTransforms',gltfTransforms],
-    ['KIT.procedural.geometry',{...geometry,...procedures,...tetrahedra,...lattices,...clipping}],['KIT.sdf.JOIN',JOIN],
+    ['KIT.procedural.geometry',{...geometry,...procedures,...tetrahedra,...lattices,...clipping,...planar}],['KIT.sdf.JOIN',JOIN],
     ['KIT.procedural.spatial',space],
     ['KIT.procedural.transforms',placement],['KIT.world.spatial',worldSpatial(index)]])
     for(const [key,fn] of Object.entries(set))provide(path+'.'+key,fn);

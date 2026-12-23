@@ -18,6 +18,7 @@ import {correctives} from './animation-correctives.mjs';
 import {viewPoses} from './animation-view-poses.mjs';
 import {timecode} from './animation-timecode.mjs';
 import {timeDomains} from './animation-domains.mjs';
+import {blocking} from './animation-blocking.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -62,6 +63,10 @@ export function install({ink,provide,load,original}){
   for(const path of ['KIT.cameraImpulses','CameraImpulses'])
     for(const [name,fn] of Object.entries(camera))provide(path+'.'+name,fn);
   const bindings={P:load('KIT.acts.PERFORMANCE'),get F(){return load('KIT.acts.FEEL');}},raised=ink('animation_raised');
+  const story=blocking(ink('animation_blocking'),raised,anim,load);
+  provide('KIT.anim.poseShelf.create',story.shelf);
+  provide('KIT.anim.poseBlocking.create',story.create);
+  provide('KIT.anim.poseBlocking.heldClip',story.heldClip);
   for(const [path,signature] of Object.entries(signatures))
     provide('KIT.'+path,bindKernel(raised,signature,bindings));
   for(const [name,fn] of Object.entries(actions(ink('animation_acts'),anim,load)))

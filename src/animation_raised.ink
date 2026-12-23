@@ -396,6 +396,21 @@ pub fn act_rows(key:String)->List<List<f64>> {
     return act_rows_4();
 }
 
+// pha-pose-blocking.js unit
+pub fn blocking_weight(web_local_0:f64)->Bool {
+return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4607182418800017408)));
+}
+
+// phb-motion-review.js horizontal
+pub fn review_horizontal(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
+return numeric.hypot_all([number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))]);
+}
+
+// phb-motion-review.js smooth
+pub fn review_smooth(web_local_0:f64)->f64 {
+return number.multiply(number.multiply(web_local_0,web_local_0),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_0)));
+}
+
 // p04-time-domains.js time
 pub fn domain_time(web_local_0:f64)->Bool {
 return (((is_finite(web_local_0))&&(web_local_0>=f64_from_bits(0)))&&(web_local_0<=f64_from_bits(4786511204640096256)));

@@ -45,6 +45,9 @@ const kernels=[
   ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 const privateKernels=[
+  ['pha-pose-blocking.js','unit','blocking_weight',[N]],
+  ['phb-motion-review.js','horizontal','review_horizontal',['number[3]','number[3]']],
+  ['phb-motion-review.js','smooth','review_smooth',[N]],
   ['p04-time-domains.js','time','domain_time',[N]],
   ['p04-time-domains.js','near','domain_near',[N,N]],
   ['p04-time-domains.js','floor','domain_floor',[N]],

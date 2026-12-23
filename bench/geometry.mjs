@@ -299,4 +299,12 @@ export function workloads(add){
       return out.positions.length+out.positions[0];
     };
   },{minSamples:4});
+  add('geometry/triangulate polygon with a hole',({KIT:{procedural:{geometry}}})=>{
+    const ring=(n,radius)=>sequence(n,i=>[radius*Math.cos(i*2*Math.PI/n),radius*Math.sin(i*2*Math.PI/n)]);
+    const outlines=[ring(18,1),ring(9,.4)];
+    return i=>{
+      const result=geometry.triangulatePolygon(outlines);
+      return result.triangles[i%result.triangles.length][1]+result.work.checks;
+    };
+  },{minSamples:4});
 }
