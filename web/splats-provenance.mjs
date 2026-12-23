@@ -1,5 +1,30 @@
 // Typed array and metadata adapters derived from Studio splat-provenance.js and curve-lod.js.
 export function installProvenance({load,provide},I){
+  const guards=new WeakMap(),compiled=new WeakSet();
+  const guardKey=(object,part,transition)=>JSON.stringify([object,part??null,transition]);
+  function protection(guard){
+    if(guard===undefined||guard===false)return;
+    if(compiled.has(guard))return guard;
+    if(guards.has(guard))return guards.get(guard);
+    if(guard?.format!=='ink-studio/protected-lod-guard'||guard.version!==1||!Array.isArray(guard.holds)||guard.holds.length>512)
+      throw new TypeError('Expected a version 1 protected LOD guard with up to 512 holds');
+    const holds=new Map(),name=load('TargetSelectors.name');
+    for(const row of guard.holds){
+      if(!name(row?.object)||!(row.part===null||name(row.part))||typeof row.transition!=='string'||
+        !Array.isArray(row.features)||!I.guard(row.transition,row.features.length)||!Array.from(row.features).every(name))
+        throw new TypeError('Invalid protected LOD hold');
+      const key=guardKey(row.object,row.part,row.transition);
+      if(holds.has(key))throw new RangeError('Duplicate protected LOD hold for '+key);
+      const {first}=I.dictionary(row.features.map(value=>JSON.stringify(value)));
+      holds.set(key,Object.freeze(Array.from(first,i=>row.features[i])));
+    }
+    const result=Object.freeze({features:(...args)=>holds.get(guardKey(...args))});
+    compiled.add(result);
+    guards.set(guard,result);
+    return result;
+  }
+  provide('KIT.protectedLOD.prepare',protection);
+  provide('KIT.protectedLOD.active',(world,setting)=>protection(setting??world.protectedLOD));
   const record = value => value && Object.getPrototypeOf(value) === Object.prototype;
   const number = (value, lo, hi) => typeof value==='number'&&I.range(value,lo,hi);
   function check(ok, message) {
@@ -122,29 +147,31 @@ export function installProvenance({load,provide},I){
     return index;
   }
 
-  function dictionary(key = value => value) {
-    const names = [null], ids = new Map();
-    function add(value, anonymous = false) {
-      if (value == null) return anonymous ? names.push(null) - 1 : 0;
-      const id = key(value);
-      if (!ids.has(id)) ids.set(id, names.push(value) - 1);
-      return ids.get(id);
-    }
-    return { names, add };
+  function keyEncoder() {
+    const identities=new Map();
+    return value=>{
+      if(typeof value==='string')return JSON.stringify(value);
+      if(typeof value==='number')return 'n'+value;
+      if(!identities.has(value))identities.set(value,identities.size);
+      return 'o'+identities.get(value);
+    };
+  }
+
+  function mergeTables(parts,read,encode){
+    const groups=parts.map(read),values=groups.flat();
+    const keys=values.map((value,i)=>encode(value,i));
+    const {first,ids}=I.dictionary(keys);
+    const slices=I.spans(groups.map(group=>group.length));
+    return {values:Array.from(first,i=>values[i]),
+      tables:slices.map(({dest,end})=>ids.slice(dest,dest+end))};
   }
 
   // Preserve SameValueZero and object identity on the host. Ink assigns dense
   // one-based slots and records the first occurrence of each canonical key.
   function fromRecords(records){
     const result={normals:new Float32Array(records.length*3)};
-    const objects=[],materials=[],targets=[],opaque=new Map();
-    function key(value){
-      if(value==null||value==='')return '';
-      if(typeof value==='string')return JSON.stringify(value);
-      if(typeof value==='number')return 'n'+value;
-      if(!opaque.has(value))opaque.set(value,opaque.size);
-      return 'o'+opaque.get(value);
-    }
+    const objects=[],materials=[],targets=[],encode=keyEncoder();
+    const key=value=>value==null||value===''?'':encode(value);
     for(let i=0;i<records.length;i++){
       const {owner,material,surface,target,normal}=records[i];
       objects.push(owner);
@@ -166,18 +193,16 @@ export function installProvenance({load,provide},I){
     const result = {};
     for (const [rows, names] of tables) {
       if (!parts.some(part => part.renderMetadata?.[rows])) continue;
-      const out = new Uint32Array(count), table = dictionary(names === 'targets' ? targetKey : undefined);
-      let offset = 0;
-      for (const part of parts) {
-        const source = part.renderMetadata?.[rows];
-        if (source) {
-          const index = (part.renderMetadata[names] ?? []).map((name, i) => i ? table.add(name, true) : 0);
-          out.set(I.remap(Array.from(source.slice(0,part.count)),Array.from(index,v=>v??0)),offset);
-        }
-        offset += part.count;
+      const key=names==='targets'?targetKey:keyEncoder();
+      const table=mergeTables(parts,part=>part.renderMetadata?.[rows]?
+        Array.from(part.renderMetadata[names]??[]).slice(1):[],(name,i)=>name==null?'a'+i:key(name));
+      const out=new Uint32Array(count);
+      for(const [i,{dest,end}] of I.spans(parts.map(p=>p.count)).entries()){
+        const source=parts[i].renderMetadata?.[rows];
+        if(source)out.set(I.remap(Array.from(source.slice(0,end)),[0,...table.tables[i]]),dest);
       }
-      result[rows] = out;
-      result[names] = table.names;
+      result[rows]=out;
+      result[names]=[null,...table.values.map(v=>v??null)];
     }
     for (const [key, stride, Type] of channels) {
       if (!parts.some(part => part.renderMetadata?.[key])) continue;
@@ -215,21 +240,37 @@ export function installProvenance({load,provide},I){
     const footprintAPI = load('SplatFootprints');
     const footprints = footprintAPI.join(parts);
     if (footprints) result.splatFootprints = footprints;
-    const engravingAPI=load('Engraving');
-    const engraving=engravingAPI.join(parts);if(engraving)result.engraving=engraving;
+    const copies=I.spans(parts.map(part=>part.count));
+    if(parts.some(part=>part.engraving)){
+      const api=load('Engraving'),layouts=parts.map(part=>api.validate(part));
+      const table=mergeTables(layouts,b=>b?.styles??[],s=>JSON.stringify(s));
+      if(table.values.length>16)throw new RangeError('Engraving: exceeds 16 joined styles');
+      const ids=new Uint16Array(count),anchors=new Float32Array(count*3),frames=new Float32Array(count*6);
+      for(const [i,{dest}] of copies.entries()){
+        const b=layouts[i];
+        if(!b)continue;
+        const remap=[0,...table.tables[i]];
+        for(let j=0;j<b.indices.length;j+=4096)
+          ids.set(I.remap(Array.from(b.indices.subarray(j,j+4096)),remap),dest+j);
+        anchors.set(b.anchors,dest*3);
+        frames.set(b.restFrames,dest*6);
+      }
+      result.engraving=api.layout(count,table.values,ids,anchors,frames);
+    }
     for (const [key, stride, Type] of perSplat) {
       if (key !== 'data' && !parts.some(part => part[key])) continue;
       const out = result[key] = new Type(count * stride);
-      let offset = 0;
-      for (const part of parts) {
-        if (part[key]) out.set(part[key].subarray(0, part.count * stride), offset * stride);
-        offset += part.count;
+      for (const [i,{end,dest}] of copies.entries()) {
+        const input=parts[i][key];
+        if(input)out.set(input.subarray(0,end*stride),dest*stride);
       }
     }
 
-    const moving = [], back = [], splatIds = [], surfaces = [], ramps = [], rampOff = [], pats = [], paintRows = [], paintDecals = [];
-    const withIds = parts.some(part => part.splatIds ?? part.ids);
-    const rampIds = new Map(), patternIds = new Map();
+    const moving=[],back=[],splatIds=[],surfaces=[],paintRows=[],paintDecals=[];
+    const withIds=parts.some(part=>part.splatIds??part.ids);
+    const palette=mergeTables(parts,p=>(p.ramps??[]).map((v,i)=>[p.rampOff?.[i]??false,v]),v=>JSON.stringify(v));
+    const patterns=mergeTables(parts,p=>p.pats??[],keyEncoder());
+    const ramps=palette.values.map(v=>v[1]),rampOff=palette.values.map(v=>v[0]),pats=patterns.values;
     let offset = 0, curveGroups = 0;
     const curvePrograms = [
       ['curveTiming', 'curveTimePrograms', 8, []],
@@ -238,46 +279,37 @@ export function installProvenance({load,provide},I){
     ];
     const curveDetail = [];
     const curveAPI = result.curveSplats && load('KIT.curveSplats.renderKernel');
-    for (const part of parts) {
+    for (const [partIndex,part] of parts.entries()) {
       if (part.curveLod) curveDetail.push(...curveLod(part.curveLod, i => offset + i));
       if (curveAPI && part.curveSplats) curveAPI.joinGroups(result.data, offset, part.count, () => ++curveGroups);
       for (const [rows, name, stride, programs] of curvePrograms) {
         if (!part[rows]?.length || !part[name]?.length) continue;
         const first = programs.length;
         for (const program of part[name]) programs.push(program);
-        for (let i = 0; i < part.count; i++) {
-          const row = (offset + i) * stride;
-          if (result[rows][row]) result[rows][row] += first;
+        for(let i=0;i<part.count;i+=4096){
+          const batch=Array.from({length:Math.min(4096,part.count-i)},(_,k)=>result[rows][(offset+i+k)*stride]);
+          I.shift(batch,first).forEach((value,k)=>{if(batch[k])result[rows][(offset+i+k)*stride]=value;});
         }
       }
       const base = surfaces.length;
       for (const surface of part.surfaces ?? []) surfaces.push(surface);
-      const remapRamps = part.ramps?.map((ramp, i) => {
-        const off = part.rampOff?.[i] ?? false, key = JSON.stringify([off, ramp]);
-        if (!rampIds.has(key)) {
-          rampOff.push(off);
-          rampIds.set(key, ramps.push(ramp));
-        }
-        return rampIds.get(key);
-      });
-      const remapPatterns = part.pats?.map(pattern => {
-        if (!patternIds.has(pattern)) patternIds.set(pattern, pats.push(pattern));
-        return patternIds.get(pattern);
-      });
-      for (let i = 0; i < part.count; i++) {
-        const at = (offset + i) * 8;
-        const alternateRamp = (offset + i) * 6 + 3;
-        if (result.shadowLod?.[alternateRamp])
-          result.shadowLod[alternateRamp] = remapRamps?.[result.shadowLod[alternateRamp] - 1] ?? 0;
-        if (result.surfaceData?.[at]) result.surfaceData[at] += base;
-        if (result.pix?.[at]) {
-          result.pix[at] = remapRamps?.[result.pix[at] - 1] ?? 0;
-          result.pix[at + 2] = remapPatterns?.[result.pix[at + 2] - 1] ?? 0;
-        }
-        if (withIds) splatIds.push((part.splatIds ?? part.ids)?.[i] ?? null);
+      const remapRamps=palette.tables[partIndex],remapPatterns=patterns.tables[partIndex];
+      if(result.pix||result.surfaceData||result.shadowLod)for(let i=0;i<part.count;i+=2048){
+        const batch=Array.from({length:Math.min(2048,part.count-i)},(_,k)=>{
+          const q=(offset+i+k)*8;
+          return {surface:result.surfaceData?.[q]??0,ramp:result.pix?.[q]??0,
+            pattern:result.pix?.[q+2]??0,shadow:result.shadowLod?.[(offset+i+k)*6+3]??0};
+        });
+        I.bindings(batch,base,remapRamps??[],remapPatterns??[]).forEach((slots,k)=>{
+          const q=(offset+i+k)*8;
+          if(batch[k].shadow)result.shadowLod[(offset+i+k)*6+3]=slots.shadow;
+          if(batch[k].surface)result.surfaceData[q]=slots.surface;
+          if(batch[k].ramp){result.pix[q]=slots.ramp;result.pix[q+2]=slots.pattern;}
+        });
       }
-      for (const i of part.moving ?? []) moving.push(offset + i);
-      for (const i of part.back ?? []) back.push(offset + i);
+      if(withIds)for(let i=0;i<part.count;i++)splatIds.push((part.splatIds??part.ids)?.[i]??null);
+      for (const i of I.offsetRows(Array.from(part.moving??[]),offset)) moving.push(i);
+      for (const i of I.offsetRows(Array.from(part.back??[]),offset)) back.push(i);
       for (const row of part.paintDecals ?? []) paintDecals.push({ ...row, index: offset + row.index });
       for (const row of part.paintCorrections?.rows ?? []) paintRows.push({ ...row, index: offset + row.index });
       offset += part.count;
@@ -321,9 +353,10 @@ export function installProvenance({load,provide},I){
       for (const [source, linear] of world.splatBakedEmission)
         if (remap.has(source)) result.splatBakedEmission.set(remap.get(source), linear);
     }
+    const copies=I.gather(indices);
     function take(source, stride, Type) {
       const out = new Type(indices.length * stride);
-      for (let i = 0; i < indices.length; i++) out.set(source.subarray(indices[i] * stride, (indices[i] + 1) * stride), i * stride);
+      for(const {first,end,dest} of copies)out.set(source.subarray(first*stride,end*stride),dest*stride);
       return out;
     }
     for (const [key, stride, Type] of perSplat) if (world[key]) result[key] = take(world[key], stride, Type);
@@ -335,7 +368,10 @@ export function installProvenance({load,provide},I){
       if (source.paintSpills) meta.paintSpills = remapSpills(source.paintSpills, index => remap.get(index));
       for (const [key] of tables) if (source[key]) meta[key] = take(source[key], 1, Uint32Array);
     }
-    for (const key of ['moving', 'back']) result[key] = Int32Array.from(Array.from(world[key] ?? []).filter(i => remap.has(i)), i => remap.get(i));
+    for(const key of ['moving','back']){
+      const source=Array.from(world[key]??[]).filter(i=>Number.isInteger(i)&&i>=0&&i<world.count);
+      result[key]=Int32Array.from(I.retained(indices,source));
+    }
     if (world.splatIds) result.splatIds = Object.freeze(indices.map(i => world.splatIds[i]));
     if (world.paintDecals) result.paintDecals = world.paintDecals.filter(row => remap.has(row.index))
       .map(row => ({ ...row, index: remap.get(row.index) }));
@@ -361,11 +397,11 @@ export function installProvenance({load,provide},I){
             !Number.isSafeInteger(row.from) || !I.source(row.from,world.count+i)))
         throw new RangeError('A splat addition needs an ID, position, and packed row or earlier source index');
     }
+    const copies=I.additions(world.count,additions.map(row=>row.from??-1));
     function extend(source,stride,Type) {
       const out=new Type(count*stride);
       if (source) out.set(source.subarray(0,world.count*stride));
-      for (const [i,{from}] of additions.entries()) if (from!==undefined)
-        out.copyWithin((world.count+i)*stride,from*stride,(from+1)*stride);
+      for(const {first,end,dest} of copies)out.copyWithin(dest*stride,first*stride,end*stride);
       return out;
     }
     const patch={count};
@@ -380,17 +416,13 @@ export function installProvenance({load,provide},I){
       const label = table==='objects' ? 'object' : table==='materials' ? 'material' : 'target';
       if (!renderMetadata[key] && !additions.some(row=>row[label]!==undefined)) continue;
       const names=[...(renderMetadata[table]??[null])];
-      const keyOf=label==='target' ? targetKey : value=>value;
-      const slots=new Map(names.flatMap((name,i)=>i && name!=null ? [[keyOf(name),i]] : []));
+      const keyOf=label==='target'?targetKey:keyEncoder();
+      const keys=names.slice(1).map(v=>v==null?'':keyOf(v));
       const indices=extend(renderMetadata[key],1,Uint32Array);
-      for (const [i,row] of additions.entries()) {
-        if (row.from!==undefined) indices[world.count+i]=indices[row.from];
-        else if (row[label]!==undefined) {
-          const key=keyOf(row[label]);
-          if (!slots.has(key)) slots.set(key,names.push(row[label])-1);
-          indices[world.count+i]=slots.get(key);
-        }
-      }
+      const slots=I.extendSlots(keys.concat(additions.map(row=>row.from!==undefined||row[label]===undefined?'':keyOf(row[label]))),
+        keys.length,additions.map(row=>row.from??-1),additions.map(row=>indices[row.from]??0),world.count);
+      indices.set(slots.ids,world.count);
+      for(const i of slots.added)names.push(additions[i][label]);
       renderMetadata[key]=indices;
       renderMetadata[table]=names;
     }
@@ -440,6 +472,6 @@ export function installProvenance({load,provide},I){
   for(const [key,fn] of Object.entries({prepare,remap}))provide('KIT.curveSplats.strandLod.'+key,fn);
   for(const [key,fn] of Object.entries({join,subset,appendStatic,fromRecords,targetKey,validId,identities,restData})){
     for(const prefix of ['SplatProvenance','KIT.procedural.splatProvenance'])
-      provide(prefix+'.'+key,fn,{partial:['join','subset','appendStatic'].includes(key)});
+      provide(prefix+'.'+key,fn);
   }
 }

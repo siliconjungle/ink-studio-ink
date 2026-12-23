@@ -1,6 +1,8 @@
 module StudioSplatFields;
 import "rig.ink" as r;
 import "noise.ink" as noise;
+import "geometry_math.ink" as m;
+import "js_number.ink" as n;
 
 record Window { first:f64,last:f64, }
 pub fn window(start:f64,stop:f64,rate:f64,longest:f64,time:f64)->Window {
@@ -8,7 +10,7 @@ pub fn window(start:f64,stop:f64,rate:f64,longest:f64,time:f64)->Window {
 }
 // Serial labels consist exclusively of ASCII, so a byte is one JS code unit.
 fn hashStep(h:u32,label:String,i:u32)->u32 {
-    let ch=string_byte_at(label,i).fold(fn(n)=>n,fn(unit)=>0);
+    let ch=string_byte_at(label,i).fold(fn(c)=>c,fn(unit)=>0);
     return word_narrow_u64_to_u32(word_widen_u32_to_u64(h^ch)*16777619);
 }
 pub fn emitterSeed(seed:u32,label:String)->u32 {
@@ -65,4 +67,35 @@ pub fn covariance(axis:r.Point,size:f64,stretch:f64,endScale:f64,phase:f64,u:f64
     let d=(stretch*stretch-1f64)*v;
     return Covariance { xx:v+d*axis.x*axis.x, xy:d*axis.x*axis.y, xz:d*axis.x*axis.z,
         yy:v+d*axis.y*axis.y, yz:d*axis.y*axis.z, zz:v+d*axis.z*axis.z, };
+}
+pub fn idSeed(units:List<u32>)->u32 {
+    var h:u32=2166136261;
+    for c in units {h=word_narrow_u64_to_u32(word_widen_u32_to_u64(h^c)*16777619);}
+    return h;
+}
+pub fn capacity(rate:f64,longest:f64)->f64 {return ceil(rate*longest)+1f64;}
+pub fn box(origin:r.Point,extent:r.Point,u:r.Point)->r.Point {return scatter(origin,m.mul(extent,0.5f64),u);}
+pub fn routeTime(time:f64,span:f64,loop:Bool)->f64 {
+    return if loop {n.remainder(time,span)/span} else {time/span};
+}
+pub fn routePoint(p:r.Point,origin:r.Point,side:r.Point,normal:r.Point,t:f64,h:f64,ribbon:Bool,a:f64,b:f64)->r.Point {
+    let elevation=(a-(if ribbon {0f64} else {0.5f64}))*h;
+    return place(p,origin,side,normal,(b-0.5f64)*t,elevation);
+}
+record Motion {velocity:r.Point,spread:r.Point,gravity:r.Point,wave:r.Point,wind:f64,frequency:f64,}
+record Style {size:f64,stretch:f64,endScale:f64,from:r.Point,to:r.Point,emissive:Bool,fixed:Bool,axis:r.Point,}
+record Source {p:r.Point,tangent:r.Point,u:f64,}
+record Row {slot:f64,data:List<f64>,}
+pub fn packed(motion:Motion,style:Style,s:Source,random:r.Point,scale:f64,dx:f64,dz:f64,age:f64,time:f64,
+    phase:f64,opacity:f64,first:f64,serial:f64,capacity:f64)->Row {
+    let v=scatter(motion.velocity,motion.spread,random);
+    let bend=m.sin(6.283185307179586f64*(time*motion.frequency+s.u));
+    let p=position(s.p,v,motion.gravity,motion.wave,age,bend);
+    let t=m.mad(v,motion.gravity,age);
+    let axis=if style.fixed {style.axis} else {if m.len(t)>1e-8f64 {m.norm(t,s.tangent)} else {s.tangent}};
+    let c=covariance(axis,style.size,style.stretch,style.endScale,phase,scale);
+    let rgb=color(style.from,style.to,phase);
+    let flag=if style.emissive {48f64} else {16f64};
+    let slot=first+n.remainder(serial,capacity);
+    return Row{slot:slot,data:[p.x+motion.wind*dx,p.y,p.z+motion.wind*dz,opacity,c.xx,c.xy,c.xz,rgb,c.yy,c.yz,c.zz,flag]};
 }

@@ -167,4 +167,12 @@ export function workloads(add){
       return error+rig.bones[45];
     };
   }));
+  add(...setup('Animation / corrective brush and gradient',K=>{
+    const kernel=K.poseCorrectives.kernel;
+    const strokes=kernel.brush(Array.from({length:12},(_,j)=>({at:track(9*j),radius:1.5,move:[.02,-.01,.05]})));
+    return i=>{
+      const field=kernel.sculpt(track(i),strokes);
+      return field?field.delta[0]+field.change[4]:0;
+    };
+  },128));
 }

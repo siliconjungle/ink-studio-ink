@@ -16,8 +16,11 @@ install({
     registered.set(path,{fn,partial});
   }
 });
-assert.equal(registered.size,57);
-assert.equal([...registered.values()].filter(entry=>entry.partial).length,9);
+assert.equal(registered.size,120);
+const prior=[...registered].filter(([key])=>!/^KIT\.world\.(story|query\.)/.test(key));
+assert.equal(prior.length,57);
+assert.equal(prior.filter(([,entry])=>entry.partial).length,9);
+assert.equal([...registered.values()].filter(entry=>entry.partial).length,43);
 assert.equal(registered.get('KIT.world.sparseSolver').fn,registered.get('KIT.world.solvers.sparse').fn);
 for(const path of ['spatialFields.define','signalCrossings.bind'])assert.ok(registered.get('KIT.world.'+path).partial);
 for(const path of ['solvers.root','traceMeasurements.frequency','traceMeasurements.spectrum','spatialFields.grid'])

@@ -247,3 +247,601 @@ pub fn blend(a:List<f64>,b:List<f64>,weight:f64)->List<f64> {
 }
 `);
 writeFileSync('src/portsocial_numerics.ink',numerics.join('\n').trimEnd()+'\n');
+
+// Story ABI. Retain authored records and arbitrary payloads on the host,
+// lowering scalar fields, decisions and list operations into a shared module.
+const storyInk=[header,'module StudioWorldStory;',...ink.slice(2,4)], S='string';
+const storyHost=[header,`import {numberValue} from './numeric-values.mjs';
+
+export function stories(I,K){
+  const own=(obj,key)=>obj!=null&&Object.hasOwn(obj,key);
+  const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const check=(ok,message)=>{if(!ok)throw Error(message);};
+  const tag=x=>typeof x==='string'?x:'';
+  const positive=x=>typeof x==='number'&&I.positive(x);
+  const keys=(value,allowed)=>record(value)&&Object.keys(value).every(key=>allowed.includes(key));
+  const Q={ok:value=>({status:'ok',value}),missing:(reason,status='unavailable')=>({status,reason})};
+  const {equal,id,read,selector}=K.world.data,{freeze}=K.procedural.data;
+  function inspectRows(definitions,story,label,row){
+    if(story!==undefined)return own(definitions,story)?Q.ok(row(story)):Q.missing('unknown story '+label,'missing');
+    return Q.ok(Object.fromEntries(Object.keys(definitions??{}).sort().map(key=>[key,row(key)])));
+  }
+  function validChecks(checks){
+    if(!Array.isArray(checks)||!I.inRange(checks.length,1,24))return false;
+    return I.validChecks(checks.filter(()=>true).map(item=>({
+      fields:keys(item,['name','status','reason','actual'])&&typeof item.name==='string',
+      status:tag(item?.status),absent:item?.reason===undefined,text:typeof item?.reason==='string'
+    })));
+  }
+  const statuses=checks=>checks.map(item=>tag(item.status));
+  const decision=checks=>I.decision(statuses(checks));
+  function reasons(report){
+    const checks=report.checks.filter(()=>true);
+    return I.blockers(statuses(checks)).map(i=>{
+      const {name,status,reason}=checks[i];
+      return [name,status,reason];
+    });
+  }
+  function timing(row){
+    return I.history(row?.handoffs?.transfers.length??0);
+  }
+  function assignment(row){
+    const index=I.history(row?.handoffs?.transfers?.length??0).last;
+    if(row?.handoffs&&row.handoffs.transfers==null)return row.handoffs.transfers.at(-1);
+    return (index<0?undefined:row.handoffs.transfers[index]?.order)??row?.commitment?.order;
+  }
+  const revision=row=>timing(row).revision;
+  const pending=row=>I.pending(tag(row?.handoffs?.last?.decision));
+`];
+function storySource(name,api,start){
+  select(name,'  W.'+api+' =');
+  body=body.slice(body.indexOf(start));
+  if(!body.startsWith(start))throw Error('Missing '+start);
+}
+function region(first,until,replacement){
+  edit(fragment(first,until),replacement.trimStart());
+}
+function rule(name,params,statements){
+  const fn=parse(file,'function raised('+Object.keys(params).join(',')+'){'+statements+'}').statements[0];
+  storyInk.push('// '+file,emitScalarInk(fn,name,{types:Object.values(params)}).source);
+}
+function group(api,keys){
+  const nested=body.trimEnd().replace(/\n{3,}/g,'\n\n').split('\n').map(line=>line?'  '+line:'').join('\n');
+  storyHost.push('  const '+api+'=(()=>{\n'+nested+'\n    return {'+keys+'};\n  })();');
+}
+storySource('pu234-story-commitments','storyCommitments','  const pass');
+rule('positive',{value:N},'return Number.isSafeInteger(value)&&value>0;');
+rule('pass',{name:S},"return {name,status:'pass'};");
+rule('blocked',{name:S,status:S,reason:S},'return {name,status,reason};');
+rule('reportTime',{requestedAt:N,tick:N,first:N,last:N,dropped:B},
+  'return requestedAt<=tick&&tick<=last&&(dropped||requestedAt>=first);');
+rule('term',{status:S,reason:S,otherwise:S},
+  "return status==='pass'||(status===otherwise&&reason==='terms-unmet');");
+rule('callback',{status:S,expected:S},
+  "return status==='unavailable'?'defer':status===expected?'apply':'skip';");
+rule('sameActor',{a:'{system:string,agent:string,generation:number}',b:'{system:string,agent:string,generation:number}'},
+  'return a.system===b.system&&a.agent===b.agent&&a.generation===b.generation;');
+rule('documentKey',{document:S,story:S},"return document+'/'+story;");
+rule('roster',{terms:B,issue:B,cancel:B},'return terms&&issue&&cancel;');
+rule('actorCheck',{replaced:B,available:B,orderAvailable:B},
+  "return {actor:replaced?'refuse':'pass',availability:available?'defer':'pass',order:orderAvailable?'pass':'refuse'};");
+region('  const pass','  function checkProposal',`  function pass(name,actual){
+    const base=typeof name==='string'?I.pass(name):{name,status:'pass'};
+    return actual===undefined?base:{...base,actual};
+  }
+  function blocked(name,status,reason,actual){
+    const base=[name,status,reason].every(x=>typeof x==='string')?I.blocked(name,status,reason):{name,status,reason};
+    return actual===undefined?base:{...base,actual};
+  }`);
+edit("roster?.fields?.['commitment-terms']&&roster.actions?.['issue-order']&&roster.actions?.['cancel-order']",
+  "I.roster(!!roster?.fields?.['commitment-terms'],!!roster?.actions?.['issue-order'],!!roster?.actions?.['cancel-order'])");
+edit("document.id+'/'+story","I.documentKey(''+document.id,story)");
+edit('W.storyCallbacks.','storyCallbacks.',2);
+edit('Q.condition','queryRules.condition');
+edit("checks.push(replaced?",`const verdict=I.actorCheck(replaced,!!actual.available,!!actual.orderAvailable);
+    checks.push(verdict.actor==='refuse'?`);
+edit('checks.push(actual.available?', "checks.push(verdict.availability==='defer'?");
+edit('if (!actual.orderAvailable)',"if (verdict.order==='refuse')");
+edit("if (history?.status==='unavailable')",`const action=history?I.callback(tag(history.status),tag(callback.on??'matched')):'apply';
+      if (action==='defer')`);
+edit("if (history&&history.status!==(callback.on??'matched'))","if (action==='skip')");
+region('    return Object.keys(definitions??{}).sort().flatMap','  function validCallbacks',`    const names=Object.keys(definitions??{}).sort();
+    const entries=names.map(story=>{
+      const row=state[story],end=row?.transitions.at(-1);
+      return {order:assignment(row),end};
+    });
+    return I.releases(entries.map(({order,end})=>({assigned:!!order,status:tag(end?.to),
+      tick:typeof end?.tick==='number'?end.tick:NaN})),+tick).map(i=>({story:names[i],order:entries[i].order}));
+  }`);
+edit("status!=='pass'&&(status!==rule.otherwise||reason!=='terms-unmet')","!I.term(tag(status),tag(reason),tag(rule.otherwise))");
+edit("history.status===(rule.callback.on??'matched')","I.callback(tag(history.status),tag(rule.callback.on??'matched'))==='apply'");
+edit(`report.requestedAt>report.tick||report.tick>(terminal.has(end.to)?end.tick:tick)||
+      (!row.dropped&&report.requestedAt<row.transitions[0].tick)`,`!I.reportTime(report.requestedAt,report.tick,+row.transitions[0].tick,I.terminal(tag(end.to))?+end.tick:+tick,!!row.dropped)`);
+edit('W.storyHandoffs.assignment(state)','assignment(state)');
+region('    if (story!==undefined)','\n  }\n\n',"return inspectRows(definitions,story,'commitment',row);");
+region('!Array.isArray(report.checks)','!validCallbacks(spec.consider','!validChecks(report.checks)||');
+group('storyCommitments','compile,checkProposal,attempt,blocked,pass,reasons,releases,validCallbacks,valid,inspect');
+
+storySource('pu235-story-handoffs','storyHandoffs','  const owner');
+rule('history',{count:N},'return {revision:count,last:count-1};');
+rule('pending',{status:S},"return status==='deferred';");
+rule('stage',{stage:S,visit:N},'return {stage,visit};');
+rule('requestGate',{stale:B,assigned:B,pending:B,revision:N,wrongStage:B},
+  `return stale?'stale-assignment-revision':!assigned?'assignment-unavailable':pending?'handoff-already-pending':
+    revision>=32?'handoff-limit':wrongStage?'handoff-wrong-stage':'';`);
+rule('cancel',{tick:N,reason:S},"return {tick,decision:'cancelled',checks:[{name:'request',status:'refuse',reason}]};");
+rule('accepted',{decision:S},"return decision==='accepted';");
+rule('attemptGate',{sameStage:B,suspended:B,missing:B},
+  "return !sameStage?'stage-changed':suspended?'story-suspended':missing?'objectives-pending':'';");
+rule('ownerTime',{requested:N,tick:N,prior:N,end:N},
+  'return tick>=requested&&requested>=prior&&tick<=end;');
+region('  const revision','  function compile',`  const limit=32;
+  const sameActor=(a,b)=>[a,b].every(v=>typeof v.system==='string'&&typeof v.agent==='string'&&typeof v.generation==='number')?
+    I.sameActor({system:a.system,agent:a.agent,generation:a.generation},{system:b.system,agent:b.agent,generation:b.generation}):
+    a.system===b.system&&a.agent===b.agent&&a.generation===b.generation;
+  function stageOf(row){
+    const current=row.flow?.current;
+    if(!current)return null;
+    const {stage,visit}=current;
+    return typeof stage==='string'&&Number.isFinite(visit)?I.stage(stage,visit):{stage,visit};
+  }`);
+edit("document.id+'/'+story","I.documentKey(''+document.id,story)");
+edit('W.storyCommitments.','storyCommitments.',6);
+region('    if (revision(row)!==args.revision)','    return {proposal:args.proposal',`    const count=revision(row);
+    const early=I.requestGate(count!==args.revision,!!assignment(row),pending(row),count,false);
+    if(early)return {rejected:early};
+    const from=assignment(row),stage=stageOf(row);
+    const rejected=I.requestGate(false,true,false,count,spec.stage!==undefined&&spec.stage!==stage?.stage);
+    if(rejected)return {rejected};`);
+edit('from:assignment(row),stage','from,stage');
+edit("report.decision==='accepted'","I.accepted(tag(report.decision))");
+region('    return {proposal,revision,requestedAt,from,stage,reason:requestedReason','\n  }\n\n',`    const result=I.cancel(typeof tick==='number'?tick:0,tag(reason));
+    return {proposal,revision,requestedAt,from,stage,reason:requestedReason,tick,decision:result.decision,
+      checks:typeof reason==='string'?result.checks:[{...result.checks[0],reason}]};`);
+edit("if (!equal(stage,stageOf(row))) return cancel(request,tick,'stage-changed');",`const same=equal(stage,stageOf(row));
+    const gate=I.attemptGate(same,same&&row.transitions.at(-1).to==='suspended',false);
+    if(!same)return cancel(request,tick,gate);`);
+edit("if (row.transitions.at(-1).to==='suspended') return deferred('story','story-suspended');",
+  "if(gate)return deferred('story',gate);");
+edit("spec.requires?.filter(id=>row.flow?.current?.objectives[id]?.result!=='completed')",
+  "spec.requires&&I.incomplete(spec.requires.map(id=>tag(row.flow?.current?.objectives[id]?.result))).map(i=>spec.requires[i])");
+edit("deferred('objectives','objectives-pending',objectives)","deferred('objectives',I.attemptGate(true,false,true),objectives)");
+edit(`for (let i=transfers.length-1;i>=0;i--) if (transfers[i].tick<tick) return transfers[i].order;`,
+  `const index=I.credit(transfers.map(item=>+item.tick),+tick);
+    if(index>=0)return transfers[index].order;`);
+edit('closed.has(end.to)','I.terminal(tag(end.to))',2);
+edit(`item.tick<item.requestedAt||item.requestedAt<priorTick||
+        item.tick>(I.terminal(tag(end.to))?end.tick:tick)`,
+  '!I.ownerTime(item.requestedAt,item.tick,+priorTick,I.terminal(tag(end.to))?+end.tick:+tick)');
+edit('    const {ok,missing} = W.query;','');
+region('    if (story!==undefined)','\n  }\n\n',"return inspectRows(definitions,story,'handoff',row);");
+region('!Array.isArray(item.checks)','!storyCommitments.validCallbacks','!validChecks(item.checks)||');
+edit("item.checks.every(check=>check.status==='pass')","decision(item.checks)==='accepted'");
+region("(item.decision==='deferred'",";\n    }", "I.handoffDecision(tag(item.decision),decision(item.checks))");
+rule('handoffDecision',{status:S,verdict:S},"return status==='deferred'?verdict==='deferred':(status==='refused'||status==='cancelled')&&verdict==='refused';");
+group('storyHandoffs','compile,revision,assignment,pending,request,update,attempt,cancel,creditAt,valid,inspect,blockers:reasons');
+
+storySource('pu229-story-children','storyChildren','  const waitIds');
+rule('terminal',{status:S},"return status==='completed'||status==='failed'||status==='withdrawn'||status==='expired';");
+rule('childTime',{present:B,actual:B,tick:N,leftAt:N},'return present?actual&&!(tick>leftAt):!actual||!(tick<leftAt);');
+rule('childOpened',{parent:B,parentVisit:N,visit:N,world:B,initial:B,tick:N,enteredAt:N},
+  'return parent?parentVisit<=visit:world&&initial&&tick<=enteredAt;');
+edit('terminal.has(observed?.status)','I.terminal(tag(observed?.status))');
+edit('terminal.has(row?.status)','I.terminal(tag(row?.status))');
+region('    const ids = waitIds(stage), pending','  function validResults',`    const ids=waitIds(stage);
+    return I.waiting(ids.map(id=>own(results,id)),!!stage.children?.wait?.any).map(i=>ids[i]);
+  }
+
+  function gate(stage,branch,results){
+    const wait=waitIds(stage),conditions=branch.requiresChildren??{};
+    const ids=[...new Set([...wait,...Object.keys(conditions)])].sort();
+    const rows=ids.map(id=>{
+      const present=own(results,id),required=own(conditions,id);
+      const matches=present&&required?Object.entries(conditions[id]).map(([key,expected])=>results[id][key]===expected):[];
+      return {present,required,matches,wait:wait.includes(id)};
+    });
+    const {reason,indices}=I.childGate(rows,!!stage.children?.wait?.any);
+    if(!reason)return null;
+    const key=reason==='children-pending'?'pendingChildren':'mismatchedChildren';
+    return {rejected:reason,[key]:indices.map(i=>ids[i])};
+  }`);
+region('      if (own(children, id))','\n    }\n    return !gate',`      const present=own(children,id);
+      if(!I.childTime(present,!!actual,+actual?.tick,+leftAt)||present&&!equal(children[id],actual))return false;`);
+region('      return parent ?','\n    });',`      return I.childOpened(!!parent,+parent?.visit,+visit.visit,first?.deadline?.clock==='world',
+        first?.from===null,+first?.tick,+visit.enteredAt);`);
+group('storyChildren','capture,gate,validResults,opened,inspect,result');
+
+storySource('pu225-story-triggers','storyTriggers','  const maxTick');
+body=body.slice(0,body.indexOf('  function matchState'))+fragment('  function validEvidence','  function compile');
+body=body.replace('\nfunction validEvidence','\n  function validEvidence');
+rule('steps',{seconds:N,dt:N},fragment('const steps = seconds','const count =')+
+  'return {steps,nearest,snapped:'+fragment('Math.abs(steps - nearest)',' ? nearest').replace('4 * Number.EPSILON','8.881784197001252e-16')+'};');
+rule('inRange',{value:N,low:N,high:N},'return Number.isSafeInteger(value)&&value>=low&&value<=high;');
+rule('duration',{count:N},'return Math.max(1,count);');
+edit('W.runtime.maxTick','K.world.runtime.maxTick');
+region('  const tickAt','  function ticks','');
+region('    const steps = seconds','    return count;',`    const result=I.steps(+seconds,+dt);
+    const count=result.snapped?numberValue(result.nearest):round(numberValue(result.steps));
+    check(typeof count==='number'&&I.inRange(count,0,maxTick),message);`);
+rule('stateEvidence',{since:N,ticks:N,tick:N},'return Number.isSafeInteger(since)&&since>=0&&Number.isSafeInteger(ticks)&&ticks>=0&&since+ticks<=tick;');
+rule('eventEvidence',{value:N,tick:N},'return value>0&&value<=tick;');
+edit("Number(id.split('.')[0])>0&&Number(id.split('.')[0])<=tick","I.eventEvidence(Number(id.split('.')[0]),+tick)");
+region('Number.isSafeInteger(evidence.since)',';\n  }', "typeof evidence.since==='number'&&typeof evidence.ticks==='number'&&I.stateEvidence(evidence.since,evidence.ticks,+tick)");
+body="  const keys=(value,expected)=>record(value)&&equal(Object.keys(value).sort(),expected);\n"+body;
+group('storyTriggers','ticks,validEvidence');
+
+function durationRule(message){
+  const expr=fragment('Math.max(1,',message)+message+"'))";
+  edit(expr,`I.duration(storyTriggers.ticks(seconds,dt,Math.ceil,'${message}'))`);
+}
+storySource('pu23h-story-beats','storyBeats','  const reasons');
+durationRule('Story beat duration exceeds the world tick budget');
+rule('beat',{kind:S},'return '+fragment('{kind:policy.kind,elapsedTicks:0}',';').replace('policy.kind','kind')+';');
+rule('beatTime',{windowTicks:N,elapsedTicks:N},
+  'const next=Math.min(windowTicks,elapsedTicks+1);return {elapsedTicks:next,same:next===elapsedTicks,expired:next===windowTicks};');
+rule('beatResult',{resolved:B,expired:B},
+  "return resolved?{by:'resolution',reason:'beat-resolved-by-world'}:expired?{by:'timeout',reason:'beat-window-elapsed'}:{by:'',reason:''};");
+rule('elapsed',{elapsed:N,window:N,tick:N,entered:N},
+  'return Number.isSafeInteger(elapsed)&&elapsed>=0&&!(elapsed>window)&&!(elapsed>tick-entered);');
+rule('remaining',{windowTicks:N,elapsedTicks:N},'return {windowTicks,remainingTicks:windowTicks-elapsedTicks};');
+edit('return {kind:policy.kind,elapsedTicks:0};',"return typeof policy.kind==='string'?I.beat(policy.kind):{kind:policy.kind,elapsedTicks:0};");
+edit("return policy&&(policy.otherwise===branch||policy.resolve.includes(branch));",
+  `if(!policy)return policy;
+    if(typeof branch!=='string'||!Array.isArray(policy.resolve)||!policy.resolve.every(x=>typeof x==='string'))
+      return policy.otherwise===branch||policy.resolve.includes(branch);
+    return I.controlled(policy.resolve,branch,policy.otherwise===branch);`);
+region('    const elapsedTicks = Math.min','\n  }\n\n',`    const next=I.beatTime(+policy.windowTicks,+current.beat.elapsedTicks);
+    const beat=next.same?current.beat:{kind:policy.kind,elapsedTicks:numberValue(next.elapsedTicks)};
+    const resolution=policy.resolve.find(eligible);
+    const result=I.beatResult(resolution!==undefined,next.expired);
+    if(!result.by)return {beat};
+    return {beat,branch:resolution===undefined?policy.otherwise:resolution,...result};`);
+region('    if (!Number.isSafeInteger(elapsedTicks)','    const state =',`    if(typeof elapsedTicks!=='number'||!I.elapsed(elapsedTicks,+policy.windowTicks,+tick,+row.enteredAt))return false;`);
+edit('policy.windowTicks-current.beat.elapsedTicks','numberValue(I.remaining(policy.windowTicks,current.beat.elapsedTicks).remainingTicks)');
+edit('W.storyStages.','storyStages.');
+group('storyBeats','compile,initial,controlled,step,valid,inspect');
+
+storySource('pu238-story-decisions','storyDecisions','  function compile');
+durationRule('Story intervention duration exceeds the world tick budget');
+rule('playerBlocker',{mode:S,window:B,closed:B},
+  "return mode==='autonomous'?'autonomous-stage':mode!=='intervene'?'':!window?'intervention-window-pending':closed?'intervention-window-closed':'';");
+rule('proof',{mode:S,by:S},'return {mode,by};');
+rule('openWindow',{tick:N},"return {window:{openedAt:tick,elapsedTicks:0},event:'story-decision-opened'};");
+rule('advanceWindow',{window:'{elapsedTicks:number}',policy:'{windowTicks:number}'},
+  fragment('const elapsedTicks = window','return {window:')+'return {elapsedTicks,closed};');
+rule('decisionBy',{mode:S,closed:B},
+  "return mode==='autonomous'?'autonomous':mode==='intervene'&&closed?'fallback':'player';");
+rule('decisionStatus',{lifecycle:S,mode:S,window:B,closed:B},
+  "return lifecycle==='suspended'?'suspended':lifecycle!=='active'?'closed':mode!=='intervene'?mode:!window?'waiting':!closed?'open':'elapsed';");
+edit("{window:{openedAt:tick,elapsedTicks:0},event:'story-decision-opened'}","I.openWindow(tick)");
+edit('const elapsedTicks = window.elapsedTicks+1, closed = elapsedTicks===policy.windowTicks;',
+  'const {elapsedTicks,closed}=I.advanceWindow({elapsedTicks:window.elapsedTicks},{windowTicks:policy.windowTicks});');
+region("    if (policy?.mode==='autonomous')",'\n  }\n\n',`    return I.playerBlocker(tag(policy?.mode),!!window,window?.closedAt!==undefined)||undefined;`);
+edit('return policy?{mode:policy.mode,by}:undefined;',
+  "return policy?(typeof policy.mode==='string'&&typeof by==='string'?I.proof(policy.mode,by):{mode:policy.mode,by}):undefined;");
+edit('!Number.isSafeInteger(elapsedTicks)||elapsedTicks<0||elapsedTicks>windowTicks||elapsedTicks>tick-openedAt',
+  "typeof elapsedTicks!=='number'||!I.elapsed(elapsedTicks,+windowTicks,+tick,openedAt)");
+edit("mode==='autonomous'?'autonomous':mode==='intervene'&&window?.closedAt!==undefined?'fallback':'player'",
+  "I.decisionBy(tag(mode),window?.closedAt!==undefined)");
+edit('windowTicks:policy.windowTicks,remainingTicks:policy.windowTicks-window.elapsedTicks',
+  '...I.remaining(policy.windowTicks,window.elapsedTicks)');
+edit('W.storyStages.','storyStages.',2);
+region("      const status = lifecycle===","      return {...report,current:",`      const status=I.decisionStatus(tag(lifecycle),tag(policy.mode),!!window,window?.closedAt!==undefined);`);
+group('storyDecisions','compile,advance,playerBlocker,proof,valid,describeWindow,inspect');
+
+storySource('pu227-story-stages','storyStages','  const limit');
+rule('visit',{stage:S,visit:N,tick:N},'return {stage,visit,enteredAt:tick};');
+rule('targetStage',{stage:S},'return {stage};');
+rule('targetOutcome',{outcome:S},'return {outcome};');
+rule('progress',{current:B,progress:B},'return current&&progress;');
+rule('objective',{selected:B,value:S,resolved:B,optional:B,hasCredit:B},
+  `const result=selected?'completed':value;
+   return {result,rejected:resolved?'objective-already-resolved':result==='skipped'&&!optional?'objective-required':'',
+     credited:hasCredit&&result==='completed'};`);
+rule('advanceRoute',{visit:N,dropped:N,length:N,limit:N},
+  'const overflow=Math.max(0,length-limit);return {overflow,dropped:dropped+overflow,visit:visit+1};');
+rule('stale',{stage:S,visit:N,current:'{stage:string,visit:number}'},'return stage!==current.stage||visit!==current.visit;');
+rule('action',{choose:B,select:B,branch:B,objective:B,choice:B,option:B,result:S,evidence:B,typed:B},
+  `return choose?(branch?0:1):!objective?2:select?(choice&&option?0:3):result!=='completed'&&result!=='skipped'?4:
+    result==='completed'&&(evidence||typed)?(choice?5:6):0;`);
+edit('Number.isSafeInteger(value) && value >= first && value <= last',"typeof value==='number'&&I.inRange(value,first,last)");
+edit('({ stage, visit, enteredAt: tick, objectives: {},',`({ ...I.visit(stage,visit,tick), objectives: {},`);
+edit("return own(rule, 'stage') ? { stage: rule.stage } : { outcome: rule.outcome };",
+  `if(own(rule,'stage'))return typeof rule.stage==='string'?I.targetStage(rule.stage):{stage:rule.stage};
+    return typeof rule.outcome==='string'?I.targetOutcome(rule.outcome):{outcome:rule.outcome};`);
+region('    const pending = failed.filter','  function checkAction',`    const defined=Object.keys(stage.objectives??{});
+    const ids=[...new Set([...failed,...Object.keys(choices),...defined])].sort();
+    const rows=ids.map(id=>({failed:failed.includes(id),choice:own(choices,id),
+      matches:objectives[id]?.receipt?.option===choices[id],defined:defined.includes(id),
+      optional:!!stage.objectives?.[id]?.optional,required:!!branch.requires?.includes(id),
+      result:tag(objectives[id]?.result)}));
+    return I.missing(rows).map(i=>ids[i]);
+  }
+
+  function omitted(stage, objectives) {
+    const ids=Object.keys(stage.objectives??{}).sort();
+    return I.waiting(ids.map(id=>own(objectives,id)),false).map(i=>ids[i]);
+  }`);
+region("    if (action === 'story-choose')","\n  }\n\n",`    const choose=action==='story-choose',select=action==='story-select';
+    const known=!choose&&isId(args.objective)&&own(stage.objectives,args.objective);
+    const objective=known?stage.objectives[args.objective]:undefined;
+    const choice=objective?.type==='choose';
+    const code=I.action(choose,select,choose&&isId(args.branch)&&own(stage.next,args.branch),known,choice,
+      select&&choice&&isId(args.option)&&own(objective.params.options,args.option),tag(args.result),
+      !!objective?.evidence,objective?.type!==undefined);
+    if(code===1)throw Error('Unknown branch for story stage '+args.stage);
+    if(code===2)throw Error('Story progress needs a known objective');
+    if(code===3)throw Error('Story choice requires a known option on a choose objective');
+    if(code===4)throw Error('Story objective needs a completed or skipped result');
+    if(code===5)throw Error('Use story-select to complete a choice objective');
+    if(code===6)throw Error('Story objective requires world evidence to complete: '+args.objective);`);
+edit('W.storyEvidence.','storyEvidence.',2);
+edit('W.storyBeats.','storyBeats.',3);
+edit('W.storyChildren.','storyChildren.',4);
+edit('W.storyDecisions.','storyDecisions.',3);
+edit('if (!flow?.current?.progress) return flow;', 'if(!I.progress(!!flow?.current,!!flow?.current?.progress))return flow;');
+edit("args.stage !== current.stage || args.visit !== current.visit",
+  "typeof args.stage!=='string'||typeof args.visit!=='number'||I.stale(args.stage,args.visit,{stage:current.stage,visit:current.visit})");
+region('      const { type, optional }','      const change =',`      const {type,optional}=stage.objectives[objective];
+      const state=I.objective(selected,tag(args.result),own(current.objectives,objective),!!optional,!!credit);
+      if(state.rejected)return {rejected:state.rejected};
+      const result=selected?state.result:args.result;`);
+edit("credit&&result==='completed'&&{credit}","state.credited&&{credit}");
+edit('overflow = Math.max(0, route.length - limit)','nextRoute=I.advanceRoute(current.visit,flow.dropped,route.length,limit)');
+edit('current.visit + 1','nextRoute.visit');
+edit('route.slice(overflow), dropped: flow.dropped + overflow','route.slice(nextRoute.overflow), dropped: nextRoute.dropped');
+rule('change',{options:B,resolved:B,credit:B,result:S,progress:B},
+  "return {skip:options||resolved,credited:credit&&result==='completed',retain:progress};");
+edit("if (rule.options || own(flow.current.objectives, id)) continue;",
+  "if(I.change(!!rule.options,own(flow.current.objectives,id),false,'',false).skip)continue;");
+edit("if (result.change) changes[id] = credit&&result.change.result==='completed'?",`const patch=I.change(false,false,!!credit,tag(result.change?.result),!!result.progress);
+      if (result.change) changes[id] = patch.credited?`);
+edit("if (result.progress) progress[id]", "if (patch.retain) progress[id]");
+group('storyStages','initial,checkAction,advance,validate,confirm,clearProgress,eligibility,targetOf');
+
+storyInk.push(`
+record Check {fields:Bool,status:String,absent:Bool,text:Bool,}
+pub fn validChecks(checks:List<Check>)->Bool {
+    var ok:Bool=true;
+    for item in checks {
+        let blocked=item.status=="defer"||item.status=="refuse";
+        ok=ok&&item.fields&&((item.status=="pass"&&item.absent)||(blocked&&item.text));
+    }
+    return ok;
+}
+pub fn decision(statuses:List<String>)->String {
+    var refused:Bool=false;
+    var deferred:Bool=false;
+    for status in statuses {
+        refused=refused||status=="refuse";
+        deferred=deferred||status=="defer";
+    }
+    if refused {return "refused";}
+    return if deferred {"deferred"} else {"accepted"};
+}
+pub fn blockers(statuses:List<String>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for status in statuses {
+        if status!="pass" {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
+record Release {assigned:Bool,status:String,tick:f64,}
+pub fn releases(rows:List<Release>,tick:f64)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        if row.assigned&&row.tick==tick-1f64&&terminal(row.status) {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
+pub fn incomplete(results:List<String>)->List<u32> {
+    var indices:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for result in results {
+        if result!="completed" {indices=indices.push(i);}
+        i=i+1;
+    }
+    return indices.freeze();
+}
+pub fn credit(transfers:List<f64>,tick:f64)->f64 {
+    var last:f64= -1f64;
+    var i:f64=0f64;
+    for at in transfers {
+        if at<tick {last=i;}
+        i=i+1f64;
+    }
+    return last;
+}
+pub fn waiting(present:List<Bool>,any:Bool)->List<u32> {
+    var missing:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    var ready:Bool=false;
+    for found in present {
+        if !found {missing=missing.push(i);}
+        ready=ready||found;
+        i=i+1;
+    }
+    if any&&ready {return [];}
+    return missing.freeze();
+}
+record Child {present:Bool,required:Bool,matches:List<Bool>,wait:Bool,}
+record Gate {reason:String,indices:List<u32>,}
+pub fn childGate(children:List<Child>,any:Bool)->Gate {
+    var ready:Bool=false;
+    for child in children {ready=ready||(any&&child.wait&&child.present);}
+    var pending:Buffer<u32>=Buffer.empty();
+    var mismatched:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for child in children {
+        if !child.present&&(child.required||(child.wait&&!ready)) {pending=pending.push(i);}
+        if !logical(child.matches,true) {mismatched=mismatched.push(i);}
+        i=i+1;
+    }
+    let missing=pending.freeze();
+    let wrong=mismatched.freeze();
+    if length(missing)>0 {return Gate{reason:"children-pending",indices:missing};}
+    if length(wrong)>0 {return Gate{reason:"child-outcome-mismatch",indices:wrong};}
+    return Gate{reason:"",indices:[]};
+}
+record Objective {failed:Bool,choice:Bool,matches:Bool,defined:Bool,optional:Bool,required:Bool,result:String,}
+pub fn missing(rows:List<Objective>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    for row in rows {
+        let needsCompletion=row.defined&&((!row.optional&&!row.failed)||row.required);
+        if (row.failed&&row.result!="failed")||(row.choice&&!row.matches)||(needsCompletion&&row.result!="completed") {
+            out=out.push(i);
+        }
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn controlled(resolve:List<String>,branch:String,otherwise:Bool)->Bool {
+    var found:Bool=otherwise;
+    for choice in resolve {found=found||choice==branch;}
+    return found;
+}
+`);
+
+storySource('pu1-world-query','query','  function condition');
+body=body.slice(0,body.indexOf('  const parentOf'));
+rule('predicate',{op:S,numericPair:B,actual:N,expected:N,matched:B,existsValue:B},
+  `return op==='eq'||op==='in'?matched:op==='ne'?!matched:op==='exists'?existsValue:
+    !numericPair?false:op==='lt'?actual<expected:op==='lte'?actual<=expected:op==='gt'?actual>expected:actual>=expected;`);
+edit('return own(rule,\'all\') ? results.every(Boolean) : results.some(Boolean);',
+  "return I.logical(results.filter(()=>true),own(rule,'all'));");
+region("    switch (rule.op","\n  }\n",`    const op=rule.op??'eq';
+    if(!['eq','ne','exists','lt','lte','gt','gte','in'].includes(op))throw Error('Unknown condition operator '+rule.op);
+    const matched=op==='in'?Array.isArray(expected)&&expected.some(item=>equal(actual,item)):
+      (op==='eq'||op==='ne')&&equal(actual,expected);
+    return I.predicate(op,numeric,numeric?actual:0,numeric?expected:0,matched,actual!==undefined);`);
+group('queryRules','condition');
+storyInk.push(`
+pub fn logical(items:List<Bool>,all:Bool)->Bool {
+    var result:Bool=all;
+    for value in items {result=if all {result&&value} else {result||value};}
+    return result;
+}
+`);
+
+storySource('pu228-story-evidence','storyEvidence','  const receiptLimit');
+region('  function compiler','  function observe','');
+rule('eventMatch',{kind:B,hasSystem:B,system:B},'return kind&&(!hasSystem||system);');
+rule('resolved',{tick:N,failed:B},
+  "return {result:failed?'failed':'completed',reason:failed?'condition-violated':'evidence-confirmed',tick};");
+rule('interval',{previous:'{since:number,tick:number}',tick:N,duration:N},
+  `const since=previous.tick===tick-1?previous.since:tick;
+   const ticks=tick-since;
+   return {since,ticks,pending:ticks<duration};`);
+rule('validInterval',{since:N,tick:N,enteredAt:N,duration:N},
+  'return Number.isSafeInteger(since)&&since>enteredAt&&tick-since===duration;');
+edit(`event.kind === source.kind &&
+    (source.system === undefined || event.system === source.system)`,
+  'I.eventMatch(event.kind===source.kind,source.system!==undefined,event.system===source.system)');
+edit('W.query.condition','queryRules.condition',3);
+edit('value: copy(value)','value: K.world.data.copy(value)');
+edit('const since = previous?.tick === tick - 1 ? previous.since : tick, ticks = tick - since;',
+  `const {since,ticks,pending}=I.interval({since:+previous?.since,tick:typeof previous?.tick==='number'?previous.tick:NaN},tick,+rule.duration);`);
+edit('if (ticks < rule.duration)','if (pending)');
+region("return { result: failed ?",'...(rule.type',`return {...I.resolved(tick,failed),`);
+edit(`!Number.isSafeInteger(interval.since) || interval.since <= enteredAt ||
+        tick - interval.since !== rule.duration`,`typeof interval.since!=='number'||typeof rule.duration!=='number'||
+        !I.validInterval(interval.since,tick,enteredAt,rule.duration)`);
+group('storyEvidence','observe,valid');
+
+storySource('pu229-story-deadlines','storyDeadlines','  const open');
+rule('open',{status:S},"return status==='active'||status==='available'||status==='suspended';");
+rule('clockTransition',{initial:B,available:B,leaving:B,tick:N,work:N,world:N,offer:N},
+  'return {initial,close:!initial&&leaving,offered:available,world:{dueTick:world},work:{budgetTicks:work,spentTicks:0},offer:{budgetTicks:offer,offeredAt:tick}};');
+rule('expiry',{status:S,tick:N,world:N,offer:N,offeredAt:N,budget:N,spent:N},
+  `const dueTick=offeredAt+offer;
+   const clock=tick>=world?'world':status==='available'&&tick>=dueTick?'offer':status==='active'&&spent>=budget?'work':'';
+   return {clock,dueTick:clock==='world'?world:dueTick};`);
+rule('charge',{active:B,hasWork:B,spent:N},'return {charge:active&&hasWork,spentTicks:spent+1};');
+rule('worldTime',{dueTick:N,now:N,expired:B,live:B},
+  "return {remainingTicks:Math.max(0,dueTick-now),status:expired?'expired':live?'running':'closed'};");
+rule('offerTime',{offeredAt:N,budgetTicks:N,now:N,expired:B,available:B},
+  "const dueTick=offeredAt+budgetTicks;return {dueTick,remainingTicks:Math.max(0,dueTick-now),status:expired?'expired':available?'running':'closed'};");
+rule('workTime',{work:'{budgetTicks:number,spentTicks:number}',to:S,expired:B},
+  "return {remainingTicks:work.budgetTicks-work.spentTicks,status:expired?'expired':to==='active'?'running':to==='suspended'?'paused':to==='available'?'waiting':'closed'};");
+region('  const open','  const keys',`  const open=status=>I.open(tag(status));
+  const inRange=(value,low,high)=>typeof value==='number'&&I.inRange(value,+low,+high);`);
+edit('Math.max(1, W.storyTriggers.ticks(', 'I.duration(storyTriggers.ticks(');
+region('    if (from === null)','    return previous;',`    const state=I.clockTransition(from===null,to==='available',from==='available',+tick,+plan.work,+plan.world,+plan.offer);
+    if(state.initial)return {
+      ...(plan.world!==undefined&&{world:state.world}),
+      ...(plan.offer!==undefined&&{offer:{budgetTicks:state.offer.budgetTicks,offeredAt:state.offered?state.offer.offeredAt:null,closedAt:null}}),
+      ...(plan.work!==undefined&&{work:state.work})
+    };
+    if(state.close&&previous.offer)return {...previous,offer:{...previous.offer,closedAt:tick}};`);
+region('    if (plan.world !== undefined && tick >= plan.world)','    return null;',`    const offeredAt=status==='available'&&plan.offer!==undefined&&!(tick>=plan.world)?
+      row.deadlines?.offer?.offeredAt??row.transitions.at(-1).tick:undefined;
+    const work=plan.work!==undefined?row?.deadlines?.work:undefined;
+    const {clock,dueTick}=I.expiry(tag(status),+tick,+plan.world,+plan.offer,+offeredAt,+work?.budgetTicks,+work?.spentTicks);
+    if(clock==='world')return {clock,dueTick};
+    if(clock==='offer')return {clock,offeredAt,dueTick};
+    if(clock==='work')return {clock,budgetTicks:work.budgetTicks,spentTicks:work.spentTicks};`);
+edit("if (status === 'active' && plan.work !== undefined) {",`const update=I.charge(status==='active',plan.work!==undefined,+row?.deadlines?.work?.spentTicks);
+    if (update.charge) {`);
+edit('deadlines.work.spentTicks + 1','update.spentTicks');
+region('      const retained = transitions.reduce','      if (!keys(work',`      const {retained,possible}=I.retained(transitions.map(change=>({active:change.to==='active',tick:+change.tick})),+lastTick,!!dropped);`);
+region('    return {\n      ...(world &&','\n  }\n\n',`    const result={};
+    if(world)result.world={...world,...I.worldTime(world.dueTick,now,deadline?.clock==='world',live)};
+    if(offer){
+      const data=I.offerTime(+offer.offeredAt,offer.budgetTicks,offer.closedAt??now,deadline?.clock==='offer',to==='available');
+      result.offer=offer.offeredAt===null?{...offer,remainingTicks:null,status:data.status}:{...offer,...data};
+    }
+    if(work)result.work={...work,...I.workTime({budgetTicks:work.budgetTicks,spentTicks:work.spentTicks},to,deadline?.clock==='work')};
+    return result;`);
+group('storyDeadlines','compile,transition,advance,valid,inspect');
+storyInk.push(`
+record Transition {active:Bool,tick:f64,}
+record Bounds {retained:f64,possible:f64,}
+pub fn retained(changes:List<Transition>,lastTick:f64,dropped:Bool)->Bounds {
+    var used:f64=0f64;
+    var index:u32=0;
+    let end=Transition{active:false,tick:lastTick};
+    for change in changes {
+        index=index+1;
+        if change.active {used=used+changes.at_or(index,end).tick-change.tick;}
+    }
+    let possible=if dropped {used+(changes.at_or(0,end).tick-1f64)} else {used};
+    return Bounds{retained:used,possible:possible};
+}
+`);
+storySource('pu23s-story-callbacks','storyCallbacks','  const field');
+rule('placeholder',{actor:B,counterpart:B},"return actor?'$actor':counterpart?'$with':'';");
+rule('callbackResult',{status:S,callback:S,detail:S},
+  "return {available:status==='ok',receipt:{callback,status:'unavailable',reason:'callback-unavailable',detail}};");
+rule('callbackActor',{system:S,agent:S,generation:S},
+  "return {kind:'actor',id:system+'/'+agent+'/'+generation};");
+rule('callbackUse',{hasWith:B,validWith:B,hasOn:B,on:S},
+  "return (!hasWith||validWith)&&(!hasOn||on==='matched'||on==='missed');");
+rule('callbackField',{name:S},
+  "return name!=='world/story-callbacks'&&name!=='world/story-candidates';");
+rule('callbackState',{matched:B},"return matched?'matched':'missed';");
+edit("const field = 'world/story-callbacks', contextKeys = ['$actor','$with'];",
+  "const field='world/story-callbacks', {endpoint}=K.world.data;");
+edit('W.worldKnowledge.holderOK','K.world.worldKnowledge.holderOK');
+edit("({kind:'actor',id:[system,agent,generation].join('/')})","I.callbackActor(system,agent,''+generation)");
+edit('contextKeys.find(key=>own(value,key))',"I.placeholder(own(value,'$actor'),own(value,'$with'))||undefined");
+edit('Q.create','K.world.query.create');
+edit('Q.condition','queryRules.condition',2);
+edit("![field,'world/story-candidates'].includes(spec.field)","I.callbackField(spec.field)");
+edit(`(use.with===undefined||holderOK(use.with))&&
+      (use.on===undefined||['matched','missed'].includes(use.on))`,
+  "I.callbackUse(use.with!==undefined,use.with!==undefined&&holderOK(use.with),use.on!==undefined,tag(use.on))");
+edit("matched?'matched':'missed'","I.callbackState(matched)");
+edit("return sample.status==='ok'?sample.value:unavailable(use.id,'callback-unavailable',sample.reason??sample.status);",
+  `const detail=sample.reason??sample.status;
+    const result=I.callbackResult(tag(sample.status),tag(use.id),tag(detail));
+    if(result.available)return sample.value;
+    return typeof detail==='string'&&typeof use.id==='string'?result.receipt:unavailable(use.id,'callback-unavailable',detail);`);
+group('storyCallbacks','compile,checkUse,inspect,run');
+storyHost.push('  return {storyCallbacks,storyCommitments,storyHandoffs,storyChildren,storyBeats,storyDecisions,storyStages,storyTriggers,storyEvidence,storyDeadlines,query:queryRules};\n}');
+writeFileSync('src/portsocial_story.ink',storyInk.join('\n').trimEnd()+'\n');
+writeFileSync('web/portsocial-story.mjs',storyHost.join('\n').replace(/[ \t]+$/gm,'')+'\n');

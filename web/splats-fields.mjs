@@ -40,7 +40,7 @@ export function splatFields(K,I) {
     }
   };
   const brand = Symbol.for('ink-studio.splat-fields');
-  const zero = [0, 0, 0], up = [0, 1, 0], forward = [0, 0, 1], tau = 2 * Math.PI;
+  const zero = [0, 0, 0], forward = [0, 0, 1];
   function number(value, min, max, label) {
     if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(label + ' is out of range');
     return value;
@@ -70,7 +70,7 @@ export function splatFields(K,I) {
     if (type === 'box') {
       const extent = vector(size, 0, 1e4, 'Splat box size');
       return (_time, random) => ({
-        p: xyz(I.scatter(pack(origin),pack(extent.map(n=>n/2)),draw(random))), u: random(), tangent: forward
+        p: xyz(I.box(pack(origin),pack(extent),draw(random))), u: random(), tangent: forward
       });
     }
     if (type !== 'ribbon' && type !== 'path') throw new TypeError('Splat field shape needs box, ribbon or path');
@@ -84,10 +84,9 @@ export function splatFields(K,I) {
     const route = P.routes.polyline(routePoints);
     return (time, random) => {
       if (type === 'path' && !loop && time > span) return null;
-      const u = type === 'ribbon' ? random() : loop ? (time % span) / span : time / span;
+      const u = type === 'ribbon' ? random() : I.routeTime(time,span,loop);
       const { point, side, normal, tangent } = route.sample(u);
-      const elevation = (random() - (type === 'ribbon' ? 0 : 0.5)) * vertical;
-      const p = xyz(I.place(pack(point), pack(origin), pack(side), pack(normal), (random() - 0.5) * thickness, elevation));
+      const p = xyz(I.routePoint(pack(point),pack(origin),pack(side),pack(normal),thickness,vertical,type==='ribbon',random(),random()));
       return { p, u, tangent };
     };
   }
@@ -108,9 +107,9 @@ export function splatFields(K,I) {
     if (!Array.isArray(lifetime) || lifetime.length !== 2) throw new TypeError('Splat lifetime needs a min and a max');
     const shortest = number(lifetime[0], 1e-3, 3600, 'Splat lifetime');
     const longest = number(lifetime[1], shortest, 3600, 'Splat lifetime');
-    const capacity = Math.ceil(rate * longest) + 1;
+    const capacity = I.capacity(rate,longest);
     if (capacity > 4096) throw new RangeError('Splat field exceeds its live particle budget');
-    const seed = raw.seed ?? P.data.hash(raw.id);
+    const seed = raw.seed ?? I.idSeed(Array.from({length:raw.id.length},(_,i)=>raw.id.charCodeAt(i)));
     if (!Number.isSafeInteger(seed)) throw new TypeError('Splat field seed needs an integer');
     const clock = { start, end, rate, lifetime: [shortest, longest], seed };
 
@@ -132,28 +131,20 @@ export function splatFields(K,I) {
     const axis = style.axis === undefined ? null : vector(style.axis, -1e3, 1e3, 'Splat stretch axis');
     if (axis && V.len(axis) < 1e-8) throw new RangeError('Splat stretch axis must be nonzero');
     const fixedAxis = axis && V.norm(axis);
+    const motionRow={velocity:pack(velocity),spread:pack(spread),gravity:pack(gravity),wave:pack(wave),wind,frequency};
+    const styleRow={size,stretch,endScale,from:pack(from),to:pack(to),emissive,fixed:!!axis,axis:pack(fixedAxis??zero)};
     function write(out, first, time, travel, birthIds) {
       for (const { serial, birth, age, phase, random } of births(clock, time)) {
         const alpha = I.alpha(opacity, phase, fadeIn, fadeOut);
         if (alpha <= 0) continue;
         const source = sampleShape(birth - start, random);
         if (!source) continue;
-        const v = I.scatter(pack(velocity), pack(spread), draw(random));
-        const bend = Math.sin(tau * ((time - start) * frequency + source.u));
-        const p = xyz(I.position(pack(source.p), v, pack(gravity), pack(wave), age, bend));
-        if (wind && travel) {
-          const [dx, dz] = travel(source.p, birth, time);
-          p[0] += wind * dx;
-          p[2] += wind * dz;
-        }
-        const tangent = V.mad(xyz(v), gravity, age);
-        const axis = fixedAxis ?? (V.len(tangent) > 1e-8 ? V.norm(tangent) : source.tangent);
-        const c = I.covariance(pack(axis), size, stretch, endScale, phase, random());
-        const slot = first + serial % capacity;
-        if (birthIds) birthIds[slot] = serial;
-        out.set([p[0], p[1], p[2], alpha, c.xx, c.xy, c.xz,
-          I.color(pack(from), pack(to), phase), c.yy, c.yz, c.zz,
-          16 + (emissive ? 32 : 0)], slot * 16);
+        const s={p:pack(source.p),tangent:pack(source.tangent),u:source.u};
+        const jitter=draw(random);
+        const [dx,dz]=wind&&travel?travel(source.p,birth,time):[0,0];
+        const {slot,data}=I.packed(motionRow,styleRow,s,jitter,random(),dx,dz,age,time-start,phase,alpha,first,serial,capacity);
+        if(birthIds)birthIds[slot]=serial;
+        out.set(data,slot*16);
       }
     }
     return { capacity, write };

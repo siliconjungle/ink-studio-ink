@@ -6,6 +6,9 @@ import {installProvenance} from './splats-provenance.mjs';
 import {installCurve} from './splats-curve.mjs';
 import {installDrivers} from './splats-drivers.mjs';
 import {strokes} from './splats-strokes.mjs';
+import {installAuthor} from './splats-author.mjs';
+import {bakedRibbon} from './splats-ribbon.mjs';
+import {installEffects} from './splats-effects.mjs';
 
 export function install(studio){
   const {ink,load,provide}=studio;
@@ -13,6 +16,9 @@ export function install(studio){
   installProvenance(studio,ink('splats_provenance'));
   installCurve(studio);
   installDrivers(studio);
+  installAuthor(studio);
+  installEffects(studio);
+  provide('KIT.curveSplats.bakedRibbon',bakedRibbon(ink('splats_ribbon'),load),{partial:true});
   let stroke;
   for(const name of ['surfacePath','carve']){
     provide('KIT.curveSplats.'+name,(...args)=>{
@@ -30,6 +36,6 @@ export function install(studio){
     yield* fields().births(clock,time);
   });
   for(const key of ['compile','settings']){
-    provide('KIT.splatFields.'+key,(...args)=>fields()[key](...args),{partial:true});
+    provide('KIT.splatFields.'+key,(...args)=>fields()[key](...args));
   }
 }

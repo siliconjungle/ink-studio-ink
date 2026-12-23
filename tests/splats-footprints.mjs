@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/splats/footprints.mjs';
+import {functions as tiles} from '../build/splats/tiles.mjs';
 import {installFootprints} from '../web/splats-footprints.mjs';
 
 const {near,calls,number,vec,report}=suite('SplatFootprints geometry and raster coverage');
 const J=original.SplatFootprints,K={},partial=[];
 installFootprints({
+  ink:()=>tiles,
   original:path=>path.split('.').reduce((o,k)=>o[k],original),
   provide(path,fn,options){
     const [group,name]=path.split('.');
@@ -16,7 +18,7 @@ installFootprints({
     K[name]=fn;
   }
 },I);
-assert.deepEqual(partial.sort(),['coverage','distance','rayCoverage','sample']);
+assert.deepEqual(partial,[]);
 const compare=calls(J,K);
 const center=[.15,-.1,-3],origin=[0,0,0],frame=[-.9,.1,.02,.3,.7,-.04];
 const view={view:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,.01,.2,0,1]),

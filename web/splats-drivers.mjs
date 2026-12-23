@@ -203,33 +203,25 @@ export function detail(I,load){
     const protection=load('KIT.protectedLOD.active')(world,options.protectedLOD);
     const measure = measureGroup(world,camera,options);
     const hidden = new Set(), opacity = new Map(), codes = new Map();
-    const stats = { groups:0, grouped:0, blending:0, individual:0, proxySpans:0, replacedSpans:0 };
+    let stats = { groups:0, grouped:0, blending:0, individual:0, proxySpans:0, replacedSpans:0 };
     const decisions = report && [];
     for (const { aggregate } of records) {
       const [first,end] = aggregate.proxy;
       if (!aggregate.opacity || !keep(first)) continue;
-      stats.groups++;
       const code = partitionAt?.(first) ?? 0, {width,spacing} = aggregate.coverage;
       const measured = measure(aggregate,i=>keep(i) && (partitionAt?.(i) ?? 0) === code,width[1],spacing[1]);
       const requested=measured?I.detail(width[0],width[1],spacing[0],spacing[1],...measured):16;
       const {object,part} = aggregate;
       const features = requested < 16 && protection?.features(object, part, 'strand');
-      const step = features ? 16 : requested;
-      decisions?.push({object,part,group:first,grouped:1-step/16,
-        ...(features && {reason:'protected-feature',features,requestedGrouped:1-requested/16})});
-      if (step === 16) { stats.individual++; continue; }
-      stats[step ? 'blending' : 'grouped']++;
-      stats.proxySpans += end-first;
-      for (let i=first; i<end; i++) {
-        opacity.set(i,aggregate.opacity);
-        if (step) codes.set(i,-step);
-      }
-      for (const [start,until] of aggregate.detail) {
-        if (!step) stats.replacedSpans += until-start;
-        for (let i=start; i<until; i++) {
-          if (step) codes.set(i,step);
-          else hidden.add(i);
-        }
+      const choice=I.decision(requested,!!features,{first,end},
+        aggregate.detail.map(([first,end])=>({first,end})),stats);
+      stats=choice.stats;
+      decisions?.push({object,part,group:first,grouped:choice.grouped,
+        ...(features && {reason:'protected-feature',features,requestedGrouped:choice.requested})});
+      for(const mark of choice.marks)for(let i=mark.first;i<mark.end;i++){
+        if(mark.proxy)opacity.set(i,aggregate.opacity);
+        if(mark.code)codes.set(i,mark.code);
+        if(mark.hide)hidden.add(i);
       }
     }
     report?.(decisions);
@@ -243,5 +235,5 @@ export function installDrivers({ink,load,provide}){
   const I=ink('splats_drivers');
   for(const [key,fn] of Object.entries(drivers(I)))provide('KIT.curveSplats.drivers.'+key,fn);
   for(const [key,fn] of Object.entries(detail(I,load)))
-    provide('KIT.curveSplats.strandLod.'+key,fn,{partial:key==='coverageFrame'});
+    provide('KIT.curveSplats.strandLod.'+key,fn);
 }

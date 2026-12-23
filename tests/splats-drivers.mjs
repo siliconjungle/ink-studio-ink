@@ -19,7 +19,7 @@ for(let i=0;i<30;i++){
 assert.throws(()=>B.bones([0,1])(rest,{}),RangeError);
 assert.throws(()=>B.chart({})(rest),RangeError);
 const world={data:new Float32Array(48),count:3,curveStations:new Float64Array(21)};
-const group={proxy:[0,1],detail:[[1,3]],opacity:.7,coverage:{width:[.4,1.2],spacing:[.1,.7]}};
+const group={object:'rope',part:'end',proxy:[0,1],detail:[[1,3]],opacity:.7,coverage:{width:[.4,1.2],spacing:[.1,.7]}};
 world.curveLod=[{aggregate:group}];
 for(let i=0;i<3;i++){
   const x=i===0?0:i-1.5,y=i?.01:0,h=i?.5:1;
@@ -39,5 +39,8 @@ for(const ortho of [true,false])for(const focal of [3,13,40,70,150]){
     return {measured,hidden:[...hidden],opacity:[...opacity],codes:[...codes],stats,decisions};
   };
   near(run(L),run(M),'coverage');
+  options.protectedLOD={format:'ink-studio/protected-lod-guard',version:1,
+    holds:[{object:'rope',part:'end',transition:'strand',features:['knot']}]};
+  near(run(L),run(M),'protected coverage');
 }
 report();

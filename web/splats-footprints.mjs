@@ -1,11 +1,12 @@
 import {point,axes} from './geometry-values.mjs';
+import {tileAPI} from './splats-tiles.mjs';
 
 const matrix=([a,b,c,d])=>({a,b,c,d,valid:true});
 const array=m=>m.valid?[m.a,m.b,m.c,m.d]:null;
 const triple=(a,i,stride=1)=>({x:a[i],y:a[i+stride],z:a[i+2*stride]});
 
-export function installFootprints({original,provide},I){
-  const field=original('SplatFootprints.field');
+export function installFootprints({ink,provide},I){
+  const tiles=tileAPI(ink('splats_tiles')),field=tiles.field;
   function transform(p,A,B,C){
     return array(I.transform(matrix(p.matrix),A,B,C));
   }
@@ -74,9 +75,6 @@ export function installFootprints({original,provide},I){
       camera,!!frame,frame?point(frame):zero,frame?triple(frame,3):zero);
     return hit.valid?coverage(style,hit.x,hit.y):0;
   }
-  for(const [key,fn] of Object.entries({transform,frameTransform,carryFrame,posedFrame,planeSample}))
+  for(const [key,fn] of Object.entries({...tiles,transform,frameTransform,carryFrame,posedFrame,planeSample,distance,coverage,sample,rayCoverage}))
     provide('SplatFootprints.'+key,fn);
-  // Retain the shared tile cache used by the reference atlas planner.
-  for(const [key,fn] of Object.entries({distance,coverage,sample,rayCoverage}))
-    provide('SplatFootprints.'+key,fn,{partial:true});
 }

@@ -186,5 +186,5 @@ export function strokes(I,surface){
     });
   }
 
-  return {surfacePath,carve};
+  return {surfacePath,carve,surfaceChart,track,channel,profileStops,sameValue};
 }

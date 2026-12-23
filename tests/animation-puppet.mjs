@@ -3,21 +3,26 @@ import {original,suite} from './geometry-reference.mjs';
 import {install} from '../web/animation.mjs';
 import {functions as animation_puppet} from '../build/animation/puppet.mjs';
 import {functions as animation_bones} from '../build/animation/bones.mjs';
+import {functions as animation_correctives} from '../build/animation/correctives.mjs';
 import {functions as animation_surface} from '../build/animation/surface.mjs';
 import {functions as animation_deform} from '../build/animation/deform.mjs';
 import {functions as animation_rig} from '../build/animation/rig.mjs';
 import {functions as animation_raised} from '../build/animation/raised.mjs';
 import {functions as geometry_math} from '../build/geometry/math.mjs';
+import {functions as targets} from '../build/lighting/targets.mjs';
+import {selectors} from '../web/lighting-targets.mjs';
 
-const modules={animation_puppet,animation_bones,animation_surface,animation_deform,animation_rig,animation_raised,geometry_math};
+const modules={animation_puppet,animation_bones,animation_correctives,animation_surface,animation_deform,
+  animation_rig,animation_raised,geometry_math};
 const registered=new Map(),load=path=>{
   if(registered.has(path))return registered.get(path);
   const ref=path.split('.').reduce((v,k)=>v[k],original);
-  if(typeof ref==='function')assert.ok(['KIT.poseCorrectives.bind','KIT.viewPoses.bind'].includes(path),path);
+  if(typeof ref==='function')assert.equal(path,'KIT.viewPoses.bind');
   return ref;
 };
 install({ink:name=>modules[name]??{},load,provide:(path,fn)=>registered.set(path,fn)});
-const {near,vec,number,report}=suite('Puppet hierarchy, deformation transport, reach, pin, gaze, paths and stage integration');
+for(const [name,fn] of Object.entries(selectors(targets)))registered.set('TargetSelectors.'+name,fn);
+const {near,vec,number,report}=suite('Puppet constraints, hierarchy, motion, skinning, stage and pose correctives');
 const K=original.KIT,A=K.puppet,B=load('KIT.puppet');
 
 function actor(build,staged=false,n=12){
@@ -136,4 +141,97 @@ for(const build of [A,B]){
   assert.throws(()=>invalid('absent'),/puppet: part hangs from absent, which is not a part/);
   assert.throws(()=>invalid('part'),RangeError);
 }
+const kernels=Object.fromEntries(Object.keys(K.poseCorrectives.kernel).map(k=>[k,load('KIT.poseCorrectives.kernel.'+k)]));
+for(let i=0;i<24;i++){
+  const mat=K.M.rot(K.V.norm(vec()),number(Math.PI));
+  const joints=[{part:'body',radius:90,at:mat},{part:'hand',radius:150,at:K.M.id()}];
+  const motions=new Map([['body',K.M.id()],['hand',mat]]);
+  for(const matrix of [mat,mat.slice(1),[...mat.slice(0,8),1.8],new Float32Array(mat)])
+    near(K.poseCorrectives.kernel.rotation(matrix),kernels.rotation(matrix),'rotation');
+  near(K.poseCorrectives.kernel.weight(joints,motions),kernels.weight(joints,motions),'angular radius');
+  const raw=Array.from({length:1+i%5},()=>({at:vec(3,.7),move:vec(3,.15),radius:1.2})),at=vec();
+  const first=K.poseCorrectives.kernel.brush(raw),second=kernels.brush(raw);
+  near(first,second,'brush');
+  near(K.poseCorrectives.kernel.sculpt(at,first),kernels.sculpt(at,second),'stroke gradient');
+  assert.notEqual(second[0].move,raw[0].move);
+}
+function corrected(build,forWorld){
+  const {puppet:p,world}=actor(build,false,211),api=p.correctives;
+  assert.equal(forWorld(world),api);
+  assert.equal(Object.isFrozen(api),true);
+  world.renderMetadata={objects:['actor','other'],objectIds:Uint16Array.from({length:world.count},(_,i)=>+(i%8===0))};
+  const raw=world.data.slice(),log=[];
+  const binding={mesh:{},drivers:['body'],joints:['body','override'],pose(matrices,{rotations}){
+    log.push([matrices,rotations]);
+  }};
+  const slots={bones:{override:0}},detach=api.attachMesh(binding,slots);
+  assert.throws(()=>api.attachMesh(binding,slots),RangeError);
+  assert.throws(()=>api.meshPose(['unknown']),RangeError);
+  p.pose.body={rot:[3,2,-7],scale:[1.1,1,.85]};
+  p.pose.upper={rot:[12,-8,.02]};
+  const def={id:'elbow',drivers:[{part:'upper',radius:45},{part:'body',radius:70}],
+    strokes:[{at:[.1,.6,0],move:[.04,.1,-.05],radius:2.5}],select:{object:'actor'}};
+  const capture=api.capture(def);
+  assert.ok(capture.rows.length>128);
+  assert.ok(capture.rows.some(row=>row.rest[5]>0));
+  assert.ok(capture.rows.every(row=>row.index%8!==0));
+  const other=api.capture({...def,id:'second',strokes:[{at:[0,.5,.2],move:[.02,.1,.01],radius:.75}]});
+  assert.equal(api.set([capture,other]),api);
+  const assets=api.assets(),samples=[];
+  assert.notEqual(assets[0].rows,capture.rows);
+  const rerun=api.capture({...def,id:'again'});
+  const snapshot=()=>samples.push({state:api.state(),bones:p.anim.bones.slice(),rows:p.anim.rows.slice()});
+  snapshot();
+  assert.equal(detach(),true);
+  assert.equal(detach(),false);
+  for(const t of [.1,.5,1,2]){
+    p.pose.body.rot=[3+t*9,2,-7];
+    p.pose.upper.rot=[12,-8+25*t,.02];
+    p.flush();
+    snapshot();
+  }
+  const mask=p.anim.physicsOwned=new Uint8Array(world.count);
+  p.pose.upper.rot=[12,-8,.02];
+  p.pose.body.rot=[3,2,-7];
+  mask[capture.rows[0].index]=1;
+  p.flush();
+  snapshot();
+  assert.throws(()=>api.set([]),/restore detached/);
+  mask.fill(0);
+  assert.throws(()=>api.set([capture,capture]),/duplicate/);
+  const mismatch=structuredClone(capture);
+  mismatch.rows[0].rest[0]+=1;
+  assert.throws(()=>api.set([mismatch]),/different bake/);
+  const damaged=structuredClone(capture);
+  damaged.rows[0].gradient=[-2,0,0,0,0,0,0,0,0];
+  p.flush();
+  api.set([damaged]);
+  snapshot();
+  const pose=api.meshPose(binding.joints,slots),data=world.data.slice();
+  api.set([]);
+  assert.deepEqual(world.data,raw);
+  assert.equal(api.size,0);
+  return {data,assets,samples,rerun,log,pose};
+}
+near(corrected(A,K.poseCorrectives.forWorld),corrected(B,load('KIT.poseCorrectives.forWorld')),'corrective skin');
+function validation(build){
+  const {puppet:p,world}=actor(build),failures=[];
+  const stroke={at:[0,.1,.05],move:[.04,.1,-.05],radius:2.5};
+  const definition={id:'test',drivers:[{part:'body',radius:90}],strokes:[stroke]};
+  for(const extra of [{drivers:[]},{drivers:definition.drivers.concat(definition.drivers)},
+    {strokes:[]},{strokes:[{...stroke,move:[25,0,0]}]},{strokes:[{...stroke,move:[0,0,0]}]},
+    {select:{}},{strokes:[{at:[-.6,0,.05],move:[1,0,0],radius:1}]}]){
+    try{failures.push(p.correctives.capture({...definition,...extra}));}catch(e){failures.push([e.name,e.message]);}
+  }
+  p.pose.body={scale:0};
+  assert.throws(()=>p.correctives.capture(definition),/invertible bone/);
+  p.clear();
+  const asset=p.correctives.capture(definition);
+  world.rest=world.data;
+  world.data=world.data.slice();
+  p.correctives.set([asset]);
+  assert.equal(world.data,world.posedBuf);
+  return {failures,displayed:world.data};
+}
+near(validation(A),validation(B),'invalid sculpts and rebaking in a displayed world');
 report();

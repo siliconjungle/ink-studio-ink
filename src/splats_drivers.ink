@@ -50,3 +50,25 @@ fn weight(lo:f64,hi:f64,v:f64)->f64 {
 pub fn detail(a:f64,b:f64,c:f64,d:f64,width:f64,spacing:f64)->f64 {
     return n.round(16f64*r.max(weight(a,b,width),weight(c,d,spacing)));
 }
+record Span {first:f64,end:f64,}
+record Mark {first:f64,end:f64,code:f64,proxy:Bool,hide:Bool,}
+record Stats {groups:f64,grouped:f64,blending:f64,individual:f64,proxySpans:f64,replacedSpans:f64,}
+record Decision {grouped:f64,requested:f64,stats:Stats,marks:List<Mark>,}
+pub fn decision(request:f64,held:Bool,proxy:Span,detailRows:List<Span>,prior:Stats)->Decision {
+    let step=if held {16f64} else {request};
+    let active=step!=16f64;
+    let hidden=step==0f64;
+    var marks:Buffer<Mark>=Buffer.empty();
+    var replaced:f64=prior.replacedSpans;
+    if active {
+        marks=marks.push(Mark{first:proxy.first,end:proxy.end,code:-step,proxy:true,hide:false});
+        for row in detailRows {
+            marks=marks.push(Mark{first:row.first,end:row.end,code:step,proxy:false,hide:hidden});
+            if hidden {replaced=replaced+(row.end-row.first);}
+        }
+    }
+    let stats=Stats{groups:prior.groups+1f64,grouped:prior.grouped+(if hidden {1f64} else {0f64}),
+        blending:prior.blending+(if active&&!hidden {1f64} else {0f64}),individual:prior.individual+(if active {0f64} else {1f64}),
+        proxySpans:prior.proxySpans+(if active {proxy.end-proxy.first} else {0f64}),replacedSpans:replaced};
+    return Decision{grouped:1f64-step/16f64,requested:1f64-request/16f64,stats:stats,marks:marks.freeze()};
+}

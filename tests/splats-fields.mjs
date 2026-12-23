@@ -14,6 +14,8 @@ for(const seed of [undefined,-1,0,42,2**40+6]){
 }
 const sources=[
   {fields:[]},
+  {fields:[{id:'🖌️通り',shape:{type:'path',points:[[0,0,0],[1,2,1],[0,1,2]],duration:.45,loop:true},
+    motion:{wave:[.2,.6,-1],frequency:2.5,gravity:[1,-3,0],spread:[2,3,1]}}]},
   {fields:A.presets.map((preset,i)=>({id:preset,preset,seed:i-2,life:{rate:5}}))},
   {fields:[{id:'still',life:{fadeIn:0,fadeOut:0,lifetime:[1,1],rate:4,end:1}},
     {id:'trail',shape:{type:'path',points:[[0,0,0],[1,2,3]],duration:1},

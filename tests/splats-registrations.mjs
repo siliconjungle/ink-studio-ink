@@ -32,6 +32,14 @@ lighting(studio);
 for(const name of ['axialUnits','timedOpacity','hardGroup','overlapsDepth'])
   assert.ok(!entries.has('KIT.curveSplats.renderKernel.'+name));
 assert.ok(!entries.has('KIT.curveSplats.strandLod.visible'));
+for(const key of Object.keys(original.SplatFootprints).filter(k=>typeof original.SplatFootprints[k]==='function'))
+  assert.equal(entries.get('SplatFootprints.'+key)?.partial,false,key);
+for(const key of Object.keys(original.KIT.splatEffects))
+  assert.equal(entries.get('KIT.splatEffects.'+key)?.partial,['prepareMask','context','surfaceSource'].includes(key),key);
+for(const key of ['bundle','draw','bind','grow','bakedRibbon','world'])
+  assert.equal(entries.get('KIT.curveSplats.'+key)?.partial,true,key);
+for(const key of ['appendStatic','join','subset'])
+  assert.equal(entries.get('SplatProvenance.'+key)?.partial,false,key);
 for(const key of Object.keys(original.SplatProvenance))
   assert.equal(studio.load('SplatProvenance.'+key),studio.load('KIT.procedural.splatProvenance.'+key));
 const {near,report}=suite('Lighting and splat installer paths with celestial relighting');
