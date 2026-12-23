@@ -119,11 +119,6 @@ pub fn asciiSet(web_local_0:f64)->f64 {
 return choose(number.truthy(number.bit_and(web_local_0,f64_from_bits(4656722014701092864))),number.bit_or(choose(number.truthy(number.bit_and(web_local_0,f64_from_bits(4661225614328463360))),f64_from_bits(4607182418800017408),f64_from_bits(0)),choose(number.truthy(number.bit_and(web_local_0,f64_from_bits(4670232813583204352))),f64_from_bits(4611686018427387904),f64_from_bits(0))),number.negate(f64_from_bits(4607182418800017408)));
 }
 
-// KIT.procedural.takeTime.compare
-pub fn takeTime(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
-return choose((number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,1))<number.multiply(vectors.atNumber(web_local_1,0),vectors.atNumber(web_local_0,1))),number.negate(f64_from_bits(4607182418800017408)),choose((number.multiply(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,1))>number.multiply(vectors.atNumber(web_local_1,0),vectors.atNumber(web_local_0,1))),f64_from_bits(4607182418800017408),f64_from_bits(0)));
-}
-
 // KIT.procedural.musicInstruments.finite
 pub fn musicFinite(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Bool {
 return (((is_finite(web_local_0))&&(web_local_0>=web_local_1))&&(web_local_0<=web_local_2));

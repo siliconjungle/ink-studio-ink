@@ -21,7 +21,6 @@ export const linkedKernels=[
   ['reach',['KIT.performanceMotion.reach'],['number','number','number']],
   ['rampHsl',['KIT.ramp.hsl'],['number']],
   ['asciiSet',['KIT.ascii.setOf'],['number']],
-  ['takeTime',['KIT.procedural.takeTime.compare'],['number[2]','number[2]']],
   ['musicFinite',['KIT.procedural.musicInstruments.finite'],['number','number','number'],'validate'],
   ['musicInteger',['KIT.procedural.musicInstruments.integer'],['number','number','number'],'validate'],
   ['musicDb',['KIT.procedural.musicInstruments.db'],['number']],
