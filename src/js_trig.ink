@@ -1,7 +1,29 @@
 module Studio.JsTrig;
-import "geometry_math.ink" as g;
-import "rig.ink" as r;
 import "js_number.ink" as number;
+
+fn pi()->f64 {return 3.141592653589793f64;}
+fn max(a:f64,b:f64)->f64 {return if a>b {a} else {b};}
+fn abs(x:f64)->f64 { return f64_from_bits(f64_bits(x) & 9223372036854775807); }
+fn unsigned(x:f64)->u32 { return u32_from_f64(x).fold(fn(i)=>i,fn(unit)=>0); }
+fn frac(x:f64)->f64 { return x-floor(x); }
+fn mod(x:f64,period:f64)->f64 { return x-period*floor(x/period); }
+
+// 2/pi limbs from libm 0.2.16, rem_pio2_large.rs.
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Developed at SunSoft and SunPro, Sun Microsystems, Inc. businesses.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
+fn twoOverPi()->List<u32> {
+    return [
+        0,0,0,10680707,7228996,1387004,2578385,16069853,
+        12639074,9804092,4427841,16666979,11263675,12935607,2387514,4345298,
+        14681673,3074569,13734428,16653803,1880361,10960616,8533493,3062596,
+        8710556,7349940,6258241,3772886,3769171,3798172,8675211,12450088,
+        3874808,9961438,366607,15675153,9132554,7151469,3571407,2607881,
+        12013382,4155038,6285869,7677882,13102053,15825725,473591,9065106,
+        15363067,6271263,9264392,5636912,4652155,7056368,13614112];
+}
+
 
 // Coefficients and reduction formulae adapted from fdlibm as used by V8
 // (nodejs/node v22.22.1, deps/v8/src/base/ieee754.cc).
@@ -10,8 +32,8 @@ import "js_number.ink" as number;
 // Permission to use, copy, modify, and distribute this software is freely
 // granted, provided that this notice is preserved.
 //
-// Keep the evaluation order, including the tiny remainder beyond x. One
-// bit of sine becomes a visible particle jump after hash amplification.
+// Keep the evaluation order, including the tiny remainder beyond x. One bit of sine
+// can change downstream branch decisions.
 fn high(v:f64)->u64 {return wrapping_shr(f64_bits(v),32) & 2147483647;}
 fn chop(v:f64)->f64 {return f64_from_bits(f64_bits(v) & 18446744069414584320);}
 // The pinned arm64 V8 library contracts polynomial multiply-adds.
@@ -55,7 +77,7 @@ fn cosine(x:f64,y:f64)->f64 {
     let p=z*fused(z,fused(z,b,-1.38888888888741095749e-3f64),4.16666666666666019037e-2f64);
     let tail=fused(z,p,-x*y);
     if h<0x3fd33333 {return 1f64-(0.5f64*z-tail);}
-    let q=if h>0x3fe90000 {0.28125f64} else {chop(g.abs(x)*0.25f64)};
+    let q=if h>0x3fe90000 {0.28125f64} else {chop(abs(x)*0.25f64)};
     return (1f64-q)-((0.5f64*z-q)-tail);
 }
 record Reduced {q:f64,x:f64,y:f64,}
@@ -74,10 +96,10 @@ fn window(a:f64)->Window {
     let high=8388608f64+f64_from_u64(wrapping_shr(bits,29)&8388607);
     let mid=f64_from_u64(wrapping_shr(bits,5)&16777215);
     let low=f64_from_u64(bits&31)*524288f64;
-    let base=r.max(0f64,floor((exp-3f64)/24f64));
+    let base=max(0f64,floor((exp-3f64)/24f64));
     let unit=number.power_two(number.int32(exp-24f64*(base+1f64)));
-    let start=g.unsigned(base);
-    let table=g.twoOverPi();
+    let start=unsigned(base);
+    let table=twoOverPi();
     var out:Buffer<f64>=Buffer.empty();
     for i in 0..9 {
         let j=start+i;
@@ -104,8 +126,8 @@ fn digits(w:Window,count:u32)->Digits {
     let scaled=(w.q.at_or(0,0f64)+carry)*w.unit;
     let top=d.at_or(count-1,0f64)*w.unit/b;
     let whole=floor(scaled)+floor(top);
-    let h=g.frac(scaled);
-    let neg=h+g.frac(top)>=0.5f64;
+    let h=frac(scaled);
+    let neg=h+frac(top)>=0.5f64;
     return Digits{words:d,whole:whole,head:h,neg:neg};
 }
 fn complement(raw:Digits,unit:f64)->Digits {
@@ -138,7 +160,7 @@ fn fraction(w:Window,count:u32)->Fraction {
         if j<count {
             weight=weight/b;
             let v=d.words.at_or(count-1-j,0f64)*weight;
-            let x=if j==0 {g.frac(v)} else {v};
+            let x=if j==0 {frac(v)} else {v};
             if x!=0f64||values.len()>0 {
                 values=values.push(x);
             } else {
@@ -206,19 +228,19 @@ fn reduce(a:f64)->Reduced {
 }
 fn wave(a:f64,offset:f64)->f64 {
     let d=reduce(a);
-    let q=g.mod(d.q+offset,4f64);
+    let q=mod(d.q+offset,4f64);
     let v=if q==1f64 || q==3f64 {cosine(d.x,d.y)} else {sine(d.x,d.y,high(a)<=0x3fe921fb)};
     return if q>=2f64 {-v} else {v};
 }
 pub fn sin(x:f64)->f64 {
     if x==0f64 {return x;}
     if !is_finite(x) {return x-x;}
-    let v=wave(g.abs(x),0f64);
+    let v=wave(abs(x),0f64);
     return if x<0f64 {-v} else {v};
 }
 pub fn cos(x:f64)->f64 {
     if !is_finite(x) {return x-x;}
-    return wave(g.abs(x),1f64);
+    return wave(abs(x),1f64);
 }
 
 fn half_pi()->f64 {return 1.57079632679489655800f64;}
@@ -233,24 +255,24 @@ fn inverse_series(t:f64)->f64 {
     return (t*a)/fused(t,v,1f64);
 }
 pub fn acos(x:f64)->f64 {
-    if !(g.abs(x)<=1f64) {return f64_from_bits(9221120237041090560);}
+    if !(abs(x)<=1f64) {return f64_from_bits(9221120237041090560);}
     if x==1f64 {return 0f64;}
     if high(x)<=0x3c600000 {return half_pi();}
     if high(x)<0x3fe00000 {return half_pi()-(x-fused(-x,inverse_series(x*x),half_tail()));}
-    let t=(1f64-g.abs(x))*0.5f64;
+    let t=(1f64-abs(x))*0.5f64;
     let s=sqrt(t);
     let p=inverse_series(t);
-    if x<0f64 {return r.pi()-2f64*(s+fused(p,s,-half_tail()));}
+    if x<0f64 {return pi()-2f64*(s+fused(p,s,-half_tail()));}
     let hi=chop(s);
     let low=(t-hi*hi)/(s+hi);
     return 2f64*(hi+fused(p,s,low));
 }
 pub fn asin(x:f64)->f64 {
     let h=high(x);
-    if !(g.abs(x)<=1f64) {return f64_from_bits(9221120237041090560);}
+    if !(abs(x)<=1f64) {return f64_from_bits(9221120237041090560);}
     if h<0x3e400000 {return x;}
     if h<0x3fe00000 {return fused(x,inverse_series(x*x),x);}
-    let t=(1f64-g.abs(x))*0.5f64;
+    let t=(1f64-abs(x))*0.5f64;
     let s=sqrt(t);
     let p=inverse_series(t);
     if h>=0x3fef3333 {return signed(half_pi()-(2f64*fused(s,p,s)-half_tail()),x);}
@@ -281,25 +303,25 @@ fn atan_positive(x:f64)->f64 {
 }
 pub fn atan(x:f64)->f64 {
     if is_nan(x)||high(x)<0x3e400000 {return x;}
-    return signed(atan_positive(g.abs(x)),x);
+    return signed(atan_positive(abs(x)),x);
 }
 pub fn atan2(y:f64,x:f64)->f64 {
     if is_nan(x)||is_nan(y) {return x+y;}
     let left=f64_bits(x)>=9223372036854775808;
-    if y==0f64 {return if left {signed(r.pi(),y)} else {y};}
+    if y==0f64 {return if left {signed(pi(),y)} else {y};}
     if x==0f64 {return signed(half_pi(),y);}
     if !is_finite(x) {
-        if !is_finite(y) {return signed(if left {r.pi()*0.75f64} else {r.pi()*0.25f64},y);}
-        return signed(if left {r.pi()} else {0f64},y);
+        if !is_finite(y) {return signed(if left {pi()*0.75f64} else {pi()*0.25f64},y);}
+        return signed(if left {pi()} else {0f64},y);
     }
     let diff=f64_from_u64(high(y))-f64_from_u64(high(x));
     if !is_finite(y)||diff>=63963136f64 {return signed(half_pi(),y);}
-    let z=if left&&diff<(-62914560f64) {0f64} else {atan(g.abs(y/x))};
-    return signed(if left {r.pi()-(z-2f64*half_tail())} else {z},y);
+    let z=if left&&diff<(-62914560f64) {0f64} else {atan(abs(y/x))};
+    return signed(if left {pi()-(z-2f64*half_tail())} else {z},y);
 }
 fn reciprocal(x:f64,tail:f64)->f64 {
     let sum=x+tail;
-    if sum==0f64 {return 1f64/g.abs(sum);}
+    if sum==0f64 {return 1f64/abs(sum);}
     let hi=chop(sum);
     let lo=tail-(hi-x);
     let inv=-1f64/sum;
@@ -321,7 +343,7 @@ fn tan_poly(x:f64,y:f64)->f64 {
 fn tangent(a:f64,b:f64,inv:Bool)->f64 {
     if high(a)<0x3e300000 {return if inv {reciprocal(a,b)} else {a};}
     if high(a)>=0x3fe59428 {
-        let x=(half_pi()*0.5f64-g.abs(a))+(half_tail()*0.5f64-signed(b,a));
+        let x=(half_pi()*0.5f64-abs(a))+(half_tail()*0.5f64-signed(b,a));
         let p=tan_poly(x,0f64);
         let w=x+p;
         let v=if inv {-1f64} else {1f64};
@@ -332,6 +354,6 @@ fn tangent(a:f64,b:f64,inv:Bool)->f64 {
 }
 pub fn tan(x:f64)->f64 {
     if !is_finite(x) {return x-x;}
-    let d=reduce(g.abs(x));
-    return signed(tangent(d.x,d.y,g.mod(d.q,2f64)!=0f64),x);
+    let d=reduce(abs(x));
+    return signed(tangent(d.x,d.y,mod(d.q,2f64)!=0f64),x);
 }
