@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join,resolve} from 'node:path';
 import ts from 'typescript';
 import {emitScalarInk} from './scalar.mjs';
-import {specializeParameters} from './parameters.mjs';
+import {specializeParameters,specializeSamples,specializeMarker,specializeBatch} from './parameters.mjs';
 import {bindingAt} from './bindings.mjs';
 
 const require=createRequire(import.meta.url);
@@ -21,7 +21,28 @@ const kernels=[
   ['kj-acts.js','acts.treeFollow','tree_follow',[N,N],{
     P:{source:'T.PERFORMANCE',fields:{'tree.lag':N,'tree.amplitude':N,'tree.frequency':N,'tree.decay':N}}
   }],
-  ['kj-acts.js','acts.cloud','cloud',[{period:N,phase:N,x:N,y:N,z:N,drift:N,meander:N},N,N],{}]
+  ['kj-acts.js','acts.cloud','cloud',[{period:N,phase:N,x:N,y:N,z:N,drift:N,meander:N},N,N],{}],
+  ['kj-acts.js','acts.breathe','breathing',[N,{k:N,rate:N,phase:N}],{}],
+  ['kj-acts.js','acts.hit','hit',[N,S,N],{}],
+  ['kj-acts.js','acts.envelope','envelope',[N,N],{
+    F:{source:'T.FEEL',local:true,fields:{appear:N,exit:N,overshoot:N,overshootTime:N,decay:N,shrink:N,rise:N}}
+  }],
+  ['kj-acts.js','acts.fell','fell',[N,N],{}],
+  ['kj-acts.js','acts.gait','gait',[N,N],{
+    P:{source:'T.PERFORMANCE',fields:{'gait.swingFraction':N}}
+  }],
+  ['kj-acts.js','acts.bird','bird',[{takeoffDuration:N,at:N,duration:N,arc:N,
+    'from.x':N,'from.y':N,'from.z':N,'to.x':N,'to.y':N,'to.z':N},N],{}],
+  ['kj-acts.js','acts.swingFollow','swing_follow',[N,S],{
+    P:{source:'T.PERFORMANCE',fields:{'follow.delay':N,'follow.decay':N},
+      lookups:{follow:{key:'kind',fallback:'work',type:N}}}
+  }],
+  ['kj-acts.js','acts.smear','smear',[N,'number[2]',N],{
+    P:{source:'T.PERFORMANCE',fields:{'smear.maxLength':N,'smear.threshold':N}}
+  },{callback:1}],
+  ['kj-acts.js','acts.leaf','leaf',[{phase:N,vx:N,vz:N,origin:'number[3]',landAt:N,life:N,size:N},N,N],
+    {},{marker:{index:0,field:'landAt'}}],
+  ['kj-acts.js','acts.butterflies','butterflies',[{x:N,z:N,floor:N},N,N,N],{},{batch:true}]
 ];
 
 // Lift a private table such as FR[kind] || FR.windup. Never freeze a
@@ -111,7 +132,7 @@ export function generateAnimation(api,layouts={}){
     'import "js_vectors.ink" as vectors;', ''
   ];
   const files=new Map();
-  for(const [file,path,id,types,captures] of kernels){
+  for(const [file,path,id,types,captures,shape={}] of kernels){
     if(!files.has(file)){
       const ast=ts.createSourceFile(file,readFileSync(join(kit,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
       assert.equal(ast.parseDiagnostics.length,0);
@@ -129,8 +150,25 @@ export function generateAnimation(api,layouts={}){
     const fn=path.split('.').reduce((src,key)=>src[key],api.KIT);
     const node=files.get(file).get(Function.prototype.toString.call(fn));
     assert.ok(node,'Unknown or ambiguous source for KIT.'+path);
-    const config=captures?specializeParameters(node,{types,captures}):{node,types};
-    if(config.layout)layouts[path]={id,layout:config.layout};
+    const options={types,captures,...shape},metadata={};
+    let config;
+    if(shape.callback!==undefined){
+      const {sampler,result,callback,arity,width}=specializeSamples(node,options);
+      const name=id+'_points';
+      lines.push('// KIT.'+path+' callback times',emitScalarInk(sampler.node,name,{types:sampler.types,link:true}).source,'');
+      metadata.sampler={id:name,layout:sampler.layout,callback,arity,width};
+      config=result;
+    }else if(shape.batch){
+      const {query,result,arity,limit}=specializeBatch(node,options);
+      const name=id+'_count';
+      lines.push('// KIT.'+path+' item count',emitScalarInk(query.node,name,{types:query.types,link:true}).source,'');
+      metadata.batch={id:name,layout:query.layout,arity,limit};
+      config=result;
+    }else if(shape.marker){
+      config=specializeMarker(node,options);
+      metadata.marker=config.marker;
+    }else config=captures?specializeParameters(node,options):{node,types};
+    if(config.layout)layouts[path]={id,layout:config.layout,...metadata};
     const {source}=emitScalarInk(config.node,id,{types:config.types,link:true});
     lines.push('// KIT.'+path,source,'');
   }

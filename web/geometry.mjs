@@ -10,6 +10,7 @@ import {contacts} from './geometry-contacts.mjs';
 import {linkGeometry} from './geometry-recipes.mjs';
 import {hermite} from './geometry-hermite.mjs';
 import {dualSurfaces} from './geometry-dual.mjs';
+import {octree} from './geometry-octree.mjs';
 import {texturedSurface} from './geometry-grid.mjs';
 import {interchange} from './geometry-interchange.mjs';
 import {kitMesh,proceduralMesh} from './geometry-mesh.mjs';
@@ -186,6 +187,8 @@ export function install({ink,compiledModule,provide:register,original,load}){
   const samples=hermite(ink('geometry_hermite'),procedures.builder);
   for(const [key,fn] of Object.entries(samples))provide('KIT.procedural.geometry.hermite.'+key,fn);
   const space=spatial(index);
+  const buildTree=octree(ink('geometry_octree'),samples,data,space);
+  provide('KIT.procedural.geometry.octree',buildTree);
   const dual=dualSurfaces(ink('geometry_dual'),samples,data,space,field=>load('KIT.procedural.geometry.sdfSampling.grid')(field));
   // Some authored SDFs still supply their optimized lattice sampler via
   // Studio's private registry. Both paths share the same Ink extraction.

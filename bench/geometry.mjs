@@ -160,4 +160,11 @@ export function workloads(add){
       };
     },{minSamples:4});
   }
+  add('geometry/balanced signed octree',({KIT:{procedural:{geometry}}})=>{
+    const domain=bounds([0,0,0],1),field=(x,y,z)=>Math.hypot(x,y,z)-.68;
+    return i=>{
+      const tree=geometry.octree(field,domain,{maxDepth:3,iso:(i&31)/2048});
+      return tree.leaves.length+tree.work.samples+tree.at(0,0,0);
+    };
+  },{minSamples:4});
 }

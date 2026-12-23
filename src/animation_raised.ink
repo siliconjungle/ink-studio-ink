@@ -181,6 +181,180 @@ let web_local_11:f64=web_local_4;
 return [number.add(web_local_5,number.multiply(web_local_6,number.subtract(numeric.sin(number.add(web_local_10,web_local_11)),numeric.sin(web_local_11)))),web_local_7,number.add(web_local_8,number.multiply(web_local_9,number.subtract(numeric.sin(number.add(number.multiply(web_local_10,f64_from_bits(4604750475001237340)),number.multiply(web_local_11,f64_from_bits(4609884578576439706)))),numeric.sin(number.multiply(web_local_11,f64_from_bits(4609884578576439706))))))];
 }
 
+// KIT.acts.breathe
+record Shape_breathing_0 {stretch:f64,waist:f64,}
+pub fn breathing(web_local_0:f64,web_local_1:Bool,web_local_2:f64,web_local_3:f64,web_local_4:f64)->Shape_breathing_0 {
+let web_local_5:f64=choose(!(web_local_1),f64_from_bits(4584304132692975288),web_local_2);
+let web_local_6:f64=numeric.sin(number.add(number.multiply(web_local_0,(if number.truthy(web_local_3) {web_local_3} else {f64_from_bits(4609884578576439706)})),(if number.truthy(web_local_4) {web_local_4} else {f64_from_bits(0)})));
+return Shape_breathing_0{stretch:number.add(f64_from_bits(4607182418800017408),number.multiply(number.multiply(web_local_5,f64_from_bits(4602678819172646912)),web_local_6)),waist:number.multiply(number.multiply(number.negate(web_local_5),f64_from_bits(4611686018427387904)),number.add(f64_from_bits(4602678819172646912),number.multiply(f64_from_bits(4602678819172646912),web_local_6)))};
+}
+
+// KIT.acts.hit
+record Shape_hit_0 {flash:f64,x:f64,y:f64,lean:f64,}
+pub fn hit(web_local_0:f64,web_local_1:String,web_local_2:f64,web_local_3:Bool)->Shape_hit_0 {
+let web_local_4:f64=numeric.max(f64_from_bits(0),number.subtract(web_local_0,f64_from_bits(4586646004499207946)));
+let web_local_5:f64=number.multiply(numeric.cos(number.multiply(web_local_4,f64_from_bits(4629418941960159232))),numeric.exp(number.multiply(number.negate(web_local_4),f64_from_bits(4623507967449235456))));
+let web_local_6:Bool=(web_local_4<f64_from_bits(4601778099247172813));
+let web_local_7:f64=choose((web_local_1=="tree"),f64_from_bits(4582862980812216730),choose((web_local_1=="building"),f64_from_bits(4579800533065604792),choose((web_local_1=="stone"),f64_from_bits(4582862980812216730),f64_from_bits(4591870180066957722))));
+let web_local_8:f64=choose((web_local_1=="tree"),f64_from_bits(4579800533065604792),choose((web_local_1=="building"),f64_from_bits(4580845368179154747),choose((web_local_1=="stone"),f64_from_bits(4585204852618449388),f64_from_bits(4594212051873190380))));
+return Shape_hit_0{flash:choose((web_local_0<f64_from_bits(4591870180066957722)),f64_from_bits(4607182418800017408),f64_from_bits(0)),x:choose(web_local_6,number.add(f64_from_bits(4607182418800017408),number.multiply(web_local_7,web_local_5)),f64_from_bits(4607182418800017408)),y:choose(web_local_6,number.subtract(f64_from_bits(4607182418800017408),number.multiply(web_local_8,web_local_5)),f64_from_bits(4607182418800017408)),lean:choose(((web_local_1=="tree")&&web_local_6),number.multiply(number.multiply(number.negate(choose(!(web_local_3),f64_from_bits(4607182418800017408),web_local_2)),f64_from_bits(4589348164275630244)),web_local_5),f64_from_bits(0))};
+}
+
+// KIT.acts.envelope
+record Shape_envelope_0 {scale:f64,opacity:f64,rise:f64,}
+pub fn envelope_aux_3419_number(web_local_12:f64)->f64 {
+return choose((web_local_12<f64_from_bits(0)),f64_from_bits(0),choose((web_local_12>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_12));
+}
+pub fn envelope_aux_3466_number(web_local_11:f64)->f64 {
+let web_local_13:f64=envelope_aux_3419_number(web_local_11);
+return number.multiply(number.multiply(web_local_13,web_local_13),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_13)));
+}
+pub fn envelope(web_local_0:f64,web_local_1:f64,web_local_2:Bool,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64)->Shape_envelope_0 {
+let web_local_10:f64=choose(!(web_local_2),f64_from_bits(4614838538166547251),web_local_1);
+let web_local_14:f64=envelope_aux_3466_number(number.divide(web_local_0,web_local_3));
+let web_local_15:f64=envelope_aux_3466_number(number.divide(number.subtract(web_local_0,number.subtract(web_local_10,web_local_4)),web_local_4));
+return Shape_envelope_0{scale:number.multiply(number.multiply(web_local_14,number.add(f64_from_bits(4607182418800017408),number.multiply(number.multiply(web_local_5,numeric.sin(number.multiply(numeric.min(number.divide(web_local_0,web_local_6),f64_from_bits(4607182418800017408)),f64_from_bits(4614256656552045848)))),numeric.exp(number.multiply(number.negate(web_local_0),web_local_7))))),number.subtract(f64_from_bits(4607182418800017408),number.multiply(web_local_8,web_local_15))),opacity:number.multiply(web_local_14,number.subtract(f64_from_bits(4607182418800017408),web_local_15)),rise:number.multiply(web_local_9,web_local_15)};
+}
+
+// KIT.acts.fell
+record Shape_fell_0 {lean:f64,fade:f64,landed:Bool,}
+pub fn fell_aux_3419_number(web_local_5:f64)->f64 {
+return choose((web_local_5<f64_from_bits(0)),f64_from_bits(0),choose((web_local_5>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_5));
+}
+pub fn fell_aux_3466_number(web_local_4:f64)->f64 {
+let web_local_6:f64=fell_aux_3419_number(web_local_4);
+return number.multiply(number.multiply(web_local_6,web_local_6),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_6)));
+}
+pub fn fell(web_local_0:f64,web_local_1:f64,web_local_2:Bool)->Shape_fell_0 {
+let web_local_3:f64=number.subtract(web_local_0,f64_from_bits(4596373779694328218));
+if (web_local_3<f64_from_bits(0)) {
+return Shape_fell_0{lean:f64_from_bits(0),fade:f64_from_bits(4607182418800017408),landed:false};
+}
+return Shape_fell_0{lean:number.multiply(number.multiply(number.negate(choose(!(web_local_2),f64_from_bits(4607182418800017408),web_local_1)),f64_from_bits(4609434218613702656)),fell_aux_3466_number(number.divide(web_local_3,f64_from_bits(4607407598781385933)))),fade:number.subtract(f64_from_bits(4607182418800017408),fell_aux_3466_number(number.divide(number.subtract(web_local_3,f64_from_bits(4605651194926711439)),f64_from_bits(4601778099247172813)))),landed:(web_local_3>=f64_from_bits(4605380978949069210))};
+}
+
+// KIT.acts.gait
+record Shape_gait_0 {stride:f64,lift:f64,arm:f64,planted:Bool,}
+pub fn gait_aux_3419_number(web_local_7:f64)->f64 {
+return choose((web_local_7<f64_from_bits(0)),f64_from_bits(0),choose((web_local_7>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_7));
+}
+pub fn gait_aux_3466_number(web_local_6:f64)->f64 {
+let web_local_8:f64=gait_aux_3419_number(web_local_6);
+return number.multiply(number.multiply(web_local_8,web_local_8),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_8)));
+}
+pub fn gait(web_local_0:f64,web_local_1:f64,web_local_2:f64)->Shape_gait_0 {
+let web_local_3:f64=web_local_2;
+let web_local_4:f64=number.remainder(number.add(number.remainder(number.add(number.divide(number.add(web_local_0,number.multiply(web_local_1,f64_from_bits(4614256656552045848))),number.multiply(f64_from_bits(4614256656552045848),f64_from_bits(4611686018427387904))),number.divide(web_local_3,f64_from_bits(4611686018427387904))),f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408));
+if (web_local_4<web_local_3) {
+let web_local_5:f64=number.divide(web_local_4,web_local_3);
+let web_local_9:f64=number.add(number.negate(f64_from_bits(4607182418800017408)),number.multiply(f64_from_bits(4611686018427387904),gait_aux_3466_number(web_local_5)));
+return Shape_gait_0{stride:web_local_9,lift:numeric.pow(numeric.sin(number.multiply(f64_from_bits(4614256656552045848),web_local_5)),f64_from_bits(4609434218613702656)),arm:number.negate(web_local_9),planted:false};
+}
+let web_local_10:f64=number.subtract(f64_from_bits(4607182418800017408),number.divide(number.multiply(f64_from_bits(4611686018427387904),number.subtract(web_local_4,web_local_3)),number.subtract(f64_from_bits(4607182418800017408),web_local_3)));
+return Shape_gait_0{stride:web_local_10,lift:f64_from_bits(0),arm:number.negate(web_local_10),planted:true};
+}
+
+// KIT.acts.bird
+record Shape_bird_0 {x:f64,z:f64,y:f64,t:f64,q:f64,}
+pub fn bird_aux_3419_number(web_local_12:f64)->f64 {
+return choose((web_local_12<f64_from_bits(0)),f64_from_bits(0),choose((web_local_12>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_12));
+}
+pub fn bird(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64,web_local_9:f64,web_local_10:f64)->Shape_bird_0 {
+let web_local_11:f64=(if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(0)});
+let web_local_13:f64=bird_aux_3419_number(number.divide(number.subtract(number.subtract(web_local_0,web_local_2),web_local_11),numeric.max(f64_from_bits(4591870180066957722),number.subtract(web_local_3,web_local_11))));
+let web_local_14:f64=number.multiply(number.multiply(web_local_13,web_local_13),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_13)));
+return Shape_bird_0{x:number.add(web_local_4,number.multiply(number.subtract(web_local_5,web_local_4),web_local_14)),z:number.add(web_local_6,number.multiply(number.subtract(web_local_7,web_local_6),web_local_14)),y:number.add(number.add(web_local_8,number.multiply(number.subtract(web_local_9,web_local_8),web_local_14)),number.multiply(numeric.sin(number.multiply(f64_from_bits(4614256656552045848),web_local_14)),web_local_10)),t:web_local_13,q:web_local_14};
+}
+
+// KIT.acts.swingFollow
+record Shape_swing_follow_0 {headY:f64,headX:f64,angle:f64,}
+pub fn swing_follow(web_local_0:f64,web_local_1:String,web_local_2:f64,web_local_3:f64,web_local_4:f64)->Shape_swing_follow_0 {
+let web_local_5:f64=number.subtract(number.subtract(web_local_0,f64_from_bits(4603147193533893444)),web_local_2);
+let web_local_6:f64=(if number.truthy(web_local_3) {web_local_3} else {f64_from_bits(0)});
+let web_local_7:f64=choose((web_local_5>f64_from_bits(0)),number.multiply(number.multiply(numeric.sin(number.multiply(web_local_5,f64_from_bits(4633641066610819072))),numeric.exp(number.multiply(number.negate(web_local_5),web_local_4))),web_local_6),f64_from_bits(0));
+return Shape_swing_follow_0{headY:number.multiply(web_local_7,f64_from_bits(4623507967449235456)),headX:number.multiply(number.negate(web_local_7),f64_from_bits(4617315517961601024)),angle:number.multiply(number.negate(web_local_7),f64_from_bits(4586646004499207946))};
+}
+
+// KIT.acts.smear callback times
+pub fn smear_points(web_local_0:f64,web_local_1:f64)->List<f64> {
+if ((web_local_0<=f64_from_bits(4601597955262077993))||(web_local_0>=f64_from_bits(4602813927161468027))) {
+return [f64_from_bits(0),f64_from_bits(0),f64_from_bits(0)];
+}
+return [f64_from_bits(4607182418800017408),numeric.max(f64_from_bits(4601597955262077993),number.subtract(web_local_0,f64_from_bits(4566758108544739836))),numeric.min(f64_from_bits(4602813927161468027),number.add(web_local_0,f64_from_bits(4566758108544739836)))];
+}
+
+// KIT.acts.smear
+record Shape_smear_0 {x:f64,y:f64,length:f64,}
+pub fn smear_aux_3419_number(web_local_13:f64)->f64 {
+return choose((web_local_13<f64_from_bits(0)),f64_from_bits(0),choose((web_local_13>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_13));
+}
+pub fn smear_aux_3466_number(web_local_12:f64)->f64 {
+let web_local_14:f64=smear_aux_3419_number(web_local_12);
+return number.multiply(number.multiply(web_local_14,web_local_14),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_14)));
+}
+pub fn smear(web_local_0:f64,web_local_1:f64,web_local_2:List<f64>,web_local_3:List<f64>,web_local_4:f64,web_local_5:f64)->Shape_smear_0 {
+if ((web_local_0<=f64_from_bits(4601597955262077993))||(web_local_0>=f64_from_bits(4602813927161468027))) {
+return Shape_smear_0{x:f64_from_bits(0),y:f64_from_bits(0),length:f64_from_bits(0)};
+}
+let web_local_6:List<f64>=web_local_2;
+let web_local_7:List<f64>=web_local_3;
+let web_local_8:f64=number.subtract(vectors.atNumber(web_local_7,0),vectors.atNumber(web_local_6,0));
+let web_local_9:f64=number.subtract(vectors.atNumber(web_local_7,1),vectors.atNumber(web_local_6,1));
+let web_local_10:f64=numeric.hypot_all([web_local_8,web_local_9]);
+let web_local_11:f64=number.divide(web_local_10,number.multiply(f64_from_bits(4571261708172110332),web_local_1));
+let web_local_15:f64=number.multiply(smear_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4601597955262077993)),f64_from_bits(4582862980812216730))),number.subtract(f64_from_bits(4607182418800017408),smear_aux_3466_number(number.divide(number.subtract(web_local_0,f64_from_bits(4602705840770411135)),f64_from_bits(4578071150808694522)))));
+let web_local_16:f64=number.multiply(numeric.min(web_local_4,number.multiply(numeric.max(f64_from_bits(0),number.subtract(web_local_11,web_local_5)),f64_from_bits(4582862980812216730))),web_local_15);
+return Shape_smear_0{x:choose(number.truthy(web_local_10),number.divide(web_local_8,web_local_10),f64_from_bits(0)),y:choose(number.truthy(web_local_10),number.divide(web_local_9,web_local_10),f64_from_bits(0)),length:web_local_16};
+}
+
+// KIT.acts.leaf
+record Shape_leaf_0 {p:List<f64>,spin:f64,scale:List<f64>,done:Bool,}
+record Shape_leaf_1 {result:Shape_leaf_0,written:Bool,value:f64,}
+pub fn leaf(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:Bool,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:List<f64>,web_local_8:f64,web_local_9:f64)->Shape_leaf_1 {
+let web_local_10:f64=(if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(0)});
+let web_local_11:f64=number.subtract(numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4617315517961601024)),web_local_4)),numeric.sin(web_local_4));
+let web_local_12:f64=number.add(number.multiply(web_local_5,web_local_0),number.multiply(web_local_11,f64_from_bits(4593311331947716280)));
+let web_local_13:f64=number.multiply(web_local_6,web_local_0);
+let web_local_14:f64=number.subtract(number.subtract(number.add(vectors.atNumber(web_local_7,1),number.multiply(f64_from_bits(4597814931575086776),number.subtract(f64_from_bits(4607182418800017408),numeric.exp(number.multiply(number.negate(web_local_0),f64_from_bits(4618441417868443648)))))),number.multiply(f64_from_bits(4599436227440940155),web_local_0)),number.multiply(number.multiply(f64_from_bits(4600156803381319434),web_local_0),web_local_0));
+let web_local_15:Bool=(web_local_14<=number.add(web_local_10,f64_from_bits(4584304132692975288)));
+let web_local_16:Bool=!(!((web_local_15&&!(web_local_3))));
+let web_local_17:f64=choose(web_local_16,web_local_0,web_local_2);
+let web_local_18:f64=numeric.min(numeric.min(f64_from_bits(4607182418800017408),number.divide(number.subtract(web_local_8,web_local_0),f64_from_bits(4599976659396224614))),choose(!((web_local_3||web_local_16)),f64_from_bits(4607182418800017408),number.subtract(f64_from_bits(4607182418800017408),number.divide(number.subtract(web_local_0,web_local_17),f64_from_bits(4601778099247172813)))));
+return Shape_leaf_1{result:Shape_leaf_0{p:[number.add(vectors.atNumber(web_local_7,0),web_local_12),numeric.max(number.add(web_local_10,f64_from_bits(4584304132692975288)),web_local_14),number.add(vectors.atNumber(web_local_7,2),web_local_13)],spin:number.add(number.multiply(numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4616189618054758400)),web_local_4)),f64_from_bits(4604029899060858061)),web_local_4),scale:[number.multiply(number.multiply(web_local_9,number.add(f64_from_bits(4601778099247172813),number.multiply(f64_from_bits(4603129179135383962),numeric.abs(numeric.cos(number.add(number.multiply(web_local_0,f64_from_bits(4617315517961601024)),web_local_4)))))),numeric.max(f64_from_bits(0),web_local_18)),number.multiply(web_local_9,numeric.max(f64_from_bits(0),web_local_18))],done:((web_local_0>=web_local_8)||((web_local_3||web_local_16)&&(number.subtract(web_local_0,web_local_17)>f64_from_bits(4601778099247172813))))},written:web_local_16,value:web_local_17};
+}
+
+// KIT.acts.butterflies item count
+pub fn butterflies_count_aux_3419_number(web_local_5:f64)->f64 {
+return choose((web_local_5<f64_from_bits(0)),f64_from_bits(0),choose((web_local_5>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_5));
+}
+pub fn butterflies_count_aux_3466_number(web_local_4:f64)->f64 {
+let web_local_6:f64=butterflies_count_aux_3419_number(web_local_4);
+return number.multiply(number.multiply(web_local_6,web_local_6),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_6)));
+}
+pub fn butterflies_count(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+let web_local_3:f64=(if number.truthy(web_local_2) {web_local_2} else {f64_from_bits(4631952216750555136)});
+if ((web_local_0<f64_from_bits(0))||(web_local_0>=web_local_3)) {
+return f64_from_bits(0);
+}
+let web_local_7:f64=number.multiply(butterflies_count_aux_3466_number(number.divide(web_local_0,f64_from_bits(4617315517961601024))),butterflies_count_aux_3466_number(number.divide(number.subtract(web_local_3,web_local_0),f64_from_bits(4618441417868443648))));
+return numeric.max(f64_from_bits(0),floor((if number.truthy((if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(4613937818241073152)})) {(if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(4613937818241073152)})} else {f64_from_bits(0)})));
+}
+
+// KIT.acts.butterflies
+record Shape_butterflies_0 {x:f64,z:f64,y:f64,alpha:f64,flap:f64,}
+pub fn butterflies_aux_3419_number(web_local_10:f64)->f64 {
+return choose((web_local_10<f64_from_bits(0)),f64_from_bits(0),choose((web_local_10>f64_from_bits(4607182418800017408)),f64_from_bits(4607182418800017408),web_local_10));
+}
+pub fn butterflies_aux_3466_number(web_local_9:f64)->f64 {
+let web_local_11:f64=butterflies_aux_3419_number(web_local_9);
+return number.multiply(number.multiply(web_local_11,web_local_11),number.subtract(f64_from_bits(4613937818241073152),number.multiply(f64_from_bits(4611686018427387904),web_local_11)));
+}
+pub fn butterflies(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64)->List<Shape_butterflies_0> {
+let web_local_8:f64=(if number.truthy(web_local_2) {web_local_2} else {f64_from_bits(4631952216750555136)});
+let web_local_12:f64=number.multiply(butterflies_aux_3466_number(number.divide(web_local_0,f64_from_bits(4617315517961601024))),butterflies_aux_3466_number(number.divide(number.subtract(web_local_8,web_local_0),f64_from_bits(4618441417868443648))));
+return buffer_fill(u32_from_f64(trunc(numeric.min(f64_from_bits(4661225614328463360),web_local_4))).fold(fn(web_local_15)=>web_local_15,fn(unit)=>0),0f64).freeze().map_indexed(fn(web_local_13)=>fn(web_local_14)=>Shape_butterflies_0{x:number.add(number.add(web_local_5,number.multiply(numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4603759683083215831)),number.multiply(number.add(web_local_3,f64_from_u32(web_local_13)),f64_from_bits(4612586738352862003)))),f64_from_bits(4609434218613702656))),number.multiply(numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4594932627813569659)),number.add(web_local_3,f64_from_u32(web_local_13)))),f64_from_bits(4601778099247172813))),z:number.add(number.add(web_local_6,number.multiply(numeric.cos(number.multiply(number.add(number.multiply(web_local_0,f64_from_bits(4603759683083215831)),number.multiply(number.add(web_local_3,f64_from_u32(web_local_13)),f64_from_bits(4612586738352862003))),f64_from_bits(4604750475001237340))),f64_from_bits(4607857958744122982))),number.multiply(numeric.sin(number.multiply(number.add(number.multiply(web_local_0,f64_from_bits(4594932627813569659)),number.add(web_local_3,f64_from_u32(web_local_13))),f64_from_bits(4605380978949069210))),f64_from_bits(4599976659396224614))),y:number.add(number.add(number.add((if number.truthy(web_local_7) {web_local_7} else {f64_from_bits(0)}),f64_from_bits(4605380978949069210)),number.multiply(number.add(f64_from_bits(4602678819172646912),number.multiply(f64_from_bits(4602678819172646912),numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4597454643604897137)),number.multiply(number.add(web_local_3,f64_from_u32(web_local_13)),f64_from_bits(4610785298501913805)))))),f64_from_bits(4608083138725491507))),number.multiply(numeric.sin(number.multiply(number.add(number.multiply(web_local_0,f64_from_bits(4603759683083215831)),number.multiply(number.add(web_local_3,f64_from_u32(web_local_13)),f64_from_bits(4612586738352862003))),f64_from_bits(4610785298501913805))),f64_from_bits(4594932627813569659))),alpha:web_local_12,flap:numeric.sin(number.add(number.multiply(web_local_0,f64_from_bits(4624070917402656768)),number.multiply(number.add(web_local_3,f64_from_u32(web_local_13)),f64_from_bits(4608533498688228557))))});
+}
+
 // KIT.acts.frames
 pub fn act_rows_0()->List<List<f64>> {
 return [[number.negate(f64_from_bits(4617315517961601024)),f64_from_bits(0),f64_from_bits(4607452634777659638),f64_from_bits(4606551914852185539),number.negate(f64_from_bits(4611686018427387904)),f64_from_bits(0)],[number.negate(f64_from_bits(4620693217682128896)),f64_from_bits(4611686018427387904),f64_from_bits(4607632778762754458),f64_from_bits(4605921410904353669),number.negate(f64_from_bits(4613937818241073152)),f64_from_bits(4591870180066957722)],[f64_from_bits(4622945017495814144),number.negate(f64_from_bits(4613937818241073152)),f64_from_bits(4606641986844732948),f64_from_bits(4607542706770207048),f64_from_bits(4611686018427387904),f64_from_bits(4596373779694328218)],[f64_from_bits(4628574517030027264),number.negate(f64_from_bits(4611686018427387904)),f64_from_bits(4607722850755301868),f64_from_bits(4606371770867090719),f64_from_bits(4617315517961601024),f64_from_bits(4599075939470750515)],[f64_from_bits(4626604192193052672),f64_from_bits(0),f64_from_bits(4607452634777659638),f64_from_bits(4606912202822375178),f64_from_bits(4613937818241073152),f64_from_bits(4601417811276983173)],[f64_from_bits(4622945017495814144),f64_from_bits(0),f64_from_bits(4606732058837280358),f64_from_bits(4607452634777659638),f64_from_bits(4607182418800017408),f64_from_bits(4603399395113026191)],[f64_from_bits(4617315517961601024),f64_from_bits(4607182418800017408),f64_from_bits(4607362562785112228),f64_from_bits(4606822130829827768),number.negate(f64_from_bits(4607182418800017408)),f64_from_bits(4604750475001237340)],[f64_from_bits(4607182418800017408),number.negate(f64_from_bits(4607182418800017408)),f64_from_bits(4607047310811196293),f64_from_bits(4607272490792564818),f64_from_bits(0),f64_from_bits(4606011482896901079)],[f64_from_bits(0),f64_from_bits(0),f64_from_bits(4607182418800017408),f64_from_bits(4607182418800017408),f64_from_bits(0),f64_from_bits(4607182418800017408)]];

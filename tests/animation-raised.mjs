@@ -10,7 +10,7 @@ import {deformation} from '../web/animation-deform.mjs';
 import ts from 'typescript';
 import {generateAnimation,emitNumberTable,signatures as generatedSignatures} from '../scripts/raising/animation.mjs';
 import {functions as raised} from '../build/animation/raised.mjs';
-import {bindParameters} from '../web/animation-parameters.mjs';
+import {bindParameters,bindKernel} from '../web/animation-parameters.mjs';
 import {signatures} from '../web/animation-signatures.mjs';
 
 const src=new URL('../src/animation_raised.ink',import.meta.url);
@@ -19,7 +19,7 @@ assert.equal(readFileSync(src,'utf8'),generateAnimation(original,layouts),'Regen
 assert.equal(readFileSync(new URL('../web/animation-signatures.mjs',import.meta.url),'utf8'),generatedSignatures(layouts));
 const {near,vec,number,random,report}=suite('Raised reaction fields, secondary foliage motion and angle wrapping');
 const A=original.KIT.deform,B=deformation(D,math(G)),a=original.KIT.anim,b=timing(T,D);
-const acts=original.KIT.acts,bindings={P:acts.PERFORMANCE},port={};
+const acts=original.KIT.acts,bindings={P:acts.PERFORMANCE,get F(){return acts.FEEL;}},port={};
 for(const kind of [...acts.KINDS,'unknown','']){
   const expected=acts.frames(kind).map(({x,y,sx,sy,r,at})=>[x,y,sx,sy,r,at]);
   near(expected,raised.act_rows(kind),'keyframes '+kind,0);
@@ -36,9 +36,9 @@ for(const text of ['[]','[[1]]','[[1,2,3]]','[[x,2]]','[[1,f()]]','[[1,,2]]'])
 for(const extra of ['FR.extra=FR.noSuchKey;','FR.idle=FR.idle;','FR.idle[0][0]=5;',
   'let x=FR.idle;','returnIt(FR);','public.rows=FR;'])
   assert.throws(()=>sampleTable('[[1,2]]',extra),SyntaxError);
-for(const [path,{id,layout}] of Object.entries(signatures)){
+for(const [path,signature] of Object.entries(signatures)){
   const [,name]=path.split('.');
-  port[name]=bindParameters(raised[id],layout,bindings);
+  port[name]=bindKernel(raised,signature,bindings);
 }
 for(const x of [undefined,0,-0,1,.25,-1,NaN,Infinity,-Infinity]){
   for(const t of [0,.001,.05,.14,.18,.25,.85,1.4,30,1e10]){

@@ -26,6 +26,10 @@ function reader(input,bindings){
     let value=kind==='field'?args[index]:bindings[input.name];
     if(input.empty==='undefined'&&value===undefined||input.empty==='falsy'&&!value)value={};
     for(const key of input.path)value=value[key];
+    if(input.selector){
+      const key=args[input.selector.index];
+      value=value[input.selector.fallback===undefined?key:key||input.selector.fallback];
+    }
     if(input.presence)return value!==undefined;
     if(width)return Array.from({length:+width[1]},(_,i)=>+value[i]);
     // Missing numeric options behave like JS undefined in arithmetic and

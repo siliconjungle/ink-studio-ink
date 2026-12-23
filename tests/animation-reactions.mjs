@@ -9,7 +9,7 @@ import {reactionPlayers} from '../web/animation-reactions.mjs';
 const {near,random,number,report}=suite('Reaction queues, gesture priority, action clocks and contact holds');
 const A=original.KIT.acts;
 const envelope=signatures['acts.envelope'];
-const load=path=>path==='KIT.acts.envelope'&&envelope?
+const load=path=>path==='KIT.acts.envelope'?
   bindParameters(raised[envelope.id],envelope.layout,{get F(){return A.FEEL;}}):
   path.split('.').reduce((x,key)=>x[key],original);
 const B=reactionPlayers(I,load);

@@ -34,7 +34,10 @@ test('defaults preserve argument presence, lexical helpers and typed projections
     ['function f(x){const F=T.feel, a=F.base*x;return a;}',[N],x=>T.feel.base*x,
       {F:{source:'T.feel',local:true,fields:{base:N}}}],
     ['function f(x){const F=T.feel;return F.base+x;}',[N],x=>T.feel.base+x,
-      {F:{source:'T.feel',local:true,fields:{base:N}}}]
+      {F:{source:'T.feel',local:true,fields:{base:N}}}],
+    ["const F=T.feel;function f(key){return (F.byName[key||'idle']||0)+F.base;}",['string'],
+      key=>(T.feel.byName[key||'idle']||0)+T.feel.base,
+      {F:{source:'T.feel',fields:{base:N},lookups:{byName:{key:'key',fallback:'idle',type:N}}}}]
   ];
   const entries=cases.map(([src,types,,captures],i)=>convert(src,types,captures,'params_'+i));
   const dir=mkdtempSync('build/params-');
@@ -51,7 +54,7 @@ test('defaults preserve argument presence, lexical helpers and typed projections
       const options=[undefined,{},...samples.number.map(k=>({k,rate:k}))];
       if(i===7)options.push(false,null);
       for(const x of samples[types[0]]??(types[0].k?options:[{lo:-4,offset:{y:2}}])){
-        T.feel={base:count/4};
+        T.feel={base:count/4,byName:{idle:count/8,wind:-1.25}};
         for(const y of samples[types[1]]??[undefined]){
           assert.deepEqual(fn(x,y),expected(x,y));
           count++;
@@ -64,6 +67,7 @@ test('defaults preserve argument presence, lexical helpers and typed projections
 
 test('unsupported parameter and capture behavior fails before generation',()=>{
   const P={P:{source:'T.config',fields:{'tree.lag':N}}};
+  const table={P:{...P.P,lookups:{gain:{key:'key',fallback:'idle',type:N}}}};
   const local=convert('function f(x){let undefined=2;return x===undefined?2:x;}',[N]);
   assert.deepEqual(local.layout,[{kind:'argument',index:0,type:N}]);
   for(const [source,types,captures] of [
@@ -83,6 +87,10 @@ test('unsupported parameter and capture behavior fails before generation',()=>{
     ['let P=T.config;function f(){return P.tree.lag;}',[],P],
     ['const P=T.other;function f(){return P.tree.lag;}',[],P],
     ['const P=T.config;function f(){return P.tree.level;}',[],P],
+    ['const P=T.config;function f(key){return P.gain[key];}',['string'],table],
+    ["const P=T.config;function f(key){return P.gain[key||'fall'];}",['string'],table],
+    ["const P=T.config;function f(key){key='wind';return P.gain[key||'idle'];}",['string'],table],
+    ["const P=T.config;function f(key){return P.gain[key||'idle']();}",['string'],table],
     ['const P=T.config;function f(){return P.tree;}',[],P]
   ])assert.throws(()=>convert(source,types,captures),SyntaxError,source);
 });

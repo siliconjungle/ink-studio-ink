@@ -90,6 +90,11 @@ export function specializeParameters(fn,{types,captures={}}){
     if(!plain(root)||!config||typeof config.source!=='string'||!config.source.length)
       fail('Expected a reviewed immutable capture origin');
     fields(config.fields);
+    for(const [property,lookup] of Object.entries(config.lookups??{})){
+      if(!property.split('.').every(plain)||!lookup||input.get(lookup.key)?.type!=='string'||
+         input.get(lookup.key).defaulted||lookup.fallback!==undefined&&typeof lookup.fallback!=='string'||
+         !primitive.has(lookup.type))fail('Invalid capture lookup '+property);
+    }
   }
   const patch=(node,text)=>changes.push({begin:node.getStart(file),end:node.end,text});
   const removed=new Set(),localCaptures=new Map();
@@ -181,6 +186,30 @@ export function specializeParameters(fn,{types,captures={}}){
           patch(node,op===ts.SyntaxKind.EqualsEqualsEqualsToken?'(!'+flag(item)+')':'('+flag(item)+')');
           return;
         }
+      }
+    }
+    if(ts.isElementAccessExpression(node)&&!node.questionDotToken){
+      const owner=access(node.expression),key=owner?.root.text,property=owner?.path.join('.');
+      const capture=key&&Object.hasOwn(captures,key)?captures[key]:undefined;
+      if(capture?.lookups&&Object.hasOwn(capture.lookups,property)){
+        const lookup=capture.lookups[property],declaration=bindingAt(owner.root);
+        if(capture.local||declaration?.kind!=='value'||declaration.expr.getText(file)!==capture.source||
+           ts.isCallExpression(node.parent)&&node.parent.expression===node)
+          fail('Invalid dynamic capture origin');
+        let selector=unwrap(node.argumentExpression);
+        if(lookup.fallback!==undefined){
+          if(!ts.isBinaryExpression(selector)||selector.operatorToken.kind!==ts.SyntaxKind.BarBarToken||
+             !ts.isStringLiteral(selector.right)||selector.right.text!==lookup.fallback)
+            fail('Capture key fallback changed');
+          selector=unwrap(selector.left);
+        }
+        if(!ts.isIdentifier(selector)||selector.text!==lookup.key||writeEnd.get(lookup.key)<=node.getStart(file))
+          fail('Expected the original lookup argument');
+        const choice={index:input.get(lookup.key).index};
+        if(lookup.fallback!==undefined)choice.fallback=lookup.fallback;
+        patch(node,slot('lookup:'+key+'.'+property,
+          {kind:'capture',name:key,path:owner.path,selector:choice,type:lookup.type}));
+        return;
       }
     }
     const use=access(node);
