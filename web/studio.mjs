@@ -1,3 +1,4 @@
+import {installLinked} from './studio-linked.mjs';
 import {numberValue} from './numeric-values.mjs';
 
 // Each entry has a reviewed public signature. Scanned candidates never
@@ -19,6 +20,7 @@ export const kernels=[
 ];
 
 export function install({ink,provide}){
+  installLinked({ink,provide});
   const f=ink('studio_scalars'),bound=new Map();
   for(const [path,name] of kernels){
     if(!bound.has(name)){

@@ -74,3 +74,22 @@ fn remainder(a:f64,b:f64)->f64 {
         if !is_finite(b) || a==0f64 || x<y {a} else {finite_remainder(a,b)}
     };
 }
+
+// Bitwise operators coerce both operands before the operation. Only >>> has
+// an unsigned result. Large and negative shifts use the low five bits.
+fn signed(word:u32)->f64 {
+    return f64_from_i32(int32(f64_from_u32(word)));
+}
+pub fn bit_and(a:f64,b:f64)->f64 { return signed(uint32(a) & uint32(b)); }
+pub fn bit_or(a:f64,b:f64)->f64 { return signed(uint32(a) | uint32(b)); }
+pub fn bit_xor(a:f64,b:f64)->f64 { return signed(uint32(a) ^ uint32(b)); }
+pub fn complement(a:f64)->f64 { return signed(uint32(a) ^ 4294967295); }
+pub fn left(a:f64,b:f64)->f64 { return signed(wrapping_shl(uint32(a),uint32(b) & 31)); }
+pub fn unsigned_right(a:f64,b:f64)->f64 { return f64_from_u32(wrapping_shr(uint32(a),uint32(b) & 31)); }
+pub fn right(a:f64,b:f64)->f64 {
+    let shift=uint32(b) & 31;
+    let word=uint32(a);
+    let moved=wrapping_shr(word,shift);
+    if word<2147483648 || shift==0 {return f64_from_u32(moved);}
+    return signed(moved | wrapping_shl(4294967295,32-shift));
+}

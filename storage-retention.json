@@ -1060,6 +1060,82 @@
     {
       "path": "web/studio.mjs",
       "reason": "Source, license or pinned build and replay input for the Studio port"
+    },
+    {
+      "path": "scripts/raising/bindings.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "scripts/raising/linked.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "scripts/raising/priorities.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "scripts/raising/public.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_noodle.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_surface.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/animation_timing.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/geometry_interchange.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "src/studio_linked.ink",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/animation-surface.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/animation-timing.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/geometry-interchange.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/raising-linked.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "tests/raising-numeric.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-noodle.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-surface.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/animation-timing.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/geometry-interchange.mjs",
+      "reason": "Required source, license or pinned build and replay input"
+    },
+    {
+      "path": "web/studio-linked.mjs",
+      "reason": "Required source, license or pinned build and replay input"
     }
   ],
   "safe_to_remove": []

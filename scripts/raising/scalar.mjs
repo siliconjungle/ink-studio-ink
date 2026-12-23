@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Ink contributors. See LICENSE. Only reviewed kernels
 // with explicit argument domains are exposed through the Studio bridge.
 import ts from 'typescript';
+import {bindingAt,intrinsic,resolvedFunction} from './bindings.mjs';
 import {vectorInkType,vectorExpression,vectorShape,bindPattern,bindingNames} from './vectors.mjs';
 const inkType = type => type==='number'?'f64':type==='boolean'?'Bool':vectorInkType(type,inkType);
 const bits = value => {
@@ -10,14 +11,20 @@ const bits = value => {
   return view.getBigUint64(0, true).toString();
 };
 
-export function emitScalarInk(fn, name, {types, math=true}={}) {
+export function emitScalarInk(fn, name, {types,math=true,link=false}={}) {
   if(!/^[A-Za-z][a-zA-Z0-9_]*$/.test(name))throw Error('Invalid Ink name');
   const file=fn.getSourceFile();
   const fail=(node,message)=>{throw new SyntaxError(message+' in '+file.fileName+' at '+(node?.getStart(file)??0));};
   if(!fn.body||fn.asteriskToken||fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword))fail(fn,'Expected synchronous function');
   types??=fn.parameters.map(()=>'number');
   if(types.some(t=>!inkType(t)))fail(fn,'Expected explicit number or boolean type');
-  const functions=new Map([[name,fn]]);
+  const functions=new Map([[name,fn]]),dependencyText=new Map(),constants=new Set();
+  function depend(node,text){
+    const prev=dependencyText.get(node.text);
+    if(prev!==undefined&&prev!==text)fail(node,'Ambiguous capture '+node.text);
+    dependencyText.set(node.text,text);
+  }
+  const global=(node,key)=>ts.isIdentifier(node)&&node.text===key&&bindingAt(node)===undefined;
   const generated = [], cache = new Map(), active = new Set();
   let fresh = 0;
   const binding = () => 'web_local_' + fresh++;
@@ -26,7 +33,8 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
     if (active.has(key)) fail(functions.get(name), 'Recursive JavaScript needs the pending general execution machinery');
     if (cache.has(key)) return cache.get(key);
     const fn = functions.get(name);
-    if (!fn || fn.parameters.length !== types.length) fail(fn, 'Unsupported function call or argument count');
+    if(!fn?.body||fn.asteriskToken||fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword)
+       ||fn.parameters.length!==types.length)fail(fn,'Unsupported function call or argument count');
     const local = new Map();
     const params = fn.parameters.map((parameter, i) => {
       if(parameter.initializer||parameter.dotDotDotToken)fail(parameter,'Default and rest parameters need explicit bindings');
@@ -36,6 +44,7 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
       return `${value.code}:${inkType(value.type)}`;
     });
     const id = name;
+    if(active.size>24||cache.size>96)fail(fn,'Helper chain too deep');
     active.add(key);
     // Reserve an identity before nested specialisations.
     const pending = {id, type: null};
@@ -55,24 +64,43 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
     const array=vectorExpression(node,env,{expression,fail,inkType,truth,binding});
     if(array)return array;
     if(math&&!env.has('Math')){
-      if(ts.isPropertyAccessExpression(node)&&node.expression.getText(file)==='Math'&&
+      if(ts.isPropertyAccessExpression(node)&&global(node.expression,'Math')&&
           Object.hasOwn(Math,node.name.text)&&typeof Math[node.name.text]==='number')
         return {type:'number',code:'f64_from_bits('+bits(Math[node.name.text])+')'};
-      if(ts.isCallExpression(node)&&!node.questionDotToken&&ts.isPropertyAccessExpression(node.expression)
-        &&!node.expression.questionDotToken&&node.expression.expression.getText(file)==='Math'){
-        const op=node.expression.name.text;
+      const target=ts.isCallExpression(node)&&!node.questionDotToken?node.expression:undefined;
+      const method=target&&ts.isPropertyAccessExpression(target)&&!target.questionDotToken&&global(target.expression,'Math');
+      const alias=link&&target&&ts.isIdentifier(target)&&!env.has(target.text)?intrinsic(target):undefined;
+      if(method||alias){
+        const op=method?target.name.text:alias;
+        if(alias)depend(target,'Math.'+alias);
         const args=node.arguments.map(x=>expression(x,env));
         if(args.some(x=>x.type!=='number'))fail(node,'Math requires scalar numbers');
         const values=args.map(x=>x.code);
-        if(['min','max','hypot'].includes(op)&&args.length>=2)
+        if(op==='hypot')return {type:'number',code:'numeric.hypot_all(['+values.join(',')+'])'};
+        if(['min','max'].includes(op)&&args.length===1)return args[0];
+        if(['min','max'].includes(op)&&args.length>=2)
           return {type:'number',code:values.reduce((a,b)=>'numeric.'+op+'('+a+','+b+')')};
         const direct=['floor','ceil','trunc','sqrt'];
-        const custom=['abs','sin','cos','acos','asin','atan','exp','log','log2','sign'];
-        const binary=['atan2','pow'];
+        const custom=['abs','sin','cos','acos','asin','atan','exp','log','log2','sign','log10','log1p','tan','expm1','cbrt','sinh','cosh','tanh','asinh','acosh','atanh','fround','clz32'];
+        const binary=['atan2','pow','imul'];
         const receiver=direct.includes(op)?'':op==='round'?'number.':'numeric.';
         if(!(args.length===1&&(direct.includes(op)||custom.includes(op)||op==='round')||args.length===2&&binary.includes(op)))
           fail(node,'Unsupported Math operation '+op);
         return {type:'number',code:receiver+op+'('+values.join(',')+')'};
+      }
+    }
+    if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&
+       global(node.expression.expression,'Number')&&node.arguments.length===1){
+      const arg=expression(node.arguments[0],env);
+      const method=node.expression.name.text;
+      if(['isNaN','isFinite','isInteger','isSafeInteger'].includes(method)){
+        if(arg.type!=='number')return {type:'boolean',code:'false'};
+        const x=arg.code;
+        if(method==='isNaN')return {type:'boolean',code:'is_nan('+x+')'};
+        const checks=['is_finite('+x+')'];
+        if(method!=='isFinite')checks.push('trunc('+x+')=='+x);
+        if(method==='isSafeInteger')checks.push('numeric.abs('+x+')<=9007199254740991f64');
+        return {type:'boolean',code:'('+checks.join('&&')+')'};
       }
     }
     if (ts.isParenthesizedExpression(node)) return expression(node.expression, env);
@@ -84,10 +112,27 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
         if (value.tdz) fail(node, 'Temporal dead-zone access requires general environment semantics');
         return value;
       }
+      if(link){
+        const alias=intrinsic(node);
+        if(math&&alias&&typeof Math[alias]==='number'){
+          depend(node,'Math.'+alias);
+          return {type:'number',code:'f64_from_bits('+bits(Math[alias])+')'};
+        }
+        const binding=bindingAt(node);
+        if(binding?.kind==='value'){
+          if(constants.has(binding)||constants.size>20)fail(node,'Cyclic or deep constant capture');
+          constants.add(binding);
+          const value=expression(binding.expr,new Map());
+          constants.delete(binding);
+          depend(node,binding.expr.getText());
+          return value;
+        }
+      }
       fail(node, 'Unresolved or not-yet-supported JavaScript binding: ' + node.text);
     }
     if (ts.isPrefixUnaryExpression(node)) {
       const a = expression(node.operand, env);
+      if(a.type==='number'&&node.operator===ts.SyntaxKind.TildeToken)return {type:'number',code:'number.complement('+a.code+')'};
       if (node.operator === ts.SyntaxKind.ExclamationToken) return {type: 'boolean', code: `!(${truth(a)})`};
       if (a.type === 'number' && node.operator === ts.SyntaxKind.MinusToken) return {type: 'number', code: `number.negate(${a.code})`};
       if (a.type === 'number' && node.operator === ts.SyntaxKind.PlusToken) return a;
@@ -98,9 +143,33 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
       if (a.type !== b.type) fail(node, 'Mixed conditional values need the pending JsValue representation');
       return {type: a.type, code: `choose(${truth(c)},${a.code},${b.code})`};
     }
-    if(ts.isCallExpression(node))fail(node,'Free calls require explicit bindings');
+    if(ts.isCallExpression(node)){
+      if(link&&!node.questionDotToken&&ts.isIdentifier(node.expression)&&!env.has(node.expression.text)){
+        const helper=resolvedFunction(node.expression);
+        if(helper){
+          const args=node.arguments.map(a=>expression(a,env));
+          const id=name+'_aux_'+helper.getStart()+'_'+args.map(a=>a.type.replace(/[^a-z0-9]/gi,'_')).join('_');
+          functions.set(id,helper);
+          const result=specialize(id,args.map(a=>a.type));
+          depend(node.expression,helper.getText());
+          return {type:result.type,code:id+'('+args.map(a=>a.code).join(',')+')'};
+        }
+      }
+      fail(node,'Free calls require explicit bindings');
+    }
     if (ts.isBinaryExpression(node)) {
       const a = expression(node.left, env), b = expression(node.right, env), op = node.operatorToken.kind;
+      if(a.type==='number'&&b.type==='number'){
+        const ops={AmpersandToken:'bit_and',BarToken:'bit_or',CaretToken:'bit_xor',LessThanLessThanToken:'left',
+          GreaterThanGreaterThanToken:'right',GreaterThanGreaterThanGreaterThanToken:'unsigned_right'};
+        const binary=ops[ts.SyntaxKind[op]];
+        if(binary)return {type:'number',code:'number.'+binary+'('+a.code+','+b.code+')'};
+        if(op===ts.SyntaxKind.AsteriskAsteriskToken)return {type:'number',code:'numeric.pow('+a.code+','+b.code+')'};
+        if(op===ts.SyntaxKind.BarBarToken||op===ts.SyntaxKind.AmpersandAmpersandToken){
+          const or=op===ts.SyntaxKind.BarBarToken;
+          return {type:'number',code:'(if '+truth(a)+' {'+(or?a.code:b.code)+'} else {'+(or?b.code:a.code)+'})'};
+        }
+      }
       const arithmetic = new Map([[ts.SyntaxKind.PlusToken, 'add'], [ts.SyntaxKind.MinusToken, 'subtract'], [ts.SyntaxKind.AsteriskToken, 'multiply'], [ts.SyntaxKind.SlashToken, 'divide']]);
       if(a.type==='number'&&b.type==='number'&&op===ts.SyntaxKind.PercentToken)return {type:'number',code:'number.remainder('+a.code+','+b.code+')'};
       if (a.type === 'number' && b.type === 'number' && arithmetic.has(op)) return {type: 'number', code: `number.${arithmetic.get(op)}(${a.code},${b.code})`};
@@ -113,6 +182,12 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
   }
   function block(statements, incoming) {
     const env = new Map(incoming), lines = [];
+    function incomingAfter(index){
+      const next=new Map(env);
+      // The continuation re-enters its own lexical declarations.
+      for(const [key,value] of env)if(value.tdz)next.delete(key);
+      return next;
+    }
     const lexical = new Set();
     for (const statement of statements) if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
@@ -134,6 +209,14 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
           bindPattern(declaration.name,{type:value.type,code:name},env,fail);
           lines.push(`let ${name}:${inkType(value.type)}=${value.code};`);
         }
+      } else if(ts.isIfStatement(statement)){
+        const condition=expression(statement.expression,env);
+        const branch=stmt=>ts.isBlock(stmt)?stmt.statements:[stmt];
+        const yes=block(branch(statement.thenStatement),env);
+        if(statement.elseStatement&&i+1!==statements.length)fail(statement,'Control flow follows two returns');
+        const no=block(statement.elseStatement?branch(statement.elseStatement):statements.slice(i+1),incomingAfter(i));
+        if(yes.type!==no.type)fail(statement,'Branches return different types');
+        return {type:yes.type,code:[...lines,'if '+truth(condition)+' {',yes.code,'}',no.code].join('\n')};
       } else if (ts.isReturnStatement(statement) && statement.expression) {
         if (i !== statements.length - 1) fail(statements[i + 1], 'Unreachable declarations need complete hoisting/early-error handling');
         const value = expression(statement.expression, env);
@@ -143,5 +226,6 @@ export function emitScalarInk(fn, name, {types, math=true}={}) {
     fail(null, 'Implicit undefined return needs the pending JsValue representation');
   }
   const root=specialize(name,types);
-  return {source:generated.join('\n'),result:root.type,types};
+  const captures=[...dependencyText].map(([id,body])=>'const '+id+'=('+body+');').join('\n');
+  return {source:generated.join('\n'),result:root.type,types,captures};
 }

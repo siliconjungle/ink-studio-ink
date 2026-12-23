@@ -1,3 +1,5 @@
+import {numberValue} from './numeric-values.mjs';
+
 // Accept Studio's compact tuple keys as well as timeline editor records.
 export const timeOf=k=>Array.isArray(k)?k[0]:k.t===undefined?k.time:k.t;
 export const valueOf=k=>Array.isArray(k)?k[1]:k.v===undefined?k.value:k.v;
@@ -96,7 +98,7 @@ export function timing(I,deform) {
         if(op==='max')return -Infinity;
       }
       if(op==='add'&&values.some(v=>typeof v==='string'))return values.reduce((a,b)=>a+b);
-      return I.reduce(op,values.map(Number));
+      return numberValue(I.reduce(op,values.map(Number)));
     };
   };
   A.run=(e,vars)=>A.expr(e)(vars);

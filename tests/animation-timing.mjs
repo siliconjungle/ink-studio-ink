@@ -7,7 +7,6 @@ import {functions as G} from '../build/geometry/math.mjs';
 import {math} from '../web/geometry.mjs';
 import {noodles} from '../web/animation-noodle.mjs';
 import {timing} from '../web/animation-timing.mjs';
-import {numberValue} from '../web/numeric-values.mjs';
 
 const {near,vec,number,random,report}=suite('Animation curves, springs, paths, graph evaluation and transported frames');
 const ref=original.KIT.anim,A=timing(T,D),before=original.KIT.deform,B=noodles(N,T,A,math(G).V);
@@ -57,8 +56,8 @@ for(const op of ['add','sub','div','mul','mod','pow','sin','cos','sqrt','min','m
   const run=A.expr(expr);
   for(let i=0;i<32;i++){
     const vars={show:true,n:{x:number(2)}};
-    near(ref.run(expr,vars),numberValue(A.run(expr,vars)),op);
-    near(ref.run(expr,vars),numberValue(run(vars)),op);
+    near(ref.run(expr,vars),A.run(expr,vars),op);
+    near(ref.run(expr,vars),run(vars),op);
   }
 }
 assert.throws(()=>A.run(['var','thing.constructor'],{}),/reserved/);

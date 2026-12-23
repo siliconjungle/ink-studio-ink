@@ -17,7 +17,7 @@ return [number.subtract(number.multiply(vectors.atNumber(web_local_0,1),vectors.
 
 // KIT.V.dist
 pub fn vectorDistance(web_local_0:List<f64>,web_local_1:List<f64>)->f64 {
-return numeric.hypot(numeric.hypot(number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1))),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2)));
+return numeric.hypot_all([number.subtract(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_1,0)),number.subtract(vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_1,1)),number.subtract(vectors.atNumber(web_local_0,2),vectors.atNumber(web_local_1,2))]);
 }
 
 // KIT.V.dot
@@ -27,7 +27,7 @@ return number.add(number.add(number.multiply(vectors.atNumber(web_local_0,0),vec
 
 // KIT.V.len
 pub fn vectorLength(web_local_0:List<f64>)->f64 {
-return numeric.hypot(numeric.hypot(vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1)),vectors.atNumber(web_local_0,2));
+return numeric.hypot_all([vectors.atNumber(web_local_0,0),vectors.atNumber(web_local_0,1),vectors.atNumber(web_local_0,2)]);
 }
 
 // KIT.V.lerp

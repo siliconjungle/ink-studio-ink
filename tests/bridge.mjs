@@ -18,7 +18,11 @@ test('the Ink package preserves the pinned Studio callable surface',()=>{
   assert.equal(studio.load().SCENES,kit.SCENES);
   assert.equal(runtime.load('KIT.V.dot'),studio.load().KIT.V.dot);
   assert.equal(runtime.original('KIT.V.dot'),dot);
-  for(const path of Object.keys(runtime.coverage))assert.equal(typeof runtime.load(path),'function',path);
+  for(const path of before){
+    assert.equal(typeof runtime.load(path),'function',path);
+    assert.equal(typeof runtime.original(path),'function',path);
+  }
+  for(const path of Object.keys(runtime.coverage))assert.ok(before.includes(path),path);
 });
 
 test('frozen branches, aliases, getter laziness and factory properties',()=>{

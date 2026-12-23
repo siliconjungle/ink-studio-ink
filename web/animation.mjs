@@ -3,6 +3,7 @@ import {math} from './geometry.mjs';
 import {motionMatching} from './animation-matching.mjs';
 import {motion} from './animation-motion.mjs';
 
+import {surfaces} from './animation-surface.mjs';
 import {timing} from './animation-timing.mjs';
 import {noodles} from './animation-noodle.mjs';
 import {deformation} from './animation-deform.mjs';
@@ -11,7 +12,8 @@ import {skeleton} from './animation-rig.mjs';
 
 export function install({ink,provide,load}){
   provide('KIT.spine',spine(ink('animation_spine')));
-  const rig=skeleton(ink('animation_rig'),(world,frames)=>load('SplatFootprints.setFrames')(world,frames));
+  const setFrames=(world,frames)=>load('SplatFootprints.setFrames')(world,frames);
+  const R=ink('animation_rig'),rig=skeleton(R,setFrames);
   provide('KIT.rig',rig);
   provide('KIT.rig.fromGroups',rig.fromGroups);
   const geometry=math(ink('geometry_math'));
@@ -20,6 +22,7 @@ export function install({ink,provide,load}){
   const anim=timing(T,D);
   for(const [name,fn] of Object.entries(anim))provide('KIT.anim.'+name,fn);
   const deform={...deformation(D,geometry),...noodles(ink('animation_noodle'),T,anim,geometry.V)};
+  Object.assign(deform,surfaces(ink('animation_surface'),R,T,D,deform,setFrames));
   for(const [name,fn] of Object.entries(deform))provide('KIT.deform.'+name,fn);
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);

@@ -1,6 +1,10 @@
 // Studio exposes both a package API and the objects returned by load().
 // Replace methods on new branches only. A frozen reference package, untouched
 // data, non-enumerable properties and original descriptors remain observable.
+// Graph operation names (for example 'anim.clock') may themselves contain
+// dots. Escape individual keys so the path always addresses the same value.
+const escapeField=field=>field.replaceAll('%','%25').replaceAll('.','%2E');
+export const pathFields=path=>path.split('.').map(field=>field.replaceAll('%2E','.').replaceAll('%25','%'));
 const object = value => typeof value === 'function' || value !== null && typeof value === 'object';
 
 function copyBranch(base,children,implementation=base) {
@@ -33,7 +37,7 @@ export function connect(studio,modules,installers) {
   const source=Object.defineProperties({}, {...base,studio:{value:studio}});
   let bound;
   function lookup(target,path) {
-    for(const field of path.split('.')) {
+    for(const field of pathFields(path)) {
       if(!field||!object(target)||!Object.hasOwn(target,field)) throw Error('Unknown Studio path '+path);
       target=target[field];
     }
@@ -49,7 +53,7 @@ export function connect(studio,modules,installers) {
     if (typeof fn!=='function'||typeof original(path)!=='function') throw TypeError('Expected Studio function '+path);
     if(entries.has(path))throw Error('Duplicate Studio implementation '+path);
     let branch=root;
-    for(const name of path.split('.')) {
+    for(const name of pathFields(path)) {
       if(!branch.children.has(name))branch.children.set(name,{children:new Map()});
       branch=branch.children.get(name);
     }
@@ -82,7 +86,8 @@ export function inventory(studio) {
     const descriptors=Object.getOwnPropertyDescriptors(value);
     for(const [name,descriptor] of Object.entries(descriptors)){
       if(!descriptor.enumerable||!('value' in descriptor))continue;
-      visit(descriptor.value,path?path+'.'+name:name,ancestors);
+      const field=escapeField(name);
+      visit(descriptor.value,path?path+'.'+field:field,ancestors);
     }
     ancestors.delete(value);
   }
