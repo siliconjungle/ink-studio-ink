@@ -84,4 +84,48 @@ export function workloads(add){
       return s.x+s.y+s.animTime+s.rotation+s.scale+s.overlays.length;
     };
   },128));
+  add(...setup('Animation / camera impulse and handheld motion',K=>{
+    const camera=K.cameraImpulses;
+    const player=camera.create({seed:52,impulses:[camera.preset('crash',{id:'thud',time:.1,
+      source:[2,.4,-1],lever:[.1,.3,.6]})],handheld:[{id:'walk',octaves:4}]});
+    return i=>{
+      const view=player.sample(i%60*dt);
+      return view.translation[1]+view.rotation[2]+view.activeCount;
+    };
+  }));
+  add(...setup('Animation / events across a looping clip',K=>{
+    const clip={dur:1,loop:true,cues:Array.from({length:16},(_,j)=>[j/16,'beat'+j])};
+    return i=>K.anim.animationEvents.between(clip,i*dt,i*dt+.15).length;
+  }));
+  add(...setup('Animation / masked rotation and position blend',K=>{
+    const layer={parts:['head'],values:{head:{rot:[-179,150,-2],pos:[.2,.8,-.1]}}};
+    return i=>{
+      const pose={head:{rot:[179,-80,90],pos:[0,.9,0]}};
+      K.anim.motionLayers.mix(pose,layer,0,(i%60)/60,1);
+      return pose.head.rot[0]+pose.head.pos[1];
+    };
+  }));
+  add(...setup('Animation / authored action tracks',K=>{
+    const options={along:[.7,.15,-.8],gain:.8,d:-1};
+    return i=>{
+      const tracks=K.acts.tracks(K.acts.KINDS[i%K.acts.KINDS.length],options);
+      return tracks['body.pos'][1][1][0]+tracks['body.stretch'][1][1]+tracks['body.rot'][1][1][2];
+    };
+  }));
+  add(...setup('Animation / reaction queue and body gesture',K=>{
+    const player=K.acts.emotes();
+    return i=>{
+      if(i%90===0)player.trigger(i%180===0?'nervous':'proud',{enqueue:true,intensity:.9});
+      const frame=player.update(dt),accent=K.acts.accent(frame);
+      return accent.headTilt+accent.bodyY+(frame?.age||0);
+    };
+  },128));
+  add(...setup('Animation / action clock and impact hold',K=>{
+    let clock=K.acts.clock('chop');
+    return ()=>{
+      if(clock.finished)clock=K.acts.clock('chop');
+      const events=clock.advance(dt);
+      return clock.phase()+clock.hold+events.length;
+    };
+  },256));
 }

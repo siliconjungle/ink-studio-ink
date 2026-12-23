@@ -41,3 +41,12 @@ pub fn spin(duration:f64,bob:f64)->Idle {
         VectorKey{at:duration,value:r.point(376f64,720f64,372f64)}
     ]};
 }
+
+record Leaf {life:f64,vx:f64,vz:f64,phase:f64,size:f64,}
+pub fn leaf_init(direction:f64,seed:f64)->Leaf {
+    return Leaf{life:3.5f64+raised.act_hash(seed,1f64,0f64),
+        vx:direction*(0.15f64+raised.act_hash(seed,2f64,0f64)*0.22f64),
+        vz:(raised.act_hash(seed,3f64,0f64)-0.5f64)*0.14f64,
+        phase:raised.act_hash(seed,4f64,0f64)*r.pi()*2f64,
+        size:0.9f64+raised.act_hash(seed,5f64,0f64)*0.65f64};
+}

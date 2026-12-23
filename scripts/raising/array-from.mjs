@@ -23,41 +23,59 @@ function literal(node){
     if(value!==undefined)return node.operator===ts.SyntaxKind.MinusToken?-value:value;
   }
 }
-function capped(node,env){
-  node=unwrap(node);
-  const value=literal(node);
-  if(value!==undefined)return value<=MAX_WIDTH;
-  if(!ts.isCallExpression(node)||!ts.isPropertyAccessExpression(node.expression)||
-     !global(node.expression.expression,'Math',env))return false;
-  const method=node.expression.name.text,args=node.arguments;
-  if(method==='min')return args.some(x=>capped(x,env));
-  if(method==='max')return args.length>0&&args.every(x=>capped(x,env));
-  return ['floor','trunc','round','ceil'].includes(method)&&args.length===1&&capped(args[0],env);
+// Prove bounds on the original number before applying ToLength. For example,
+// ceil(min(4096.1,n)) is unsafe even though the inner min truncates to 4096.
+function bound(node,env){
+  let budget=64;
+  function visit(node){
+    if(--budget<0)return {max:Infinity};
+    node=unwrap(node);
+    const value=literal(node);
+    if(value!==undefined)return {max:value,fixed:value};
+    if(ts.isIdentifier(node)&&!env.get(node.text)?.tdz){
+      const binding=bindingAt(node);
+      if(binding?.kind==='value'&&binding.expr.end<=node.getStart())return visit(binding.expr);
+    }
+    if(ts.isConditionalExpression(node))
+      return {max:Math.max(visit(node.whenTrue).max,visit(node.whenFalse).max)};
+    if(!ts.isCallExpression(node)||!ts.isPropertyAccessExpression(node.expression)||
+       !global(node.expression.expression,'Math',env))return {max:Infinity};
+    const method=node.expression.name.text,args=node.arguments;
+    if(['min','max'].includes(method)&&args.length){
+      let max=method==='min'?Infinity:-Infinity;
+      for(const arg of args)max=Math[method](max,visit(arg).max);
+      return {max};
+    }
+    if(['floor','trunc','round','ceil'].includes(method)&&args.length===1)
+      return {max:Math[method](visit(args[0]).max)};
+    return {max:Infinity};
+  }
+  return visit(node);
 }
 
 function lengthOf(object,env,{fail,expression,binding}){
   const field=object.properties[0];
-  if(object.properties.length!==1||!field||!ts.isPropertyAssignment(field)||
+  const short=field&&ts.isShorthandPropertyAssignment(field)&&!field.objectAssignmentInitializer;
+  if(object.properties.length!==1||!field||!short&&!ts.isPropertyAssignment(field)||
     (!ts.isIdentifier(field.name)&&!ts.isStringLiteral(field.name))||field.name.text!=='length')
     fail(object,'Expected an array-like object with only an explicit length');
-  const node=unwrap(field.initializer),value=literal(node);
-  if(value!==undefined){
-    const width=Math.max(0,Math.trunc(value));
-    if(width>MAX_WIDTH)fail(node,'Array.from exceeds the fixed-shape limit');
-    return {width,code:String(width)};
-  }
+  const node=unwrap(short?field.name:field.initializer);
   if(ts.isPropertyAccessExpression(node)&&!node.questionDotToken&&node.name.text==='length'){
     const source=expression(node.expression,env),list=shape(source.type);
     if(!list)fail(node,'Length source requires a reviewed list');
-    return {width:list.width,owner:source.code,code:'length('+source.code+')'};
+    return {width:list.width,limit:list.width,owner:source.code,code:'length('+source.code+')'};
   }
-  if(!capped(node,env))fail(node,'Array.from length has no proven upper bound');
-  const size=expression(node,env),i=binding();
+  const proof=bound(node,env),limit=Math.max(0,Math.trunc(proof.max));
+  if(!(limit<=MAX_WIDTH))fail(node,'Array.from length has no proven upper bound');
+  // Validate the normal lexical capture even for a constant shorthand.
+  const size=expression(node,env);
   if(size.type!=='number')fail(node,'Array.from expected a numeric length');
+  if(proof.fixed!==undefined)return {width:limit,limit,code:String(limit)};
+  const i=binding();
   // ToLength rounds toward zero; negative values and NaN produce zero.
   // The bound above excludes positive infinity and u32 overflow.
   const code='u32_from_f64(trunc('+size.code+')).fold(fn('+i+')=>'+i+',fn(unit)=>0)';
-  return {width:null,code};
+  return {width:null,limit,code};
 }
 
 export function arrayFrom(node,env,context){
@@ -67,11 +85,12 @@ export function arrayFrom(node,env,context){
   if(node.expression.questionDotToken||node.questionDotToken||!args.length||args.length>2)
     fail(node,'Array.from requires a source and optional pure callback');
   const source=unwrap(args[0]),idx=binding(),item=binding();
-  let width,owner,values,first;
+  let width,limit,owner,values,first;
   if(ts.isObjectLiteralExpression(source)){
     if(args.length!==2)fail(source,'Array-like holes cannot be materialized as Ink values');
     const size=lengthOf(source,env,context);
     width=size.width;
+    limit=size.limit;
     owner=size.owner;
     first={tdz:true};
     values='buffer_fill('+size.code+',0f64).freeze()';
@@ -79,16 +98,17 @@ export function arrayFrom(node,env,context){
     const input=expression(source,env),list=shape(input.type);
     if(!list)fail(source,'Array.from requires a reviewed list or length');
     width=list.width;
+    limit=width;
     owner=input.code;
     values='('+input.code+')';
     first={type:list.item,code:item};
   }
-  const index={type:'number',code:'f64_from_u32('+idx+')',ordinal:{code:idx,limit:width,owner}};
+  const index={type:'number',code:'f64_from_u32('+idx+')',ordinal:{code:idx,limit,owner}};
   const result=args.length===1?first:callback(args[1],[first,index],env,context);
   if(!result.type||!result.code)fail(node,'Array.from cannot expose an undefined element');
   // Reject nested synthetic expansions of unknown or unbounded total size.
   if(ts.isObjectLiteralExpression(source)){
-    let size=width;
+    let size=limit;
     for(let list=shape(result.type);list;list=shape(list.item)){
       if(size===null||list.width===null||size*list.width>MAX_WIDTH)
         fail(node,'Nested Array.from exceeds the fixed-shape limit');
@@ -105,6 +125,7 @@ export function arrayFrom(node,env,context){
 export function pureCallback(statements,incoming,context){
   const {fail,expression,bindPattern,bindingNames,truth}=context;
   function sequence(steps,env){
+    const reserved=new Set();
     for(const statement of steps){
       if(!ts.isVariableStatement(statement))continue;
       if(!(statement.declarationList.flags&(ts.NodeFlags.Let|ts.NodeFlags.Const)))
@@ -113,6 +134,7 @@ export function pureCallback(statements,incoming,context){
         if(!declaration.initializer)fail(declaration,'Array callback requires an initialized binding');
         for(const name of bindingNames(declaration.name,fail)){
           if(env.has(name))fail(declaration,'Duplicate or shadowed array callback binding '+name);
+          reserved.add(name);
           env.set(name,{tdz:true});
         }
       }
@@ -134,7 +156,7 @@ export function pureCallback(statements,incoming,context){
         const yes=sequence(branch(statement.thenStatement),new Map(env));
         if(statement.elseStatement&&i+1!==steps.length)fail(statement,'Unreachable callback statements');
         const tail=new Map(env);
-        if(!statement.elseStatement)for(const [key,value] of tail)if(value.tdz)tail.delete(key);
+        if(!statement.elseStatement)for(const key of reserved)if(tail.get(key)?.tdz)tail.delete(key);
         const no=sequence(statement.elseStatement?branch(statement.elseStatement):steps.slice(i+1),tail);
         if(yes.type!==no.type)fail(statement,'Array callback branches return different types');
         return {type:yes.type,code:'(if '+truth(condition)+' {'+yes.code+'} else {'+no.code+'})'};

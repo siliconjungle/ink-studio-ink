@@ -48,4 +48,11 @@ for(const kind of [...A.KINDS,'unknown',undefined]){
 }
 for(const o of [undefined,null,{}, {bob:0,dur:0}, {bob:-.25,part:'prop',dur:2.32}])
   compareClips(A.spin(o),B.spin(o));
+for(const direction of [undefined,1,-1,0,.25]){
+  for(const seed of [undefined,0,-0,1,.1,-30,-155.3,12345,2**31,1e17,1e60,NaN,Infinity]){
+    const origin=vec(),a=A.newLeaf(origin,direction,seed),b=B.newLeaf(origin,direction,seed);
+    near(a,b,'seeded leaf '+seed);
+    assert.notEqual(b.origin,origin);
+  }
+}
 report();

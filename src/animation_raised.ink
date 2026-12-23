@@ -5,6 +5,12 @@ import "js_number.ink" as number;
 import "js_math.ink" as numeric;
 import "js_vectors.ink" as vectors;
 
+// KIT.hash
+pub fn act_hash(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
+let web_local_3:f64=number.multiply(numeric.sin(number.add(number.add(number.multiply(web_local_0,f64_from_bits(4638644284321850982)),number.multiply((if number.truthy(web_local_1) {web_local_1} else {f64_from_bits(0)}),f64_from_bits(4644191100581655347))),number.multiply((if number.truthy(web_local_2) {web_local_2} else {f64_from_bits(0)}),f64_from_bits(4634956962126941389)))),f64_from_bits(4676246942254693456));
+return number.subtract(web_local_3,floor(web_local_3));
+}
+
 // KIT.anim.multiplies
 pub fn multiplies(web_local_0:String)->Bool {
 return ((web_local_0=="stretch")||string_find(web_local_0,"scale",0).fold(fn(web_local_1)=>web_local_1==0,fn(unit)=>false));

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node scripts/build-studio.mjs",
-    "test": "npm run verify:raised && node --test --test-concurrency=1 tests/bridge.mjs tests/raising*.mjs tests/geometry-*.mjs tests/physics-*.mjs tests/animation-*.mjs tests/lighting-*.mjs tests/splats-*.mjs",
+    "test": "npm run verify:raised && node --test --test-concurrency=1 tests/bridge.mjs tests/raising*.mjs tests/geometry-*.mjs tests/physics-*.mjs tests/animation-*.mjs tests/lighting-*.mjs tests/splats-*.mjs tests/port*-*.mjs",
     "verify:raised": "node scripts/raising/kernels.mjs --check && node scripts/raising/geometry.mjs --check && node scripts/raising/linked.mjs --check",
     "audit:api": "node scripts/API.mjs",
     "compare:linked": "node scripts/raising/compare.mjs --linked && node scripts/raising/compare.mjs --vectors --linked",

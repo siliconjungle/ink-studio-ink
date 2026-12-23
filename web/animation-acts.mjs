@@ -36,5 +36,10 @@ export function actions(I,anim,load){
       [part+'.pos']:keys.positions.map(k=>[numberValue(k.at),vector(k.value)])
     }});
   }
-  return {poseAt,frames,tracks,clip,spin};
+  function newLeaf(origin,direction=1,seed=NaN){
+    const init=I.leaf_init(direction,seed);
+    return {origin:origin.slice(),life:numberValue(init.life),vx:numberValue(init.vx),vz:numberValue(init.vz),
+      phase:numberValue(init.phase),size:numberValue(init.size),landAt:null};
+  }
+  return {poseAt,frames,tracks,clip,spin,newLeaf};
 }

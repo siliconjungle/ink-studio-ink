@@ -12,6 +12,7 @@ const require=createRequire(import.meta.url);
 const kit=join(dirname(require.resolve('ink-studio')),'src','kit');
 const N='number',S='string';
 const kernels=[
+  ['k0-math.js','hash','act_hash',[N,N,N]],
   ['kh-animate.js','anim.multiplies','multiplies',[S]],
   ['kh-animate.js','anim.shortAngle','short_angle',[N,N]],
   ['kh-animate.js','anim.wave','wave',[N,N,N,N]],
