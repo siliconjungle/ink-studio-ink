@@ -2,6 +2,8 @@ import {numberValue as num} from './numeric-values.mjs';
 import {point,xyz} from './geometry-values.mjs';
 import {flowMethods} from './portworld-flow.mjs';
 import {durability} from './portworld-durability.mjs';
+import {acousticRoutes} from './portworld-acoustic.mjs';
+import {events} from './portworld-events.mjs';
 
 const check=(ok,message)=>{if(!ok)throw Error(message)};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -28,7 +30,8 @@ export function install({ink,provide,original}){
     return I.allowed(names,keys.filter(k=>typeof k==='string'));
   }
   publish('data',{vector,safeKey,id});
-  publish('enclosedFlow',flowMethods(I));
+  publish('committedEvents',events(I,{original,check,record,id}),['stream','context','read']);
+  publish('enclosedFlow',flowMethods(I),['air','exchange']);
   const unitTolerance=n=>nonnegative(n)&&I.ordered(n,1);
   const norm=v=>num(I.norm(Array.from(v,x=>+x)));
   function solveVector(v,n,label){
@@ -56,7 +59,38 @@ export function install({ink,provide,original}){
       }
     };
   }
-  publish('directSolvers',{norm,vector:solveVector,tolerance:nonnegative,unitTolerance,controls});
+  function solve(method,system,options){
+    const {absoluteTolerance:absolute=0,relativeTolerance:relative=1e-10,maxWork:limit=40000000}=options;
+    check(nonnegative(absolute)&&unitTolerance(relative)&&Number.isSafeInteger(limit)&&I.inside(limit,1,250000000),
+      'Invalid solve tolerances or work limit');
+    const {pivotTolerance:pivot=1e-14}=options;
+    check(unitTolerance(pivot),'Invalid pivot tolerance');
+    const run=system.band?I.banded:I.dense;
+    const {x,status,used,steps,swaps,absolute:error,relative:ratio,threshold,row,signed}=run(system,{absolute,relative,limit,pivot});
+    const converged=status==='converged';
+    const residual=converged||status==='residual'?
+      {absolute:error,relative:ratio<0?null:ratio,threshold:num(threshold),row,signed}:null;
+    return {method,size:system.b.length,status,converged,solution:x.length?Float64Array.from(x):null,residual,
+      work:{used,limit,steps,pivotSwaps:swaps}};
+  }
+  function dense(matrix,b,options={}){
+    const n=b?.length;
+    check(Number.isSafeInteger(n)&&I.inside(n,1,512)&&Array.isArray(matrix)&&matrix.length===n,
+      'Dense solve requires a square matrix of up to 512 rows');
+    solveVector(b,n,'right-hand side');
+    for(const row of matrix)solveVector(row,n,'dense row');
+    return solve('dense',{a:matrix.flatMap(row=>Array.from(row)),b:Array.from(b),lower:[],upper:[],band:false},options);
+  }
+  function tridiagonal(matrix,b,options={}){
+    const n=b?.length;
+    check(Number.isSafeInteger(n)&&I.inside(n,1,65536),'Tridiagonal solve supports 1–65536 rows');
+    solveVector(b,n,'right-hand side');
+    const lower=solveVector(matrix?.lower,n-1,'lower diagonal');
+    const diagonal=solveVector(matrix?.diagonal,n,'main diagonal');
+    const upper=solveVector(matrix?.upper,n-1,'upper diagonal');
+    return solve('tridiagonal',{a:Array.from(diagonal),b:Array.from(b),lower:Array.from(lower),upper:Array.from(upper),band:true},options);
+  }
+  publish('directSolvers',{norm,vector:solveVector,tolerance:nonnegative,unitTolerance,controls,dense,tridiagonal});
   function interval(time,dt){
     const end=typeof time==='number'&&typeof dt==='number'?I.interval(time,dt):-1;
     check(end>=0,'Invalid boundary time interval');
@@ -81,42 +115,10 @@ export function install({ink,provide,original}){
         'Boundary signal keys must be finite and strictly increasing');
       return {time:row.time,value:row.value};
     });
-    const sums=new Float64Array(rows.length),linear=interpolation==='linear',hold=outside==='hold';
-    for(let i=1;i<rows.length;i++){
-      sums[i]=num(I.primitive(rows[i].time,rows[i-1],rows[i],linear,sums[i-1]));
-      check(finite(sums[i]),'Boundary signal integral exceeded numeric range');
-    }
-    const first=rows[0],last=rows.at(-1);
-    function index(t){
-      let a=0,b=rows.length;
-      while(b-a>1){
-        const mid=(a+b)>>1;
-        if(rows[mid].time<=t)a=mid;
-        else b=mid;
-      }
-      return a;
-    }
-    function primitive(t){
-      if(t<first.time)return hold?num(I.constant_area(first.time,+t,first.value)):0;
-      if(t>last.time)return hold?num(I.primitive(+t,last,last,false,sums.at(-1))):sums.at(-1);
-      const i=index(t);
-      return num(I.primitive(+t,rows[i],rows[i+1]??last,linear&&i<rows.length-1,sums[i]));
-    }
-    function value(t){
-      if(t<first.time)return hold?first.value:0;
-      if(t>last.time)return hold?last.value:0;
-      const i=index(t);
-      return num(I.sample(+t,rows[i],rows[i+1]??last,linear&&i<rows.length-1));
-    }
-    function integral(a,b){
-      if(b<=first.time)return hold?num(I.constant_area(+a,+b,first.value)):0;
-      if(a>=last.time)return hold?num(I.constant_area(+a,+b,last.value)):0;
-      const i=index(a);
-      if(a>=first.time&&rows[i+1]&&b<=rows[i+1].time)
-        return num(I.constant_area(+a,+b,linear?value(num(I.midpoint(+a,+b))):rows[i].value));
-      return num(I.difference(primitive(a),primitive(b)));
-    }
-    return {value,integral};
+    const linear=interpolation==='linear',sums=I.prefix(rows,linear).map(num);
+    check(sums.every(finite),'Boundary signal integral exceeded numeric range');
+    const tape={keys:rows,sums,linear,hold:outside==='hold'};
+    return {value:t=>num(I.value_at(tape,+t)),integral:(a,b)=>num(I.integral(tape,+a,+b))};
   }
   publish('boundarySignals',{fields,finite,nonnegative,positive,interval,tape});
 
@@ -135,14 +137,13 @@ export function install({ink,provide,original}){
   }
   const zone=(p,box)=>!box||p.every((x,i)=>I.inside(+x,+box.min[i],+box.max[i]));
   function regions(source,p,base=0){
-    let result=base;
-    for(const row of source)if(zone(p,row.bounds))result=row.value;
-    return result;
+    const entries=Array.from(source),index=I.last_region(entries.map(row=>zone(p,row.bounds)));
+    return index===entries.length?base:entries[index].value;
   }
   publish('fields',{bounds,patchList,zone,regions});
 
   const zero=[0,0,0],bounded=(x,lo,hi)=>finite(x)&&I.inside(x,lo,hi);
-  publish('durability',durability(I,{original,check,record,fields,bounded,finite,vector}),['checkStructure','checkWear']);
+  publish('durability',durability(I,{check,record,fields,bounded,finite,vector}),['beam']);
   const acousticPoint=p=>vector(p)&&p.every(x=>bounded(x,-1e6,1e6));
   const spectrum=(v,max)=>vector(v)&&v.every(x=>bounded(x,0,max));
   const gain=db=>num(I.amplitude(db));
@@ -226,12 +227,21 @@ export function install({ink,provide,original}){
     }
     return {geometry,cells,nodes,portals,locate,rooms:rooms.length};
   }
-  publish('acousticPropagation',{point:acousticPoint,materials,openingStyle,compile});
+  const propagation=acousticRoutes(I,{check,bounded,finite});
+  publish('acousticPropagation',{point:acousticPoint,materials,openingStyle,compile,propagation},['compile','propagation']);
 
   const format='ink-studio/contact-sample';
   const tangent=(v,n)=>unpack(I.tangent(point(v),point(n)));
   const convert=(v,dt,inverse)=>unpack(I.convert(point(v),dt,inverse));
-  function sample(row,{time=original('KIT.world.timedEvents.timeOf')(row),sample,fraction}={}){
+  const eventFormat='ink-studio/event-time';
+  function timeOf(timing){
+    if(timing?.format!==eventFormat)return undefined;
+    const {time,deliveryTime=time,sample=0,fraction=0}=timing;
+    check(record(timing)&&[time,deliveryTime,sample,fraction].every(x=>typeof x==='number')&&
+      I.stamp(time,deliveryTime,sample,fraction),'Invalid timed event');
+    return time;
+  }
+  function sample(row,{time=timeOf(row?.timing),sample,fraction}={}){
     const {kind,point:p,normal:axis,slip=zero,impulse,force,interval,source,target,track,phase='contact',
       pointBasis='authored',forceBasis='interval-average'}=row??{};
     const length=vector(axis)?num(I.magnitude(point(axis))):0;
@@ -246,9 +256,17 @@ export function install({ink,provide,original}){
     const measured=impulse??convert(force,interval,false),load=force??convert(impulse,interval,true);
     check(vector(measured)&&vector(load)&&vector(velocity)&&measured.every((x,i)=>I.consistent(x,load[i],interval)),
       'Contact impulse and average force disagree');
-    return original('KIT.world.timedEvents.at')(time,{format,version:1,kind,phase,point:p,normal,slip:velocity,
-      impulse:measured,force:load,interval,pointBasis,forceBasis,...(source!==undefined&&{source}),
-      ...(target!==undefined&&{target}),...(track!==undefined&&{track})},{sample,fraction});
+    const timing={format:eventFormat,time,...(sample!==undefined&&{sample}),...(fraction!==undefined&&{fraction})};
+    // Copy vectors before registering the immutable result in Studio's private WeakSet.
+    const copy=(v,key)=>Array.from(v,(x,i)=>{
+      check(finite(x),'$.'+key+'['+i+']: expected finite JSON data');
+      return x;
+    });
+    const result={format,version:1,kind,phase,point:copy(p,'point'),normal,slip:velocity,
+      impulse:copy(measured,'impulse'),force:copy(load,'force'),interval,pointBasis,forceBasis,
+      ...(source!==undefined&&{source}),...(target!==undefined&&{target}),...(track!==undefined&&{track}),timing};
+    timeOf(timing);
+    return original('KIT.procedural.data.freeze')(result);
   }
   function impactTrack(row,{duration=0}={}){
     const hit=sample(row);

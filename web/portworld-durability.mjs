@@ -3,9 +3,13 @@ import {numberValue as num} from './numeric-values.mjs';
 
 const unpack=v=>xyz(v).map(num);
 const plain=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,num(value)]));
-export function durability(I,{original,check,record,fields,bounded,finite,vector}){
+export function durability(I,{check,record,fields,bounded,finite,vector}){
   const zero=[0,0,0],tracker=()=>I.tracker();
-  const structural=(name,value)=>original('KIT.authoring.physicalMaterials.checkStructural')(name,value,false);
+  function structural(name,value){
+    const fatigue=name==='fatigue',keys=fatigue?['endurance','life','exponent']:['yield','creep','limit'];
+    check(fields(value,keys)&&keys.every(key=>typeof value[key]==='number')&&
+      I.structural(fatigue,...keys.map(key=>value[key])),'Invalid structural material '+name);
+  }
   function checkStructure(spec){
     check(fields(spec,['axis','sections','bearings','fatigue','plastic'])&&[0,1,2].includes(spec.axis??0)&&
       Number.isSafeInteger(spec.sections??8)&&bounded(spec.sections??8,2,12)&&

@@ -2,7 +2,7 @@
 import {point as p,xyz} from './geometry-values.mjs';
 import {numberValue} from './numeric-values.mjs';
 const unpack=v=>xyz(v).map(numberValue);
-export function media(I,opticalMaterials,areas){
+export function media(I,opticalMaterials,areas,shared={}){
   const dot=(a,b)=>numberValue(I.dot(p(a),p(b)));
   function checkedDensity(value){
     if(typeof value!=='number'||!I.density(value))throw new RangeError('Volume density must be nonnegative');
@@ -272,5 +272,6 @@ export function media(I,opticalMaterials,areas){
     };
   }
 
+  Object.assign(shared,{common,spotWeight});
   return {fog,sphere,box,shaft,ripple:field,ringSampler,volumeHistory:history,occluder,addLocalLight:addLocal};
 }

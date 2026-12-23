@@ -38,3 +38,35 @@ raise('weight','radius,dx,dy,opacity',stage('weight').replace('clamp(', 'bound('
   .replace('bound(radius + 1 - Math.hypot(dx,dy), 0, 1)','Math.min(1,Math.max(0,radius + 1 - Math.hypot(dx,dy)))')
   .replace('(alpha?.[q] ?? 255)','opacity'));
 writeFileSync(new URL('src/portlens_scalar.ink',root),out.join('\n')+'\n');
+
+// Specialize the pinned raster arithmetic with fixed record shapes. Keep
+// Uint8Array storage, callbacks and cache identity outside the pure functions.
+const headers=out.slice(0,4);
+headers[1]='module StudioLensProject;';
+function kernel(name,types,source){
+  const tree=ts.createSourceFile(name+'.js','const f='+source+';',ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  if(tree.parseDiagnostics.length)throw Error('Bad light kernel '+name);
+  headers.push(emitScalarInk(tree.statements[0].declarationList.declarations[0].initializer,name,{types}).source);
+}
+const rgba='{r:number,g:number,b:number,a:number}';
+const cookie=initializers('light-cookies');
+const blend=initializers('frame-composite');
+kernel('overlay',[rgba,rgba],`(base,source)=>{
+  const amount=1;
+  const remaining=${blend('remaining').replace('source[3]','source.a')};
+  const a=Math.round(base.a*remaining+source.a);
+  ${['r','g','b'].map(c=>'const '+c+'=Math.min(a,Math.round(Math.round(base.'+c+'*base.a/255)*remaining+source.'+c+'));').join('\n')}
+  return {r:a?Math.round(r*255/a):0,g:a?Math.round(g*255/a):0,b:a?Math.round(b*255/a):0,a};
+}`);
+kernel('orientation',['{roll:number,angle:number}'],`({roll,angle})=>{
+  const radians=Math.PI/180;
+  return {s:${cookie('s')},c:${cookie('c')},scale:${cookie('scale')}};
+}`);
+kernel('rotateUV',['{s:number,c:number,scale:number}','{width:number,height:number}','number','number'],
+  '({s,c,scale},{width,height},right,vertical)=>({u:((right*c+vertical*s)*scale*height)/width,v:(right*s-vertical*c)*scale})');
+kernel('maskPixel',[rgba],`({r,g,b,a})=>{
+  const alpha=a/255;
+  return {r:Math.round(r*alpha),g:Math.round(g*alpha),b:Math.round(b*alpha),a:255};
+}`);
+kernel('phase',['number','number'],initializers('volume-light')('phase'));
+writeFileSync(new URL('src/portlens_project.ink',root),headers.join('\n')+'\n');
