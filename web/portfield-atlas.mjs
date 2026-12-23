@@ -213,5 +213,5 @@ export function installAtlas(I,R,provide){
       }
       return {value:asset.composite(time,options)};
     };
-  },{partial:true}); // Branded layered assets retain their own composite callback.
+  }); // Branded layered assets supply a caller-owned composite callback.
 }

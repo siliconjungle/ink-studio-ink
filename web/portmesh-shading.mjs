@@ -1,6 +1,7 @@
 import {point,xyz} from './geometry-values.mjs';
 
-export function shading(I,topology,inspect,freeze,triangulate2D,read){
+export function shading(I,topology,docs,freeze,read){
+  const {inspect,trianglesOf}=docs;
   const index=rows=>new Map(rows.map(row=>[row.id,row]));
   const area=points=>xyz(I.polygon(points.map(point),point(points[0])));
   const direction=value=>xyz(I.direction(point(value)));
@@ -86,7 +87,7 @@ export function shading(I,topology,inspect,freeze,triangulate2D,read){
   }
 
   function inspectShading(source) {
-    const doc = topology.create(source), vertices = index(doc.vertices), edges = inspect(doc).edges;
+    const doc = docs.read(source), vertices = index(doc.vertices), edges = inspect(doc).edges;
     const normal = resolve(doc, edges, vertices), defaultSmooth = doc.shading?.smooth ?? false;
     const groups = faceGroups(doc), membership = new Map();
     for (const [face,group] of groups) {
@@ -106,26 +107,6 @@ export function shading(I,topology,inspect,freeze,triangulate2D,read){
       }) });
   }
 
-  // The document builder has already checked winding, simplicity and diagonals.
-  function* trianglesOf(doc,vertices){
-    for(const face of doc.faces){
-      const ring=face.corners;
-      if(ring.length===3){
-        yield {face,local:[0,1,2]};
-      }else if(face.diagonal){
-        const start=ring.findIndex(c=>c.id===face.diagonal[0]);
-        const [a,b,c,d]=[0,1,2,3].map(i=>(start+i)%4);
-        yield {face,local:[a,b,c]};
-        yield {face,local:[a,c,d]};
-      }else{
-        const points=ring.map(c=>point(vertices.get(c.vertex).position.map(Math.fround)));
-        const projected=I.project(points,points[0]);
-        const uv=projected.points.map(({x,y})=>[x,y]);
-        for(const local of triangulate2D(uv,{retainBoundary:true}))
-          yield {face,local:projected.reverse?local.reverse():local};
-      }
-    }
-  }
   const neutral=[1,1,1,1],midpoint=[.5,.5,.5,1],clear=[0,0,0,0];
   function stream(attributes,mode,blank){
     const tint=read({attributes});
@@ -139,7 +120,7 @@ export function shading(I,topology,inspect,freeze,triangulate2D,read){
     return Object.keys(corner.attributes??{}).filter(key=>/^uv\/[1-9]\d*$/.test(key)&&+key.slice(3)<=31).map(key=>+key.slice(3));
   }
   function triangulate(source){
-    const doc=topology.create(source),vertices=index(doc.vertices);
+    const doc=docs.read(source),vertices=index(doc.vertices);
     const directions=resolve(doc,inspect(doc).edges,vertices);
     const positions = [], uvs = [], normals = [], indices = [], materials = [], faceMaterials = [], triangleSources = [];
     const sets=new Set(doc.faces.flatMap(row=>setsOf(row.corners[0])));

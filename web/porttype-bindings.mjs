@@ -2,6 +2,25 @@ import {point,xyz} from './geometry-values.mjs';
 
 export function bindings(I,prepare,load){
   const valid=new WeakSet(),maxStyles=16;
+  const plainFrames=new WeakSet();
+  function bindFrames(world,frames){
+    const previous=world.splatFootprints;
+    // A fresh all-zero style layout has no provider-specific styles to prepare.
+    if(!previous||(plainFrames.has(previous)&&previous.indices.length===world.count&&
+        previous.indices.every(value=>value===0))){
+      if(!frames.every(v=>Number.isFinite(v)&&I.within(v,-1e6,1e6)))
+        throw new RangeError('Splat footprint: frames need six finite world-space axis components per row');
+      const layout=Object.freeze({version:1,styles:previous?.styles??Object.freeze([]),
+        indices:previous?.indices??new Uint16Array(world.count),frames:frames.slice()});
+      plainFrames.add(layout);
+      world.splatFootprints=layout;
+    }else if(previous.indices.length===world.count)load('SplatFootprints.setFrames')(world,frames);
+    else{
+      const ids=new Uint16Array(world.count);
+      ids.set(previous.indices);
+      world.splatFootprints=load('SplatFootprints.layout')(world.count,previous.styles??[],ids,frames);
+    }
+  }
   function layout(count, settings, indices, anchors, restFrames) {
     if (!Number.isSafeInteger(count)||!Array.isArray(settings)||!(indices instanceof Uint16Array)||
         !(anchors instanceof Float32Array)||!(restFrames instanceof Float32Array)||
@@ -106,14 +125,8 @@ export function bindings(I,prepare,load){
         indices[i] = id;
       }
     }
-    const next = layout(world.count, settings, indices, anchors, restFrames),
-      b = world.splatFootprints;
-    if (b && b.indices.length === world.count) load('SplatFootprints.setFrames')(world, frames);
-    else {
-      const ids = new Uint16Array(world.count);
-      if (b) ids.set(b.indices);
-      world.splatFootprints = load('SplatFootprints.layout')(world.count, b?.styles ?? [], ids, frames);
-    }
+    const next=layout(world.count,settings,indices,anchors,restFrames);
+    bindFrames(world,frames);
     world.engraving = next;
     return id;
   }

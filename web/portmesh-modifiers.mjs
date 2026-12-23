@@ -1,10 +1,11 @@
+import {limitSurface} from './portmesh-limit.mjs';
 import {point as pack,xyz as unpack} from './geometry-values.mjs';
 import {record,context,crossesWinding,pair,subdivision} from './portmesh-subdivision.mjs';
 
-export function modifiers(I,topology,meshes,K){
+export function modifiers(I,topology,meshes,K,readDocument){
   // Studio tracks immutable documents in a private WeakSet shared with its editors.
   const {clone,freeze}=K.procedural.data;
-  const {run,subdivide}=subdivision(I,topology);
+  const {run,subdivide}=subdivision(I,topology,readDocument);
   const point=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(Number.isFinite);
   const area=points=>I.polygon(points.map(pack),pack(points[0]));
   function unit(v,label){
@@ -334,5 +335,5 @@ export function modifiers(I,topology,meshes,K){
         output: current, canApply, stages, remaining: remaining.map(row => row.id) } });
   }
 
-  return {modifierStack,updateModifier,evaluateModifiers,subdivide};
+  return {modifierStack,updateModifier,evaluateModifiers,subdivide,queryLimitSurface:limitSurface(I,topology,readDocument,run,freeze)};
 }

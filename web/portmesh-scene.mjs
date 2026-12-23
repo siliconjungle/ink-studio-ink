@@ -1,21 +1,11 @@
+import {resolve,layout,channel} from './portmesh-layout.mjs';
 import {creation} from './portmesh-create.mjs';
-import {point,xyz} from './geometry-values.mjs';
+import {point,xyz,axes,bounds as unpackBounds} from './geometry-values.mjs';
 import {pair} from './portmesh-surface.mjs';
 
 export function scene(I,api,Sprite,Mips,simulation){
   const rayQueries=new WeakMap();
   const state=Symbol.for('ink-studio.sceneMesh');
-  const channels = ['pigment','normal','metallicRoughness','emission','decal','bake','masks'];
-  const layout = n => Number.isSafeInteger(n) && n>=0 && n<=31;
-  const channel = id => typeof id==='string' &&
-    (channels.includes(id) || /^mask\/[a-z0-9][a-z0-9_-]{0,63}$/.test(id));
-  function resolve(value, id = 0) {
-    if (layout(id)) return id;
-    if (!channel(id)) throw new TypeError('Choose a UV set number or a bound material channel');
-    return value?.[id] ??
-      (id.startsWith('mask/') ? value?.masks ?? value?.bake : ['normal','metallicRoughness','emission','masks'].includes(id) ? value?.bake : 0) ?? 0;
-  }
-
   const array = value => Array.isArray(value) || ArrayBuffer.isView(value) && !(value instanceof DataView);
   const name = value => typeof value === 'string' && Boolean(value.trim());
   const unit = n => Number.isFinite(n) && I.unit(n);
@@ -45,15 +35,15 @@ export function scene(I,api,Sprite,Mips,simulation){
     }
     return result;
   }
-  function bounds(positions){
-    let min=vertex(positions,0),max=min;
-    for(let i=1;i<positions.length/3;i++){
-      const p=vertex(positions,i);
-      min=I.lower(min,p);
-      max=I.upper(max,p);
+  function poseBox(positions){
+    let box={min:vertex(positions,0),max:vertex(positions,0)};
+    for(let start=0;start<positions.length;start+=3072){
+      const count=Math.min(1024,(positions.length-start)/3);
+      box=I.poseBounds(Array.from({length:count},(_,i)=>vertex(positions,start/3+i)),box);
     }
-    return {min:xyz(min),max:xyz(max)};
+    return box;
   }
+  const bounds=positions=>unpackBounds(poseBox(positions));
   function read(mesh) {
     if (!mesh?.[state]) throw new TypeError('Use SceneMeshes.create for indexed scene geometry');
     return mesh[state];
@@ -80,9 +70,10 @@ export function scene(I,api,Sprite,Mips,simulation){
     }
     if (data.authoredNormals) data.layer.cornerNormals = drawNormals(data.authoredNormals, data.drawIndices, data.rest, positions);
     Sprite.markGeometryDirty(data.layer);
-    data.positions = positions;
-    data.bounds = bounds(positions);
-    data.revision++;
+    const next=I.nextPose(poseBox(positions),data.revision);
+    data.positions=positions;
+    data.bounds=unpackBounds(next.bounds);
+    data.revision=next.revision;
     return mesh;
   }
 
@@ -176,28 +167,26 @@ export function scene(I,api,Sprite,Mips,simulation){
       if (!Array.isArray(pairs) || !pairs.length || pairs.length>4 || !pairs.every(pair=>
         Array.isArray(pair) && pair.length===2 && Number.isSafeInteger(pair[0]) && pair[0]>=0 && unit(pair[1])))
         throw new RangeError('Mesh skin weights need one to four [bone, weight] pairs');
-      const total=pairs.reduce((sum,[bone,weight])=>{
-        lastBone=Math.max(lastBone,bone);
-        return sum+weight;
-      },0);
-      if (!total) throw new RangeError('Mesh skin weights need a positive sum');
-      return pairs.map(([bone,weight])=>[bone*12,I.normalized(weight,total)]);
+      const bound=I.bindWeights(pairs.map(pair),lastBone);
+      lastBone=bound.last;
+      if(!bound.valid)throw new RangeError('Mesh skin weights need a positive sum');
+      return bound.influences;
     });
     const positions=new Float32Array(rest.length);
     return Object.freeze({mesh,pose(matrices,shape) {
       if (!array(matrices) || matrices.length%12 || matrices.length<(lastBone+1)*12 || !every(matrices,Number.isFinite))
         throw new RangeError('Mesh skinning needs a finite twelve-value matrix per bone');
       const base=shape===undefined ? rest : positionsOf(shape,rest.length);
-      for (const [i,row] of weights.entries()) {
-        const p=i*3, v=vertex(base,i);
-        for (let k=0;k<3;k++) {
-          let next=0;
-          for (const [bone,weight] of row) {
-            const at=bone+k*3;
-            next=I.influence(next,weight,point([matrices[at],matrices[at+1],matrices[at+2]]),v,matrices[bone+9+k]);
+      const transforms=new Map();
+      for(const [i,row] of weights.entries()){
+        const samples=row.map(({bone,weight})=>{
+          if(!transforms.has(bone)){
+            const values=Array.from({length:12},(_,j)=>matrices[bone+j]);
+            transforms.set(bone,{axes:axes(values),offset:point(values.slice(9))});
           }
-          positions[p+k]=next;
-        }
+          return {...transforms.get(bone),weight};
+        });
+        positions.set(xyz(I.deform(vertex(base,i),samples)),3*i);
       }
       return pose(mesh,positions);
     }});
@@ -396,6 +385,23 @@ export function scene(I,api,Sprite,Mips,simulation){
     return {anchors, points:Float32Array.from(points), uvs:Float32Array.from(texture), triangles:Uint32Array.from(triangles)};
   }
 
+  // Direct views and typed-array snapshots are host ABI operations. Pose
+  // transitions and draw/source remapping are owned by nextPose and drawPlan.
+  const revision=mesh=>read(mesh).revision;
+  const layer=mesh=>read(mesh).layer;
+  const valid=mesh=>Boolean(mesh?.[state]);
+  function geometry(mesh){
+    const {positions,indices}=read(mesh);
+    return {positions:positions.slice(),indices:indices.slice()};
+  }
+  function sceneBounds(mesh){
+    const {min,max}=read(mesh).bounds;
+    return {min:min.slice(),max:max.slice()};
+  }
+  function sourceTriangle(mesh,triangle){
+    const {drawTriangles}=read(mesh);
+    if(Number.isSafeInteger(triangle)&&I.index(triangle,drawTriangles.length))return drawTriangles[triangle];
+  }
   const build=creation(I,{Sprite,Mips,simulation,pose,read,state,array,every,name,unit,positionsOf,bounds,resolve,layout,channel});
-  return {...build,uvAnchors,inspectUV,channelUV,clipUV,sampleProjection,pose,withPose,skin,trianglePigment,intersect,projector,rayQuery};
+  return {...build,revision,valid,layer,geometry,bounds:sceneBounds,sourceTriangle,uvAnchors,inspectUV,channelUV,clipUV,sampleProjection,pose,withPose,skin,trianglePigment,intersect,projector,rayQuery};
 }

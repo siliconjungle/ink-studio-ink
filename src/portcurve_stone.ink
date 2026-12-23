@@ -3,6 +3,7 @@ module StudioCurvestone;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portcurve_shared.ink" as fields;
 // Math.hypot(v0,v1,v2)
 pub fn basisExpr1(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.hypot_all([web_local_0,web_local_1,web_local_2]);
@@ -839,3 +840,4 @@ return [web_local_0,number.add(web_local_1,number.multiply(number.multiply(web_l
 pub fn pebblesExpr14(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return number.add(numeric.atan2(web_local_0,web_local_1),number.multiply(number.subtract(web_local_2,f64_from_bits(4602678819172646912)),f64_from_bits(4605380978949069210)));
 }
+pub fn texture(scale:f64,octaves:u32,x:f64,y:f64,z:f64)->f64 {return fields.texture(scale,octaves,x,y,z);}

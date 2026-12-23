@@ -1,4 +1,4 @@
-import {point} from './geometry-values.mjs';
+import {point,xyz} from './geometry-values.mjs';
 
 export function screenPrint(I,{shapes,channels}){
   const prepared = new WeakSet(),
@@ -95,8 +95,7 @@ export function screenPrint(I,{shapes,channels}){
         lighting: number(lighting, 0, 1, 'lighting')
       };
     if (!Number.isInteger(seed)) throw new RangeError('Screen print: seed must be uint32');
-    p.plates = Object.freeze(
-      plates
+    const parsed=plates
         .map((raw, index) => {
           record(
             raw,
@@ -170,10 +169,12 @@ export function screenPrint(I,{shapes,channels}){
             enabled,
             index
           });
-        })
-        .sort((a, b) => a.order - b.order || a.index - b.index)
-        .map(({ index, ...p }) => Object.freeze(p))
-    );
+        });
+    const order=I.plateOrder(parsed.map(q=>q.order));
+    p.plates=Object.freeze(order.map(i=>{
+      const {index,...plate}=parsed[i];
+      return Object.freeze(plate);
+    }));
     Object.freeze(p);
     prepared.add(p);
     cache.set(value, p);
@@ -196,17 +197,21 @@ export function screenPrint(I,{shapes,channels}){
     number(footprint,0,1e6,'footprint');
     return I.mark(shapes.indexOf(shape),u,v,area,footprint);
   }
+  const recipes=new WeakMap();
+  function recipe(p){
+    if(!recipes.has(p))recipes.set(p,{...p,paper:point(p.paper),plates:p.plates.map(q=>({
+      ...q,channel:channels.indexOf(q.channel),shape:shapes.indexOf(q.shape),lo:q.range[0],hi:q.range[1],
+      u:q.offset[0],v:q.offset[1],ink:point(q.ink),over:q.blend==='overprint'
+    }))});
+    return recipes.get(p);
+  }
   function separate(definition,rgb,{light=1}={}){
     const p=prepare(definition);
     if(!p)return [];
     const color=vector(rgb,3,0,1,'sample color');
     number(light,0,1,'lighting');
-    const c=point(color.map((v,i)=>I.expose(v,p.paper[i],p.exposure,p.lighting,light)));
-    return p.plates.map(plate=>{
-      const value=I.channel(c,p.blackGeneration,channels.indexOf(plate.channel));
-      const area=I.area(value,p.contrast,plate.invert,...plate.range,plate.gamma,plate.gain,p.dotGain);
-      return {id:plate.id,area:plate.enabled?area:0,plate};
-    });
+    const areas=I.separate(recipe(p),point(color),light);
+    return p.plates.map((plate,i)=>({id:plate.id,area:areas[i],plate}));
   }
   function shade(definition,uv,rgb,{footprint=0,screen,light=1}={}){
     const p=prepare(definition);
@@ -220,16 +225,9 @@ export function screenPrint(I,{shapes,channels}){
       uv=vector(screen,2,-1e6,1e6,'pixel coordinate');
       footprint=1;
     }
-    const plates=separate(p,rgb.map(v=>I.illuminate(v,p.lighting,light)));
-    const [x,y]=uv.map(v=>I.divide(v,p.spacing)),width=I.divide(footprint,p.spacing);
-    const grain=I.grain(x,y,p.grainScale,p.seed,width,p.grain);
-    let result=p.paper.map(v=>I.product(v,grain));
-    for(const {area,plate:q} of plates){
-      const pos=I.plate(x,y,q.angle,q.frequency,...q.offset,width);
-      const a=mark(q.shape,pos.x,pos.y,area,pos.z);
-      result=result.map((v,i)=>I.blend(v,p.paper[i],q.ink[i],a,q.opacity,q.blend==='overprint'));
-    }
-    return result.map((v,i)=>I.clamp(I.mix(rgb[i],v,p.strength)));
+    const {result,error}=I.printColor(recipe(p),point(rgb),uv[0],uv[1],footprint,light);
+    if(error)throw new RangeError('Screen print: invalid '+(error===1?'screen coordinate':'footprint'));
+    return xyz(result);
   }
   function pack(definition){
     const p=prepare(definition);

@@ -1,3 +1,4 @@
+import {budgetService} from './portfield-budget.mjs';
 import {atlas,installAtlas} from './portfield-atlas.mjs';
 import {numberValue} from './numeric-values.mjs';
 // Storage, validation and graph signatures follow paq-raster-core/layers/ports.
@@ -426,9 +427,9 @@ export function raster(I,O,budgetService,A){
   return Object.assign(R,{blend,mix,stack,spriteLayer,spriteStack});
 }
 
-export function installRaster({ink,provide,original}){
+export function installRaster({ink,provide}){
   const A=ink('portfield_atlas');
-  const R=raster(ink('portfield_raster'),ink('portfield_ops'),()=>original('KIT.sprite.scanlineBudget'),A);
+  const R=raster(ink('portfield_raster'),ink('portfield_ops'),()=>budgetService(ink('portfield_budget')),A);
   installAtlas(A,R,provide);
   const prefix='KIT.procedural.raster.';
   const run={
@@ -437,7 +438,7 @@ export function installRaster({ink,provide,original}){
     mix:p=>R.mix(p.source,p.edited,p.mask,p.options)
   };
   for(const [name,fn] of Object.entries(R)){
-    provide(prefix+name,fn,{partial:name==='spriteLayer'});
+    provide(prefix+name,fn);
     if(['rgbaReader','stack','spriteLayer','pack','planPack'].includes(name))continue;
     const action=run[name]??(({source,options})=>fn(source,options));
     provide(prefix+'operations.raster%2E'+name+'.run',p=>({value:action(p)}));
@@ -446,6 +447,6 @@ export function installRaster({ink,provide,original}){
     provide(prefix+'operations.raster%2E'+ordering+'.run',({width,height,layers,options})=>
       R.stack({...options,width,height,layers,ordering}));
   provide(prefix+'operations.raster%2EspriteLayer.run',({width,height,sprites,options},{time})=>
-    R.spriteLayer({time,...options,width,height,sprites}),{partial:true});
+    R.spriteLayer({time,...options,width,height,sprites}));
   return R;
 }

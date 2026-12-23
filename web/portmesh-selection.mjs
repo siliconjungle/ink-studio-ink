@@ -1,6 +1,7 @@
-import {point,xyz} from './geometry-values.mjs';
+import {pair} from './portmesh-surface.mjs';
+import {point} from './geometry-values.mjs';
 
-export function selection(I,topology){
+export function selection(I,topology,document){
   const isMeshSmoothingGroup=id=>typeof id==='string'&&!!id.trim()||Number.isSafeInteger(id)&&id>=0;
   function read(region, w, h) {
     if (!region || Object.getPrototypeOf(region) !== Object.prototype ||
@@ -30,7 +31,6 @@ export function selection(I,topology){
   const modes = ['loop', 'ring', 'boundary', 'island', 'open-edges', 'normal-patch'];
   const filterKeys = ['materials', 'smoothingGroups', 'seam', 'crease', 'visibility', 'backfaces', 'facing'];
   const degreeRange = n => Number.isFinite(n) && I.validDegrees(n);
-  const withinAngle = (a, b, cosine) => I.nearAxis(I.axisDot(a,b),cosine);
   const graphs = new WeakMap();
   const record = (value, keys) => !!value && Object.getPrototypeOf(value) === Object.prototype &&
     Object.keys(value).every(key => keys.includes(key));
@@ -41,158 +41,28 @@ export function selection(I,topology){
     }
     return new Set(values);
   };
-  const unique = values => [...new Set(values)];
-  const index = rows => new Map(rows.map(row => [row.id, row]));
-  const edgeKey = (a, b) => JSON.stringify(a < b ? [a, b] : [b, a]);
-  const connector = domain => domain === 'edges' ? 'vertices' : 'edges';
-
-  function graph(doc) {
-    if (graphs.has(doc)) return graphs.get(doc);
-    const vertices = index(doc.vertices), edges = index(topology.inspect(doc).edges), faces = index(doc.faces);
-    const atVertex = new Map(doc.vertices.map(({ id }) => [id, { edges: [], faces: [] }]));
-    const atFace = new Map(), corners = new Map(), atEdge = new Map(), edgeByPair = new Map();
-    for (const { id, vertices } of edges.values()) for (const vertex of vertices) atVertex.get(vertex).edges.push(id);
-    for (const face of faces.values()) {
-      atFace.set(face.id, { vertices: face.corners.map(corner => corner.vertex), edges: [] });
-      for (const corner of face.corners) {
-        corners.set(corner.id, corner);
-        atVertex.get(corner.vertex).faces.push(face.id);
-      }
-    }
-    for (const { id, uses, vertices } of edges.values()) {
-      atEdge.set(id, { faces: uses.map(use => use.face), vertices });
-      edgeByPair.set(edgeKey(...vertices), id);
-      for (const use of uses) atFace.get(use.face).edges.push(id);
-    }
-    function related(domain, id, into) {
-      const element = domain === 'vertices' ? atVertex.get(id) : domain === 'faces' ? atFace.get(id) : atEdge.get(id);
-      return element[into];
-    }
-    const result = { tables:new Map(), slots:new Map([...vertices.keys()].map((id,i)=>[id,i])), components: { vertices, edges, faces }, related, corners, atFace, edgeByPair, normals: new Map() };
-    graphs.set(doc, result);
-    return result;
-  }
-
-  // Opaque authored IDs remain in JS. Traverse dense component and connector
-  // indices in Ink so incident faces never need a full adjacency clique.
-  function traverse(g,domain,seeds,steps,include,next){
-    if(!steps||!seeds.size)return new Set(seeds);
-    const cached=!next&&g.tables.get(domain);
-    let table=cached;
-    if(!table){
-      const keys=[...g.components[domain].keys()];
-      const slot=new Map(keys.map((id,i)=>[id,i]));
-      const via=connector(domain);
-      const mids=next?keys:[...g.components[via].keys()];
-      const mid=next?slot:new Map(mids.map((id,i)=>[id,i]));
-      const links=keys.map((id,i)=>next?[i]:g.related(domain,id,via).map(k=>mid.get(k)));
-      const rows=mids.map(id=>(next?next(id):g.related(via,id,domain)).map(k=>slot.get(k)));
-      table={keys,slot,links,rows};
-      if(!next)g.tables.set(domain,table);
-    }
-    const {keys,slot,links,rows}=table;
-    const picked=I.traverse(links,rows,[...seeds].map(k=>slot.get(k)),
-      include?keys.map(id=>include(id)):Array(keys.length).fill(true),Math.min(steps,keys.length));
-    return new Set(picked.map(i=>keys[i]));
-  }
-  const layers=(g,domain,seeds,steps,include)=>traverse(g,domain,new Set(seeds),steps,include);
-  const flood=(g,seeds,next)=>traverse(g,'edges',seeds,Infinity,null,next);
-
-  function openRim(g) {
-    const result = new Map();
-    return vertex => {
-      if (!result.has(vertex)) {
-        const edges = g.related('vertices', vertex, 'edges').map(id => g.components.edges.get(id));
-        const open = edges.filter(edge => edge.uses.length === 1);
-        result.set(vertex, open.length === 2 && edges.every(edge => edge.uses.length <= 2) ?
-          open.map(edge => edge.id) : []);
-      }
-      return result.get(vertex);
-    };
-  }
-
-  function acrossVertex(g, edge, rim, boundaryOnly) {
-    const { vertices, uses } = g.components.edges.get(edge);
-    if (uses.length > 2 || boundaryOnly && uses.length !== 1) return [];
-    return vertices.flatMap(vertex => {
-      const around = g.related('vertices', vertex, 'edges');
-      if (uses.length === 1) return rim(vertex).filter(id => id !== edge);
-      if (around.length !== 4 || around.some(id => g.components.edges.get(id).uses.length !== 2) ||
-          g.related('vertices', vertex, 'faces').some(id => g.atFace.get(id).vertices.length !== 4)) return [];
-      const adjacent = new Set(uses.flatMap(({ face }) => g.atFace.get(face).edges));
-      const opposite = around.filter(id => !adjacent.has(id));
-      return opposite.length === 1 ? opposite : [];
-    });
-  }
-
-  function acrossFace(g, edge) {
-    const { uses, vertices } = g.components.edges.get(edge);
-    if (uses.length > 2) return [];
-    return uses.flatMap(({ face }) => {
-      const ring = g.atFace.get(face);
-      if (ring.vertices.length !== 4) return [];
-      return ring.edges.filter(id => {
-        const candidate = g.components.edges.get(id);
-        return I.opposite(...vertices.map(v=>g.slots.get(v)),...candidate.vertices.map(v=>g.slots.get(v)),candidate.uses.length);
-      });
-    });
-  }
-
-  function boundary(g, faces) {
-    const candidates = unique([...faces].flatMap(id => g.related('faces', id, 'edges')));
-    return new Set(candidates.filter(id => {
-      const { uses } = g.components.edges.get(id);
-      return uses.length === 1 || uses.some(use => !faces.has(use.face));
-    }));
-  }
-
-  function onBoundary(g, domain, id) {
-    const edges = domain === 'edges' ? [id] : g.related(domain, id, 'edges');
-    return !edges.length || edges.some(edge => g.components.edges.get(edge).uses.length === 1);
-  }
-
-  function convert(g, selection, from, to, match) {
-    if (from === to) return selection;
-    const targets = unique([...selection].flatMap(id => g.related(from, id, to)));
-    return new Set(match === 'any' ? targets : targets.filter(id => g.related(to, id, from).every(other => selection.has(other))));
-  }
-
-  function seam(g, edge) {
-    if (edge.uvSeam) return true;
-    if (edge.uses.length < 2) return false;
-    const pairs = edge.uses.map(use => {
-      const a = g.corners.get(use.from), b = g.corners.get(use.to);
-      return a.vertex === edge.vertices[0] ? [...a.uv, ...b.uv] : [...b.uv, ...a.uv];
-    });
-    return pairs.some(pair => pair.some((n, i) => I.separated(n,pairs[0][i])));
-  }
-
-  function normal(g, id) {
-    if (g.normals.has(id)) return g.normals.get(id);
-    const points = g.atFace.get(id).vertices.map(vertex => g.components.vertices.get(vertex).position);
-    const result=xyz(I.faceNormal(points.map(point),point(points[0])));
-    g.normals.set(id, result);
-    return result;
-  }
-
-  function openEdges(g, seeds) {
-    const open = id => g.components.edges.get(id).uses.length === 1;
-    return layers(g, 'edges', [...seeds].filter(open), Infinity, open);
-  }
-
-  function normalPatch(g, seeds, degrees) {
-    if (seeds.size === g.components.faces.size) return seeds;
-    const result = new Set(seeds), groups = new Map(), cosine = I.axisCos(degrees);
-    for (const seed of seeds) {
-      const axis = normal(g, seed), key = axis.join(',');
-      if (!groups.has(key)) groups.set(key, { axis, ids: [] });
-      groups.get(key).ids.push(seed);
-    }
-    for (const { axis, ids } of groups.values()) {
-      if (result.size === g.components.faces.size) break;
-      const patch = layers(g, 'faces', ids, Infinity, id => withinAngle(axis, normal(g, id), cosine));
-      for (const id of patch) result.add(id);
-    }
+  function graph(doc){
+    if(graphs.has(doc))return graphs.get(doc);
+    const edges=topology.inspect(doc).edges;
+    const components=Object.fromEntries(domains.map(key=>[key,new Map(doc[key].map((v,i)=>[v.id,i]))]));
+    const vertex=v=>components.vertices.get(v);
+    const corners=new Map(doc.faces.flatMap(face=>face.corners.map(c=>[c.id,c])));
+    const relations=I.relations(doc.vertices.length,edges.map(e=>e.vertices.map(vertex)),
+      doc.faces.map(f=>f.corners.map(c=>vertex(c.vertex))),edges.map(e=>e.uses.map(u=>components.faces.get(u.face))));
+    const result={relations,components,
+      normals(){
+        return this.values??=doc.faces.map(f=>{
+          const points=f.corners.map(c=>point(doc.vertices[vertex(c.vertex)].position));
+          return I.faceNormal(points,points[0]);
+        });
+      },
+      seams(){
+        return this.sides??=edges.map(e=>({seam:!!e.uvSeam,sides:e.uses.map(u=>{
+          const a=corners.get(u.from),b=corners.get(u.to);
+          return {a:pair(a.uv),b:pair(b.uv),flip:a.vertex!==e.vertices[0]};
+        })}));
+      }};
+    graphs.set(doc,result);
     return result;
   }
 
@@ -205,11 +75,10 @@ export function selection(I,topology){
     const axis = [0, 0, 0];
     axis['xyz'.indexOf(direction[1])] = direction[0] === '+' ? 1 : -1;
     const cosine = I.axisCos(tolerance);
-    return (g, id) => withinAngle(axis, normal(g, id), cosine);
+    return {direction:point(axis),cosine};
   }
 
-  function filtered(doc, g, domain, selection, filter, { visibility, object, part }) {
-    if (filter === undefined) return selection;
+  function criteria(doc, g, domain, filter={}, { visibility, object, part }) {
     if (!record(filter, filterKeys)) throw new TypeError('Invalid mesh selection filter');
     const { materials, smoothingGroups, seam: uv, crease, visibility: view, backfaces, facing } = filter;
     const facesDirection = facingTest(domain, facing);
@@ -243,30 +112,14 @@ export function selection(I,topology){
       eligible = ids((needsParticipation ? participation[lane] : visibility.visible)?.[domain], g.components[domain]);
     }
 
-    const materialIds = materials && new Set(materials), groups = smoothingGroups && new Set(smoothingGroups), matches = new Map();
-    function edgeMatches(id) {
-      if (matches.has(id)) return matches.get(id);
-      const edge = g.components.edges.get(id);
-      let accepted = uv === undefined || uv === seam(g, edge);
-      if (accepted && crease) {
-        const directions = edge.uses.length === 2 && edge.uses.map(({ face }) => normal(g, face));
-        accepted=!!directions&&I.crease(point(directions[0]),point(directions[1]),min,max);
-      }
-      matches.set(id, accepted);
-      return accepted;
-    }
-    return new Set([...selection].filter(id => {
-      if (eligible && eligible.has(id) !== (view !== 'hidden')) return false;
-      if (facesDirection && !facesDirection(g, id)) return false;
-      if (groups && !groups.has(g.components.faces.get(id).smoothingGroup ?? null)) return false;
-      if (materialIds) {
-        const faces = domain === 'faces' ? [id] : g.related(domain, id, 'faces');
-        if (!faces.some(face => materialIds.has(g.components.faces.get(face).material))) return false;
-      }
-      if (uv === undefined && !crease) return true;
-      const edges = domain === 'edges' ? [id] : g.related(domain, id, 'edges');
-      return edges.some(edgeMatches);
-    }));
+    const materialIds=materials&&new Set(materials),groups=smoothingGroups&&new Set(smoothingGroups);
+    return {
+      visible:eligible?doc[domain].map(row=>eligible.has(row.id)!==(view==='hidden')):[],
+      groups:groups?doc.faces.map(row=>groups.has(row.smoothingGroup??null)):[],
+      materials:materialIds?doc.faces.map(row=>materialIds.has(row.material)):[],
+      direction:facesDirection?.direction??point([0,0,0]),cosine:facesDirection?.cosine??0,
+      facing:!!facesDirection,crease:!!crease,lo:min,hi:max,seams:uv===undefined?0:uv?2:1
+    };
   }
 
   function combine(doc, g, domain, { from, region, operation = 'replace', ids: operandIds, filter }, context) {
@@ -292,17 +145,14 @@ export function selection(I,topology){
       const { visible, participation } = visibility.regional;
       context = { ...context, visibility: { ...visibility, visible, participation } };
     }
-    const operand = filtered(doc, g, domain, candidates, filter, context);
-    if (operation === 'replace') return operand;
-    if (operation === 'add') return new Set([...base, ...operand]);
-    if (operation === 'subtract') return new Set([...base].filter(id => !operand.has(id)));
-    return new Set([...operand].filter(id => !base.has(id)));
+    return {base,candidates,operation:['replace','add','subtract','invert'].indexOf(operation),
+      criteria:criteria(doc,g,domain,filter,context)};
   }
 
   function select(source, request, { visibility, object, part } = {}) {
     if (!record(request, ['domain', 'ids', 'from', 'traverse', 'normalAngle', 'grow', 'shrink', 'convert', 'match', 'filter', 'region', 'operation']))
       throw new TypeError('Use a mesh component selection query');
-    const doc = topology.create(source), revision = topology.revision(doc), g = graph(doc);
+    const doc = document(source), revision = topology.revision(doc), g = graph(doc);
     const { from, traverse, normalAngle, grow = 0, shrink = 0, convert: into, match = 'any', filter } = request;
     const combining = request.region !== undefined || request.operation !== undefined;
     const context = { visibility, object, part };
@@ -323,41 +173,25 @@ export function selection(I,topology){
         from.mesh !== doc.id || from.revision !== revision || from.domain !== domain || !Array.isArray(from.ids)))
       throw new RangeError('Use a saved selection for the same topology revision and domain');
     const seeds = from === undefined ? request.ids : from.ids;
-    let selection = combining ? combine(doc, g, domain, request, context) :
-      seeds === undefined ? new Set(g.components[domain].keys()) : ids(seeds, g.components[domain]);
-    if (traverse === 'open-edges') selection = openEdges(g, selection);
-    else if (traverse === 'normal-patch') selection = normalPatch(g, selection, normalAngle);
-    else if (traverse === 'island') selection = layers(g, domain, selection, Infinity);
-    else if (traverse === 'boundary' && domain === 'faces') {
-      selection = boundary(g, selection);
-      domain = 'edges';
-    } else if (traverse !== undefined) {
-      if (domain !== 'edges' || traverse !== 'boundary' && seeds === undefined && request.region === undefined)
-        throw new TypeError('Loop and ring traversal need edge seeds, and boundaries need an edge or face domain');
-      if (traverse === 'ring') selection = flood(g,selection, id => acrossFace(g, id));
-      else {
-        const open = traverse === 'boundary', rim = openRim(g);
-        if (open) selection = new Set([...selection].filter(id => g.components.edges.get(id).uses.length === 1));
-        selection = flood(g,selection, id => acrossVertex(g, id, rim, open));
-      }
-    }
-    if (grow) selection = layers(g, domain, selection, grow);
-    if (shrink && selection.size) {
-      const outside = new Set(), via = connector(domain);
-      for (const id of g.components[domain].keys()) if (!selection.has(id))
-        for (const mid of g.related(domain, id, via)) outside.add(mid);
-      const border = new Set([...selection].filter(id => onBoundary(g, domain, id) ||
-        g.related(domain, id, via).some(mid => outside.has(mid))));
-      for (const id of layers(g, domain, border, shrink - 1, other => selection.has(other))) selection.delete(id);
-    }
-    const facingSource = filter?.facing !== undefined && domain === 'faces';
-    if (!combining && facingSource) selection = filtered(doc, g, domain, selection, filter, context);
-    if (into !== undefined) {
-      selection = convert(g, selection, domain, into, match);
-      domain = into;
-    }
-    if (!combining && !facingSource) selection = filtered(doc, g, domain, selection, filter, context);
-    return Object.freeze({ format, version: 1, mesh: doc.id, revision, domain, ids: Object.freeze([...selection].sort()) });
+    const input=combining?combine(doc,g,domain,request,context):{
+      candidates:seeds===undefined?new Set(g.components[domain].keys()):ids(seeds,g.components[domain]),operation:0
+    };
+    if((traverse==='loop'||traverse==='ring')&&(domain!=='edges'||seeds===undefined&&request.region===undefined)||
+       traverse==='boundary'&&domain==='vertices')
+      throw new TypeError('Loop and ring traversal need edge seeds, and boundaries need an edge or face domain');
+    const intermediate=traverse==='boundary'&&domain==='faces'?'edges':domain;
+    const target=into??intermediate;
+    const checkDomain=filter?.facing!==undefined&&intermediate==='faces'?'faces':target;
+    const rules=input.criteria??criteria(doc,g,checkDomain,filter,context);
+    const query={domain:domains.indexOf(domain),target:domains.indexOf(target),mode:modes.indexOf(traverse)+1,
+      operation:input.operation,before:combining,angle:normalAngle??0,grow,shrink,all:match==='all',
+      base:input.base?doc[domain].map(row=>input.base.has(row.id)):[],
+      seed:doc[domain].map(row=>input.candidates.has(row.id))};
+    const picked=I.selectComponents(g.relations,query,rules,
+      rules.facing||rules.crease||traverse==='normal-patch'?g.normals():[],
+      rules.seams||rules.crease?g.seams():[]);
+    const selected=picked.map(i=>doc[target][i].id).sort();
+    return Object.freeze({format,version:1,mesh:doc.id,revision,domain:target,ids:Object.freeze(selected)});
   }
 
   return {select};

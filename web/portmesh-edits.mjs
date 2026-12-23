@@ -1,10 +1,10 @@
 import {record} from './portmesh-subdivision.mjs';
 
-export function edits(I,topology,{clone,freeze}){
+export function edits(I,topology,{clone,freeze},{read,edgeSettings}){
   const {create}=topology;
   const revisions=new WeakMap();
   function revision(source){
-    const doc=create(source);
+    const doc=read(source);
     if(!revisions.has(doc)){
       const {uvPivots,...geometry}=doc;
       const text=JSON.stringify(uvPivots?geometry:doc);
@@ -20,18 +20,8 @@ export function edits(I,topology,{clone,freeze}){
     return revisions.get(doc);
   }
   const name=id=>typeof id==='string'&&!!id.trim();
-  const unit=n=>Number.isFinite(n)&&I.unit(n);
   const pair=(a,b)=>a<b?[a,b]:[b,a];
   const edgeKey=(a,b)=>JSON.stringify(pair(a,b));
-  const isKey=key=>/^uv\/[1-9]\d*$/.test(key)&&I.index(+key.slice(3),32);
-  function flags(value) {
-    if (value===undefined) return;
-    if ((!value||Object.getPrototypeOf(value)!==Object.prototype) || Object.entries(value).some(([id,flag])=>!isKey('uv/'+id)||typeof flag!=='boolean'))
-      throw new TypeError('UV seam and pin flags need booleans on alternate layout numbers');
-    const entries=Object.entries(value).filter(([,flag])=>flag);
-    return entries.length ? Object.freeze(Object.fromEntries(entries)) : undefined;
-  }
-
   function index(rows, label) {
     if (!Array.isArray(rows)) throw new TypeError(label + ' must be an array');
     const byId = new Map();
@@ -42,27 +32,18 @@ export function edits(I,topology,{clone,freeze}){
     return byId;
   }
 
-  function edgeSettings({ smooth, crease, uvSeam, uvSeams }) {
-    const alternate=flags(uvSeams);
-    if (smooth !== undefined && typeof smooth !== 'boolean' || crease !== undefined && !unit(crease) ||
-        uvSeam !== undefined && typeof uvSeam !== 'boolean')
-      throw new RangeError('Edge smooth and UV seam need booleans and crease needs a weight in [0, 1]');
-    return { ...(smooth !== undefined && { smooth }), ...(crease !== undefined && { crease }), ...(uvSeam && { uvSeam }), ...(alternate && {uvSeams:alternate}) };
-  }
-
   function apply(rows, changed, removed, label) {
     if (!Array.isArray(removed)) throw new TypeError('Removed ' + label + ' must be an array of IDs');
-    const values = new Map(rows.map(row => [row.id, row]));
-    const updates = index(changed, 'Updated ' + label);
-    for (const id of removed) {
-      if (updates.has(id) || !values.delete(id)) throw new RangeError('Unknown or conflicting ' + label + ' ID ' + id);
-    }
-    for (const [id, row] of updates) values.set(id, row);
-    return [...values.values()];
+    const slots=new Map(rows.map((row,i)=>[row.id,i]));
+    const updates=[...index(changed,'Updated '+label).values()];
+    const slot=id=>slots.get(id)??rows.length;
+    const {error,order}=I.editOrder(rows.length,updates.map(r=>slot(r.id)),Array.from(removed,slot));
+    if(error)throw new RangeError('Unknown or conflicting '+label+' ID '+removed[error-1]);
+    return order.map(i=>i<rows.length?rows[i]:updates[i-rows.length]);
   }
 
   function edit(source, { vertices = [], faces = [], removeVertices = [], removeFaces = [], edges = [], shading, uvBindings, skin, uvPivots, tintBlend } = {}) {
-    const doc = create(source), prior = new Map(doc.vertices.map(row => [row.id, row]));
+    const doc = read(source), prior = new Map(doc.vertices.map(row => [row.id, row]));
     const updates = [...index(vertices, 'Updated vertices').values()].map(row => {
       const { id, position, weights = prior.get(row.id)?.weights } = row;
       return { id, position, ...(weights !== undefined && weights !== null && { weights }) };
@@ -93,17 +74,18 @@ export function edits(I,topology,{clone,freeze}){
     const nextVertices=apply(doc.vertices,updates,removeVertices,'vertices');
     // A patch can erase an edge by removing its last incident face. Keep all
     // surviving authored IDs, including custom names on reversed boundaries.
-    const slots=new Map(nextVertices.map((v,i)=>[v.id,i])),used=new Set();
+    const slots=new Map(edgeRows.map((edge,i)=>[edgeKey(...edge.vertices),i])),live=[];
     for(const face of nextFaces){
       if(!Array.isArray(face.corners)||face.corners.length<3||face.corners.length>128)continue;
-      const ids=Array.from(face.corners,c=>slots.get(c?.vertex));
-      if(ids.includes(undefined))continue;
-      for(const {a,b} of I.ring(ids,ids.at(-1)))used.add(a+'/'+b);
+      face.corners.forEach((a,i)=>{
+        const b=face.corners[(i+1)%face.corners.length];
+        if(typeof a?.vertex==='string'&&typeof b?.vertex==='string'){
+          const id=slots.get(edgeKey(a.vertex,b.vertex));
+          if(id!==undefined)live.push(id);
+        }
+      });
     }
-    const kept=edgeRows.filter(edge=>{
-      const [a,b]=edge.vertices.map(id=>slots.get(id));
-      return used.has(Math.min(a,b)+'/'+Math.max(a,b));
-    });
+    const kept=I.keepEdges(edgeRows.map((_,i)=>i),live).map(i=>edgeRows[i]);
     return create({ ...doc, edges:kept, uvBindings:uvBindings??doc.uvBindings,
       shading:shading===undefined?doc.shading:shading,uvPivots:uvPivots===undefined?doc.uvPivots:uvPivots,
       skin:skin===undefined?doc.skin:skin,tintBlend:tintBlend??doc.tintBlend,vertices:nextVertices,faces:nextFaces });

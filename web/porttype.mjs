@@ -1,3 +1,7 @@
+import {installFonts} from './porttype-font.mjs';
+import {installGeometry} from './porttype-geometry.mjs';
+import {installGrid} from './porttype-grid.mjs';
+import {installAscii} from './porttype-ascii.mjs';
 import {textMethods} from './porttype-text.mjs';
 import {bindings,charts} from './porttype-bindings.mjs';
 import {axes,point,xyz} from './geometry-values.mjs';
@@ -12,6 +16,11 @@ function typography(I){
   function strokes(loops,progress=1){
     if(!Number.isFinite(progress)||progress<0||progress>1)
       throw new RangeError('Typography: write-on progress must be 0..1');
+    if(Array.isArray(loops)&&loops.every(loop=>Array.isArray(loop)&&loop.length&&loop.every(p=>
+      Array.isArray(p)&&p.length>=2&&p.length===loop[0].length&&p.every(Number.isFinite))))
+      return I.strokes(loops,progress);
+    // Typed coordinates round each interpolated vertex using the source
+    // container's map implementation. Keep its native coercion and errors.
     const length=(a,b)=>I.distance(a[0],a[1],b[0],b[1]);
     const lengths=loops.map(l=>l.reduce((s,p,i)=>I.add(s,length(p,l[(i+1)%l.length])),0));
     let left=I.product(lengths.reduce((a,b)=>I.add(a,b),0),progress);
@@ -50,35 +59,31 @@ function typography(I){
     });
     check(!open,'close each contour with Z');
     const loops=[];
-    let loop,last,total=0;
-    function add(q){
-      check(++total<=200000&&loop.length<65536,'outline subdivision budget exceeded');
-      if(!last||I.distance(q.x,q.y,last.x,last.y)>1e-10)loop.push([q.x,q.y]);
-      last=q;
+    let loop,budget=200000;
+    for(const [op,x,y,u=0,v=0,w=0,h=0] of commands){
+      if(op==='M')loop=[];
+      if(op==='Z'){
+        const result=I.flattenLoop(loop,tolerance,budget);
+        check(!result.overflow,'outline subdivision budget exceeded');
+        budget-=result.used;
+        if(result.points.length)loops.push(result.points.map(p=>[p.x,p.y]));
+      }else loop.push({kind:'MLQC'.indexOf(op),a:{x,y},b:{x:u,y:v},c:{x:w,y:h}});
     }
-    function curve(a,b,c,d,cubic,depth=0){
-      const s=I.subdivide(a,b,c,d,cubic,tolerance,depth);
-      if(s.flat)return add(d);
-      curve(a,s.ab,cubic?s.abc:s.ab,s.center,cubic,depth+1);
-      curve(s.center,cubic?s.bcd:s.cd,s.cd,d,cubic,depth+1);
-    }
-    for(const [op,x,y,u,v,w,h] of commands){
-      if(op==='M'){
-        last=null;
-        loop=[];
-        loops.push(loop);
-        add({x,y});
-      }else if(op==='L')add({x,y});
-      else if(op==='Q')curve(last,{x,y},{x,y},{x:u,y:v},false);
-      else if(op==='C')curve(last,{x,y},{x:u,y:v},{x:w,y:h},true);
-      else if(loop.length>1&&I.distance(...loop[0],...loop.at(-1))<1e-10)loop.pop();
-    }
-    return loops.filter(l=>l.length>=3);
+    return loops;
   }
   return {transform,strokes,flatten};
 }
 
-export function install({ink,provide,original,load}){
+export function install(studio){
+  const known=new WeakSet();
+  installAscii(studio);
+  installGrid(studio);
+  const font=installFonts(studio,known);
+  installCore(studio,known,font);
+  installGeometry(studio);
+}
+
+export function installCore({ink,provide,original,load},known,font){
   const I=ink('porttype_core');
   const print=screenPrint(I,original('ScreenPrint'));
   function register(paths,methods,partial=[]){
@@ -88,11 +93,11 @@ export function install({ink,provide,original,load}){
   register(['ScreenPrint','Engraving.print','KIT.engraving.print','KIT.screenPrint'],print);
   const etch=engraving(I,original('Engraving'),print);
   Object.assign(etch,bindings(I,etch.prepare,load));
-  register(['Engraving','KIT.engraving'],etch,['bind','bindMany']);
+  register(['Engraving','KIT.engraving'],etch,['bind','bindMany','join','shade']);
   register(['KIT.screenPrint'],charts(print,etch),['bind']);
   const type=typography(I);
-  register(['Typography','KIT.typography'],type);
-  const {layout,...text}=textMethods(I,original('Typography'),type.flatten);
+  register(['Typography','KIT.typography'],type,['strokes']);
+  const {layout,...text}=textMethods(I,original('Typography'),type.flatten,known,font);
   register(['Typography','KIT.typography'],text,Object.keys(text));
   provide('Typography.layout',layout,{partial:true});
   provide('KIT.typography.layout',(value,{font=load('KIT.typography.fonts.sans')(),...options}={})=>
@@ -106,5 +111,5 @@ export function install({ink,provide,original,load}){
       return [p[0],p[1],p[2],frame.radius];
     }};
   });
-  register(['Stippling'],stippling(I));
+  register(['Stippling'],stippling(I),['sample']);
 }

@@ -23,3 +23,22 @@ for(const [file,prefix] of [['channel-math','channel'],['blend-modes','blend'],[
   ts.forEachChild(source,visit);
 }
 writeFileSync('src/portfield_ops.ink',code.join('\n')+'\n');
+
+// Capture destructured matrices and scanline edge records from the pinned SVG sources.
+const affine=['module StudioPortfieldAffine;', 'import "js_vectors.ink" as vectors;', 'import "js_math.ink" as numeric;', 'import "js_number.ink" as number;'];
+const root='node_modules/ink-studio/src/';
+const doc=ts.createSourceFile('vector-resources.js',readFileSync(root+'vector-resources.js','utf8'),ts.ScriptTarget.Latest,true);
+function collect(node){
+  if(ts.isFunctionDeclaration(node)&&['multiply','point'].includes(node.name.text)){
+    const name=node.name.text;
+    affine.push(emitScalarInk(node,name,{types:['number[6]',name==='point'?'number[2]':'number[6]']}).source);
+  }
+  ts.forEachChild(node,collect);
+}
+collect(doc);
+const host=readFileSync(root+'kit/paq-vector-resources.js','utf8');
+const crossing=host.match(/const crossings=active\.map\((.+)\)\.sort/)[1];
+const fn=ts.createSourceFile('crossing.js','const sample='+crossing.replace('})=>','},scan)=>')+';',ts.ScriptTarget.Latest,true)
+  .statements[0].declarationList.declarations[0].initializer;
+affine.push(emitScalarInk(fn,'crossing',{types:['{x:number,direction:number,dx:number,dy:number,y:number}','number']}).source);
+writeFileSync('src/portfield_affine.ink',affine.join('\n')+'\n');

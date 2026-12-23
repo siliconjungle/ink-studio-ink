@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/portfield/raster.mjs';
 import {functions as O} from '../build/portfield/ops.mjs';
+import {functions as B} from '../build/portfield/budget.mjs';
 import {functions as A} from '../build/portfield/atlas.mjs';
 import {installRaster} from '../web/portfield-raster.mjs';
 
 const {near,report}=suite('portfield-raster');
 const lookup=path=>path.split('.').reduce((o,k)=>o[decodeURIComponent(k)],original);
 const ports=new Map(),seen=new Set();
-installRaster({ink:key=>({portfield_raster:I,portfield_ops:O,portfield_atlas:A})[key],original:lookup,
+installRaster({ink:key=>({portfield_raster:I,portfield_ops:O,portfield_atlas:A,portfield_budget:B})[key],
   provide:(path,fn)=>ports.set(path.slice('KIT.procedural.raster.'.length),fn)});
 function compare(key,...args){
   seen.add(key);
@@ -66,6 +67,11 @@ for(const channels of [1,2,3,4])for(const Type of [Uint8Array,Float64Array]){
   }
   unary('spriteStack',{count:3,angle:.4,anchor:'last',endOpacity:.3});
   unary('spriteStack',{size:[5,4]});
+}
+for(const frame of [-5,0,1,22]){
+  const sprites=Array.from({length:13},(_,i)=>({source:gate,y:i%5-1,priority:i%3,id:'id'+i}));
+  const options={budget:{limit:3,rotate:true,holdFrames:2},frame};
+  both('spriteLayer',{width:4,height:6,sprites,options},{width:4,height:6,sprites,...options});
 }
 compare('canvas',{width:0,height:1});
 compare('resize',{width:1,height:1,pivot:[Number.MAX_VALUE,-Number.MAX_VALUE],data:[1]},{width:2,height:2});

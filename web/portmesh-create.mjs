@@ -36,18 +36,17 @@ export function creation(I,{Sprite,Mips,simulation:Simulation,pose,read,state,ar
         blockTexture.height !== height || width % 4 || height % 4 ||
         !(blockTexture.blocks instanceof Uint8Array) || blockTexture.blocks.length !== width * height / 2))
       throw new RangeError('BC1 blocks need a matching opaque base-color texture');
-    function paint(x, y) {
-      if (!pixels) return color;
-      const at = (y * width + x) * 4;
-      const mode = settings?.alphaMode ?? 'mask';
-      if (I.invisible(I.byte(pixels[at+3]),mode==='blend',mode!=='mask',settings?.alphaCutoff??alphaCutoff)) return;
-      let ink = 0;
-      for (let c = 0; c < 3; c++) ink = ink * 256 + I.colorProduct(pixels[at+c],tint[c]);
-      return ink;
+    const mode=settings?.alphaMode??'mask';
+    const paintTexel=(source,at)=>I.shadeTexel({x:source[at],y:source[at+1],z:source[at+2]},
+      source[at+3],point(tint),mode==='blend',mode!=='mask',settings?.alphaCutoff??alphaCutoff);
+    function paint(x,y){
+      if(!pixels)return color;
+      const pixel=paintTexel(pixels,(y*width+x)*4);
+      if(pixel.visible)return pixel.ink;
     }
-    const rgba = settings && pixels && new Uint8Array(pixels.length);
-    if (rgba) for (let i=0;i<pixels.length;i+=4) {
-      for (let k=0;k<3;k++) rgba[i+k]=I.colorProduct(pixels[i+k],tint[k]);
+    const rgba=settings&&pixels&&new Uint8Array(pixels.length);
+    if(rgba)for(let i=0;i<pixels.length;i+=4){
+      rgba.set(xyz(paintTexel(pixels,i).color),i);
       rgba[i+3]=pixels[i+3];
     }
     function chain() {
@@ -56,7 +55,7 @@ export function creation(I,{Sprite,Mips,simulation:Simulation,pose,read,state,ar
         const ink=paint(x,y);
         if(ink!==undefined)pigment.set([ink>>16,ink>>8&255,ink&255,255],(y*width+x)*4);
       }
-      const tintColor=ink=>tint.reduce((value,n,c)=>value*256+I.colorProduct(ink>>((2-c)*8)&255,n),0);
+      const tintColor=ink=>paintTexel([ink>>16,ink>>8&255,ink&255,255],0).ink;
       return Mips.build({width,height,pigment,indices,palette:palette?.map(tintColor),normal,roughness,metalness,emission,emissionStrength,scan},
         {...rules,protect:rules.protect.map(tintColor)});
     }
@@ -115,27 +114,17 @@ export function creation(I,{Sprite,Mips,simulation:Simulation,pose,read,state,ar
     const rows = Array.from(scanSources||materials,materialOf);
     if (new Set(rows.map(row => row.id)).size !== rows.length)
       throw new RangeError('Mesh material IDs must be distinct');
-    const grouped = rows.map(() => []), used = rows.map((row,index) => ({ ...row,index }));
-    for (let triangle = 0; triangle < triangles; triangle++) grouped[faceMaterials?.[triangle] ?? 0].push(triangle);
-    const tiles = used.filter(row => grouped[row.index].length).sort((a,b) => b.height-a.height || a.index-b.index);
-    const sizes=tiles.map(tile=>I.budget(tile.width,tile.height,!!tile.chain));
-    if (I.weightTotal(sizes.map(row=>row.area))>maxEdge**2)
-      throw new RangeError('Mesh textures exceed the 2048 × 2048 atlas budget');
-    const atlas = Sprite.make(I.atlasWidth(tiles.map(({width:x,height:y})=>({x,y}))),maxEdge), regions = [];
-    for (const tile of tiles) regions[tile.index] = atlas.reserve(tile.width,tile.height,tile.paint,{normal:tile.normal,rgba:tile.rgba});
-    const uvs = layouts.get(resolve(bindings,'pigment')), source = Uint32Array.from(indices);
-    const drawIndices = new Uint32Array(source.length), drawTriangles = new Uint32Array(triangles), semantic=[], blocks=[], tilesetMaterials=[];
-    if(I.weightTotal(sizes.map(row=>row.mips))>2**20)
-      throw new RangeError('Mesh semantic mipmaps exceed the texel budget');
-    let cursor = 0;
-    for (const [index,faces] of grouped.entries()) {
-      if (!faces.length) continue;
-      const offset = cursor;
-      for (const face of faces) {
-        drawTriangles[cursor / 3] = face;
-        drawIndices.set(source.subarray(face*3,face*3+3),cursor);
-        cursor += 3;
-      }
+    const plan=I.drawPlan(rows.map(row=>({width:row.width,height:row.height,mips:!!row.chain})),
+      faceMaterials?Array.from(faceMaterials):Array(triangles).fill(0));
+    const tiles=plan.tiles.map(index=>({...rows[index],index}));
+    if(plan.area>maxEdge**2)throw new RangeError('Mesh textures exceed the 2048 × 2048 atlas budget');
+    const atlas=Sprite.make(plan.width,maxEdge),regions=[];
+    for(const tile of tiles)regions[tile.index]=atlas.reserve(tile.width,tile.height,tile.paint,{normal:tile.normal,rgba:tile.rgba});
+    const uvs=layouts.get(resolve(bindings,'pigment')),source=Uint32Array.from(indices);
+    const drawIndices=new Uint32Array(source.length),drawTriangles=Uint32Array.from(plan.draw),semantic=[],blocks=[],tilesetMaterials=[];
+    if(plan.mips>2**20)throw new RangeError('Mesh semantic mipmaps exceed the texel budget');
+    drawTriangles.forEach((face,i)=>drawIndices.set(source.subarray(face*3,face*3+3),i*3));
+    for(const {material:index,start:offset,end:cursor} of plan.groups){
       const material = rows[index];
       atlas.meshRegion({ points:positions, restPoints:positions, uvs, triangles:drawIndices.subarray(offset,cursor) },
         regions[index], {id:material.id, objectId, partId, materialId:material.id, sampling:material.sampling,
@@ -168,8 +157,7 @@ export function creation(I,{Sprite,Mips,simulation:Simulation,pose,read,state,ar
         if(ids.some(id=>authoredNormals.subarray(id*3,id*3+3).some(Boolean)))
           ids.forEach((id,j)=>layer.cornerNormals.set(authoredNormals.subarray(id*3,id*3+3),(i+j)*3));
       }
-      sourceToDraw = new Uint32Array(triangles);
-      drawTriangles.forEach((triangle, i) => { sourceToDraw[triangle] = i; });
+      sourceToDraw=Uint32Array.from(plan.source);
     }
     layer.sceneMeshId = id;
     const restBounds=bounds(positions);

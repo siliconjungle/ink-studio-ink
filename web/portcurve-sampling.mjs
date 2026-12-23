@@ -13,16 +13,14 @@ const RecursiveCurves = (() => {
     controls = ['type', 'generation', 'axis', 'right', 'origin', 'scale'],
     range = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
 
-  const hilbert=I.hilbert,peano=I.peano;
   const addressId = (type, address) => address ? type + '/' + [...address].join('/') : type;
   function lattice(type, recipe, generation) {
-    const side = I.power(recipe.side,generation), count = side * side, locate = type === 'hilbert' ? hilbert : peano;
-    const points = [], segments = [], cells = [];
+    const side = I.power(recipe.side,generation), count = side * side, grids=I.lattice(count,side,type==='hilbert');
+    const points=I.latticePositions(grids,side), segments = [], cells = [];
     let previous = '';
     for (let index = 0; index < count; index++) {
       const address = index.toString(recipe.branch).padStart(generation, '0'),
-        grid = locate(index, side), id = addressId(type, address);
-      points.push(I.gridSample(grid,side));
+        grid = grids[index], id = addressId(type, address);
       cells.push({ id, parentId: addressId(type, address.slice(0, -1)), generation, index, grid });
       if (index) {
         let shared = 0;
@@ -68,7 +66,7 @@ const RecursiveCurves = (() => {
       requireLevel(generation);
       if (levels.has(generation)) return levels.get(generation);
       const spec = recipe.side && generation ? lattice(type, recipe, generation) : subdivision(type, generation),
-        rail = C.path(spec.points.map(transform), { closed: false }), count = spec.segments.length;
+        rail = C.path(I.transformPoints(transform.basis,spec.points), { closed: false }), count = spec.segments.length;
       if (rail.points.length !== count + 1) throw new RangeError('Recursive curve vertices collapse in this world frame');
       const parameters = Array.from({ length: count + 1 }, (_, i) => i / count);
       const api = freeze({ ...rail, type, generation, segments: spec.segments, cells: spec.cells,
@@ -150,7 +148,7 @@ const RecursiveCurves = (() => {
     check(V.len(U) > 1e-9, 'right axis must not be parallel to the curve axis');
     const X = V.norm(U),
       Y = V.cross(N, X);
-    return p => I.worldSample(origin,scale,X,Y,N,p);
+    return Object.assign(p=>I.worldSample(origin,scale,X,Y,N,p),{basis:{origin,scale,x:X,y:Y,z:N}});
   }
   const gcd = (a, b) => {
     a = Math.abs(a);
@@ -236,7 +234,8 @@ const RecursiveCurves = (() => {
     const fermat = def.type === 'fermatSpiral';
     return {
       closed: false, ...segmentsFor(turns),
-      point(t) { return I.spiralSample(t,a,b,turns,phase,height,fermat); }
+      point(t) { return I.spiralSample(t,a,b,turns,phase,height,fermat); },
+        batch(frame,parameters){return I.spiralSampleBatch(frame,parameters,this.closed,a,b,turns,phase,height,fermat);}
     };
   }
 
@@ -258,7 +257,8 @@ const RecursiveCurves = (() => {
     return {
       closed: false, ...segmentsFor(turns),
       cusps: penRadius === radius ? cuspBreaks(phase, turns) : undefined,
-      point(t) { return I.cycloidSample(t,radius,penRadius,turns,phase); }
+      point(t) { return I.cycloidSample(t,radius,penRadius,turns,phase); },
+        batch(frame,parameters){return I.cycloidSampleBatch(frame,parameters,this.closed,radius,penRadius,turns,phase);}
     };
   }
 
@@ -278,7 +278,8 @@ const RecursiveCurves = (() => {
     return {
       closed: true, ...segmentsFor(pen === 0 ? 1 : Math.max(q, Math.abs(penTurns))),
       cusps: pen === 1 ? cuspBreaks(penPhase, side * p) : undefined,
-      point(t) { return I.gearSample(t,phase,penPhase,baseTurns,penTurns,center,offset); }
+      point(t) { return I.gearSample(t,phase,penPhase,baseTurns,penTurns,center,offset); },
+        batch(frame,parameters){return I.gearSampleBatch(frame,parameters,this.closed,phase,penPhase,baseTurns,penTurns,center,offset);}
     };
   }
 
@@ -309,7 +310,8 @@ const RecursiveCurves = (() => {
         closed: true,
         minSegments: Math.max(12, f * 8),
         defaultSegments: f * 64,
-        point(t) { return I.torusSample(t,p,q,R,r,phase); }
+        point(t) { return I.torusSample(t,p,q,R,r,phase); },
+        batch(frame,parameters){return I.torusSampleBatch(frame,parameters,this.closed,p,q,R,r,phase);}
       };
     }
     if (def.type === 'lissajous') {
@@ -332,7 +334,8 @@ const RecursiveCurves = (() => {
         closed: true,
         minSegments: Math.max(12, f * 8),
         defaultSegments: f * 64,
-        point(t) { return I.lissajousSample(t,amplitude,frequency,phase,divisor); }
+        point(t) { return I.lissajousSample(t,amplitude,frequency,phase,divisor); },
+        batch(frame,parameters){return I.lissajousSampleBatch(frame,parameters,this.closed,amplitude,frequency,phase,divisor);}
       };
     }
     if (def.type === 'logSpiral') {
@@ -354,7 +357,8 @@ const RecursiveCurves = (() => {
         closed: false,
         minSegments: Math.max(8, Math.ceil(Math.abs(turns) * 8)),
         defaultSegments: Math.max(8, Math.ceil(Math.abs(turns) * 64)),
-        point(t) { return I.logSample(t,a,b,turns,phase,height); }
+        point(t) { return I.logSample(t,a,b,turns,phase,height); },
+        batch(frame,parameters){return I.logSampleBatch(frame,parameters,this.closed,a,b,turns,phase,height);}
       };
     }
     if (def.type === 'superellipse') {
@@ -372,7 +376,8 @@ const RecursiveCurves = (() => {
         closed: true,
         minSegments: 16,
         defaultSegments: 192,
-        point(t) { return I.ellipseSample(t,radii,exponent,phase); }
+        point(t) { return I.ellipseSample(t,radii,exponent,phase); },
+        batch(frame,parameters){return I.ellipseSampleBatch(frame,parameters,this.closed,radii,exponent,phase);}
       };
     }
     if (def.type === 'flower') {
@@ -392,7 +397,8 @@ const RecursiveCurves = (() => {
         closed: true,
         minSegments: Math.max(16, petals * 8),
         defaultSegments: petals * 32,
-        point(t) { return I.flowerSample(t,radius,depth,petals,phase,height); }
+        point(t) { return I.flowerSample(t,radius,depth,petals,phase,height); },
+        batch(frame,parameters){return I.flowerSampleBatch(frame,parameters,this.closed,radius,depth,petals,phase,height);}
       };
     }
     throw new TypeError('Curve: unknown family ' + def.type);
@@ -431,8 +437,7 @@ const RecursiveCurves = (() => {
     check(points.length >= 2, 'curve sampling collapsed; increase segments or change parameters');
     const up = options.up === undefined ? [0, 1, 0] : Array.from(options.up ?? []);
     check(xyz(up) && V.len(up) > 1e-9, 'invalid frame up vector');
-    const lengths = [0];
-    for (let i = 1; i < points.length; i++) lengths.push(lengths.at(-1) + V.dist(points[i], points[i - 1]));
+    const lengths = I.cumulative(points);
     const length = lengths.at(-1);
     check(Number.isFinite(length) && length > 1e-12, 'path must have positive finite length');
     let frames, rotations;
@@ -485,21 +490,7 @@ const RecursiveCurves = (() => {
     compiled.add(api);
     return api;
   }
-  function uniformParameters(segments, cusps) {
-    if (!cusps || cusps.length === 2) return Array.from({ length: segments + 1 }, (_, i) => i / segments);
-    const parameters = [0];
-    let used = 0;
-    for (let i = 1; i < cusps.length; i++) {
-      const a = cusps[i - 1], b = cusps[i];
-      // Keep every cusp and reserve at least one segment for each remaining span.
-      const end = I.cuspEnd(segments,cusps.length-1-i,used,b);
-      const size = end - used;
-      for (let j = 1; j < size; j++) parameters.push(I.sampleBetween(a,b,j,size));
-      parameters.push(b);
-      used = end;
-    }
-    return parameters;
-  }
+  const uniformParameters=(n,cusps)=>I.uniform(n,cusps??[]);
   function create(definition) {
     if (isPath(definition)) return definition;
     if (C.retained && definition?.format === C.retained.format) return C.retained.compile(definition);
@@ -530,7 +521,7 @@ const RecursiveCurves = (() => {
             { ...def.adaptive, minSegments: def.adaptive.minSegments ?? m.minSegments }
           );
     const sourceParameters = sampled?.parameters ?? uniformParameters(segments, m.cusps);
-    const points = sampled ? sampled.points.map(p => p.slice()) : sourceParameters.map(evaluate);
+    const points = sampled ? sampled.points.map(p => p.slice()) : m.batch?m.batch(transform.basis,sourceParameters):sourceParameters.map(evaluate);
     if (m.closed) points[points.length - 1] = points[0].slice();
     check(points.every(xyz), 'curve coordinates exceed the finite world range');
     const rail = path(points, { closed: m.closed }),

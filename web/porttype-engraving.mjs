@@ -187,27 +187,14 @@ export function engraving(I,{styles},print){
     let total = 0;
     for (let mip = 0; mip < 3; mip++) {
       const size = p.resolution >> mip,
-        N = size >> 2,
         data = new Float32Array(size * size * tones),
         means = new Float32Array(tones);
-      const coord=Array.from({length:size},(_,i)=>I.mapCoord(i,size));
-      const wood=p.style==='woodcut',dots=p.style==='stippling',area=size*size;
-      const phases=dots?null:coord.map(v=>coord.map(u=>I.hatchPhase(u,v,wood,p.jitter,p.seed)));
-      for(let t=1;t<tones-1;t++){
-        const tone=I.divide(t,tones-1),dark=wood?I.delta(1,tone):tone;
-        const marks=dots?Array.from({length:N*N},(_,i)=>I.dotMark(i,p.seed,p.strokeWidth,dark)).filter(d=>d.z):null;
-        const families=dots?null:[0,1,2].map(f=>p.style==='hatching'&&f?[]:
-          Array.from({length:N},(_,i)=>I.lineMark(i,N,f,p.seed,p.jitter,p.strokeWidth,dark)).filter(l=>l.z));
-        for(let y=0;y<size;y++){
-          // Keep the list crossing the Ink ABI bounded to marks touching this scanline.
-          const row=dots?marks.filter(d=>I.touchesRow(d,coord[y],size)):null;
-          for(let x=0;x<size;x++){
-            const a=dots?I.dotPixel(row,coord[x],coord[y],size):I.hatchPixel(...families,phases[y][x],size,wood);
-            data[t*area+y*size+x]=a;
-            means[t]=I.add(means[t],I.divide(a,area));
-          }
-        }
-      }
+      const area=size*size;
+      const planes=I.artwork({size,style:styles.indexOf(p.style),width:p.strokeWidth,jitter:p.jitter,seed:p.seed});
+      planes.forEach(({values,mean},i)=>{
+        data.set(values,(i+1)*area);
+        means[i+1]=mean;
+      });
       data.fill(1,7*area);
       means[7]=1;
       levels.push(Object.freeze({ size, data, means, offset: total }));
@@ -215,11 +202,7 @@ export function engraving(I,{styles},print){
     }
     const packed = new Float32Array(total);
     for (const level of levels) {
-      const n = level.size,
-        area = n * n;
-      for (let tone = 0; tone < tones; tone++)
-        for (let i = 0; i < area; i++)
-          packed[level.offset + Math.floor(tone / 4) * area * 4 + i * 4 + (tone % 4)] = level.data[tone * area + i];
+      packed.set(I.packMap(Array.from(level.data),level.size*level.size),level.offset);
     }
     const out = Object.freeze({ tones, levels: Object.freeze(levels), data: packed, bytes: packed.byteLength, key });
     if (geometryCache.size >= 16) geometryCache.delete(geometryCache.keys().next().value);

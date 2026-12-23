@@ -156,18 +156,7 @@ export function stippling(I){
     const p=prepare(definition);
     if(p.style==='ink')return p.ink;
     const c=point(vec(rgb,'source color')),colors=p.palette.map(point);
-    let best=Infinity,first=0;
-    colors.forEach((color,i)=>{
-      const d=I.colorError(c,color);
-      if(d<best){best=d;first=i;}
-    });
-    let second=first,t=0;
-    colors.forEach((color,i)=>{
-      if(i===first)return;
-      const {x:den,y:w,z:error}=I.pigment(c,colors[first],color);
-      if(den&&error<best){best=error;second=i;t=w;}
-    });
-    return p.palette[I.dither(point(position),p.seed,t)?second:first];
+    return p.palette[I.pigmentIndex(c,colors,point(position),p.seed)];
   }
   function features(definition,candidate){
     const p=prepare(definition);
@@ -176,11 +165,9 @@ export function stippling(I){
     const normal=xyz(n),base=num(candidate.spacing??p.spacing,0.0001,1000,'candidate spacing');
     num(candidate.curvature??0,0,1e6,'curvature');
     const lit=num(candidate.light??I.lighting(p.ambient,I.facing(n,point(p.light)),1),0,1,'light');
-    const edge=p.views.reduce((v,view)=>I.maximum(v,I.silhouette(n,point(view),p.silhouetteBand)),0);
-    let importance=I.detail(num(candidate.curvature??0,0,1e6,'curvature sample'),p.curvature,edge,
-      num(candidate.detail??0,0,1,'detail'));
-    for(const z of p.zones)
-      importance=I.maximum(importance,I.zone(point(position),point(z.at),z.radius,z.strength));
+    const zones=p.zones.map(z=>({at:point(z.at),radius:z.radius,strength:z.strength}));
+    let importance=I.importance(point(position),n,p.views.map(point),p.silhouetteBand,zones,
+      num(candidate.curvature??0,0,1e6,'curvature sample'),p.curvature,num(candidate.detail??0,0,1,'detail'));
     if(p.importance){
       const value=p.importance(Object.freeze({...candidate,position:Object.freeze(position.slice()),
         normal:Object.freeze(normal.slice())}));

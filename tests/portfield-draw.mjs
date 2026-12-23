@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
+import {functions as Font} from '../build/portfield/text.mjs';
+import {functions as Technical} from '../build/portfield/technical.mjs';
+import {functions as T} from '../build/portfield/track.mjs';
 import {functions as I} from '../build/portfield/draw.mjs';
 import {functions as O} from '../build/portfield/ops.mjs';
 import {functions as R} from '../build/portfield/raster.mjs';
@@ -9,7 +12,7 @@ import {raster} from '../web/portfield-raster.mjs';
 const {near,report}=suite('portfield-draw');
 const lookup=path=>path.split('.').reduce((o,k)=>o[decodeURIComponent(k)],original);
 const ports={},ref=original.KIT.procedural.drawing2d;
-installDraw({ink:()=>I,original:lookup,provide(path,fn){
+installDraw({ink:key=>key==="portfield_technical"?Technical:key==="portfield_track"?T:key==="portfield_text"?Font:I,provide(path,fn){
   assert.equal(typeof lookup(path),'function');
   ports[decodeURIComponent(path.slice('KIT.procedural.drawing2d.'.length))]=fn;
 }},raster(R,O));
@@ -27,6 +30,15 @@ for(const time of [-1,0,.5,1.5,2.35,2.75,3,4,1]){
   p.options.time=.8;
   near(left(p,{time}),right(p,{time}));
   if(time===3){left.clear();right.clear();}
+}
+for(const frames of [[],[{time:0,regions:[]}],[
+  {time:-1,regions:[]},{time:0,regions:[region(3)]},
+  {time:.5,regions:[{id:1,center:[0,0],confidence:.1}]},{time:1,regions:[region(4)]}
+]]){
+  const settings=bindings.map(binding=>({...binding,minConfidence:.5,hold:.5}));
+  const actual=ports.trackedAnchors(frames,settings),expected=ref.trackedAnchors(frames,settings);
+  for(const t of [-2,0,.25,.4999999999,.5,.75,.9999999999,1,1.25,2])
+    near(expected.sample(t),actual.sample(t));
 }
 assert.throws(()=>b.sample(NaN),RangeError);
 assert.equal(b.sample(2.35).anchors[0].status,'held');
@@ -62,6 +74,10 @@ for(const options of [{},{align:'center',columns:3,tracking:1,leading:2,customGl
   const text='ABCD\r\nA';
   both('text','draw.text',{text,options},text,options);
 }
+for(const text of ['','Á⠈╩█π🪄','A\nB\n']){
+  const options={align:'right',scale:2,columns:4};
+  both('text','draw.text',{text,options},text,options);
+}
 for(const edges of ['smooth','hard']){
   const commands=[{type:'ellipse',rect:[1,1,6,5],translate:[1,1],fill:'#ff004488'},
     {type:'rect',rect:[2,3,8,7],radius:2,stroke:'#ffffff',width:1},
@@ -76,7 +92,11 @@ for(const edges of ['smooth','hard']){
     {type:'path',points:[[0,3],[7,5],[4,2]],closed:true,weights:[.5,0,2],translate:[-1,.5]},
     {type:'ellipse',rect:[-2.4,-.2,5,6],fill:false,stroke:'#045483',width:2}
   ];
-  const technical=[{type:'arrow',from:[0,0],to:[9,7]}];
+  const technical=[{type:'arrow',from:[0,0],to:[9,7]},
+    {type:'grid',origin:[1,1],step:[1,2],counts:[5,3],majorEvery:2,majorColor:'#662255'},
+    {type:'rayFan',origin:[6,4],angles:[0,Math.PI],radii:[1,4],count:7,color:'#4680ff'},
+    {type:'registrationGrid',origin:[0,0],guides:[{axis:'u',index:4,span:[1,12],dash:[2,.5]}],
+      crosses:[{at:[3,7],size:4}],omit:[[4,2,1,6]],markColor:'#004455'}];
   for(const list of [commands,faded,technical,[{type:'rect',rect:[0,0,0,2]}]]){
     const p={width:14,height:12,commands:list,edges};
     if([commands,faded,technical].includes(list))assert.ok(ports.render(p).data.some(Boolean));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {original,suite} from './geometry-reference.mjs';
 import {functions as I} from '../build/porttype/core.mjs';
-import {install} from '../web/porttype.mjs';
+import {installCore as install,install as registerAll} from '../web/porttype.mjs';
 
 const {near,report,random,vec}=suite('print, engraving, stippling and typography');
 const get=path=>path.split('.').reduce((v,k)=>v[k],original);
@@ -272,11 +272,27 @@ for(const key of ['Typography.','KIT.typography.']){
   checked.add(key+'bitmapFont');
   invalid(key+'bitmapFont',{});
 }
-const dependencies=new Set(['KIT.screenPrint.bind']);
-for(const key of ['Engraving','KIT.engraving'])for(const name of ['bind','bindMany'])dependencies.add(key+'.'+name);
+const dependencies=new Set(['KIT.screenPrint.bind','Stippling.sample']);
+for(const key of ['Engraving','KIT.engraving'])for(const name of ['bind','bindMany','join','shade'])dependencies.add(key+'.'+name);
 for(const key of ['Typography','KIT.typography'])
-  for(const name of ['layout','pose','raster','outline','bitmapFont'])dependencies.add(key+'.'+name);
+  for(const name of ['layout','pose','raster','outline','bitmapFont','strokes'])dependencies.add(key+'.'+name);
 assert.deepEqual(partial,dependencies);
 assert.equal(checked.size,76);
 assert.equal(checked.size,ports.size);
+// Check the whole prefix for collisions without starting the Studio bridge or
+// loading the other compiled modules. Each module has its own parity suite.
+const paths=new Map(),modules=new Set();
+registerAll({ink:name=>{modules.add(name);return name==='porttype_core'?I:{};},original:get,load:get,
+  provide(path,fn,options={}){
+    assert.equal(typeof get(path),'function',path);
+    assert.equal(typeof fn,'function',path);
+    assert.ok(!paths.has(path),path);
+    paths.set(path,!!options.partial);
+  }});
+assert.equal(paths.size,100);
+assert.equal([...paths.values()].filter(Boolean).length,41);
+assert.deepEqual(modules,new Set(['porttype_core','porttype_font','porttype_geometry','porttype_grid','porttype_ascii']));
+compare('Typography.strokes',[[new Float32Array([1,2]),new Float32Array([2,3]),new Float32Array([3,4])]],0.65);
+compare('ScreenPrint.prepare',{plates:[{order:2},{order:-1},{order:-1}]});
+invalid('ScreenPrint.shade',{spacing:.001},[1,2],rgb,{footprint:1e6});
 report();

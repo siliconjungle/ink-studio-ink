@@ -1,9 +1,9 @@
 import {point,xyz,axes,rows} from './geometry-values.mjs';
 
-export function textMethods(I,source,flatten){
+export function textMethods(I,source,flatten,known=new WeakSet(),createFont=source.font){
   // Fonts from the bundled TrueType, bitmap and kit providers share a private
   // WeakSet. Probe it once per font without requesting any glyphs.
-  const known=new WeakSet(),outlines=new WeakMap();
+  const outlines=new WeakMap();
   function isFont(f){
     if(known.has(f))return true;
     try{source.layout('',f,{lineHeight:1});}
@@ -199,7 +199,7 @@ export function textMethods(I,source,flatten){
       'invalid bitmap font'
     );
     const traced = new Map();
-    return source.font({
+    return createFont({
       name,
       unitsPerEm: height,
       ascender: baseline,

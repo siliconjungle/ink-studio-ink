@@ -1,10 +1,10 @@
 // Host storage mirrors FrameComposite's binary32 masks and premultiplied float layer.
-export function scan(I,w,h,commands,hard,color,bitmap){
+export function scan(I,w,h,commands,hard,color,bitmap,T){
   const positive=n=>Number.isSafeInteger(n)&&n>0;
   if(!positive(w)||!positive(h)||w>8192||h>8192||w*h>8e6||!['hard','smooth'].includes(hard))
     throw new RangeError('Invalid screen drawing dimensions, edge filter or command count');
   const layer={w,h},budget=64e6,sx=1,sy=1;
-  const data=new Float32Array(w*h*4),clamp=n=>Math.max(0,Math.min(1,n));
+  const data=new Float32Array(w*h*4);
   const finite = Number.isFinite;
   const tuple = (p, n) => Array.isArray(p) && p.length === n && Array.from(p).every(x => finite(x) && Math.abs(x) <= 1e12);
   const check = (ok, message) => { if (!ok) throw new TypeError(message); };
@@ -14,6 +14,28 @@ export function scan(I,w,h,commands,hard,color,bitmap){
   function vector(value, n, name) {
     check(tuple(value, n), name + ' needs a finite ' + (n === 3 ? 'XYZ' : 'XY') + ' vector');
     return value.slice();
+  }
+
+  const sizeValue = (value, name) => {
+    check(bounded(value, 1e-8, 1e9), name + ' must be positive and finite');
+    return value;
+  };
+  function unit(value, n, name) {
+    const direction = vector(value, n, name), length = Math.hypot(...direction);
+    check(length >= 1e-8, name + ' needs a nonzero direction');
+    return pair(T.unit(...direction));
+  }
+
+  function dimension(value, field, space) {
+    const units = value ?? 'px';
+    check(units === 'px' || units === 'world' && space === 'world', field + ' must be px or world units on a world primitive');
+    return units;
+  }
+
+  function head(raw, space) {
+    const units = dimension(raw.headUnits, 'headUnits', space);
+    return { units, length: sizeValue(raw.headLength ?? (units === 'px' ? 10 : .25), 'Head length'),
+      width: sizeValue(raw.headWidth ?? (units === 'px' ? 8 : .2), 'Head width') };
   }
 
   function points(value, n, minimum, name) {
@@ -46,13 +68,12 @@ export function scan(I,w,h,commands,hard,color,bitmap){
   }
 
   const mask = new Float32Array(layer.w * layer.h);
-  let dirty, coverage, work = 0;
+  let dirty, work = 0;
   function spend(cost) {
     if (budget !== undefined && (work += cost) > budget) throw new RangeError('Drawing exceeds its raster work budget');
   }
   function bounds(x, y, right, bottom) {
-    const x0 = Math.max(0, Math.floor(x / sx)), y0 = Math.max(0, Math.floor(y / sy));
-    const x1 = Math.min(layer.w, Math.ceil(right / sx)), y1 = Math.min(layer.h, Math.ceil(bottom / sy));
+    const {x:x0,y:y0,right:x1,bottom:y1}=T.clip(x,y,right,bottom,w,h);
     if (x1 <= x0 || y1 <= y0) return null;
     spend((x1 - x0) * (y1 - y0));
     dirty = dirty ? [Math.min(x0, dirty[0]), Math.min(y0, dirty[1]), Math.max(x1, dirty[2]), Math.max(y1, dirty[3])] :
@@ -69,10 +90,9 @@ export function scan(I,w,h,commands,hard,color,bitmap){
     }
   }
   function line([ax,ay], [bx,by], width, lastWidth = width) {
-    const radius = width*.5, endRadius = lastWidth*.5, reach = Math.max(radius,endRadius) + .5;
-    const dx = bx-ax, dy = by-ay;
-    raster(Math.min(ax,bx)-reach, Math.min(ay,by)-reach, Math.max(ax,bx)+reach, Math.max(ay,by)+reach, (x,y) =>
-      I.line(x,y,ax,ay,dx,dy,radius,endRadius));
+    const radius=width*.5,endRadius=lastWidth*.5;
+    const {x,y,right,bottom}=T.lineBox(ax,ay,bx,by,radius,endRadius);
+    raster(x,y,right,bottom,(u,v)=>I.line(u,v,ax,ay,bx-ax,by-ay,radius,endRadius));
   }
   function polygon(rings) {
     if (!rings.length) return;
@@ -80,27 +100,13 @@ export function scan(I,w,h,commands,hard,color,bitmap){
     const area = bounds(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
     if (!area) return;
     const [x0,y0,x1,y1] = area;
-    const edges = rings.flatMap(ring => ring.map((a,i) => [a,ring[(i+1)%ring.length]]));
-    coverage ??= new Float32Array(layer.w);
-    const samples = 4;
-    spend((y1-y0)*samples*(edges.length+x1-x0));
-    for (let y = y0; y < y1; y++) {
-      coverage.fill(0,x0,x1);
-      for (let sub = 0; sub < samples; sub++) {
-        const at = (y + (sub+.5)/samples)*sy, crossings = [];
-        for (const [[ax,ay],[bx,by]] of edges)
-          if ((ay > at) !== (by > at)) crossings.push(I.crossing(ax,ay,bx,by,at));
-        crossings.sort((a,b) => a-b);
-        for (let i = 0; i+1 < crossings.length; i += 2) {
-          const left = crossings[i], right = crossings[i+1];
-          const start = Math.max(x0,Math.floor(left/sx)), end = Math.min(x1,Math.ceil(right/sx));
-          for (let x = start; x < end; x++)
-            coverage[x]=I.cover(coverage[x],x,left,right);
-        }
-      }
-      for (let x = x0; x < x1; x++) {
-        const p = y*layer.w+x;
-        mask[p] = Math.max(mask[p],clamp(coverage[x]));
+    const edges=T.edges(rings.map(row=>row.map(uv)));
+    spend((y1-y0)*4*(edges.length+x1-x0));
+    for(let y=y0;y<y1;y++){
+      const row=T.scan(edges,x0,x1,y);
+      for(let x=x0;x<x1;x++){
+        const p=y*w+x;
+        mask[p]=Math.max(mask[p],row[x-x0]);
       }
     }
   }
@@ -124,11 +130,137 @@ export function scan(I,w,h,commands,hard,color,bitmap){
       if(a||b)line(path[i-1],path[j],a,b);
     }
   }
+  const uv=([x,y])=>({x,y}),pair=({x,y})=>[x,y];
+  function technical(raw){
+    const {type,color:tint,width,widthUnits}=raw,space='screen',axes=[[1,0],[0,1]],n=2;
+    const baseKeys=['type','space','widthUnits','width','color','falloff'];
+    const headKeys=['headUnits','headLength','headWidth'];
+    const units=dimension(widthUnits,'widthUnits',space);
+    const style={units,width:sizeValue(width??1,'Stroke width'),color:color(tint)};
+    const draw={type,style,falloff:falloff(raw.falloff)};
+    switch(type){
+      case 'arrow': {
+        keys(raw, [...baseKeys, ...headKeys, 'from', 'to'], 'arrow command');
+        return { ...draw, from: vector(raw.from, n, 'Arrow start'), to: vector(raw.to, n, 'Arrow tip'), head: head(raw, space) };
+      }
+      case 'registrationGrid': {
+        keys(raw, [...baseKeys, 'origin', 'u', 'v', 'step', 'guides', 'crosses', 'omit', 'markColor', 'markWidth'],
+          'registration grid command');
+        const { origin, u = axes[0], v = axes[1], step: size = 1, guides = [], crosses = [], omit = [],
+          markColor, markWidth } = raw;
+        const U = unit(u,n,'Registration U axis'), V = unit(v,n,'Registration V axis');
+        check(Math.abs(U.reduce((sum,x,i) => sum+x*V[i],0)) <= 1e-6, 'Registration axes must be perpendicular');
+        const spacing = Array.isArray(size) ? vector(size,2,'Registration step') : [size,size];
+        spacing.forEach(value => sizeValue(value,'Registration step'));
+        check(Array.isArray(guides) && guides.length <= 128 && Array.isArray(crosses) && crosses.length <= 128 &&
+          guides.length+crosses.length > 0 && Array.isArray(omit) && omit.length <= 32,
+          'Registration allows 128 guides, 128 crosses and 32 cutouts');
+        const cell = value => bounded(value,-4096,4096);
+        let segments = crosses.length*2;
+        const lines = Array.from(guides, guide => {
+          keys(guide,['axis','index','span','dash'],'registration guide');
+          const {axis, index, span, dash} = guide;
+          check((axis === 'u' || axis === 'v') && cell(index) &&
+            tuple(span,2) && span.every(cell) && span[1] > span[0],
+            'A guide needs a u or v axis, perpendicular index, and increasing span in cells');
+          check(dash === undefined || tuple(dash,2) && dash.every(value => bounded(value,1e-5,8192)),
+            'Guide dash on and off lengths must be positive');
+          segments += (dash ? Math.ceil((span[1]-span[0])/(dash[0]+dash[1])) : 1)+omit.length;
+          check(segments <= 4096,'Registration grid exceeds its segment budget');
+          return { axis, index, span: span.slice(), dash: dash?.slice() };
+        });
+        return { ...draw, origin: vector(origin,n,'Registration origin'), u: U, v: V, spacing, lines,
+          crosses: Array.from(crosses, mark => {
+            keys(mark,['at','size'],'registration cross');
+            check(tuple(mark.at,2) && mark.at.every(cell),'A registration cross needs cell coordinates');
+            return { at: mark.at.slice(), size: sizeValue(mark.size,'Registration cross size') };
+          }),
+          omit: Array.from(omit, rect => {
+            check(tuple(rect,4) && rect.every(cell) && rect[2] > 0 && rect[3] > 0,
+              'A registration cutout needs cell coordinates and positive size');
+            return rect.slice();
+          }),
+          mark: { ...style, color: color(markColor ?? tint), width: sizeValue(markWidth ?? style.width,'Registration mark width') } };
+      }
+      case 'grid': {
+        keys(raw, [...baseKeys, 'origin', 'u', 'v', 'step', 'counts', 'majorEvery', 'majorColor', 'majorWidth',
+          'uFalloff', 'vFalloff'], 'grid command');
+        const { origin, u = axes[0], v = axes[1], step: size = 1, counts, majorEvery = 5, majorColor, majorWidth } = raw;
+        const spacing = Array.isArray(size) ? vector(size, 2, 'Grid step') : [size, size];
+        spacing.forEach(value => sizeValue(value, 'Grid step'));
+        const U = unit(u, n, 'Grid U axis'), V = unit(v, n, 'Grid V axis');
+        check(Math.abs(U.reduce((sum, x, i) => sum + x * V[i], 0)) <= 1e-6 &&
+          tuple(counts, 2) && counts.every(value => Number.isInteger(value) && bounded(value, 1, 256)) &&
+          Number.isInteger(majorEvery) && bounded(majorEvery, 1, 256),
+          'Grid needs perpendicular axes, 1 to 256 cells per side, and positive major spacing');
+        const axisFalloff = [raw.uFalloff,raw.vFalloff].map(value => value === undefined ? draw.falloff : falloff(value));
+        return { ...draw, origin: vector(origin, n, 'Grid origin'), u: U, v: V, spacing, counts: counts.slice(), majorEvery, axisFalloff,
+          major: { ...style, width: sizeValue(majorWidth ?? style.width, 'Major line width'), color: color(majorColor ?? tint) } };
+      }
+      case 'rayFan': {
+        keys(raw, [...baseKeys, 'origin', 'u', 'v', 'angles', 'radii', 'count'], 'ray fan command');
+        const { origin, u = axes[0], v = axes[1], angles, radii, count = 48 } = raw;
+        const U = unit(u,n,'Ray fan U axis'), V = unit(v,n,'Ray fan V axis');
+        const [start,end] = vector(angles,2,'Ray fan angles');
+        const [inner,outer] = vector(radii,2,'Ray fan radii');
+        const span = end-start, turn = Math.PI*2;
+        check(Math.abs(U.reduce((sum,x,i) => sum+x*V[i],0)) <= 1e-6 &&
+          span !== 0 && Math.abs(span) <= turn+1e-10 && inner >= 0 && outer > inner &&
+          Number.isInteger(count) && bounded(count,2,256),
+          'Ray fan needs perpendicular axes, a sweep of up to one turn, increasing radii and 2 to 256 rays');
+        return { ...draw, origin: vector(origin,n,'Ray fan origin'), u: U, v: V, inner, outer, start,
+          count,span };
+      }
+
+    }
+  }
+  function drawTechnical(draw){
+    const {type,style,falloff:fade}=draw;
+    function segments(rows,w=style.width){for(const row of rows)line(pair(row.a),pair(row.b),w);}
+    if(type==='arrow'){
+      const p=T.arrow(uv(draw.from),uv(draw.to),draw.head.width,draw.head.length).map(pair);
+      if(p.length)line(p[0],p[1],style.width);
+      if(p.length>2)polygon([[p[2],p[3],p[4]]]);
+      paint(style.color,fade);
+      return;
+    }
+    const p=uv(draw.origin),u=uv(draw.u),v=uv(draw.v);
+    if(type==='rayFan'){
+      segments(T.rays(p,u,v,draw.start,draw.span,draw.inner,draw.outer,draw.count));
+      paint(style.color,fade);
+    }else if(type==='registrationGrid'){
+      const grid={p,u,v,s:draw.spacing[0],t:draw.spacing[1]};
+      const omit=draw.omit.map(([x,y,w,h])=>({x,y,w,h}));
+      for(const guide of draw.lines)
+        segments(T.guide(grid,guide.axis==='u',guide.index,...guide.span,...(guide.dash??[0,0]),omit));
+      paint(style.color,fade);
+      for(const mark of draw.crosses)segments(T.marks(grid,...mark.at,mark.size),draw.mark.width);
+      paint(draw.mark.color,fade);
+    }else{
+      const [uf,vf]=draw.axisFalloff;
+      const same=draw.major.width===style.width&&draw.major.color.every((v,i)=>v===style.color[i]);
+      const batch=(style,fade)=>({style,fade,rows:[]});
+      const ul=batch(style,uf),vl=uf===vf?ul:batch(style,vf);
+      const um=same?ul:batch(draw.major,uf),vm=same?vl:ul===vl?um:batch(draw.major,vf);
+      for(const [i,a,b,lines,major] of [[0,u,v,vl,vm],[1,v,u,ul,um]]){
+        const items=T.grid(p,a,b,draw.spacing[i],draw.spacing[1-i]*draw.counts[1-i],draw.counts[i],draw.majorEvery);
+        for(const row of items)(row.major?major:lines).rows.push(row);
+      }
+      for(const group of new Set([ul,vl,um,vm])){
+        segments(group.rows,group.style.width);
+        paint(group.style.color,group.fade);
+      }
+    }
+  }
   for(const raw of commands){
     if(raw.type==='text'){
       const {at:[x,y],stamp}=bitmap(raw);
       raster(x,y,x+stamp.width,y+stamp.height,(u,v)=>Number(stamp.data[((v-y)*stamp.width+u-x)*4+3]>0));
       paint(stamp.color);
+    }else if(['arrow','rayFan','registrationGrid','grid'].includes(raw.type)){
+      drawTechnical(technical(raw));
+    }else if(!['polygon','path','rect'].includes(raw.type)){
+      throw new TypeError('Standalone drawing commands use screen-space shapes and bitmap text');
     }else if(raw.type==='rect'){
       const [x,y,width,height]=raw.rect,right=x+width,bottom=y+height;
       const rgba=color(raw.color),fade=falloff(raw.falloff);

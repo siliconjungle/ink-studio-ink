@@ -1,3 +1,4 @@
+import {freeze,json} from './portfield-data.mjs';
 import {scan} from './portfield-scan.mjs';
 import {validRaster} from './portfield-raster.mjs';
 import {numberValue} from './numeric-values.mjs';
@@ -10,16 +11,12 @@ const check=(ok,message)=>{if(!ok)throw new TypeError(message);};
     return rgba.length === 3 ? [...rgba, 255] : rgba;
   }
 
-  function readFont(atlas, custom = {}) {
-    const glyphs = new Map();
-    atlas.chars.forEach((ch, i) => {
-      if (glyphs.has(ch)) return;
-      const rows = new Uint8Array(48),
-        x = (i % atlas.per) * 6,
-        y = Math.floor(i / atlas.per) * 8;
-      for (let v = 0; v < 8; v++)
-        for (let u = 0; u < 6; u++) rows[v * 6 + u] = atlas.font.data[(y + v) * atlas.font.w + x + u];
-      glyphs.set(ch, rows);
+function readFont(T,custom={}){
+    const {codes,pixels}=T.atlas(),glyphs=new Map();
+    codes.forEach((code,i)=>{
+      const bitmap=new Uint8Array(48);
+      for(const bit of T.pixels(pixels[2*i],pixels[2*i+1]))bitmap[bit]=255;
+      glyphs.set(String.fromCodePoint(code),bitmap);
     });
     for (const [ch, rows] of Object.entries(custom)) {
       if (
@@ -40,7 +37,7 @@ const check=(ok,message)=>{if(!ok)throw new TypeError(message);};
     return glyphs;
   }
 
-function geometry(I,R,original){
+function geometry(I,R,technical,T){
   const finite = Number.isFinite, maxPoints = 2048;
   const tuple = (value, n, valid = finite) => Array.isArray(value) && value.length === n && Array.from(value).every(valid);
   const point=value=>tuple(value,2)&&I.point(...value);
@@ -160,38 +157,32 @@ function geometry(I,R,original){
         scale < 1 || scale > 32 || tracking < 0 || tracking > 256 || leading < 0 || leading > 256 ||
         !['left','center','right'].includes(align) || columns !== undefined && (!Number.isSafeInteger(columns) || columns < 1))
       throw new RangeError('Invalid bitmap text or layout options');
-    glyphs ??= readFont(original('KIT.ascii.atlas')());
+    glyphs ??= readFont(T);
     if (customGlyphs !== undefined && (!record(customGlyphs) || Object.keys(customGlyphs).length > 256))
       throw new TypeError('Bitmap custom glyphs need a bounded character map');
-    const font = customGlyphs === undefined ? glyphs : readFont(original('KIT.ascii.atlas')(),customGlyphs);
+    const font = customGlyphs === undefined ? glyphs : readFont(T,customGlyphs);
     const rows = value.replace(/\r\n?/g,'\n').split('\n').flatMap(line => {
       const chars = Array.from(line);
       if (!columns || chars.length <= columns) return [chars];
       return Array.from({length:Math.ceil(chars.length/columns)},(_,i)=>chars.slice(i*columns,(i+1)*columns));
     });
-    const rgba = solid(color), cell = 6*scale + tracking, step = 8*scale + leading;
+    const rgba = solid(color), cell = 6*scale + tracking;
     if (!record(kerning) || Object.keys(kerning).length > 4096 ||
         Object.entries(kerning).some(([pair, shift]) => [...pair].length !== 2 ||
           !Number.isSafeInteger(shift) || shift < -cell || shift > 256))
       throw new RangeError('Bitmap kerning needs character pairs and bounded pixel adjustments');
-    const runs = rows.map(row => {
-      let x = 0;
-      return row.map((char, i) => {
-        const pair = i && row[i - 1] + char;
-        if (i) x=I.jump(x,cell,Object.hasOwn(kerning,pair)?kerning[pair]:0);
-        return {char, x};
-      });
-    });
-    const rowWidth = row => row.length ? row.at(-1).x + 6*scale : 0;
-    const width = Math.max(1,...runs.map(rowWidth)), height = rows.length*step-leading;
-    if (width*height > 4e6) throw new RangeError('Bitmap text exceeds its pixel budget');
-    const result = R.canvas({width,height}), anchors = {};
-    const anchor = align === 'left' ? 0 : align === 'center' ? .5 : 1;
-    for (let line = 0; line < runs.length; line++) {
-      const run = runs[line], x = I.aligned(width,rowWidth(run),anchor), y = line*step;
-      const baseline = y + 7*scale;
+    const shifts=rows.map(row=>row.map((char,i)=>{
+      const pair=i&&row[i-1]+char;
+      return i&&Object.hasOwn(kerning,pair)?kerning[pair]:0;
+    }));
+    const {width,height,lines}=T.layout(shifts,scale,tracking,leading,align==='left'?0:align==='center'?.5:1);
+    if(width*height>4e6)throw new RangeError('Bitmap text exceeds its pixel budget');
+    const result=R.canvas({width,height}),anchors={};
+    for(let line=0;line<lines.length;line++){
+      const {x,y,baseline,positions}=lines[line];
       anchors['line:' + line] = [x, baseline];
-      run.forEach(({char, x: advance},index) => {
+      rows[line].forEach((char,index)=>{
+        const advance=positions[index];
         const gx = x + advance, glyph = font.get(char) ?? font.get('?');
         anchors['glyph:' + line + ':' + index] = [gx, baseline];
         if (!glyph) return;
@@ -292,14 +283,11 @@ function geometry(I,R,original){
         shapes.push(offset === undefined ? shape : translate(shape, offset));
       }
     }
-    // Technical primitives such as ray fans and registration grids need Studio's geometry service.
-    if(shapes.some(s=>!['path','rect','polygon','text'].includes(s.type)))
-      return original('KIT.procedural.drawing2d.render')({width,height,commands,edges});
     return scan(I,width,height,shapes,edges,solid,draw=>{
       const {at=[0,0],color='#ffffff'}=draw;
       if(!point(at)||!at.every(Number.isSafeInteger))throw new TypeError('Bitmap text needs an integer XY anchor');
       return {at,stamp:{...text(draw.text,draw).value,color:solid(color)}};
-    });
+    },technical);
   }
 
 
@@ -484,7 +472,7 @@ function regions(I,R){
   return {floodFill,components,extract};
 }
 
-function tracking(I,original){
+function tracking(I,T){
   const number = (n, low, high) => Number.isFinite(n) && n >= low && n <= high;
   const pair = (value, low, high) => Array.isArray(value) && value.length === 2 &&
     Array.from(value).every(n => number(n, low, high));
@@ -496,7 +484,7 @@ function tracking(I,original){
     if (!Array.isArray(input) || input.length > 128) throw new RangeError('Expected up to 128 drawing anchors');
     const seen = new Set();
     let total = 0;
-    return original('KIT.procedural.data.freeze')(original('KIT.procedural.data.clone')(input)).map(binding => {
+    return freeze(json(input)).map(binding => {
       const { id: name, track, offset = [0, 0], boundsAnchor, silhouetteDirection, smoothing = 0, lag = 0, hold = 0, minConfidence = 0,
         commands = [], masks = [] } = binding ?? {};
       if (!id(name) || !id(track) || seen.has(name) || !point(offset) ||
@@ -513,8 +501,10 @@ function tracking(I,original){
       }
       if (total > 8192) throw new RangeError('Tracked anchors exceed the drawing command budget');
       seen.add(name);
-      const direction = silhouetteDirection?.map(n => n / Math.hypot(...silhouetteDirection));
-      return { name, track, offset, boundsAnchor, direction, smoothing, lag, hold, minConfidence, commands, masks };
+      const [u,v]=silhouetteDirection??boundsAnchor??[0,0];
+      const config={mode:silhouetteDirection?2:boundsAnchor?1:0,u,v,threshold:minConfidence,
+        hold,smooth:smoothing,lag,dx:offset[0],dy:offset[1]};
+      return {name,track,config,commands,masks};
     });
   }
 
@@ -550,37 +540,12 @@ function tracking(I,original){
     });
   }
 
-  function silhouette({ center: [x, y], contours }, [u, v]) {
-    let distance = -Infinity;
-    for (const { points } of contours ?? []) for (let i = 0; i < points.length; i++) {
-      distance=Math.max(distance,I.ray(x,y,u,v,...points[i],...points[(i+1)%points.length]));
-    }
-    return distance >= 0 ? [I.move(x,u,distance),I.move(y,v,distance)] : null;
-  }
-
-  function measured(feature, anchor) {
-    if (!feature || feature.confidence < anchor.minConfidence) return null;
-    if (anchor.direction) return silhouette(feature, anchor.direction);
-    if (!anchor.boundsAnchor) return feature.center;
-    if (!feature.bounds) return null;
-    const { x, y, width, height } = feature.bounds;
-    return [I.move(x,width,anchor.boundsAnchor[0]),I.move(y,height,anchor.boundsAnchor[1])];
-  }
-
-  function trace(observations, anchor) {
-    let latest = null;
-    return observations.map(({ time, features }) => {
-      const feature = features.get(anchor.track), position = measured(feature, anchor);
-      if (!position) {
-        if (latest && latest.lostAt === null) latest = { ...latest, lostAt: time };
-        return latest;
-      }
-      const mayBlend = latest && (latest.lostAt === null || time + 1e-9 < latest.lostAt + anchor.hold);
-      const blend = mayBlend && anchor.smoothing ? I.smooth(time,latest.observedAt,anchor.smoothing) : 1;
-      latest = { point: position.map((n, i) => blend === 1 ? n : I.move(latest.point[i],n-latest.point[i],blend)),
-        observedAt: time, confidence: feature.confidence, lostAt: null };
-      return latest;
-    });
+  function frame({time,features},{track,config}){
+    const feature=features.get(track);
+    const [x,y]=feature?.center??[0,0],box=feature?.bounds;
+    return {time,x,y,confidence:feature?.confidence??-1,box:!!box,
+      left:box?.x??0,top:box?.y??0,w:box?.width??0,h:box?.height??0,
+      rings:config.mode===2?(feature?.contours??[]).map(r=>r.points.map(([x,y])=>({x,y}))):[]};
   }
 
   function trackedAnchors(observations, bindings) {
@@ -588,31 +553,19 @@ function tracking(I,original){
       throw new RangeError('Expected up to 8192 anchor observations');
     const anchors = prepareBindings(bindings);
     if (anchors.length * observations.length > 262144) throw new RangeError('Anchor clip exceeds its sample budget');
-    const clip = prepareObservations(observations), tracks = anchors.map(anchor => trace(clip, anchor));
-    function index(time) {
-      let lo = 0, hi = clip.length;
-      while (lo < hi) {
-        const middle = (lo + hi) >>> 1;
-        if (clip[middle].time <= time + 1e-9) lo = middle + 1;
-        else hi = middle;
-      }
-      return lo - 1;
-    }
+    const clip=prepareObservations(observations);
+    const tracks=anchors.map(anchor=>T.trace(clip.map(row=>frame(row,anchor)),anchor.config));
     function sample(time) {
       if (!number(time, -1e9, 1e9)) throw new RangeError('Anchor sample needs a finite time');
       const value = [], masks = [];
       const states = anchors.map((anchor, i) => {
-        const at = time - anchor.lag, slot = index(at), current = tracks[i][slot];
-        const base = { id: anchor.name, track: anchor.track, observedAt: current?.observedAt ?? null,
-          confidence: current?.confidence ?? null };
-        if (!current || current.lostAt !== null && at + 1e-9 >= current.lostAt + anchor.hold)
-          return { ...base, status: 'hidden', position: null };
-        const next = tracks[i][slot + 1], held = current.lostAt !== null;
-        const weight = !held && next?.lostAt === null ?
-          I.weight(at,clip[slot].time,clip[slot+1].time) : 0;
-        const position = current.point.map((n, axis) => I.interpolate(n,anchor.offset[axis],weight?next.point[axis]:n,weight));
-        const attach = ({ translate: offset = [0, 0], ...draw }) =>
-          ({ ...draw, translate: [position[0] + offset[0], position[1] + offset[1]] });
+        const state=T.sample(tracks[i],anchor.config,time);
+        const known=state.seen||state.lost;
+        const base={id:anchor.name,track:anchor.track,observedAt:known?state.observed:null,
+          confidence:known?state.confidence:null};
+        if(!state.seen)return {...base,status:'hidden',position:null};
+        const held=state.lost,position=[state.x,state.y];
+        const attach=({translate:offset=[0,0],...draw})=>({...draw,translate:xy(I.shift(...position,...offset))});
         value.push(...anchor.commands.map(attach));
         masks.push(...anchor.masks.map(attach));
         return { ...base, status: held ? 'held' : 'tracked', position };
@@ -637,9 +590,9 @@ function instantiate(D){
         return run;
 }
 
-export function installDraw({ink,original,provide},R){
+export function installDraw({ink,provide},R){
   const I=ink('portfield_draw');
-  const D={...geometry(I,R,original),...layout(I,R),...regions(I,R),trackedAnchors:tracking(I,original)};
+  const D={...geometry(I,R,ink('portfield_technical'),ink('portfield_text')),...layout(I,R),...regions(I,R),trackedAnchors:tracking(I,ink('portfield_track'))};
   const prefix='KIT.procedural.drawing2d.';
   const operations={
     path:({d,options})=>({value:D.path(d,options)}),
@@ -654,11 +607,10 @@ export function installDraw({ink,original,provide},R){
     trackedAnchors:()=>instantiate(D)
   };
   for(const [key,fn] of Object.entries(D)){
-    const partial=['text','render','trackedAnchors'].includes(key);
-    provide(prefix+key,fn,{partial});
+    provide(prefix+key,fn);
     const group=['place','boxes'].includes(key)?'layout':['extract','floodFill','components'].includes(key)?'raster':'draw';
     const name=key==='extract'?'extractComponent':key;
     const method=key==='trackedAnchors'?'instantiate':'run';
-    provide(prefix+'operations.'+group+'%2E'+name+'.'+method,operations[key],{partial});
+    provide(prefix+'operations.'+group+'%2E'+name+'.'+method,operations[key]);
   }
 }

@@ -55,4 +55,12 @@ raise('sampleTile',`(value,start,size,scale,phase,mode)=>{
   const p=(i%span+span)%span;
   return start+(p<size?p:span-1-p);
 }`,[n,n,n,n,n,n]);
+// Keep the polynomial evaluation order of the pinned B-spline basis.
+const limit=read('kit/p04zpb-mesh-limit-surface');
+const basis=extract(limit,/function basis\(t\) \{\s+return (\[[^;]+);/);
+const tree=ts.createSourceFile('basis.js','const weights='+basis,ts.ScriptTarget.Latest,true);
+const rows=tree.statements[0].declarationList.declarations[0].initializer.elements;
+if(rows.length!==2 || rows.some(row=>row.elements.length!==4))throw Error('Unexpected bicubic basis');
+for(const [j,row] of rows.entries())for(const [i,value] of row.elements.entries())
+  raise((j?'derivative':'spline')+i,'t=>'+value.getText(tree),[n]);
 writeFileSync(path,out.join('\n')+'\n');

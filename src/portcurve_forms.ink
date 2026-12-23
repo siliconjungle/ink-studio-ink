@@ -3,6 +3,7 @@ module StudioCurveforms;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portcurve_shared.ink" as fields;
 // Math.hypot(v0,v1,v2)
 pub fn basisExpr1(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.hypot_all([web_local_0,web_local_1,web_local_2]);
@@ -723,3 +724,4 @@ return number.multiply(web_local_0,number.add(f64_from_bits(4605831338911806259)
 pub fn shingleExpr7(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64,web_local_4:f64,web_local_5:f64,web_local_6:f64,web_local_7:f64,web_local_8:f64)->List<f64> {
 return [number.subtract(web_local_0,number.multiply(number.multiply(web_local_1,web_local_2),f64_from_bits(4587366580439587226))),number.subtract(web_local_3,number.multiply(number.multiply(web_local_4,web_local_5),f64_from_bits(4587366580439587226))),number.subtract(web_local_6,number.multiply(number.multiply(web_local_7,web_local_8),f64_from_bits(4587366580439587226)))];
 }
+pub fn texture(scale:f64,octaves:u32,x:f64,y:f64,z:f64)->f64 {return fields.texture(scale,octaves,x,y,z);}

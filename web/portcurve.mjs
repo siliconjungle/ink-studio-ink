@@ -1,6 +1,10 @@
 import {point,xyz} from './geometry-values.mjs';
 import {installCellular} from './portcurve-cellular.mjs';
 import {sampling} from './portcurve-sampling.mjs';
+import {learned} from './portcurve-neural.mjs';
+import {sandpile} from './portcurve-sand.mjs';
+import {installReaction} from './portcurve-reaction.mjs';
+import {retainedCurves} from './portcurve-retained.mjs';
 import {forms} from './portcurve-forms.mjs';
 import {forms as growthForms} from './portcurve-growth.mjs';
 import {forms as land} from './portcurve-land.mjs';
@@ -248,17 +252,76 @@ export function install(studio){
   installForms(studio,'stone');
   installForms(studio,'land');
   installForms(studio,'growth');
+  installNeural(studio);
+  installRetained(studio);
+  installPipe(studio);
+  installReaction(studio);
+  studio.provide('KIT.cellular.sandpile.create',sandpile(studio.ink('portcurve_sand')).create);
+}
+
+export function installPipe({ink,provide}){
+  const I=ink('portcurve_shared');
+  provide('KIT.procedural.growth.pipe',function pipe(nodes,{tipRadius=.025,exponent=2.3}={}){
+    if(!Array.isArray(nodes)||!nodes.length||nodes.length>200000||!Number.isFinite(tipRadius)||
+      tipRadius<=1e-8||tipRadius>1e6||!Number.isFinite(exponent)||exponent<.75||exponent>12)
+      throw Error('Pipe taper needs a bounded parent forest and a positive tip radius and exponent');
+    const parents=nodes.map((node,i)=>{
+      if(!Number.isSafeInteger(node?.parent)||node.parent< -1||node.parent>=i)
+        throw Error('Pipe taper parents must precede their children');
+      return node.parent;
+    });
+    for(const parent of parents)if(parent===undefined)throw TypeError("Cannot read properties of undefined (reading 'parent')");
+    return Object.freeze(I.pipe(parents,tipRadius,exponent));
+  });
+}
+
+export function installRetained({ink,provide,load}){
+  let api;
+  function resolve(){
+    if(!api){
+      const curve={};
+      for(const name of ['adaptive','path','closest','curvature'])curve[name]=load('KIT.curve.'+name);
+      api=retainedCurves(ink('portcurve_retained'),{curve,procedural:load('KIT.procedural'),
+        V:load('KIT.V'),M:load('KIT.M'),Q:load('KIT.Q'),get anim(){return load('KIT.anim');}});
+    }
+    return api;
+  }
+  for(const key of ['create','compile','revision','inspect','plan']){
+    const fn=['compile','plan'].includes(key)?
+      (doc,argument)=>resolve().retained[key](doc,argument):doc=>resolve().retained[key](doc);
+    provide('KIT.curve.retained.'+key,fn,{partial:true});
+  }
+  provide('KIT.curve.bend.create',(doc,request)=>resolve().bend.create(doc,request),{partial:true});
+}
+
+export function installNeural({ink,provide,load}){
+  const api=learned(ink('portcurve_neural'),load);
+  provide('KIT.cellular.learned.compile',api.compile);
+  provide('KIT.cellular.learned.create',api.create,{partial:true});
 }
 
 export function installForms({ink,provide,load},group){
   const factory={forms,stone,land,growth:growthForms}[group];
+  const I=ink('portcurve_'+group);
   const host={
     get curve(){return load('KIT.curve');},get grow(){return load('KIT.grow');},
-    get sweep(){return load('KIT.sweep');},get tex(){return load('KIT.tex');},
-    get form(){return load('KIT.form');},get sdfgrid(){return load('KIT.sdfgrid');}
+    get sweep(){return load('KIT.sweep');},get form(){return load('KIT.form');},
+    tex:{noise:(scale,octaves=3)=>(x,y,z)=>num(I.texture(scale,octaves,x,y,z))},
+    sdfgrid(sd,lo,hi,h){
+      const [xs,ys,zs]=lo.map((v,i)=>I.coordinates(v,hi[i],h));
+      const values=new Float32Array(xs.length*ys.length*zs.length);
+      let i=0;
+      for(const z of zs)for(const y of ys)for(const x of xs)values[i++]=sd(x,y,z);
+      return {at(x,y,z){
+        const {offsets,u,v,w}=I.locate(lo,h,xs.length,ys.length,zs.length,x,y,z);
+        return num(I.interpolate(offsets.map(index=>values[index]),u,v,w));
+      }};
+    }
   };
+  // The five stone/terrain adapters now use Ink texture and grid kernels, but
+  // still orchestrate sampling in JS. Keep their partial status until batched.
   const partial=new Set(['rosette','coral','shingle','geode','flowstone','strata','arch','hoodoo','leaves','vine']);
-  for(const [name,fn] of Object.entries(factory(ink('portcurve_'+group),host)))
+  for(const [name,fn] of Object.entries(factory(I,host)))
     provide((group==='growth'?'KIT.grow.':'KIT.form.')+name,fn,{partial:partial.has(name)});
 }
 

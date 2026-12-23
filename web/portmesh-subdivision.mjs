@@ -18,7 +18,7 @@ export function context(topology,doc,stage){
   return {doc,vertices,edges,corners,byEnds,fresh};
 }
 
-export function subdivision(I,topology){
+export function subdivision(I,topology,readDocument){
   const cyclic=(rows,i)=>rows[(i+rows.length)%rows.length];
   const edgeOf=(g,a,b)=>g.byEnds.get(pair(a,b));
   const direction=v=>xyz(I.direction(pack(v)));
@@ -110,47 +110,31 @@ export function subdivision(I,topology){
     });
   }
 
-  const one = id => new Map([[id, 1]]);
-  const mean = rows => mix(rows.map(row => [row, 1 / rows.length]));
-  const between = (a, b, t) => mix([[a, 1 - t], [b, t]]);
-
-  // Keep sparse vertex names and insertion order in the adapter. Ink sums
-  // each local stencil before any interpolation of coordinates or weights.
-  function mix(rows){
-    const slots=new Map(),terms=[];
-    for(const [row,factor] of rows)if(factor)for(const [id,weight] of row){
-      if(!slots.has(id))slots.set(id,slots.size);
-      terms.push({slot:slots.get(id),weight,factor});
-    }
-    const values=I.stencil(slots.size,terms);
-    return new Map([...slots].map(([id,i])=>[id,values[i]]));
-  }
-
   function refine(doc, level, trace, stage) {
     const g = context(topology,doc,(stage ? stage + '.' : '') + 'subdivision-' + level);
+    const slots=new Map(doc.vertices.map((row,i)=>[row.id,i]));
     const atVertex = new Map(doc.vertices.map(row => [row.id, { faces: [], edges: [] }]));
     const lineage = trace && { faces: [], edges: [], corners: [] };
     const vertices = [], faces = [], edges = [], centers = new Map(), middle = new Map();
     function add(stencil, keep) {
-      const { vertex } = point(g, [...stencil]);
+      const { vertex } = point(g,stencil.map(({slot,weight})=>[doc.vertices[slot].id,weight]));
       const row = keep === undefined ? vertex : { ...vertex, id: keep };
       vertices.push(row);
       return row.id;
     }
     for (const face of doc.faces) {
-      const at = mean(face.corners.map(({ vertex }) => one(vertex)));
+      const at = I.centerMask(face.corners.map(c=>slots.get(c.vertex)));
       centers.set(face.id, { at, id: add(at) });
       for (const { vertex } of face.corners) atVertex.get(vertex).faces.push(face.id);
     }
     for (const edge of g.edges) {
       requireWinding(g, edge);
       const [a, b] = edge.vertices;
-      const midpoint = mean([one(a), one(b)]), sharp = edge.uses.length === 1 ? 1 : edge.crease ?? 0;
-      const smooth = edge.uses.length === 2 ? mean([one(a), one(b), ...edge.uses.map(row => centers.get(row.face).at)]) : midpoint;
-      const id = add(between(smooth, midpoint, sharp));
+      const sharp=edge.uses.length===1?1:edge.crease??0;
+      const id=add(I.edgeMask(slots.get(a),slots.get(b),edge.uses.map(u=>centers.get(u.face).at),sharp));
       middle.set(edge.id, id);
       for (const [vertex, other] of [[a, b], [b, a]]) {
-        atVertex.get(vertex).edges.push({ midpoint, sharp, other });
+        atVertex.get(vertex).edges.push({a:slots.get(a),b:slots.get(b),sharp,other:slots.get(other)});
         const child = g.fresh('edge');
         lineage?.edges.push({ from: edge.id, to: child });
         edges.push({ id: child, vertices: [vertex, id],
@@ -164,19 +148,7 @@ export function subdivision(I,topology){
         vertices.push(g.vertices.get(id));
         continue;
       }
-      const boundary = row.edges.filter(edge => edge.sharp > 0).sort((a, b) => b.sharp - a.sharp);
-      const point = one(id), neighbors = mean(row.edges.map(edge => edge.midpoint));
-      const face = mean(row.faces.map(id => centers.get(id).at));
-      const coefficients=I.smoothMask(n);
-      const smooth=n<3?point:mix([[face,coefficients.face],[neighbors,coefficients.neighbors],[point,coefficients.center]]);
-      let mask = smooth;
-      if (boundary.length >= 2) {
-        const crease = mix([[point, .75], [one(boundary[0].other), .125], [one(boundary[1].other), .125]]);
-        const split = boundary[1].sharp, corner = boundary[2]?.sharp ?? 0;
-        const factors=I.sharpMask(split,corner);
-        mask=mix([[smooth,factors.smooth],[crease,factors.crease],[point,factors.corner]]);
-      }
-      add(mask, id);
+      add(I.vertexMask(slots.get(id),row.edges,row.faces.map(face=>centers.get(face).at)),id);
     }
     const conflicts = new Set();
     for (const face of doc.faces) {
@@ -187,7 +159,7 @@ export function subdivision(I,topology){
         const next = cyclic(ring, i + 1), prior = cyclic(ring, i - 1);
         const a = middle.get(edgeOf(g, corner.vertex, next.vertex).id);
         const b = middle.get(edgeOf(g, prior.vertex, corner.vertex).id);
-        const samples = [[[corner, 1]], [[corner, .5], [next, .5]], ring.map(row => [row, 1 / n]), [[prior, .5], [corner, .5]]];
+        const samples=I.quadSamples(i,n).map(row=>row.map(({slot,weight})=>[ring[slot],weight]));
         const rows = corners(g, [corner.vertex, a, id, b], samples.map(rows => cornerData(rows)), conflicts);
         if (authored) for (const [j, weights] of samples.entries()) {
           if (!weights.some(([c]) => c.normal)) continue;
@@ -201,22 +173,24 @@ export function subdivision(I,topology){
         faces.push({ id: child, material: face.material, smoothingGroup:face.smoothingGroup, corners: rows });
       }
     }
-    const next = topology.create({ ...doc, id: doc.id + '/subdivision-' + level, vertices, edges, faces });
+    const next = readDocument({ ...doc, id: doc.id + '/subdivision-' + level, vertices, edges, faces });
     trace?.(next, lineage);
     return next;
   }
 
   function subdivide(source, options = {}) {
     if (!record(options, ['levels'])) throw new TypeError('Use mesh subdivision levels');
-    return run(source, options.levels ?? 1);
+    const levels=options.levels??1;
+    if(levels===0)return topology.create(source);
+    return topology.create(run(source,levels));
   }
 
   function run(source, levels, trace, stage) {
     if (!Number.isSafeInteger(levels) || levels < 0 || levels > 3)
       throw new RangeError('Use zero to three subdivision levels');
-    let doc = topology.create(source);
+    let doc = readDocument(source);
     for (let level = 1; level <= levels; level++) {
-      if (doc.faces.reduce((count, face) => count + face.corners.length * 2, 0) > 250000)
+      if (!I.refineBudget(doc.faces.map(face=>face.corners.length)))
         throw new RangeError('Subdivision exceeds the render triangle budget');
       doc = refine(doc, level, trace, stage);
     }

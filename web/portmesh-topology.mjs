@@ -1,6 +1,7 @@
+import {layoutAPI} from './portmesh-layout.mjs';
 import {shading} from './portmesh-shading.mjs';
 
-export function topology(I,T,freeze,MeshUV,triangulate2D){
+export function topology(I,T,freeze,MeshUV,docs,native){
   const list=value=>Array.isArray(value)||ArrayBuffer.isView(value)&&!(value instanceof DataView);
   const unit=n=>Number.isFinite(n)&&I.unit(n);
   const meshCornerTint={
@@ -11,33 +12,7 @@ export function topology(I,T,freeze,MeshUV,triangulate2D){
     },
     matches:(tint,color,t)=>tint!==undefined&&color.every((x,i)=>I.matches(x,tint[i]??1,+t))
   };
-  // Rebuild directed corner uses without reaching into Studio's document WeakMap.
-  // Numeric vertex slots keep arbitrary Unicode IDs outside the Ink value ABI.
-  const cache=new WeakMap();
-  function inspect(source){
-    const doc=T.create(source);
-    if(!cache.has(doc)){
-      const slots=new Map(doc.vertices.map((row,i)=>[row.id,i]));
-      const key=(a,b)=>a<b?a+'/'+b:b+'/'+a;
-      const edges=doc.edges.map(edge=>({...edge,uses:[]}));
-      const lookup=new Map(edges.map(edge=>[key(...edge.vertices.map(id=>slots.get(id))),edge]));
-      let triangles=0;
-      for(const {id:face,corners} of doc.faces){
-        triangles+=I.triangles(corners.length);
-        const ids=corners.map(c=>slots.get(c.vertex));
-        const sides=I.ring(ids,ids.at(-1));
-        corners.forEach(({id:from},i)=>{
-          const j=(i+1)%corners.length,{a,b}=sides[j];
-          lookup.get(key(a,b)).uses.push(Object.freeze({face,from,to:corners[j].id}));
-        });
-      }
-      cache.set(doc,{edges,triangles});
-    }
-    const {edges,triangles}=cache.get(doc);
-    return {id:doc.id,vertices:doc.vertices.length,faces:doc.faces.length,triangles,
-      edges:edges.map(({uses,...edge})=>({...edge,uses:uses.slice()}))};
-  }
-
+  const {inspect,create}=docs;
   function fromIndexed({ id, positions, indices, uvs, normals, materials = ['default'], faceMaterials, weights, skin } = {}) {
     const length=value=>value===undefined?-1:list(value)?value.length:NaN;
     if (!list(positions)||!list(indices)||!I.indexed(positions.length,indices.length,
@@ -234,5 +209,8 @@ export function topology(I,T,freeze,MeshUV,triangulate2D){
     return T.create({ id, vertices, faces, uvBindings, edges: [...cuts.values()] });
   }
 
-  return {...shading(I,T,inspect,freeze,triangulate2D,meshCornerTint.read),'uv.fromTriangles':fromTriangles,inspect,fromIndexed,planTint,tintRemapSettings,remapTint};
+  const layout=layoutAPI(I,T,docs,native,meshCornerTint);
+  T.uv={...T.uv,...layout};
+  const uvMethods=Object.fromEntries(Object.entries(layout).map(([name,fn])=>['uv.'+name,fn]));
+  return {...uvMethods,...shading(I,T,docs,freeze,meshCornerTint.read),create,'uv.fromTriangles':fromTriangles,inspect,fromIndexed,planTint,tintRemapSettings,remapTint};
 }

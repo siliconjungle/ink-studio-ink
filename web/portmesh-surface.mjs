@@ -43,15 +43,7 @@ export function surface(I){
       return positions.get(key);
     });
     const edges=new Map();
-    const chart=new Int32Array(triangles.length), parent=new Int32Array(triangles.length);
-    for (let i=0;i<parent.length;i++) parent[i]=i;
-    function root(i) {
-      while (parent[i]!==i) {
-        parent[i]=parent[parent[i]];
-        i=parent[i];
-      }
-      return i;
-    }
+    const chart=new Int32Array(triangles.length),joins=[];
     for (const [face,ids] of triangles.entries()) for (let i=0;i<3;i++) {
       const j=(i+1)%3, forward=aliases[ids[i]]<=aliases[ids[j]];
       const from=forward?i:j, to=forward?j:i;
@@ -69,19 +61,16 @@ export function surface(I){
       const mapped=!!(a.uv && b?.uv);
       const kind=kinds[I.seam(uses.length,mapped,!!edge.cut,
         ...[...(a.uv??[zero,zero]),...(b?.uv??[zero,zero])].map(pair))];
-      if (kind==='continuous') {
-        const one=root(a.face), two=root(b.face);
-        if (one!==two) parent[Math.max(one,two)]=Math.min(one,two);
-      }
+      if (kind==='continuous') joins.push({a:a.face,b:b.face});
       if (kind!=='continuous' || edge.protected)
         seams.push({kind,protected:edge.protected,position:a.vertices.map(i=>points[i]),uses,...(edge.cut && {authored:true})});
       if (kind==='seam' || kind==='non-manifold' || edge.protected) for (const side of uses)
         for (const i of side.vertices) locked.add(i);
     }
-    const charts=[], lookup=new Map();
+    const charts=[], lookup=new Map(),labels=I.partition(chart.length,joins);
     for (let i=0;i<chart.length;i++) {
       if (!uvs?.[i]) {chart[i]=-1; continue;}
-      const id=root(i);
+      const id=labels[i];
       if (!lookup.has(id)) {
         lookup.set(id,charts.length);
         charts.push([]);

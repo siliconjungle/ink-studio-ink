@@ -13,6 +13,7 @@ import {installLandmarks} from './animation-landmarks.mjs';
 import {contactSurfaces} from './animation-contact-surfaces.mjs';
 import {authoredContacts,inspectPoses} from './animation-contacts.mjs';
 import {bones} from './animation-bones.mjs';
+import {puppets} from './animation-puppet.mjs';
 import {bindKernel} from './animation-parameters.mjs';
 import {signatures} from './animation-signatures.mjs';
 
@@ -72,6 +73,7 @@ export function install({ink,provide,load}){
   provide('KIT.anim.contacts.create',authoredContacts(ink('animation_contacts'),raised,contact,deform,geometry,load));
   const skinning=bones(ink('animation_bones'),deform,load);
   for(const [name,fn] of Object.entries(skinning))provide('KIT.bones.'+name,fn);
+  provide('KIT.puppet',puppets(ink('animation_puppet'),deform,skinning,geometry,load),{partial:true});
   const matching=motionMatching(ink('animation_matching'));
   for(const [name,fn] of Object.entries(matching))provide('KIT.motionMatching.'+name,fn);
   const movement=motion(ink('animation_motion'),{kf,matching,xpbd:xpbd(ink('physics_xpbd'))});

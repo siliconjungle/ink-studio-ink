@@ -151,4 +151,20 @@ export function workloads(add){
       return map(p)[0]+m[0]+m[4]+m[8];
     };
   }));
+  add(...setup('Animation / rig solve, reach and skinning',K=>{
+    const points=[[0,.4,0],[.07,1,.1],[.55,1,.05],[1,1,.05]],data=new Float32Array(points.length*16);
+    const names=['body','upper','fore','hand'];
+    const parts=Object.fromEntries(names.map((name,i)=>{
+      data.set(points[i],i*16);
+      return [name,{pivot:points[i],parent:names[i-1],ids:[i],pieces:[points[i]]}];
+    }));
+    const rig=K.puppet({count:points.length,data},{parts});
+    return i=>{
+      rig.clear();
+      rig.pose.body={rot:[0,8*Math.sin(.03*i),0]};
+      const error=rig.reach('upper','fore',points[3],track(i),{effector:'hand',pole:axis});
+      rig.flush();
+      return error+rig.bones[45];
+    };
+  }));
 }

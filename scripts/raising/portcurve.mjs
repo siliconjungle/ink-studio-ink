@@ -53,7 +53,14 @@ family=family.replace(/point\(t\) (\{[^{}]*?\})/g,(match,body)=>{
     body='['+[0,1,2].map(i=>expr.replaceAll('[i]','['+i+']').replace(/\bv\b/g,'amplitude['+i+']')).join(',')+']';
   }
   raise(name,'t,'+args,body,types);
-  return 'point(t) { return I.'+name+'(t,'+args+'); }';
+  const fields=args.split(',').map((_,i)=>'a'+i);
+  const signature=fields.map((key,i)=>{
+    const type=types?.[i+1]??n;
+    return key+':'+(type===b?'Bool':type===n?'f64':'List<f64>');
+  });
+  out.push('pub fn '+name+'Batch(frame:Basis,parameters:List<f64>,closed:Bool,'+signature.join(',')+')->List<List<f64>> {',
+    '    return parameters.map(fn(u)=>world(frame,'+name+'(seamParameter(u,closed),'+fields.join(',')+')));','}');
+  return 'point(t) { return I.'+name+'(t,'+args+'); },\n        batch(frame,parameters){return I.'+name+'Batch(frame,parameters,this.closed,'+args+');}';
 });
 assert.equal(index,pointMethods.length);
 const world=capture(family,/origin.map\(\(v, k\) => (.*)\);/);
@@ -86,6 +93,18 @@ raise('strokeCount','p,a,scale,maxStep',capture(family,/count = i \? (.*) : 1;/)
 family=replace(family,/count = i \? .* : 1;/,'count = i ? I.strokeCount(Array.from(p),Array.from(a),scale,maxStep) : 1;');
 raise('strokeSample','a,p,u',capture(family,/dense.push\((.*)\);/),[v2,v2,n]);
 family=replace(family,/dense.push\(.*\);/,'dense.push(I.strokeSample(Array.from(a),Array.from(p),u));');
+family=replace(family,'return p => I.worldSample(origin,scale,X,Y,N,p);',
+  'return Object.assign(p=>I.worldSample(origin,scale,X,Y,N,p),{basis:{origin,scale,x:X,y:Y,z:N}});');
+family=replace(family,/  function uniformParameters[\s\S]*?  function create\(definition\)/,
+  '  const uniformParameters=(n,cusps)=>I.uniform(n,cusps??[]);\n  function create(definition)');
+family=replace(family,'sourceParameters.map(evaluate)','m.batch?m.batch(transform.basis,sourceParameters):sourceParameters.map(evaluate)');
+family=replace(family,/    const lengths = \[0\];\n    for \(let i = 1;.*;/,'    const lengths = I.cumulative(points);');
+recursive=replace(recursive,/  const hilbert=I.hilbert,peano=I.peano;\n/,'');
+recursive=replace(recursive,/locate = type === 'hilbert' \? hilbert : peano;\n    const points = \[\]/,
+  "grids=I.lattice(count,side,type==='hilbert');\n    const points=I.latticePositions(grids,side)");
+recursive=replace(recursive,'grid = locate(index, side)','grid = grids[index]');
+recursive=replace(recursive,'      points.push(I.gridSample(grid,side));\n','');
+recursive=replace(recursive,'spec.points.map(transform)','I.transformPoints(transform.basis,spec.points)');
 const inkPath=new URL('src/portcurve_sampling.ink',root),marker='// BEGIN generated sampling';
 const before=readFileSync(inkPath,'utf8').split(marker);
 assert.equal(before.length,2);
@@ -237,8 +256,133 @@ function emitForms(part){
     constructors(erode,['strata','arch','hoodoo','boulders']);
     constructors(read('kz-weather'),['frost','drifts']);
   }
+  if(part!=='growth'){
+    forms.splice(4,0,'import "portcurve_shared.ink" as fields;');
+    forms.push(
+      'pub fn texture(scale:f64,octaves:u32,x:f64,y:f64,z:f64)->f64 {return fields.texture(scale,octaves,x,y,z);}');
+    if(part==='land')forms.push(
+      'pub fn coordinates(lo:f64,hi:f64,h:f64)->List<f64> {return fields.coordinates(lo,hi,h);}',
+      'pub fn locate(lo:List<f64>,h:f64,nx:u32,ny:u32,nz:u32,x:f64,y:f64,z:f64)->fields.GridLookup {return fields.locate(lo,h,nx,ny,nz,x,y,z);}',
+      'pub fn interpolate(values:List<f64>,u:f64,v:f64,w:f64)->f64 {return fields.interpolate(values,u,v,w);}');
+  }
   host.push('  return F;','}');
   writeFileSync(new URL('src/portcurve_'+part+'.ink',root),[header,...forms].join('\n')+'\n');
   writeFileSync(new URL('web/portcurve-'+part+'.mjs',root),host.join('\n')+'\n');
 }
 for(const part of ['forms','stone','land','growth'])emitForms(part);
+
+// Preserve learned-model validation, object identity and immutable frame snapshots.
+// Infer all requested generations together so no host code runs inside a cell update.
+let learned=read('p84-cellular-learned');
+learned=replace(learned,'const { hash } = KIT.procedural.data;',[
+  'const hash=(text,seed=2166136261)=>I.signature(Array.from({length:text.length},(_,i)=>text.charCodeAt(i)),seed>>>0);',
+  '  const layer=({bias,weights})=>({bias:Array.from(bias),weights:Array.from(weights)});'
+].join('\n'));
+learned=replace(learned,'return Float32Array.from(input, value => { check(test(value), message); return value; });',
+  'return Float32Array.from(I.pack(Array.from(input,value=>{check(test(value),message);return value;})));');
+learned=replace(learned,/  function dense\([\s\S]*?  function create\(/,'  function create(');
+learned=replace(learned,/    const links = [\s\S]*?    let original;/,[
+  '    const network={width,height,wrap:periodic,channels:count,alpha:alphaIndex,threshold:aliveThreshold,rate:updateRate,',
+  '      filters:filterTaps.map(row=>row.map(([slot,weight])=>({slot,weight}))),hidden:layer(first),delta:layer(second)};',
+  '    let original;'
+].join('\n'));
+learned=replace(learned,/    function alive\([\s\S]*?    const perCell/,'    const perCell');
+learned=replace(learned,/      const sensed = [\s\S]*?      commit\(current, tick \+ steps\);/,[
+  "      const scopes=Array.from({length:steps},(_,s)=>hash('neural-cellular/'+(tick+s+1),seed));",
+  '      const result=I.infer(network,Array.from(grid),scopes);',
+  "      check(result.valid,'model left the bounded state range');",
+  '      const next=new Float32Array(values);',
+  '      result.cells.forEach((row,i)=>next.set(row,i*count));',
+  '      commit(next,tick+steps);'
+].join('\n'));
+learned=replace(learned,/      const next = grid.slice\(\), distance = [\s\S]*?      return touched;/,[
+  '      const hits=I.disk(width,height,periodic,point[0],point[1],radius);',
+  '      if(!hits.length)return 0;',
+  '      const next=grid.slice();',
+  '      for(const i of hits)next.fill(0,i*count,(i+1)*count);',
+  '      commit(next);',
+  '      return hits.length;'
+].join('\n'));
+learned=replace(learned,/        return \(1 - fy\)[\s\S]*?read\(x1, y1\)\);/,
+  '        return I.bilinear(read(x0,y0),read(x1,y0),read(x0,y1),read(x1,y1),fx,fy);');
+learned=replace(learned,'KIT.fieldViews.source(', "load('KIT.fieldViews.source')(");
+learned=replace(learned,'const LearnedCellular = (() => {','export function learned(I,load){');
+learned=replace(learned,/\}\)\(\);\s*$/,'}\n');
+writeFileSync(new URL('web/portcurve-neural.mjs',root),'// Generated by scripts/raising/portcurve.mjs from p84-cellular-learned.\n'+learned);
+
+// Retain the document schema, authored IDs, weak caches and host edit services.
+// The numerical representation has no IDs, so reattach them in document order.
+let retained=read('p06a-retained-splines'),bend=read('pas-curve-bend');
+retained=replace(retained,'{ freeze, clone, hash }','{ freeze, clone }');
+retained=replace(retained,/  const mix = .*;/,'  const control=({position,inHandle,outHandle,radius,tilt})=>({position,inHandle,outHandle,radius,tilt});');
+retained=replace(retained,'[serialized.length,hash(serialized),hash(serialized,0x9e3779b9)]',
+  'I.revision(Array.from({length:serialized.length},(_,i)=>serialized.charCodeAt(i)))');
+retained=replace(retained,/  function controlNet[\s\S]*?  function splinePath/,'  const {cubic,bracket}=I;\n  function splinePath');
+retained=replace(retained,'    for (const [i,{id:key}]', '    const nets=I.nets(spline.points.map(control),spline.closed);\n    for (const [i,{id:key}]');
+retained=replace(retained,/      const a=spline.points\[i\].*net=controlNet\(a,b\);/,'      const net=nets[i];');
+retained=replace(retained,/      const lengths=\[0\];[\s\S]*?const section=\{key,a,b,net,lengths/,
+  '      const {lengths,parameters:globalParameters}=I.section(sampled.points,sampled.parameters,i,n);\n      const section={key,net,lengths');
+retained=replace(retained,'sampled.parameters.slice(i ? 1 : 0).map(t=>(i+t)/n)','globalParameters.slice(i ? 1 : 0)');
+retained=replace(retained,/      const i=bracket\(row.parameters,t\);[\s\S]*?tilt:mix\(row.a.tilt,row.b.tilt,t\)};/,
+  '      return {spline:spline.id,segment:key,t,...I.anchor(row.net,row.parameters,row.lengths,row.start,total,t)};');
+retained=replace(retained,/      const local=clamp[\s\S]*?      return \{row,t};/,
+  '      return {row,t:I.localTime(row.parameters,row.lengths,d,row.start,row.length)};');
+retained=replace(retained,/      const wrapped=spline.closed.*\n      return locateDistance.*;/,
+  '      return locateDistance(I.profile(distance,rail.length,total,spline.closed));');
+retained=replace(retained,'mix(row.a.radius,row.b.radius,t)','I.radius(row.net,t)');
+retained=replace(retained,'mix(row.a.tilt,row.b.tilt,t)','I.tilt(row.net,t)');
+retained=replace(retained,'V.add(V.mul(f.N,Math.cos(tilt)),V.mul(f.B,Math.sin(tilt)))','I.rotate(f.N,f.B,tilt)');
+retained=replace(retained,/    const \[p0,p1,p2,p3\]=controlNet[\s\S]*?tilt:mix\(a.tilt,b.tilt,t\)};/,[
+  '    const split=I.split(control(a),control(b),t);',
+  '    points[i]={...a,outHandle:split.left};',
+  '    points[j]={...b,inHandle:split.right};',
+  '    const middle={id:newPoint,...split.middle};'
+].join('\n'));
+bend=replace(bend,/      const curvature = angle[\s\S]*?      const initial = retained.compile/,[
+  '      let document=rest;',
+  '      if(angle!==0){',
+  '        const pose=I.bend(target.points.map(({id,...data})=>data),pivot,along,normal,binormal,target.up,angle,length);',
+  '        const points=pose.points.map((p,i)=>({id:target.points[i].id,...p}));',
+  '        document=retained.create({...rest,splines:rest.splines.map(row=>row===target?{...row,points,up:pose.up}:row)});',
+  '      }',
+  '      const initial = retained.compile'
+].join('\n'));
+writeFileSync(new URL('web/portcurve-retained.mjs',root),[
+  '// Generated by scripts/raising/portcurve.mjs from p06a-retained-splines and pas-curve-bend.',
+  'export function retainedCurves(I,K){',wrap(retained).trim(),wrap(bend).trim(),
+  '  return K.curve;', '}'
+].join('\n')+'\n');
+
+let sand=read('p84-cellular-sandpile');
+sand=replace(sand,'const SandpileCellular = (() => {','export function sandpile(I){');
+sand=replace(sand,'const { hash } = KIT.procedural.data;',
+  'const hash=text=>I.signature(Array.from({length:text.length},(_,i)=>text.charCodeAt(i)));');
+sand=replace(sand,/  const wrap = .*;\n/,'');
+sand=replace(sand,', links = new Int32Array(size * threshold).fill(-1)','');
+sand=replace(sand,/    for \(let i = 0; i < size; i\+\+\) \{\n      if \(!allowed\[i\]\) continue;[\s\S]*?    const signature =/,
+  "    const maskValues=Array.from(allowed);\n    const links=I.links({w:width,h:height,d:depth,wrap:boundary==='wrap',hexagonal:lattice==='hex',threshold},maskValues);\n    const signature =");
+sand=replace(sand,/    const unstable = grains => \{[\s\S]*?    const fresh =/,
+  '    const unstable=grains=>I.unstable(Array.from(grains),threshold);\n    const fresh =');
+sand=replace(sand,'const grains = state.grains.slice();','const inputs=[];');
+sand=replace(sand,'          grains[i] += amount;','');
+sand=replace(sand,'        } else drained += amount;','        } else drained += amount;\n        inputs.push({i,amount});');
+sand=replace(sand,/      commit\(\{ \.\.\.state, grains, frontier: unstable\(grains\), mass: state.mass \+ placed,[\s\S]*?      return placed;/,[
+  '      const result=I.deposit(Array.from(state.grains),maskValues,inputs,threshold);',
+  '      commit({...state,grains:Uint32Array.from(result.grains),frontier:result.frontier,mass:state.mass+result.placed,',
+  '        added:state.added+result.placed+result.drained,lost:state.lost+result.drained});',
+  '      return result.placed;'
+].join('\n'));
+sand=replace(sand,/      let \{ frontier, tick \} = state[\s\S]*?      return \{ status, stable: .*;/,[
+  "      if(!state.frontier.length)return {status:'stable',stable:true,waves:0,topplings:0,lost:0,tick:state.tick};",
+  '      const result=I.advance({grains:Array.from(state.grains),topplings:Array.from(state.topplings),',
+  '        lastToppled:Array.from(state.lastToppled),frontier:state.frontier,tick:state.tick,totalTopplings:state.totalTopplings},',
+  '        links,threshold,waves,maxWork);',
+  "      check(result.valid,'avalanche exceeds the tick or toppling range');",
+  '      const {state:next,lost}=result,stable=!next.frontier.length,topplings=next.totalTopplings-state.totalTopplings;',
+  '      if(result.waves)commit({...state,...next,grains:Uint32Array.from(next.grains),topplings:Float64Array.from(next.topplings),',
+  '        lastToppled:Float64Array.from(next.lastToppled),mass:state.mass-lost,lost:state.lost+lost});',
+  "      return {status:stable?'stable':result.budget?'budget':'limit',stable,waves:result.waves,topplings,lost,tick:next.tick};"
+].join('\n'));
+sand=replace(sand,'[x + .5 * y, Math.sqrt(3) / 2 * y, 0]','I.hex(x,y)');
+sand=replace(sand,/\}\)\(\);\s*$/,'}\n');
+writeFileSync(new URL('web/portcurve-sand.mjs',root),'// Generated by scripts/raising/portcurve.mjs from p84-cellular-sandpile.\n'+sand);

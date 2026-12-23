@@ -495,3 +495,274 @@ pub fn alpha(hits:f64,samples:f64)->f64 {return n.round(hits/(samples*samples)*2
 pub fn textScale(size:f64,units:f64)->f64 {
     return raised.textScale(size,raised.Shape_textScale_0 {unitsPerEm:units,});
 }
+
+record Drawn {points:List<List<f64>>,remaining:f64,}
+fn length2(a:List<f64>,b:List<f64>)->f64 {
+    return m.hypot(a.at_or(0,0f64)-b.at_or(0,0f64),a.at_or(1,0f64)-b.at_or(1,0f64));
+}
+fn perimeter(loop:List<List<f64>>)->f64 {
+    var sum:f64=0f64;
+    var i:u32=0;
+    for p in loop {
+        let q=loop.at_or(rem_or(i+1,length(loop),0),p);
+        sum=sum+length2(p,q);
+        i=i+1;
+    }
+    return sum;
+}
+fn drawLoop(loop:List<List<f64>>,remaining:f64)->Drawn {
+    var points:Buffer<List<f64>>=Buffer.empty();
+    var left:f64=remaining;
+    var i:u32=0;
+    for a in loop {
+        if i==0 {points=points.push(a);}
+        if left>0f64 {
+            let b=loop.at_or(rem_or(i+1,length(loop),0),a);
+            let len=length2(b,a);
+            if len>0f64 {
+                let t=m.min(1f64,left/len);
+                points=points.push(a.map_indexed(fn(k)=>fn(v)=>interpolate(v,b.at_or(k,0f64),t)));
+                left=left-len*t;
+            }
+        }
+        i=i+1;
+    }
+    return Drawn{points:points.freeze(),remaining:left};
+}
+pub fn strokes(loops:List<List<List<f64>>>,progress:f64)->List<List<List<f64>>> {
+    var total:f64=0f64;
+    for loop in loops {total=total+perimeter(loop);}
+    var left:f64=total*progress;
+    var out:Buffer<List<List<f64>>>=Buffer.empty();
+    for loop in loops {
+        if left>0f64 {
+            let result=drawLoop(loop,left);
+            if length(result.points)>1 {out=out.push(result.points);}
+            left=result.remaining;
+        }
+    }
+    return out.freeze();
+}
+record Curve {a:XY,b:XY,c:XY,d:XY,cubic:Bool,flat:Bool,}
+record Pass {curves:List<Curve>,changed:Bool,}
+fn refine(curves:List<Curve>,tolerance:f64)->Pass {
+    var result:Buffer<Curve>=Buffer.empty();
+    var changed:Bool=false;
+    for q in curves {
+        if q.flat {result=result.push(q);}
+        else {
+            let s=subdivide(q.a,q.b,q.c,q.d,q.cubic,tolerance,0f64);
+            if s.flat {result=result.push(Curve{..q,flat:true});}
+            else {
+                changed=true;
+                let left=if q.cubic {s.abc} else {s.ab};
+                let right=if q.cubic {s.bcd} else {s.cd};
+                result=result.push(Curve{a:q.a,b:s.ab,c:left,d:s.center,cubic:q.cubic,flat:false});
+                result=result.push(Curve{a:s.center,b:right,c:s.cd,d:q.d,cubic:q.cubic,flat:false});
+            }
+        }
+    }
+    return Pass{curves:result.freeze(),changed:changed};
+}
+pub fn curvePoints(a:XY,b:XY,c:XY,d:XY,cubic:Bool,tolerance:f64)->List<XY> {
+    let start=Curve{a:a,b:b,c:c,d:d,cubic:cubic,flat:false};
+    var state:Pass=Pass{curves:[start],changed:true};
+    for depth in 0..18 {
+        if state.changed && length(state.curves)<=200000 {state=refine(state.curves,tolerance);}
+    }
+    return state.curves.map(fn(q)=>q.d);
+}
+
+pub fn pigmentIndex(c:r.Point,colors:List<r.Point>,position:r.Point,seed:f64)->u32 {
+    var best:f64=f64_from_bits(9218868437227405312);
+    var first:u32=0;
+    var i:u32=0;
+    for color in colors {
+        let d=colorError(c,color);
+        if d<best {best=d;first=i;}
+        i=i+1;
+    }
+    let base=colors.at_or(first,r.zero());
+    var second:u32=first;
+    var t:f64=0f64;
+    var j:u32=0;
+    for color in colors {
+        let result=pigment(c,base,color);
+        if result.x!=0f64 && result.z<best {best=result.z;second=j;t=result.y;}
+        j=j+1;
+    }
+    return if dither(position,seed,t) {second} else {first};
+}
+record Zone {at:r.Point,radius:f64,strength:f64,}
+pub fn importance(position:r.Point,normal:r.Point,views:List<r.Point>,band:f64,zones:List<Zone>,bend:f64,curvature:f64,value:f64)->f64 {
+    var edge:f64=0f64;
+    for v in views {edge=m.max(edge,silhouette(normal,v,band));}
+    var result:f64=detail(bend,curvature,edge,value);
+    for z in zones {result=m.max(result,zone(position,z.at,z.radius,z.strength));}
+    return result;
+}
+record Art {size:u32,style:u32,width:f64,jitter:f64,seed:f64,}
+fn family(spec:Art,k:f64,dark:f64)->List<r.Point> {
+    let amount=wrapping_shr(spec.size,2);
+    if spec.style==0 && k>0f64 {return [];}
+    var lines:Buffer<r.Point>=Buffer.empty();
+    var i:f64=0f64;
+    for unused in buffer_fill(amount,0).freeze() {
+        let mark=lineMark(i,f64_from_u32(amount),k,spec.seed,spec.jitter,spec.width,dark);
+        if mark.z>0f64 {lines=lines.push(mark);}
+        i=i+1f64;
+    }
+    return lines.freeze();
+}
+fn dots(spec:Art,dark:f64)->List<r.Point> {
+    if spec.style!=3 {return [];}
+    let amount=wrapping_shr(spec.size,2);
+    var marks:Buffer<r.Point>=Buffer.empty();
+    var i:f64=0f64;
+    for unused in buffer_fill(amount*amount,0).freeze() {
+        let mark=dotMark(i,spec.seed,spec.width,dark);
+        if mark.z>0f64 {marks=marks.push(mark);}
+        i=i+1f64;
+    }
+    return marks.freeze();
+}
+fn scanDots(marks:List<r.Point>,v:f64,size:f64)->List<r.Point> {
+    var out:Buffer<r.Point>=Buffer.empty();
+    for mark in marks {if touchesRow(mark,v,size) {out=out.push(mark);}}
+    return out.freeze();
+}
+record Plane {values:List<f64>,mean:f64,}
+record Families {a:List<r.Point>,b:List<r.Point>,c:List<r.Point>,}
+fn hatch(spec:Art,phases:List<r.Point>,f:Families)->List<f64> {
+    return phases.map(fn(q)=>hatchPixel(f.a,f.b,f.c,q,f64_from_u32(spec.size),spec.style==2));
+}
+fn dotted(spec:Art,coords:List<f64>,marks:List<r.Point>)->List<f64> {
+    var out:Buffer<f64>=Buffer.empty();
+    let size=f64_from_u32(spec.size);
+    for y in coords {
+        let row=scanDots(marks,y,size);
+        for x in coords {out=out.push(dotPixel(row,x,y,size));}
+    }
+    return out.freeze();
+}
+fn plane(spec:Art,coords:List<f64>,phases:List<r.Point>,tone:f64)->Plane {
+    let dark=if spec.style==2 {1f64-tone} else {tone};
+    let values=if spec.style==3 {dotted(spec,coords,dots(spec,dark))} else {
+        hatch(spec,phases,Families{a:family(spec,0f64,dark),b:family(spec,1f64,dark),c:family(spec,2f64,dark)})
+    };
+    let area=f64_from_u32(spec.size*spec.size);
+    var mean:f64=0f64;
+    for value in values {mean=m.fround(mean+value/area);}
+    return Plane{values:values,mean:mean};
+}
+pub fn artwork(spec:Art)->List<Plane> {
+    let coords=buffer_fill(spec.size,0f64).freeze().map_indexed(fn(i)=>fn(v)=>mapCoord(f64_from_u32(i),f64_from_u32(spec.size)));
+    var phases:Buffer<r.Point>=Buffer.empty();
+    if spec.style!=3 {
+        for y in coords {
+            for x in coords {phases=phases.push(hatchPhase(x,y,spec.style==2,spec.jitter,spec.seed));}
+        }
+    }
+    let q=phases.freeze();
+    return buffer_fill(6,0f64).freeze().map_indexed(fn(i)=>fn(v)=>plane(spec,coords,q,f64_from_u32(i+1)/7f64));
+}
+pub fn packMap(data:List<f64>,area:u32)->List<f64> {
+    var out:Buffer<f64>=buffer_fill(length(data),0f64);
+    for tone in 0..8 {
+        let start=wrapping_shr(tone,2)*area*4+rem_or(tone,4,0);
+        var i:u32=0;
+        for unused in buffer_fill(area,0).freeze() {
+            out=out.set(start+i*4,data.at_or(tone*area+i,0f64));
+            i=i+1;
+        }
+    }
+    return out.freeze();
+}
+
+record Plate {channel:f64,shape:f64,lo:f64,hi:f64,gamma:f64,gain:f64,invert:Bool,enabled:Bool,
+    angle:f64,frequency:f64,u:f64,v:f64,opacity:f64,over:Bool,ink:r.Point,}
+record Recipe {paper:r.Point,exposure:f64,lighting:f64,blackGeneration:f64,contrast:f64,dotGain:f64,
+    grain:f64,grainScale:f64,seed:f64,strength:f64,spacing:f64,plates:List<Plate>,}
+pub fn plateOrder(keys:List<f64>)->List<u32> {
+    var result:Buffer<u32>=buffer_fill(length(keys),0);
+    var i:u32=0;
+    for key in keys {
+        var rank:u32=0;
+        var j:u32=0;
+        for other in keys {
+            if other<key || (other==key && j<i) {rank=rank+1;}
+            j=j+1;
+        }
+        result=result.set(rank,i);
+        i=i+1;
+    }
+    return result.freeze();
+}
+fn exposeColor(p:Recipe,c:r.Point,light:f64)->r.Point {
+    return r.point(expose(c.x,p.paper.x,p.exposure,p.lighting,light),expose(c.y,p.paper.y,p.exposure,p.lighting,light),expose(c.z,p.paper.z,p.exposure,p.lighting,light));
+}
+fn separatePlate(p:Recipe,q:Plate,c:r.Point)->f64 {
+    if !q.enabled {return 0f64;}
+    let value=channel(c,p.blackGeneration,q.channel);
+    return area(value,p.contrast,q.invert,q.lo,q.hi,q.gamma,q.gain,p.dotGain);
+}
+pub fn separate(p:Recipe,rgb:r.Point,light:f64)->List<f64> {
+    let c=exposeColor(p,rgb,light);
+    return p.plates.map(fn(q)=>separatePlate(p,q,c));
+}
+fn compositeInk(base:r.Point,paper:r.Point,q:Plate,a:f64)->r.Point {
+    return r.point(blend(base.x,paper.x,q.ink.x,a,q.opacity,q.over),blend(base.y,paper.y,q.ink.y,a,q.opacity,q.over),blend(base.z,paper.z,q.ink.z,a,q.opacity,q.over));
+}
+record Printed {result:r.Point,error:u32,}
+pub fn printColor(p:Recipe,rgb:r.Point,u:f64,v:f64,footprint:f64,light:f64)->Printed {
+    let c=exposeColor(p,r.scale(rgb,illuminate(1f64,p.lighting,light)),1f64);
+    let x=u/p.spacing;
+    let y=v/p.spacing;
+    let width=footprint/p.spacing;
+    var out:r.Point=r.scale(p.paper,grain(x,y,p.grainScale,p.seed,width,p.grain));
+    var error:u32=0;
+    for q in p.plates {
+        let pos=plate(x,y,q.angle,q.frequency,q.u,q.v,width);
+        if error==0 {
+            if m.abs(pos.x)>1e12f64 || m.abs(pos.y)>1e12f64 {error=1;}
+            else {if pos.z>1e6f64 {error=2;}}
+        }
+        let a=mark(q.shape,pos.x,pos.y,separatePlate(p,q,c),pos.z);
+        out=compositeInk(out,p.paper,q,a);
+    }
+    let result=r.point(clamp(mix(rgb.x,out.x,p.strength)),clamp(mix(rgb.y,out.y,p.strength)),clamp(mix(rgb.z,out.z,p.strength)));
+    return Printed{result:result,error:error};
+}
+
+record Command {kind:u32,a:XY,b:XY,c:XY,}
+record Outline {points:List<XY>,used:u32,overflow:Bool,}
+fn commandPoints(last:XY,cmd:Command,tolerance:f64)->List<XY> {
+    if cmd.kind==2 {return curvePoints(last,cmd.a,cmd.a,cmd.b,false,tolerance);}
+    if cmd.kind==3 {return curvePoints(last,cmd.a,cmd.b,cmd.c,true,tolerance);}
+    return [cmd.a];
+}
+pub fn flattenLoop(commands:List<Command>,tolerance:f64,budget:u32)->Outline {
+    var points:Buffer<XY>=Buffer.empty();
+    var used:u32=0;
+    var count:u32=0;
+    var last:XY=XY{x:0f64,y:0f64};
+    var overflow:Bool=false;
+    for cmd in commands {
+        let samples:List<XY>=if overflow {[]} else {commandPoints(last,cmd,tolerance)};
+        for q in samples {
+            used=used+1;
+            overflow=count>=65536 || used>budget;
+            if count==0 || distance(q.x,q.y,last.x,last.y)>1e-10f64 {
+                points=points.push(q);
+                count=count+1;
+            }
+            last=q;
+        }
+    }
+    let result=points.freeze();
+    let a=result.at_or(0,last);
+    let b=result.at_or(if count>0 {count-1} else {0},last);
+    let close=count>1 && distance(a.x,a.y,b.x,b.y)<1e-10f64;
+    let size=if close {count-1} else {count};
+    return Outline{points:if size>=3 {result.take(size)} else {[]},used:used,overflow:overflow};
+}

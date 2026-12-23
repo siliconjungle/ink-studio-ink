@@ -2,8 +2,8 @@ import {point} from './geometry-values.mjs';
 
 // Joint IDs and selections belong to the host document. The numeric solver
 // uses joint order to break ties and reserves locked and pinned slots first.
-export function skinWeights(I,topology,native,spatial){
-  const epsilon = 1e-10, limit = 4;
+export function skinWeights(I,topology,native,spatial,read){
+  const epsilon = 1e-10;
   const record = (row, keys) => !!row && Object.getPrototypeOf(row) === Object.prototype &&
     Object.keys(row).every(key => keys.includes(key));
   const unit = n => Number.isFinite(n) && I.unit(n);
@@ -20,38 +20,16 @@ export function skinWeights(I,topology,native,spatial){
     const weight = (row,joint) => has(row,joint) ? row[joint] : 0;
     const authored = row => entries(joints.filter(joint=>has(row,joint)).map(joint=>[joint,row[joint]]));
 
-    function resolve(raw, desired = raw, pin) {
-      const fixed = joints.filter(joint=>locked.has(joint) && weight(raw,joint)>0)
-        .map(joint=>[joint,weight(raw,joint)]);
-      const lockedTotal = sum(fixed.map(([,n])=>n));
-      if (lockedTotal > 1+epsilon || fixed.length > limit) return {problem:'locked-influences-exceed-budget'};
-      let clipped;
-      if (pin) {
-        const value = I.pin(pin[1],lockedTotal);
-        if (value>0 && fixed.length===limit) return {problem:'influence-slots-locked'};
-        clipped = value < pin[1]-epsilon;
-        if (value>0) fixed.push([pin[0],value]);
-      }
-
-      const available = limit - fixed.length;
-      const remaining = I.remaining(sum(fixed.map(([,n])=>n)));
-      const writable = joints.filter(joint=>!locked.has(joint) && joint!==pin?.[0]);
-      const ranked = writable.filter(joint=>weight(desired,joint)>0).sort((a,b)=>
-        weight(desired,b)-weight(desired,a) || slots.get(a)-slots.get(b));
-      let chosen = ranked.slice(0,available), filled;
-      if (!chosen.length && remaining>epsilon && available) {
-        const alternate = writable.includes(fallback) ? fallback : writable[0];
-        if (alternate !== undefined) {
-          chosen = [alternate];
-          filled = alternate;
-        }
-      }
-      if (remaining>epsilon && !chosen.length) return {problem:'no-editable-influence-for-remainder'};
-      const scaled=I.scaleWeights(chosen.map(joint=>filled?1:weight(desired,joint)),!!filled,remaining);
-      scaled.forEach((value,i)=>fixed.push([chosen[i],value]));
-      const weights = entries(fixed.sort(([a],[b])=>slots.get(a)-slots.get(b)));
-      return {weights, ...(filled && {fallback:filled}), ...(clipped && {clamped:true}),
-        dropped:ranked.filter(joint=>!has(weights,joint))};
+    const lockMask=joints.map(id=>locked.has(id));
+    const problems=['','locked-influences-exceed-budget','influence-slots-locked','no-editable-influence-for-remainder'];
+    function resolve(raw,desired=raw,pin){
+      const result=I.solveSkin(joints.map(id=>+weight(raw,id)),joints.map(id=>+weight(desired,id)),
+        lockMask,slots.get(fallback),slots.get(pin?.[0])??joints.length,pin?+pin[1]:0);
+      if(result.problem)return {problem:problems[result.problem]};
+      const weights=entries(result.slots.map((slot,i)=>[joints[slot]??pin?.[0],result.weights[i]]));
+      const filled=joints[result.fallback];
+      return {weights,...(filled&&{fallback:filled}),...(result.clipped&&{clamped:true}),
+        dropped:result.dropped.map(i=>joints[i])};
     }
     return { authored, resolve, weight, slots };
   }
@@ -72,7 +50,7 @@ export function skinWeights(I,topology,native,spatial){
   }
 
   function inspect(source, selection) {
-    const doc = topology.create(source);
+    const doc = read(source);
     const ids = new Set(selected(doc,selection));
     if (!doc.skin) return {mesh:doc.id,revision:topology.revision(doc),skin:null,vertices:[]};
     const solve = solver(doc.skin);
@@ -265,7 +243,7 @@ export function skinWeights(I,topology,native,spatial){
   }
 
   function normalizer(source) {
-    const skin = topology.create(source).skin;
+    const skin = read(source).skin;
     if (!skin) throw new TypeError('Normalization needs named mesh joints');
     return solver(skin).resolve;
   }

@@ -3,6 +3,7 @@ module StudioCurveland;
 import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 import "js_vectors.ink" as vectors;
+import "portcurve_shared.ink" as fields;
 // Math.hypot(v0,v1,v2)
 pub fn basisExpr1(web_local_0:f64,web_local_1:f64,web_local_2:f64)->f64 {
 return numeric.hypot_all([web_local_0,web_local_1,web_local_2]);
@@ -823,3 +824,7 @@ return number.multiply(web_local_0,f64_from_bits(4604480259023595110));
 pub fn driftsExpr27(web_local_0:f64,web_local_1:f64)->f64 {
 return number.add(web_local_0,number.multiply(web_local_1,f64_from_bits(4602678819172646912)));
 }
+pub fn texture(scale:f64,octaves:u32,x:f64,y:f64,z:f64)->f64 {return fields.texture(scale,octaves,x,y,z);}
+pub fn coordinates(lo:f64,hi:f64,h:f64)->List<f64> {return fields.coordinates(lo,hi,h);}
+pub fn locate(lo:List<f64>,h:f64,nx:u32,ny:u32,nz:u32,x:f64,y:f64,z:f64)->fields.GridLookup {return fields.locate(lo,h,nx,ny,nz,x,y,z);}
+pub fn interpolate(values:List<f64>,u:f64,v:f64,w:f64)->f64 {return fields.interpolate(values,u,v,w);}
