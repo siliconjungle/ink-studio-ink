@@ -13,7 +13,7 @@ impl PixelPresenter {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Pixel-art presentation"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/present.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../../build/present/shader.wgsl").into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Pixel-art presentation"),

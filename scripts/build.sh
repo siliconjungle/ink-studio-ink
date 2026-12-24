@@ -2,22 +2,39 @@
 set -eu
 cd "$(dirname "$0")/.."
 ink=${INK:-ink}
-mkdir -p build
-"$ink" build src/gaussian.ink --target javascript -o build/gaussian.mjs
-"$ink" build src/gaussian.ink --target rust -o build/rust
-"$ink" build src/walker.ink --target javascript -o build/walker.mjs
-"$ink" build src/walker.ink --target rust -o build/walker-rust
-for module in noise terrain sculpt marks sampling bake edit brush material trees rig_bake locomotion rail texture_address textured_surface pixel_document; do
-    "$ink" build "src/$module.ink" --target javascript -o "build/$module.mjs"
-    case "$module" in
-        bake|rig_bake|texture_address|textured_surface|pixel_document) node scripts/build-native-bake.mjs "$ink" "src/$module.ink" "build/$module-rust" ;;
-        *) "$ink" build "src/$module.ink" --target rust -o "build/$module-rust" ;;
+out=${OUT:-build}
+mkdir -p "$out"
+shaders() {
+    "$ink" emit-shader src/present.ink --target wgpu -o "$out/present"
+    "$ink" emit-shader src/gaussian_graphics.ink --target wgpu -o "$out/gaussian-graphics"
+    "$ink" build-render src/contour_render.ink frame --graphics src/contour_graphics.ink -o "$out/contour-render"
+}
+native() {
+    source="src/$1.ink"
+    dest="$out/$2"
+    case "$1" in
+        bake|rig_bake|texture_address|textured_surface|pixel_document)
+            mkdir -p "$dest"
+            plan="$dest/bake-request.plan.json"
+            "$ink" emit-parameter-loans "$source" -o "$plan"
+            "$ink" build "$source" --plan "$plan" --target rust -o "$dest"
+            ;;
+        *) "$ink" build "$source" --target rust -o "$dest" ;;
     esac
-done
-"$ink" build src/frost.ink --target javascript -o build/frost.mjs
-"$ink" build src/frost.ink --target rust -o build/frost-rust
-if [ "${1:-}" = "--gpu" ]; then
-    "$ink" build-render src/contour_render.ink frame --shader shaders/gaussian-contours.wgsl -o build/contour-render
-    "$ink" build src/gaussian.ink --target webgpu -o build/gpu
-    "$ink" build src/frost.ink --target webgpu -o build/frost-gpu
-fi
+}
+case "${1:-}" in
+    --shaders) shaders ;;
+    --gpu)
+        shaders
+        "$ink" build src/gaussian.ink --target webgpu -o "$out/gpu"
+        "$ink" build src/frost.ink --target webgpu -o "$out/frost-gpu"
+        ;;
+    --pixel) native pixel_document pixel_document-rust ;;
+    ""|--native)
+        native gaussian rust
+        for name in walker noise terrain sculpt marks sampling bake edit brush material trees rig_bake locomotion rail texture_address textured_surface pixel_document frost; do
+            native "$name" "$name-rust"
+        done
+        ;;
+    *) echo 'Usage: scripts/build.sh [--shaders|--gpu|--pixel|--native]' >&2; exit 2 ;;
+esac

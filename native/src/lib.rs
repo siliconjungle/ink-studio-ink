@@ -235,7 +235,7 @@ impl GaussianRenderer {
         } else {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Ink Studio Gaussian raster"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/gaussian.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../../build/gaussian-graphics/shader.wgsl").into()),
             });
             Raster::Smooth(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Ink Studio Gaussian raster"),

@@ -1,4 +1,4 @@
 /build/
 /target/
+/native/target/
 /native/pixel/target/
-/node_modules/

@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+ink=${INK:-ink}
+# Check the index as well as newly authored files. Generated targets stay
+# outside the source tree and are never accepted if staged.
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    files=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard)
+else
+    files=$(find . \( -name build -o -name target -o -name .git \) -prune -o -type f -print)
+fi
+forbidden=$(printf '%s\n' "$files" | grep -Ei '\.([mc]?[jt]sx?|[jt]sx?\.map|html?|wgsl)$|(^|/)(node_modules/|package(-lock)?\.json$)' || :)
+if [ -n "$forbidden" ]; then
+    printf '%s\n' "Unexpected host source in Studio" "$forbidden" >&2
+    exit 1
+fi
+if find src tests -type l -o -type f ! -name '*.ink' | grep .; then
+    echo "Studio source and tests must be Ink files" >&2
+    exit 1
+fi
+case "${1:-}" in
+    --sources) exit 0 ;;
+    "") ;;
+    *) echo 'Usage: scripts/check.sh [--sources]' >&2; exit 2 ;;
+esac
+for file in tests/*.test.ink; do "$ink" test "$file"; done
+scratch=$(mktemp -d)
+trap 'rm -r -- "$scratch"' EXIT
+OUT=$scratch sh scripts/build.sh --shaders
