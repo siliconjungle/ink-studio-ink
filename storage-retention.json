@@ -346,6 +346,10 @@
       "reason": "Required active source, asset, dependency lock or checked-in compiler output"
     },
     {
+      "path": "src/edge_antialias.ink",
+      "reason": "GPU edge reconstruction source used by game and Studio presentation"
+    },
+    {
       "path": "src/edit.ink",
       "reason": "Required active source, asset, dependency lock or checked-in compiler output"
     },
