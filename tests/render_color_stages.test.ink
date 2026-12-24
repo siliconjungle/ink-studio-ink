@@ -1,6 +1,23 @@
 module Studio.RenderColorStagesTests;
 import "../src/render_color_stages.ink" as stage;
 
+fn test_linear_grade_addressing_and_stop_clamps()->Bool {
+    let dark=stage.rgb(0f64,0f64,0f64);
+    let middle=stage.rgb(0.25f64,0.5f64,0.75f64);
+    let light=stage.rgb(1f64,1f64,1f64);
+    let curve=[stage.stop(0f64,dark),stage.stop(0.5f64,middle),stage.stop(1f64,light)];
+    let channels=stage.channels(curve,stage.rgb(0.25f64,0.5f64,0.75f64));
+    return stage.ramp(curve,-1f64)==dark && stage.ramp(curve,2f64)==light &&
+        stage.ramp(curve,0.5f64)==middle && channels==stage.rgb(0.125f64,0.5f64,0.875f64);
+}
+fn test_stretch_preserves_headroom_until_lut_quantization()->Bool {
+    let red=stage.rgb(1f64,0f64,0f64);
+    let gray=stage.saturate(red,0f64);
+    let bold=stage.stretch(red,0.35f64,1.06f64);
+    return gray==stage.rgb(0.3f64,0.3f64,0.3f64) && bold.r>1f64 && bold.g<0f64 &&
+        stage.litWord(bold)==stage.litWord(red);
+}
+
 fn test_row_wrap()->Bool {
     let a=stage.rowAddress(511);
     let b=stage.rowAddress(512);

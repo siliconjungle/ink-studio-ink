@@ -73,6 +73,31 @@ fn blend(a:RGB,b:RGB,t:f64)->RGB {
     let s=1f64-t;
     return rgb(a.r*s+b.r*t,a.g*s+b.g*t,a.b*s+b.b*t);
 }
+// Frame looks sample the authored display-referred stack on the same
+// 25-cubed lattice as lit layers. Each ramp stop carries all three rows.
+// Ink Wash addresses them with luma. RGB curves use each channel's input.
+record Stop {x:f64,value:RGB,}
+fn stop(x:f64,c:RGB)->Stop {return Stop{x:x,value:c};}
+fn luma(c:RGB)->f64 {return 0.30f64*c.r+0.55f64*c.g+0.15f64*c.b;}
+fn stretch(c:RGB,pivot:f64,factor:f64)->RGB {
+    return rgb(pivot+(c.r-pivot)*factor,pivot+(c.g-pivot)*factor,pivot+(c.b-pivot)*factor);
+}
+fn saturate(c:RGB,factor:f64)->RGB {return stretch(c,luma(c),factor);}
+fn ramp(stops:List<Stop>,v:f64)->RGB {
+    var left:Stop=stops.at_or(0,stop(0f64,rgb(0f64,0f64,0f64)));
+    var result:RGB=left.value;
+    for right in stops {
+        if v>=right.x {result=right.value;}
+        if v>left.x && v<right.x {
+            result=blend(left.value,right.value,f64_div(v-left.x,right.x-left.x));
+        }
+        left=right;
+    }
+    return result;
+}
+fn channels(stops:List<Stop>,c:RGB)->RGB {
+    return rgb(ramp(stops,c.r).r,ramp(stops,c.g).g,ramp(stops,c.b).b);
+}
 record Axis {lo:u32,hi:u32,t:f64,}
 fn axis(x:f64)->Axis {
     let q=clip(x)*24f64;
@@ -238,13 +263,16 @@ fn prepareSurfaces(points:List<Surface>,capacity:u32,maximum:u32,reflection:List
 }
 
 graphics {
-    @group(0) @binding(30) storage stageRows:Array<f32>;
+    // Keep the rowWords bit pattern on all targets, including WebGL2's
+    // integer storage textures. Interpret it only where the row is read.
+    @group(0) @binding(30) storage stageRows:Array<u32>;
     @group(0) @binding(31) storage stageLit:Array<u32>;
 
     fn renderStageRow(index:u32,enabled:Bool)->Vec4<f32> {
         if !enabled {return Vec4<f32>(0.0,0.0,0.0,0.0);}
         let k=4u*index;
-        return Vec4<f32>(stageRows[k],stageRows[k+1u],stageRows[k+2u],stageRows[k+3u]);
+        return Vec4<f32>(reinterpret<f32>(stageRows[k]),reinterpret<f32>(stageRows[k+1u]),
+            reinterpret<f32>(stageRows[k+2u]),reinterpret<f32>(stageRows[k+3u]));
     }
     fn renderStageMaterial(color:Vec3<f32>,row:Vec4<f32>)->Vec3<f32> {
         return clamp(color+row.xyz,Vec3<f32>(0.0,0.0,0.0),Vec3<f32>(1.0,1.0,1.0));
@@ -270,6 +298,38 @@ graphics {
         let low=stageSlice(origin+b*25u,dx,dy,k.xy);
         let high=stageSlice(origin+min(b+1u,24u)*25u,dx,dy,k.xy);
         return mix(low,high,k.z);
+    }
+    // The rank tile follows RGB swatches in stageLit. p is measured from
+    // the bottom left of the framebuffer. Resolve ties in authored order.
+    fn renderStagePalette(c:Vec3<f32>,p:Vec2<i32>,start:u32,swatches:u32,tile:u32,side:u32,strength:f32)->Vec3<f32> {
+        if swatches==0u {return c;}
+        let weights=Vec3<f32>(0.30,0.55,0.15);
+        var first=Vec3<f32>(0.0);
+        var second=Vec3<f32>(0.0);
+        var a=1000000000.0;
+        var b=1000000000.0;
+        for (var i=0u;i<swatches;i++) {
+            let ink=stageTexel(start+i);
+            let delta=ink-c;
+            let error=dot(weights,delta*delta);
+            if error<a {
+                b=a;
+                second=first;
+                a=error;
+                first=ink;
+            } else if error<b {
+                b=error;
+                second=ink;
+            }
+        }
+        if swatches<2u || side==0u || strength<=0.0 {return first;}
+        let address=tile+(u32(p.y)%side)*side+u32(p.x)%side;
+        let rank=(f32(stageLit[address])+0.5)/f32(side*side);
+        if rank>=0.5 {return first;}
+        let axis=second-first;
+        let k=0.5+(rank-0.5)*strength;
+        if dot(weights*axis,c-first)>=k*dot(weights*axis,axis) {return second;}
+        return first;
     }
     fn renderStageLit(color:Vec3<f32>,slot:f32)->Vec3<f32> {
         if slot>0.5 {return renderStageLut(color,max(1u,u32(slot))-1u);}

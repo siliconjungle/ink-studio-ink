@@ -2806,6 +2806,10 @@
       "reason": "Required source, project license or reproducible build and test input"
     },
     {
+      "path": "src/render_ranks.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
       "path": "src/render_shadow_volume.ink",
       "reason": "Required source, project license or reproducible build and test input"
     },
@@ -2971,6 +2975,10 @@
     },
     {
       "path": "tests/render_paint.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_ranks.test.ink",
       "reason": "Required source, project license or reproducible build and test input"
     },
     {
