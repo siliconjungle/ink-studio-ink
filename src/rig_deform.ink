@@ -1,0 +1,205 @@
+module Studio.RigDeform;
+
+import "rig.ink" as r;
+import "geometry_math.ink" as m;
+import "animation_contact_surfaces.ink" as contacts;
+import "js_math.ink" as math;
+
+// KIT.deform.squash normalizes once when it creates the map. Keep that
+// map affine so it can carry an entire part, its sockets and brush frame.
+pub fn warp(pivot:r.Point,axis:r.Point,factor:f64,keep:Bool,shift:r.Point)->r.Transform {
+    return r.pivot(m.stretch(m.unit(axis),factor,keep),pivot,r.add(pivot,shift));
+}
+pub fn stretch(p:r.Point,t:r.Transform,weight:f64)->r.Point {
+    return m.lerp(p,r.place(t,p),weight);
+}
+// The joint centre follows the full displacement. Its own stretch is
+// independent, so a rigid skull can follow an elastic chest.
+pub fn joint(bone:r.Transform,rest:r.Point,pivot:r.Point,axis:r.Point,
+    factor:f64,shift:r.Point,influence:f64)->r.Transform {
+    let dir=m.unit(axis);
+    let map=r.pivot(m.stretch(dir,factor,true),pivot,r.add(pivot,shift));
+    let at=r.place(map,r.place(bone,rest));
+    let local=m.stretch(dir,r.mix(1f64,factor,influence),true);
+    return r.pivot(r.multiply(local,bone.axes),rest,at);
+}
+// Hex's aim uses the ordinary cross-product solve until the two axes
+// nearly oppose each other. At a half-turn choose a stable perpendicular.
+fn align(a:r.Point,b:r.Point)->r.Matrix {
+    if r.dot(a,b)> -0.98f64 {return m.aim(a,b);}
+    let swing=contacts.swing(a,b,r.pi());
+    return m.rot(swing.axis,swing.radians);
+}
+// Fit a previously posed segment to two new joint positions. This is a
+// correction in pose space: r.world(bone,delta.axes,delta.offset) preserves
+// the authored twist while the planted endpoint stays attached.
+pub fn fit(oldStart:r.Point,oldEnd:r.Point,start:r.Point,end:r.Point)->r.Transform {
+    let from=r.sub(oldEnd,oldStart);
+    let to=r.sub(end,start);
+    let unit=m.unit(from);
+    let along=m.len(to)/r.max(0.001f64,m.len(from));
+    let radial=1f64/sqrt(r.max(0.001f64,along));
+    let a=m.stretch(unit,along/radial,false);
+    let scale=r.axes(r.scale(a.x,radial),r.scale(a.y,radial),r.scale(a.z,radial));
+    return r.pivot(r.multiply(align(unit,m.unit(to)),scale),oldStart,start);
+}
+
+// Little-endian surface binding: four unsigned 16-bit joint indices,
+// followed by four unsigned 16-bit weights. The sum need not be 65535.
+record Binding {j01:u32,j23:u32,w01:u32,w23:u32,}
+fn unpack(a:u32,b:u32)->List<u32> {
+    return [a & 65535,wrapping_shr(a,16),b & 65535,wrapping_shr(b,16)];
+}
+pub fn skin(palette:List<r.Transform>,binding:Binding)->r.Transform {
+    let indices=unpack(binding.j01,binding.j23);
+    let weights=unpack(binding.w01,binding.w23);
+    let identity=r.Transform{axes:r.identity(),offset:r.zero()};
+    var x:r.Point=r.zero();
+    var y:r.Point=r.zero();
+    var z:r.Point=r.zero();
+    var offset:r.Point=r.zero();
+    var total:f64=0f64;
+    for i in 0..4 {
+        let index=indices.at_or(i,0);
+        let w=f64_from_u32(weights.at_or(i,0));
+        if w>0f64 && index<length(palette) {
+            let b=palette.at_or(index,identity);
+            x=m.mad(x,b.axes.x,w);
+            y=m.mad(y,b.axes.y,w);
+            z=m.mad(z,b.axes.z,w);
+            offset=m.mad(offset,b.offset,w);
+            total=total+w;
+        }
+    }
+    if total==0f64 {return identity;}
+    let k=1f64/total;
+    return r.Transform{axes:r.axes(r.scale(x,k),r.scale(y,k),r.scale(z,k)),offset:r.scale(offset,k)};
+}
+// Apply the inverse transpose of the blended linear rows. Opposing bones
+// may collapse an axis, in which case retain the source normal.
+pub fn normal(t:r.Transform,n:r.Point)->r.Point {
+    if r.dot(n,n)==0f64 || m.abs(m.det(t.axes))<=1e-10f64 {return n;}
+    return contacts.normal(t.axes,n);
+}
+
+// A paint dab is attached after skinning and cloth displacement. UV is
+// the two packed 12-bit barycentric coordinates from the authored splat.
+record Anchor {point:r.Point,normal:r.Point,area2:f64,}
+pub fn anchor(a:r.Point,b:r.Point,c:r.Point,uv:u32,lift:f64)->Anchor {
+    let u=f64_from_u32(uv & 4095)/4095f64;
+    let v=f64_from_u32(wrapping_shr(uv,12) & 4095)/4095f64;
+    let ab=r.sub(b,a);
+    let ac=r.sub(c,a);
+    let cross=r.cross(ab,ac);
+    let area=m.len(cross);
+    let n=r.scale(cross,1f64/r.max(area,1e-8f64));
+    let point=m.mad(m.mad(m.mad(a,ab,u),ac,v),n,lift);
+    return Anchor{point:point,normal:n,area2:area};
+}
+
+// Secondary motion uses a moving target. Interpolate it across substeps
+// before integrating the velocity, then remove only outward travel.
+record Spring {stiffness:f64,friction:f64,step:f64,limit:f64,reset:f64,}
+record Follow {point:r.Point,target:r.Point,velocity:r.Point,}
+pub fn cloth()->Spring {
+    return Spring{stiffness:150f64,friction:13f64,step:0.008f64,limit:0.17f64,reset:0.85f64};
+}
+pub fn pin(target:r.Point)->Follow {
+    return Follow{point:target,target:target,velocity:r.zero()};
+}
+pub fn lag(s:Follow)->r.Point {return r.sub(s.point,s.target);}
+fn integrate(s:Follow,aim:r.Point,h:f64,tune:Spring)->Follow {
+    let pull=r.scale(r.sub(aim,s.point),tune.stiffness);
+    let force=m.mad(pull,s.velocity,-tune.friction);
+    let velocity=m.mad(s.velocity,force,h);
+    return Follow{point:m.mad(s.point,velocity,h),velocity:velocity,target:aim};
+}
+pub fn follow(s:Follow,target:r.Point,dt:f64,tune:Spring)->Follow {
+    if m.dist(s.target,target)>tune.reset || tune.limit<=0f64 {return pin(target);}
+    if dt<=0f64 || !is_finite(dt) || tune.step<=0f64 {return s;}
+    let steps=r.max(1f64,ceil(dt/tune.step));
+    let h=dt/steps;
+    let state=repeat_until(m.unsigned(steps),s,fn(v)=>false,fn(i)=>fn(v)=>
+        integrate(v,m.lerp(s.target,target,f64_from_u32(i+1)/steps),h,tune));
+    let delta=r.sub(state.point,target);
+    let size=m.len(delta);
+    if size<=tune.limit {return Follow{..state,target:target};}
+    let offset=r.scale(delta,tune.limit/size);
+    let outward=r.max(0f64,r.dot(state.velocity,offset)/(tune.limit*tune.limit));
+    return Follow{point:r.add(target,offset),target:target,velocity:m.mad(state.velocity,offset,-outward)};
+}
+// Both ramps start at the impulse. Their overlap softens the contact peak.
+pub fn impulse(age:f64,attack:f64,decay:f64)->f64 {
+    return r.smooth(age/attack)*(1f64-r.smooth(age/decay));
+}
+pub fn relax(value:f64,target:f64,rate:f64,dt:f64)->f64 {
+    return r.mix(value,target,1f64-math.exp(-rate*dt));
+}
+
+// No resource bindings. A caller can use these maps on a baked XYZ
+// stream or supply live rows from its own armature palette.
+graphics {
+    record RigRows {x:Vec4<f32>,y:Vec4<f32>,z:Vec4<f32>,}
+    record RigAnchor {point:Vec3<f32>,normal:Vec3<f32>,area2:f32,}
+
+    fn rigSquash(point:Vec3<f32>,pivot:Vec3<f32>,axis:Vec3<f32>,factor:f32,keep:Bool)->Vec3<f32> {
+        let size=length(axis);
+        var dir=Vec3<f32>(0.0,1.0,0.0);
+        if size>1e-9 {dir=axis/size;}
+        var wide=1.0;
+        if keep {wide=1.0/sqrt(max(0.05,factor));}
+        let v=point-pivot;
+        return pivot+v*wide+dir*((factor-wide)*dot(v,dir));
+    }
+    fn rigStretch(point:Vec3<f32>,pivot:Vec3<f32>,axis:Vec3<f32>,factor:f32,
+        keep:Bool,shift:Vec3<f32>,weight:f32)->Vec3<f32> {
+        return mix(point,rigSquash(point,pivot,axis,factor,keep)+shift,weight);
+    }
+    // Supply the unit axis and length from animation_deform.velocity.
+    fn rigSmear(point:Vec3<f32>,front:Vec3<f32>,dir:Vec3<f32>,extent:f32,power:f32,size:f32)->Vec3<f32> {
+        if size==0.0 {return point;}
+        let lag=clamp(dot(front-point,dir)/extent,0.0,1.0);
+        return point-dir*(size*pow(lag,power));
+    }
+    fn rigLanes(lo:u32,hi:u32)->Vec4<u32> {
+        return Vec4<u32>(lo&65535u,lo>>16u,hi&65535u,hi>>16u);
+    }
+    fn rigWeights(lo:u32,hi:u32)->Vec4<f32> {
+        let q=rigLanes(lo,hi);
+        return Vec4<f32>(f32(q.x),f32(q.y),f32(q.z),f32(q.w));
+    }
+    fn rigSkin(a:RigRows,b:RigRows,c:RigRows,d:RigRows,weights:Vec4<f32>)->RigRows {
+        let total=weights.x+weights.y+weights.z+weights.w;
+        if total<=0.0 {
+            return RigRows(Vec4<f32>(1.0,0.0,0.0,0.0),Vec4<f32>(0.0,1.0,0.0,0.0),Vec4<f32>(0.0,0.0,1.0,0.0));
+        }
+        let w=weights/total;
+        return RigRows(a.x*w.x+b.x*w.y+c.x*w.z+d.x*w.w,
+            a.y*w.x+b.y*w.y+c.y*w.z+d.y*w.w,a.z*w.x+b.z*w.y+c.z*w.z+d.z*w.w);
+    }
+    fn rigPoint(b:RigRows,point:Vec3<f32>)->Vec3<f32> {
+        let v=Vec4<f32>(point,1.0);
+        return Vec3<f32>(dot(b.x,v),dot(b.y,v),dot(b.z,v));
+    }
+    fn rigNormal(b:RigRows,n:Vec3<f32>)->Vec3<f32> {
+        let x=cross(b.y.xyz,b.z.xyz);
+        let det=dot(b.x.xyz,x);
+        if abs(det)<=1e-10 {return n;}
+        let y=cross(b.z.xyz,b.x.xyz);
+        let z=cross(b.x.xyz,b.y.xyz);
+        let co=Vec3<f32>(dot(n,x),dot(n,y),dot(n,z));
+        if dot(co,co)==0.0 {return n;}
+        if det<0.0 {return -normalize(co);}
+        return normalize(co);
+    }
+    fn rigAnchor(a:Vec3<f32>,b:Vec3<f32>,c:Vec3<f32>,uv:u32,lift:f32)->RigAnchor {
+        let u=f32(uv&4095u)/4095.0;
+        let v=f32((uv>>12u)&4095u)/4095.0;
+        let ab=b-a;
+        let ac=c-a;
+        let perpendicular=cross(ab,ac);
+        let area=length(perpendicular);
+        let n=perpendicular/max(area,1e-8);
+        return RigAnchor(a+ab*u+ac*v+n*lift,n,area);
+    }
+}

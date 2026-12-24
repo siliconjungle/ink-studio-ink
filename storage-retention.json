@@ -2822,6 +2822,10 @@
       "reason": "Required active source, asset, dependency lock or checked-in compiler output"
     },
     {
+      "path": "src/rig_deform.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
       "path": "src/sampling.ink",
       "reason": "Required active source, asset, dependency lock or checked-in compiler output"
     },
@@ -2975,6 +2979,10 @@
     },
     {
       "path": "tests/render_volume_lighting.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/rig_deform.test.ink",
       "reason": "Required source, project license or reproducible build and test input"
     },
     {
