@@ -1,0 +1,183 @@
+module Studio.RenderVolumeLightingTests;
+
+import "../src/render_volume_lighting.ink" as vol;
+import "../src/rig.ink" as r;
+
+fn close(a:f64,b:f64)->Bool {return r.max(a-b,b-a)<1e-7f64;}
+fn pointClose(a:r.Point,b:r.Point)->Bool {return r.magnitude(r.sub(a,b))<1e-7f64;}
+fn cube(size:f64)->vol.Grid {return vol.grid(r.zero(),r.point(size,size,size),1f64,1.6f64);}
+fn dab(p:r.Point)->vol.Caster {return vol.Caster{position:p,cov:r.diagonal(0f64,0f64,0f64),alpha:1f64,tag:0};}
+fn light()->vol.Lamp {
+    return vol.Lamp{position:r.point(2f64,0f64,0f64),reach:4f64,power:2f64,radius:0.5f64,shadow:0.75f64,clearance:0f64};
+}
+
+fn test_covariance_normal()->Bool {
+    let c=vol.covariance(r.point(3f64,0f64,0f64),r.point(1f64,0f64,2f64));
+    let n=vol.dabNormal(c,r.point(1f64,-1f64,1f64));
+    // (trace I - C)^4 has diagonal (3^4,5^4,4^4).
+    return pointClose(n,r.unit(r.point(81f64,-625f64,256f64))) &&
+        pointClose(vol.dabNormal(r.diagonal(0f64,0f64,0f64),r.zero()),r.point(0f64,1f64,0f64)) &&
+        pointClose(vol.normal(c,r.point(0f64,0f64,-0.6f64)),r.point(0f64,0f64,-1f64));
+}
+fn test_off_diagonal()->Bool {
+    let c=vol.covariance(r.point(1f64,0.4f64,0f64),r.point(1f64,0f64,0.3f64));
+    let n=vol.dabNormal(c,r.point(1f64,0f64,0f64));
+    let a=0.9f64*0.9f64*0.9f64*0.9f64;
+    let b=1.7f64*1.7f64*1.7f64*1.7f64;
+    return pointClose(n,r.unit(r.point(a+b,a-b,0f64)));
+}
+fn test_grid_and_flags()->Bool {
+    let g=vol.grid(r.zero(),r.point(0.1f64,5f64,290f64),1f64,1.6f64);
+    let d=dab(r.zero());
+    return g.nx==4 && g.ny==8 && g.nz==256 && vol.casterKind(d)==1 &&
+        vol.casterKind(vol.Caster{..d,tag:12})==2 && vol.casterKind(vol.Caster{..d,tag:13})==2 &&
+        vol.casterKind(vol.Caster{..d,tag:131072})==0 && vol.casterKind(vol.Caster{..d,tag:16})==0 &&
+        vol.casterKind(vol.Caster{..d,alpha:0.99f64})==0;
+}
+fn test_center_and_mip()->Bool {
+    let d=dab(r.point(1.5f64,0.5f64,0.5f64));
+    let f=vol.build(cube(4f64),[d,d,d]);
+    // A single saturated R8 texel averages to 32 and then 4.
+    return length(f.words)==17 && f.words.at_or(0,0)==65280 &&
+        f.words.at_or(16,0)==4 && vol.at(f,d.position)==1f64 &&
+        close(vol.at(f,r.point(1f64,1f64,1f64)),0.125f64) &&
+        close(vol.sample(f,d.position,true),4f64/255f64);
+}
+fn test_clamp_and_empty_space()->Bool {
+    let d=dab(r.point(3.5f64,3.5f64,3.5f64));
+    let f=vol.build(cube(4f64),[d,d]);
+    let face=r.point(4f64,4f64,4f64);
+    let empty=vol.unlit();
+    return f.words.at_or(15,0)==3221225472 && close(vol.at(f,face),192f64/255f64) &&
+        vol.at(f,r.point(4.01f64,4f64,4f64))==0f64 &&
+        vol.bake(f,face,r.point(0f64,-1f64,0f64),2f64,empty,empty).contact==0f64;
+}
+fn test_extended_dab()->Bool {
+    let d=dab(r.point(1.5f64,1.5f64,1.5f64));
+    let f=vol.build(cube(4f64),[vol.Caster{..d,cov:r.diagonal(1f64,1f64,1f64)}]);
+    // Equal variances select the Y column, with one tap on either side.
+    return close(vol.at(f,r.point(1.5f64,0.5f64,1.5f64)),96f64/255f64) &&
+        close(vol.at(f,r.point(1.5f64,2.5f64,1.5f64)),96f64/255f64) &&
+        vol.at(f,r.point(2.5f64,1.5f64,1.5f64))==0f64;
+}
+fn test_visibility()->Bool {
+    let a=r.point(0.5f64,0.5f64,0.5f64);
+    let b=r.point(3.5f64,0.5f64,0.5f64);
+    let d=dab(r.point(1.5f64,0.5f64,0.5f64));
+    let solid=vol.build(cube(4f64),[d]);
+    let soft=vol.Field{..solid,grid:vol.Grid{..solid.grid,dark:0.8765625f64}};
+    // 96/255 * 0.8765625 = 0.33, the midpoint of the attenuation curve.
+    return vol.visible(solid,a,b,0.4f64)==0f64 && vol.visible(solid,a,a,0.4f64)==1f64 &&
+        close(vol.visible(soft,a,b,0.4f64),0.5f64) &&
+        vol.visible(solid,r.point(9f64,8f64,8f64),r.point(9f64,8f64,9f64),0f64)==1f64;
+}
+fn test_contact_and_cache()->Bool {
+    let g=cube(8f64);
+    let solid=vol.finish(g,buffer_fill(128,4294967295));
+    let p=r.point(4f64,4f64,4f64);
+    let n=r.point(0f64,1f64,0f64);
+    let off=vol.unlit();
+    let first=vol.Lamp{..light(),position:r.point(4f64,3f64,4f64)};
+    let second=vol.Lamp{..first,clearance:4f64};
+    let q=vol.bake(solid,p,n,1f64,first,second);
+    return q.contact==1f64 && q.first==0f64 && q.second==1f64 &&
+        vol.cacheWord(q)==4294902015 && vol.cacheWord(vol.bake(solid,p,n,0f64,off,off))==4294967040;
+}
+fn test_lamp_and_steps()->Bool {
+    let c=r.diagonal(0.4253f64,1f64,1f64);
+    let q=vol.Cache{contact:0.5f64,first:0f64,second:1f64};
+    return close(vol.lamp(r.zero(),c,light(),1f64,false),0.5f64) &&
+        close(vol.lamp(r.zero(),c,light(),0f64,false),0.125f64) &&
+        close(vol.lamp(r.zero(),c,light(),1f64,true),0.36f64) &&
+        close(vol.shadeSteps(q,0,1f64,0.48f64,3f64),0.72f64) &&
+        vol.shadeSteps(q,2,1f64,0.48f64,3f64)==0f64;
+}
+fn test_screen_pattern()->Bool {
+    let ref:List<u32>=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+    var ok:Bool=true;
+    for i in 0..16 {
+        let threshold=vol.bayer(4+(i & 3),wrapping_shr(i,2));
+        ok=ok && threshold*16f64-0.5f64==f64_from_u32(ref.at_or(i,0));
+    }
+    return ok;
+}
+fn test_metadata_normals()->Bool {
+    let c=r.diagonal(3f64,1f64,2f64);
+    let neutral=vol.normalWord(r.zero());
+    let n=vol.normal(c,vol.decodeNormal(neutral));
+    return neutral==0x808080 && pointClose(n,vol.normal(c,r.zero())) &&
+        vol.normalWord(r.point(-1f64,0f64,1f64))==0xff7f00 &&
+        close(vol.decodeNormal(0xff7f00).x,-1f64);
+}
+fn test_mip_row_and_slice_order()->Bool {
+    // 12 x 4 x 8 produces six coarse bytes with a partially filled
+    // second word. Only the last coarse cell should contain occupancy.
+    let g=vol.grid(r.zero(),r.point(12f64,4f64,8f64),1f64,1f64);
+    let f=vol.build(g,[dab(r.point(11.5f64,3.5f64,7.5f64))]);
+    return length(f.words)==98 && f.words.at_or(96,1)==0 && f.words.at_or(97,0)==512 &&
+        close(vol.sample(f,r.point(10f64,2f64,6f64),true),2f64/255f64) &&
+        close(vol.sample(f,r.point(8f64,2f64,6f64),true),1f64/255f64);
+}
+fn test_refresh_and_ranges()->Bool {
+    let start=vol.refreshRows(4097,512,9999,4,false,3);
+    let step=vol.refreshRows(4097,512,9999,start.next,true,3);
+    let last=vol.refreshRows(4097,512,9999,7,true,3);
+    return start.first==1 && start.end==9 && start.next==1 &&
+        step.first==1 && step.end==4 && step.next==4 &&
+        last.first==7 && last.end==9 && last.next==1 &&
+        vol.receives(5,1,3,5,6) && !vol.receives(3,1,3,5,6);
+}
+fn test_light_order_and_air()->Bool {
+    let c=r.diagonal(0.4253f64,1f64,1f64);
+    let q=vol.Cache{contact:0f64,first:0f64,second:1f64};
+    let lamps=[light(),light(),light()];
+    let a=vol.evaluate(r.zero(),c,lamps,q,0,1f64,false,false,4f64,true);
+    let b=vol.evaluate(r.zero(),c,lamps,q,0,1f64,false,false,4f64,false);
+    let air=vol.evaluate(r.zero(),c,lamps,q,0,0.4f64,false,true,4f64,false);
+    return close(a.sum,1.125f64) && a.lit==1f64 && a.steps==3 && b.steps==1 &&
+        air.sum==0f64 && close(air.lit,0.75f64) &&
+        vol.airCoverage(0.42f64,6f64,0.9f64,0.5f64,false)==0f64 &&
+        vol.airCoverage(0.42f64,6f64,0.9f64,0.5f64,true)==0.5f64;
+}
+fn test_lit_mist()->Bool {
+    let white=r.point(1f64,1f64,1f64);
+    let pocket=vol.Mist{center:r.zero(),extent:white,density:0.3f64,grain:0.7f64};
+    let initial=vol.Scatter{rgb:r.zero(),transmission:1f64};
+    let glow=vol.mistLamp(r.zero(),light(),white,0.5f64);
+    let a=vol.mistStep(initial,white,0.5f64,2f64,1f64);
+    let rgb=vol.mistColor(white,a,0.8f64,5f64,0.5f64);
+    return close(vol.mistDensity(r.zero(),pocket,0f64),0.135f64) &&
+        vol.mistDensity(white,pocket,0f64)==0f64 &&
+        close(glow.x,0.25f64/1.65f64) && close(a.transmission,0.3678794411714423f64) &&
+        close(rgb.z,1f64+0.8f64*a.transmission);
+}
+
+// One compact probe validates the imported stage and R8 storage layout
+// independently of any of the renderer's application bindings.
+graphics {
+    @vertex @builtin(position)
+    fn volumeProbe(@builtin(vertex_index) i:u32)->Vec4<f32> {
+        let cov=vol.volumeCovariance(Vec3<f32>(1.0,0.0,0.0),Vec3<f32>(0.4,0.0,1.0));
+        let n=vol.volumeNormal(cov,vol.volumeDecodeNormal(0x808080u));
+        return Vec4<f32>(n,f32(i)+1.0);
+    }
+    @fragment @location(0)
+    fn volumeLight(@builtin(position) pixel:Vec4<f32>)->Vec4<f32> {
+        let grid=vol.VolumeField(Vec3<f32>(0.0,0.0,0.0),Vec3<u32>(8u,8u,8u),1.0,1.6);
+        let first=vol.VolumeLamp(Vec3<f32>(2.0,3.0,1.0),4.0,1.0,0.2,1.0,0.1);
+        let second=vol.VolumeLamp(Vec3<f32>(3.0,2.0,1.0),3.0,0.7,0.5,0.4,0.1);
+        let cov=vol.volumeCovariance(Vec3<f32>(1.0,0.0,0.0),Vec3<f32>(0.4,0.0,1.0));
+        let n=vol.volumeDabNormal(cov,Vec3<f32>(0.0,1.0,0.0));
+        let cache=vol.volumeBake(grid,pixel.xyz,n,0.36,first,second);
+        let share=vol.volumeLamp(pixel.xyz,cov,first,cache.y,false);
+        let dark=vol.volumeShadeSteps(cache,0u,1.0,0.48,3.0);
+        let threshold=vol.volumeBayer(u32(pixel.x),u32(pixel.y));
+        let density=vol.volumeMistDensity(pixel.xyz,Vec4<f32>(1.0,0.0,0.0,0.3),Vec4<f32>(2.0,2.0,2.0,0.7),0.0);
+        let light=vol.volumeMistLamp(pixel.xyz,first,Vec3<f32>(1.0,0.62,0.25),cache.y);
+        let cloud=vol.volumeMistStep(Vec4<f32>(0.0,0.0,0.0,1.0),light,density,0.2,0.25);
+        let hops=vol.volumeLighterSteps(pixel.xyz,share,3.0,false);
+        let base=Vec3<f32>(share,dark,f32(hops));
+        let rgb=vol.volumeMistColor(base,cloud,1.0,5.0,threshold);
+        return Vec4<f32>(rgb,vol.volumeAirCoverage(cache.z,6.0,0.9,threshold,true));
+    }
+}

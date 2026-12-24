@@ -158,6 +158,10 @@
       "reason": "Source, license or pinned build and replay input for the Studio port"
     },
     {
+      "path": "src/actor_performance.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
       "path": "src/animation_acts.ink",
       "reason": "Required source, license or pinned build and replay input"
     },
@@ -2778,7 +2782,35 @@
       "reason": "Required active source, asset, dependency lock or checked-in compiler output"
     },
     {
+      "path": "src/render_color_stages.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
       "path": "src/render_contact_grid.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_light_field.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_light_map.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_paint.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_shadow_volume.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_splats.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_volume_lighting.ink",
       "reason": "Required source, project license or reproducible build and test input"
     },
     {
@@ -2910,7 +2942,39 @@
       "reason": "Current exact ownership and retirement rules"
     },
     {
+      "path": "tests/actor_performance.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_color_stages.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
       "path": "tests/render_contact_grid.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_light_field.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_light_map.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_paint.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_shadow_volume.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_splats.test.ink",
+      "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "tests/render_volume_lighting.test.ink",
       "reason": "Required source, project license or reproducible build and test input"
     },
     {
