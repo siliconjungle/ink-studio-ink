@@ -326,20 +326,31 @@ graphics {
     // Preserve the source depth at 24 bits until the two caster layers
     // have been reduced to the final 12 + 12 + 8 bit receiver texture.
     fn shadowChannels(word:u32)->Vec4<f32> {
-        return Vec4<f32>(f32(word&255u),f32((word>>8u)&255u),f32((word>>16u)&255u),f32(word>>24u))/255.0;
+        return unpack4x8unorm(word);
     }
     fn shadowLayer(z:f32,owner:u32)->Vec4<f32> {
         let encoded=min(16777215u,u32(clamp(z,0.0,1.0)*16777215.0+0.5));
         return shadowChannels(encoded|(owner<<24u));
     }
     fn shadowWord(map:Texture2D<f32>,cell:Vec2<i32>)->u32 {
-        let t=Vec4<u32>(textureLoad(map,cell,0)*255.0+Vec4<f32>(0.5));
-        return t.x|(t.y<<8u)|(t.z<<16u)|(t.w<<24u);
+        return pack4x8unorm(textureLoad(map,cell,0));
     }
     fn shadowFirst(word:u32)->f32 {return f32(word&16777215u)/16777215.0;}
 
     // On a clear pixel the otherwise unused second depth carries the
     // minimum over its 5x5 footprint for a conservative one-tap exit.
+    // Use RGBA8 UNORM operations on the exact bytes held by the layer.
+    // The five columns are fixed. Keeping the row loop in shadowSample
+    // preserves the order and rounding of the weighted sum on Metal.
+    fn shadowMinimum(map:Texture2D<f32>,at:Vec2<i32>,top:Vec2<i32>,i:i32)->u32 {
+        let cell=clamp(at+Vec2<i32>(i,0),Vec2<i32>(0),top);
+        return shadowWord(map,cell)&16777215u;
+    }
+    fn shadowMinimumRow(map:Texture2D<f32>,at:Vec2<i32>,top:Vec2<i32>)->u32 {
+        let left=min(shadowMinimum(map,at,top,-2),shadowMinimum(map,at,top,-1));
+        let right=min(shadowMinimum(map,at,top,1),shadowMinimum(map,at,top,2));
+        return min(min(left,right),shadowMinimum(map,at,top,0));
+    }
     fn shadowCombine(primary:Texture2D<f32>,secondary:Texture2D<f32>,cell:Vec2<i32>)->Vec4<f32> {
         let first=shadowWord(primary,cell);
         let owner=first>>24u;
@@ -347,13 +358,11 @@ graphics {
         let top=Vec2<i32>(textureDimensions(primary))-Vec2<i32>(1);
         var back=1.0;
         if owner==0u {
-            var nearest=16777215u;
-            for(var j= -2;j<=2;j=j+1) {
-                for(var i= -2;i<=2;i=i+1) {
-                    let px=clamp(cell+Vec2<i32>(i,j),Vec2<i32>(0),top);
-                    nearest=min(nearest,shadowWord(primary,px)&16777215u);
-                }
-            }
+            var nearest=shadowMinimumRow(primary,cell+Vec2<i32>(0,-2),top);
+            nearest=min(nearest,shadowMinimumRow(primary,cell+Vec2<i32>(0,-1),top));
+            nearest=min(nearest,shadowMinimumRow(primary,cell,top));
+            nearest=min(nearest,shadowMinimumRow(primary,cell+Vec2<i32>(0,1),top));
+            nearest=min(nearest,shadowMinimumRow(primary,cell+Vec2<i32>(0,2),top));
             back=shadowFirst(nearest);
         } else {
             back=shadowFirst(shadowWord(secondary,cell));
@@ -401,8 +410,28 @@ graphics {
         }
         var sum=Vec2<f32>(0.0);
         for(var j= -2;j<=2;j=j+1) {
-            for(var i= -2;i<=2;i=i+1) {
-                let cell=clamp(center+Vec2<i32>(i,j),Vec2<i32>(0),limit);
+            {
+                let cell=clamp(center+Vec2<i32>(-2,j),Vec2<i32>(0),limit);
+                let word=shadowWord(map,cell);
+                sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
+            }
+            {
+                let cell=clamp(center+Vec2<i32>(-1,j),Vec2<i32>(0),limit);
+                let word=shadowWord(map,cell);
+                sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
+            }
+            {
+                let cell=clamp(center+Vec2<i32>(0,j),Vec2<i32>(0),limit);
+                let word=shadowWord(map,cell);
+                sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
+            }
+            {
+                let cell=clamp(center+Vec2<i32>(1,j),Vec2<i32>(0),limit);
+                let word=shadowWord(map,cell);
+                sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
+            }
+            {
+                let cell=clamp(center+Vec2<i32>(2,j),Vec2<i32>(0),limit);
                 let word=shadowWord(map,cell);
                 sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
             }
