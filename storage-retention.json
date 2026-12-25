@@ -3020,6 +3020,10 @@
     {
       "path": "tests/airflow_grid.ink",
       "reason": "Reproducible device check for airflow quantization and interpolation."
+    },
+    {
+      "path": "tests/word_shadows.ink",
+      "reason": "Device comparison of integer and normalized shadow maps and receiver filters."
     }
   ],
   "safe_to_remove": []

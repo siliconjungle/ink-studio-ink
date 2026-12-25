@@ -287,23 +287,47 @@ graphics {
             +shadowTap(receiver,e,grid,slope,depths.w);
         return 1.0-strength*0.2*hits;
     }
-    fn shadowPack(front:f32,second:f32,owner:u32,nearest:f32)->u32 {
+    // R32Uint stores both 12-bit depths contiguously. Keep the byte
+    // adapter for RGBA8 textures shared with the original Studio API.
+    fn shadowPair(front:f32,second:f32,owner:u32,nearest:f32)->u32 {
         let a=u32(front*4095.0+0.5);
         var b=u32(second*4095.0+0.5);
         if owner==0u {b=u32(nearest*4095.0+0.5);}
-        return (a>>4u)|((b>>4u)<<8u)|((a&15u)<<20u)|((b&15u)<<16u)|(owner<<24u);
+        return a|(b<<12u)|(owner<<24u);
+    }
+    fn shadowPairBytes(pair:u32)->u32 {
+        let a=pair&4095u;
+        let b=(pair>>12u)&4095u;
+        return (a>>4u)|((b>>4u)<<8u)|((a&15u)<<20u)|((b&15u)<<16u)|(pair&0xff000000u);
+    }
+    fn shadowBytePair(word:u32)->u32 {
+        let a=(word&255u)*16u+((word>>20u)&15u);
+        let b=((word>>8u)&255u)*16u+((word>>16u)&15u);
+        return a|(b<<12u)|(word&0xff000000u);
+    }
+    fn shadowPack(front:f32,second:f32,owner:u32,nearest:f32)->u32 {
+        return shadowPairBytes(shadowPair(front,second,owner,nearest));
+    }
+    fn shadowPairBack(pair:u32)->f32 {
+        return f32((pair>>12u)&4095u)/4095.0;
     }
     fn shadowBack(word:u32)->f32 {
-        return f32(((word>>8u)&255u)*16u+((word>>16u)&15u))/4095.0;
+        return shadowPairBack(shadowBytePair(word));
     }
-    fn shadowForeign(word:u32,owner:u32,threshold:f32,extent:f32)->f32 {
-        var depth=f32((word&255u)*16u+((word>>20u)&15u))/4095.0;
-        if owner!=0u && (word>>24u)==owner {depth=shadowBack(word);}
+    fn shadowPairForeign(pair:u32,owner:u32,threshold:f32,extent:f32)->f32 {
+        var depth=f32(pair&4095u)/4095.0;
+        if owner!=0u && (pair>>24u)==owner {depth=shadowPairBack(pair);}
         return smoothstep(0.0,0.022/extent,threshold-depth);
     }
-    fn shadowClear(word:u32,receiver:Vec4<f32>,grid:Vec2<f32>,slope:Vec2<f32>,radius:f32,wide:bool)->bool {
+    fn shadowForeign(word:u32,owner:u32,threshold:f32,extent:f32)->f32 {
+        return shadowPairForeign(shadowBytePair(word),owner,threshold,extent);
+    }
+    fn shadowPairClear(pair:u32,receiver:Vec4<f32>,grid:Vec2<f32>,slope:Vec2<f32>,radius:f32,wide:bool)->bool {
         let limit=receiver.z+dot(abs(slope),Vec2<f32>(2.5,2.5)/grid)+0.000002;
-        return receiver.w>=1.0 || ((word>>24u)==0u && (wide || radius<2.5) && limit<shadowBack(word));
+        return receiver.w>=1.0 || ((pair>>24u)==0u && (wide || radius<2.5) && limit<shadowPairBack(pair));
+    }
+    fn shadowClear(word:u32,receiver:Vec4<f32>,grid:Vec2<f32>,slope:Vec2<f32>,radius:f32,wide:bool)->bool {
+        return shadowPairClear(shadowBytePair(word),receiver,grid,slope,radius,wide);
     }
     // Supply four foreign taps in row-major order and the four axial taps
     // at the rounded filter radius when radius > 1.
@@ -316,12 +340,16 @@ graphics {
     // Sum xy for offsets [-2,2]^2, then divide x by max(y,0.0001).
     fn shadowTent(word:u32,owner:u32,receiver:Vec4<f32>,grid:Vec2<f32>,cell:Vec2<f32>,
         slope:Vec2<f32>,radius:f32,extent:f32)->Vec2<f32> {
+        return shadowPairTent(shadowBytePair(word),owner,receiver,grid,cell,slope,radius,extent);
+    }
+    fn shadowPairTent(word:u32,owner:u32,receiver:Vec4<f32>,grid:Vec2<f32>,cell:Vec2<f32>,
+        slope:Vec2<f32>,radius:f32,extent:f32)->Vec2<f32> {
         let d=cell-(receiver.xy*grid-Vec2<f32>(0.5,0.5));
         let span=clamp(radius+0.35,1.5,2.7);
         let w=max(0.0,1.0-abs(d.x)/span)*max(0.0,1.0-abs(d.y)/span);
         let stepDepth=slope/grid;
         let threshold=receiver.z+stepDepth.y*d.y+stepDepth.x*d.x;
-        return Vec2<f32>(w*shadowForeign(word,owner,threshold,extent),w);
+        return Vec2<f32>(w*shadowPairForeign(word,owner,threshold,extent),w);
     }
     // Preserve the source depth at 24 bits until the two caster layers
     // have been reduced to the final 12 + 12 + 8 bit receiver texture.
@@ -329,8 +357,11 @@ graphics {
         return unpack4x8unorm(word);
     }
     fn shadowLayer(z:f32,owner:u32)->Vec4<f32> {
+        return shadowChannels(shadowDepthWord(z,owner));
+    }
+    fn shadowDepthWord(z:f32,owner:u32)->u32 {
         let encoded=min(16777215u,u32(clamp(z,0.0,1.0)*16777215.0+0.5));
-        return shadowChannels(encoded|(owner<<24u));
+        return encoded|(owner<<24u);
     }
     fn shadowWord(map:Texture2D<f32>,cell:Vec2<i32>)->u32 {
         return pack4x8unorm(textureLoad(map,cell,0));
@@ -435,6 +466,91 @@ graphics {
                 let word=shadowWord(map,cell);
                 sum=sum+shadowTent(word,owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
             }
+        }
+        return shadowClean(rcv,strength,sum.x/max(sum.y,0.0001));
+    }
+    // Scalar R32Uint attachments. textureLoad returns the exact stored
+    // word. The two texture types share the same filter and bias math.
+    fn shadowRead(map:Texture2D<u32>,cell:Vec2<i32>)->u32 {
+        return textureLoad(map,cell,0).x;
+    }
+    fn shadowMinWord(map:Texture2D<u32>,at:Vec2<i32>,top:Vec2<i32>,i:i32)->u32 {
+        let cell=clamp(at+Vec2<i32>(i,0),Vec2<i32>(0),top);
+        return shadowRead(map,cell)&16777215u;
+    }
+    fn shadowMinWordRow(map:Texture2D<u32>,at:Vec2<i32>,top:Vec2<i32>)->u32 {
+        let left=min(shadowMinWord(map,at,top,-2),shadowMinWord(map,at,top,-1));
+        let right=min(shadowMinWord(map,at,top,1),shadowMinWord(map,at,top,2));
+        return min(min(left,right),shadowMinWord(map,at,top,0));
+    }
+    fn shadowCombineWords(primary:Texture2D<u32>,secondary:Texture2D<u32>,cell:Vec2<i32>)->u32 {
+        let first=shadowRead(primary,cell);
+        let owner=first>>24u;
+        let z=shadowFirst(first);
+        let top=Vec2<i32>(textureDimensions(primary))-Vec2<i32>(1);
+        var back=1.0;
+        if owner==0u {
+            var nearest=shadowMinWordRow(primary,cell+Vec2<i32>(0,-2),top);
+            nearest=min(nearest,shadowMinWordRow(primary,cell+Vec2<i32>(0,-1),top));
+            nearest=min(nearest,shadowMinWordRow(primary,cell,top));
+            nearest=min(nearest,shadowMinWordRow(primary,cell+Vec2<i32>(0,1),top));
+            nearest=min(nearest,shadowMinWordRow(primary,cell+Vec2<i32>(0,2),top));
+            back=shadowFirst(nearest);
+        } else {
+            back=shadowFirst(shadowRead(secondary,cell));
+        }
+        return shadowPair(z,back,owner,back);
+    }
+    fn shadowPairSplatTap(map:Texture2D<u32>,p:Vec2<i32>,top:Vec2<i32>,owner:u32,z:f32,extent:f32)->f32 {
+        let word=shadowRead(map,clamp(p,Vec2<i32>(0),top));
+        return shadowPairForeign(word,owner,z,extent);
+    }
+    fn shadowPairSplat(map:Texture2D<u32>,p:Vec2<f32>,top:Vec2<i32>,owner:u32,z:f32,
+        extent:f32,radius:f32)->f32 {
+        let base=Vec2<i32>(floor(p));
+        let a=shadowPairSplatTap(map,base,top,owner,z,extent);
+        let b=shadowPairSplatTap(map,base+Vec2<i32>(1,0),top,owner,z,extent);
+        let c=shadowPairSplatTap(map,base+Vec2<i32>(0,1),top,owner,z,extent);
+        let d=shadowPairSplatTap(map,base+Vec2<i32>(1,1),top,owner,z,extent);
+        var ring=Vec4<f32>(0.0);
+        if radius>1.0 {
+            let at=Vec2<i32>(floor(p+Vec2<f32>(0.5)));
+            let span=Vec2<i32>(i32(floor(radius+0.5)),0);
+            ring=Vec4<f32>(shadowPairSplatTap(map,at+span,top,owner,z,extent),
+                shadowPairSplatTap(map,at-span,top,owner,z,extent),
+                shadowPairSplatTap(map,at+span.yx,top,owner,z,extent),
+                shadowPairSplatTap(map,at-span.yx,top,owner,z,extent));
+        }
+        return shadowNarrow(p,Vec4<f32>(a,b,c,d),ring,radius);
+    }
+    fn shadowPairTap(map:Texture2D<u32>,at:Vec2<i32>,limit:Vec2<i32>,owner:u32,rcv:Vec4<f32>,grid:Vec2<f32>,
+        slope:Vec2<f32>,radius:f32,extent:f32)->Vec2<f32> {
+        let cell=clamp(at,Vec2<i32>(0),limit);
+        return shadowPairTent(shadowRead(map,cell),owner,rcv,grid,Vec2<f32>(cell),slope,radius,extent);
+    }
+    // Keep row-major accumulation and the source filter's f32 grouping.
+    fn shadowSampleWords(map:Texture2D<u32>,q:Vec3<f32>,slope:Vec2<f32>,owner:u32,wide:Bool,
+        extent:f32,bias:f32,radius:f32,strength:f32)->f32 {
+        let rcv=shadowReceiver(q,extent,bias);
+        if rcv.w>=1.0 || strength<=0.0 {return 1.0;}
+        let size=textureDimensions(map);
+        let limit=Vec2<i32>(size)-Vec2<i32>(1);
+        let grid=Vec2<f32>(size);
+        let pixel=rcv.xy*grid-Vec2<f32>(0.5);
+        let center=Vec2<i32>(floor(pixel+Vec2<f32>(0.5)));
+        let sampleCenter=shadowRead(map,clamp(center,Vec2<i32>(0),limit));
+        if shadowPairClear(sampleCenter,rcv,grid,slope,radius,wide) {return 1.0;}
+        if !wide {
+            let occluded=shadowPairSplat(map,pixel,limit,owner,rcv.z,extent,radius);
+            return shadowClean(rcv,strength,occluded);
+        }
+        var sum=Vec2<f32>(0.0);
+        for(var j= -2;j<=2;j=j+1) {
+            sum=sum+shadowPairTap(map,center+Vec2<i32>(-2,j),limit,owner,rcv,grid,slope,radius,extent);
+            sum=sum+shadowPairTap(map,center+Vec2<i32>(-1,j),limit,owner,rcv,grid,slope,radius,extent);
+            sum=sum+shadowPairTap(map,center+Vec2<i32>(0,j),limit,owner,rcv,grid,slope,radius,extent);
+            sum=sum+shadowPairTap(map,center+Vec2<i32>(1,j),limit,owner,rcv,grid,slope,radius,extent);
+            sum=sum+shadowPairTap(map,center+Vec2<i32>(2,j),limit,owner,rcv,grid,slope,radius,extent);
         }
         return shadowClean(rcv,strength,sum.x/max(sum.y,0.0001));
     }
