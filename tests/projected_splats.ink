@@ -1,0 +1,37 @@
+module Studio.ProjectedSplatCheck;
+import "../src/render_splats.ink" as s;
+import "std:render" as r;
+import "std:depth" as d;
+
+fn frame()->d.SizedFrame {
+    let pass=r.Pass{vertex:"screen",fragment:"checkCorners",topology:r.Topology.Triangles,
+        blend:false,bindings:[],attachments:[r.clear("surface",0xff0000ff)],draw:r.direct(3,1)};
+    return d.SizedFrame{textures:[],passes:[d.layer(pass,d.Depth.Disabled)]};
+}
+graphics {
+    @vertex @builtin(position)
+    fn screen(@builtin(vertex_index) i:u32)->Vec4<f32> {
+        let xy=Vec2<f32>(f32((i<<1u)&2u),f32(i&2u));
+        return Vec4<f32>(2.0*xy-Vec2<f32>(1.0),0.0,1.0);
+    }
+    @fragment @location(0)
+    fn checkCorners(@builtin(position) p:Vec4<f32>)->Vec4<f32> {
+        // Include reflected, degenerate and sheared ellipses. An exact
+        // match to the four independent evaluations produces solid green.
+        let x=f32(i32(p.x)%113-56)/64.0;
+        let y=f32(i32(p.y)%79-39)/32.0;
+        let axes=Vec4<f32>(x,y,y*0.5,x);
+        let center=Vec4<f32>(p.xy*1.125,0.5,1.0);
+        let q=s.ProjectedSplat(center,Vec4<f32>(1.0),s.splatDiagonals(axes,3.0),Vec4<f32>(0.0),3.0);
+        let aligned=s.alignedSplat(center,axes.xy,-0.00004,q.tint,q.attributes);
+        for(var i=0u;i<4u;i=i+1u) {
+            let uv=Vec2<f32>(f32(i&1u),f32(i>>1u))*2.0-Vec2<f32>(1.0);
+            let a=center+Vec4<f32>(s.splatOffset(axes,uv*q.extent),0.0,0.0);
+            let b=center+Vec4<f32>(uv*axes.xy,-0.00004,0.0);
+            if any(s.splatClipCorner(q,uv)!=a) || any(s.splatClipCorner(aligned,uv)!=b) {
+                return Vec4<f32>(1.0,0.0,0.0,1.0);
+            }
+        }
+        return Vec4<f32>(0.0,1.0,0.0,1.0);
+    }
+}

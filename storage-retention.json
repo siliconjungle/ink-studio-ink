@@ -3008,6 +3008,10 @@
     {
       "path": "tests/quad_shadows.ink",
       "reason": "Source or reproducibility input for the native Ink application toolchain."
+    },
+    {
+      "path": "tests/projected_splats.ink",
+      "reason": "Source or reproducibility input for the native Ink application toolchain."
     }
   ],
   "safe_to_remove": []

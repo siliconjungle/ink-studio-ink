@@ -204,6 +204,32 @@ graphics {
     fn splatOffset(axes:Vec4<f32>,corner:Vec2<f32>)->Vec2<f32> {
         return Vec2<f32>(dot(axes.xy,corner),dot(axes.zw,corner));
     }
+    // A centrally symmetric footprint needs only the projected (+,+)
+    // and (-,+) corners. Keep their original evaluation order. Subtracting
+    // two large clip coordinates to recover a step would lose precision.
+    record SplatFootprint {diagonals:Vec4<f32>,extent:f32,layer:f32,}
+    record ProjectedSplat {
+        center:Vec4<f32>,tint:Vec4<f32>,diagonals:Vec4<f32>,
+        attributes:Vec4<f32>,extent:f32,
+    }
+    fn splatDiagonals(axes:Vec4<f32>,extent:f32)->Vec4<f32> {
+        return Vec4<f32>(splatOffset(axes,Vec2<f32>(extent,extent)),
+            splatOffset(axes,Vec2<f32>(-extent,extent)));
+    }
+    // The caller supplies a signed strip corner, each component -1 or +1.
+    fn splatCornerOffset(steps:Vec4<f32>,corner:Vec2<f32>)->Vec2<f32> {
+        return select(steps.xy,steps.zw,corner.x!=corner.y)*corner.y;
+    }
+    fn splatClipCorner(s:ProjectedSplat,corner:Vec2<f32>)->Vec4<f32> {
+        return s.center+Vec4<f32>(splatCornerOffset(s.diagonals,corner),0.0,0.0);
+    }
+    fn alignedSplat(center:Vec4<f32>,radius:Vec2<f32>,bias:f32,tint:Vec4<f32>,attributes:Vec4<f32>)->ProjectedSplat {
+        return ProjectedSplat(Vec4<f32>(center.xy,center.z+bias,center.w),tint,
+            Vec4<f32>(radius,-radius.x,radius.y),attributes,1.0);
+    }
+    fn emptySplat()->ProjectedSplat {
+        return ProjectedSplat(Vec4<f32>(0.0),Vec4<f32>(0.0),Vec4<f32>(0.0),Vec4<f32>(0.0),0.0);
+    }
     fn splatGaussian(q:Vec3<f32>,offset:Vec2<f32>,alpha:f32)->f32 {
         let power=-0.5*(q.x*offset.x*offset.x+q.z*offset.y*offset.y)-q.y*offset.x*offset.y;
         if power>0.0 || power< -4.5 {return 0.0;}
