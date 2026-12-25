@@ -6,7 +6,7 @@ Ink Studio is a library of Ink modules for building and rendering scenes. Import
 
 ## Build and check
 
-Use the [Ink compiler at 19d068f6](https://github.com/siliconjungle/ink-lang/commit/19d068f6a2f70eb04a31d120a80f1afd47d2dd73). Set `INK` to the executable if it is outside your PATH.
+Use the [Ink compiler at 9085be79](https://github.com/siliconjungle/ink-lang/commit/9085be797b0b40580d473d2a4c90379c3180268a). Set `INK` to the executable if it is outside your PATH.
 
 ```sh
 scripts/check.sh
@@ -14,6 +14,14 @@ scripts/build.sh --shaders
 ```
 
 The check runs the source boundary, Ink tests and shader compilation. Run `scripts/check.sh --sources` to check the source boundary alone. Use a fresh output directory or set `OUT` for an isolated build. Native hosts expect artifacts in `build/`.
+
+The [shadow comparison](tests/quad_shadows.ink) checks the two depth layers
+on an odd-sized grid. The script compiles this frame. Rendering it in wgpu
+produces green for matching texels and red for differences. Use
+[`shadowCombineQuad`](src/render_shadow_quads.ink) for a full-screen pass
+with one fragment per texel and fine derivatives. It evaluates the 5×5
+minimum with nine reads from the front layer. The [portable
+version](src/render_shadow_volume.ink) works without fine derivatives.
 
 | Command | Output |
 | --- | --- |

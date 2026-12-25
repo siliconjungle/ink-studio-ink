@@ -27,3 +27,4 @@ for file in tests/*.test.ink; do "$ink" test "$file"; done
 scratch=$(mktemp -d)
 trap 'rm -r -- "$scratch"' EXIT
 OUT=$scratch sh scripts/build.sh --shaders
+"$ink" build-render tests/quad_shadows.ink frame --graphics tests/quad_shadows.ink -o "$scratch/shadow-check"

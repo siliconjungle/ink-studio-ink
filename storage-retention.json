@@ -3000,6 +3000,14 @@
     {
       "path": "tests/studio.test.ink",
       "reason": "Required source, project license or reproducible build and test input"
+    },
+    {
+      "path": "src/render_shadow_quads.ink",
+      "reason": "Source or reproducibility input for the native Ink application toolchain."
+    },
+    {
+      "path": "tests/quad_shadows.ink",
+      "reason": "Source or reproducibility input for the native Ink application toolchain."
     }
   ],
   "safe_to_remove": []
