@@ -3012,6 +3012,14 @@
     {
       "path": "tests/projected_splats.ink",
       "reason": "Source or reproducibility input for the native Ink application toolchain."
+    },
+    {
+      "path": "src/render_airflow.ink",
+      "reason": "Shared GPU airflow source used by the Rebirth meadow."
+    },
+    {
+      "path": "tests/airflow_grid.ink",
+      "reason": "Reproducible device check for airflow quantization and interpolation."
     }
   ],
   "safe_to_remove": []
