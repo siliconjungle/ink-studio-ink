@@ -212,6 +212,19 @@ graphics {
         center:Vec4<f32>,tint:Vec4<f32>,diagonals:Vec4<f32>,
         attributes:Vec4<f32>,extent:f32,
     }
+    // Four full-precision vectors per card. Use this layout only when the caller
+    // can recover attributes.w (the pane number) from the draw slot.
+    // Keep extent signed so special shapes and empty cards round-trip.
+    record StoredSplat {
+        center:Vec4<f32>,tint:Vec4<f32>,diagonals:Vec4<f32>,payload:Vec4<f32>,
+    }
+    fn storeSplat(s:ProjectedSplat)->StoredSplat {
+        return StoredSplat(s.center,s.tint,s.diagonals,Vec4<f32>(s.attributes.xyz,s.extent));
+    }
+    fn restoreSplat(card:StoredSplat,pane:u32)->ProjectedSplat {
+        return ProjectedSplat(card.center,card.tint,card.diagonals,
+            Vec4<f32>(card.payload.xyz,f32(pane)),card.payload.w);
+    }
     fn splatDiagonals(axes:Vec4<f32>,extent:f32)->Vec4<f32> {
         return Vec4<f32>(splatOffset(axes,Vec2<f32>(extent,extent)),
             splatOffset(axes,Vec2<f32>(-extent,extent)));

@@ -25,6 +25,16 @@ graphics {
         let q=s.ProjectedSplat(center,Vec4<f32>(1.0),s.splatDiagonals(axes,3.0),Vec4<f32>(0.0),3.0);
         let aligned=s.alignedSplat(center,axes.xy,-0.00004,q.tint,q.attributes);
         for(var i=0u;i<4u;i=i+1u) {
+            let attr=Vec4<f32>(x,-y,x+y,f32(i));
+            let source=s.ProjectedSplat(center,Vec4<f32>(axes.xyz,0.8125),
+                q.diagonals,attr,select(f32(i)-1.0,-3.0,i==3u));
+            let packed=s.storeSplat(source);
+            let card=s.restoreSplat(packed,i);
+            if any(card.center!=center) || any(card.tint!=source.tint) ||
+                    any(card.diagonals!=q.diagonals) || any(card.attributes!=attr) ||
+                    card.extent!=source.extent {
+                return Vec4<f32>(0.0,0.0,1.0,1.0);
+            }
             let uv=Vec2<f32>(f32(i&1u),f32(i>>1u))*2.0-Vec2<f32>(1.0);
             let a=center+Vec4<f32>(s.splatOffset(axes,uv*q.extent),0.0,0.0);
             let b=center+Vec4<f32>(uv*axes.xy,-0.00004,0.0);
