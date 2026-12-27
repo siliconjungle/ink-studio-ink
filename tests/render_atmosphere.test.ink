@@ -85,7 +85,45 @@ fn test_flash_falloff()->Bool {
         scattering.flashFalloffCpu(10f64,0.125f64)==0f64 &&
         scattering.flashFalloffCpu(0f64,0f64)==0f64;
 }
+// Pinned world/weather.js crossingDome and render/sprite-surfaces.js.
+// The clear layer here already includes twilight.
+fn cloudFront(day:f64,snow:f64,storm:f64)->r.Point {
+    let light=scattering.ambientSkyCpu(r.point(0.36f64,0.46f64,0.68f64),r.point(1f64,1f64,1f64),r.zero(),day,0f64);
+    return scattering.paintedFrontCpu(r.point(0.12f64,0.42f64,0.61f64),r.point(0.45f64,0.57f64,0.72f64),
+        light,r.point(0.29f64,0.30f64,0.31f64),0.72f64,snow,storm*0.94f64);
+}
+fn test_overcast_transition()->Bool {
+    return nearAir(cloudFront(0f64,1f64,1f64),r.point(0.2149776f64,0.33237696f64,0.56611328f64)) &&
+        nearAir(cloudFront(0.38f64,0.62f64,0.62f64),r.point(0.2440043235328f64,0.42994742249088f64,0.62225391363584f64)) &&
+        nearAir(cloudFront(1f64,0f64,1f64),r.point(0.4302f64,0.561f64,0.7134f64)) &&
+        nearAir(cloudFront(0f64,0f64,0f64),r.point(0.12f64,0.42f64,0.61f64));
+}
+fn frostSlope(up:f64)->r.Point {
+    let value=r.dot(r.point(0.31f64,0.23f64,0.14f64),r.point(0.28f64,0.6f64,0.12f64));
+    return scattering.powderLightCpu(r.point(0.74f64,0.83f64,0.9f64),r.point(0.62f64,0.712f64,0.805f64),
+        r.point(0.946f64,0.963f64,0.979f64),r.smooth(f64_div(up-0.29f64,0.64f64)),r.point(0.054f64,0.054f64,0.065f64),value);
+}
+fn test_exposed_powder()->Bool {
+    return nearAir(frostSlope(0.29f64),r.point(0.4718464f64,0.6040064f64,0.740204f64)) &&
+        nearAir(frostSlope(0.61f64),r.point(0.5924664f64,0.7081714f64,0.818504f64)) &&
+        nearAir(frostSlope(1f64),r.point(0.7130864f64,0.8123364f64,0.896804f64));
+}
+
+// SlateImpact's falling pass, scene depth minus eye distance in metres.
+fn test_soft_storm_intersections()->Bool {
+    let drop=scattering.particleContactCpu(0.02f64,-0.013f64,0.038f64);
+    let flake=drop*scattering.particleContactCpu(0.02f64,-0.008f64,0.074f64);
+    return scattering.particleContactCpu(-0.014f64,-0.013f64,0.038f64)==0f64 &&
+        scattering.particleContactCpu(0.08f64,-0.008f64,0.074f64)==1f64 &&
+        drop>0.71422755f64 && drop<0.71422757f64 && flake>0.19295884f64 && flake<0.19295886f64;
+}
 graphics {
+    @fragment @location(0)
+    fn stormContactProbe()->Vec4<f32> {
+        let core=scattering.particleContact(0.02,Vec2<f32>(-0.013,0.038));
+        let soft=core*scattering.particleContact(0.02,Vec2<f32>(-0.008,0.074));
+        return Vec4<f32>(abs(core-0.71422756),abs(soft-0.19295885),0.0,1.0);
+    }
     @fragment @location(0)
     fn celestialProbe()->Vec4<f32> {
         let aim=Vec3<f32>(0.40445876,0.18061503,-0.8965441);

@@ -158,6 +158,15 @@ pub fn drop(hip:r.Point,ankle:r.Point,span:f64,maxDrop:f64)->f64 {
     return m.clamp(d.y-sqrt(r.max(0f64,span*span-d.x*d.x-d.z*d.z)),0f64,maxDrop);
 }
 
+// Ask each supporting ankle for a correction before shifting either
+// hip. Taking the maximum avoids double-lowering during double support.
+pub fn supportDrop(previous:f64,hip:r.Point,ankle:r.Point,upper:f64,lower:f64,
+    minFlex:f64,limit:f64,contact:f64)->f64 {
+    if contact<=0f64 {return previous;}
+    let span=reach(upper,lower,minFlex);
+    return r.max(previous,drop(hip,ankle,span,limit)*contact);
+}
+
 // Keep the local deformation and the parent rotation independent. Each
 // fits one word, so an impact never has to replace a spring channel.
 fn lane(x:f64,scale:f64,half:f64)->u32 {

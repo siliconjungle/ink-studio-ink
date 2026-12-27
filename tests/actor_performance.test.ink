@@ -236,3 +236,20 @@ fn test_wave_chain_at_rest_and_between_running_joints()->Bool {
         m.dist(mid,r.point(-0.0690676777971126f64,0.4782528688419742f64,-0.7013050286990072f64))<1e-9f64 &&
         m.dist(tip,r.point(0.2947892323807386f64,0.36164409292608435f64,-0.682206684230183f64))<1e-9f64;
 }
+
+// SlateSporeWalk.bindFeet and SlateCorsair.rig, in their respective
+// local units. Both targets lie past the solver's reserved straight leg.
+fn test_support_drop_retains_the_loaded_side()->Bool {
+    let hip=r.point(0.114f64,0.215f64,-0.008f64);
+    let ankle=r.point(0.14f64,0.048f64,0.056f64);
+    let a=p.supportDrop(0f64,hip,ankle,0.08969392398596461f64,0.08670063436907484f64,0.19f64,0.048f64,1f64);
+    let b=p.supportDrop(a,hip,ankle,0.08969392398596461f64,0.08670063436907484f64,0.19f64,0.048f64,0.5f64);
+    let peg=p.supportDrop(0f64,r.point(0.081f64,0.293f64,0.024f64),r.point(0.105f64,0.125f64,0.079f64),
+        0.11635291143757426f64,0.06159545437773797f64,0.094f64,0.049f64,1f64);
+    return near(a,0.005781976502131303f64) && b==a && near(peg,0.0015376193708934172f64);
+}
+fn test_spore_stride_preserves_two_contacts_and_delays_each_wrist()->Bool {
+    return near(p.accent(0.125f64,0.21f64,2f64)*r.tau(),0.6803981633974483f64) &&
+        near(p.accent(0.305f64,0.21f64,2f64)*r.tau(),1.9833010376133862f64) &&
+        near(p.accent(0.805f64,0.21f64,2f64)*r.tau(),5.12489369120318f64);
+}

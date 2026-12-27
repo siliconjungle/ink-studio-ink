@@ -128,3 +128,20 @@ fn test_compares_untinted_intensity_against_accumulated_rgb()->Bool {
     let c=lm.Rectangle{..a,y:0f64,light:[143f64,0f64,0f64,0f64]};
     return baked([a,b,c]).fold(fn(v)=>lm.mix(v,None).pixels.at_or(0,0)==0x4e5e56ff,fn(e)=>false);
 }
+
+// Original room planner + transport pixels from tests/rebirth-bounce.mjs.
+// Daylight on a dry floor must not read snow weight as distance to ice.
+fn test_incident_surface_response()->Bool {
+    let p=rig.point(0f64,0f64,0f64);
+    let n=rig.point(0f64,1f64,0f64);
+    let meadow=lm.page_light(p,n,0f64,lm.unpack(0x491452cf));
+    let abbey=lm.page_light(p,n,0f64,lm.unpack(0x46010616));
+    let hearth=lm.page_light(p,n,0f64,lm.unpack(0x4a0b389f));
+    let blue=lm.page_light(p,n,0f64,lm.unpack(0x4a8e4c17));
+    return near(lm.surface_response(meadow,2f64,0f64,0.63f64),0.63f64) &&
+        near(lm.surface_response(abbey,2f64,0.5f64,0.63f64),0.315f64) &&
+        near(lm.surface_response(hearth,0.32f64,0f64,0.63f64),0.1134f64) &&
+        near(lm.surface_response(hearth,0.92f64,0f64,0.63f64),0.3717f64) &&
+        near(lm.surface_response(blue,0.32f64,0f64,0.63f64),0.63f64) &&
+        near(lm.surface_response(blue,2f64,1f64,0.63f64),0f64);
+}

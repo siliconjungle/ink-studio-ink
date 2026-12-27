@@ -132,6 +132,22 @@ pub fn opacity(g:f64,s:Surface,hard:Bool)->f64 {
 }
 
 graphics {
+    // Nearest of sixteen equally spaced bearings. The input is the unit
+    // pair (cosine, sine) from the current view. Reflect one quadrant to
+    // avoid calculating an inverse tangent for every splat.
+    fn splatBearing16(axis:Vec2<f32>)->u32 {
+        let y=abs(axis.y);
+        let sector=select(0u,1u,y>=0.195090322)+select(0u,1u,y>=0.555570233)
+            +select(0u,1u,y>=0.831469612)+select(0u,1u,y>=0.980785280);
+        let half=select(sector,8u-sector,axis.x<0.0);
+        return select(half,16u-half,axis.y<0.0)&15u;
+    }
+    // Two low lanes share a word. One bit per row in the second plane
+    // extends the index range to 131072 without a 32-bit table per view.
+    fn splatIndex17(pair:u32,upper:u32,lane:u32)->u32 {
+        let low=(pair>>((lane&1u)*16u))&65535u;
+        return low|(((upper>>(lane&31u))&1u)<<16u);
+    }
     // Packed actor streams store signed fixed-point coordinates and RGBA8.
     // The builder texture instead pairs RGB24 in t1.w with alpha in t0.w.
     fn splatPoint(words:Vec3<u32>,units:f32)->Vec3<f32> {

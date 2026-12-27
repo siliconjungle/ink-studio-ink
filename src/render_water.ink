@@ -7,6 +7,21 @@ module Studio.RenderWater;
 graphics {
     fn immersion(tag:f32)->f32 {return max(0.0,tag);}
     fn subjectTag(below:f32)->f32 {return 0.995-0.127*clamp(below,0.0,4.0);}
+    // slateWaterPigment shares this receiver between dyed and clear
+    // water. Only the suspended subject gets the shallow-path lift.
+    fn receiverLight(rgb:Vec3<f32>,mask:f32,caustic:Vec3<f32>,warp:f32,mottle:f32,
+            pool:f32,deep:f32,subject:f32)->Vec3<f32> {
+        let lifted=min(Vec3<f32>(1.0),rgb*Vec3<f32>(1.234,1.215,1.177));
+        let bed=mix(rgb,lifted,select(0.0,subject,deep>0.0));
+        return bed*(0.96+0.08*warp)+caustic*(1.0-0.76*mask)+Vec3<f32>(0.085,0.103,0.078)*mottle*pool*(1.0-mask);
+    }
+    // World-space fade to a painted sea. The shelf keeps its coverage
+    // even where the deep water next to it merges with the sky.
+    fn openSeaCoverage(offing:f32,depth:f32,extent:f32)->f32 {
+        let deep=smoothstep(0.63,2.1,depth);
+        let fade=1.0-smoothstep(0.28,min(21.0,0.45*extent),offing);
+        return 1.0-deep*fade;
+    }
     fn transmission(capture:Vec4<f32>,caustic:Vec3<f32>,depth:f32,facing:f32,warp:f32,mottle:f32)->Vec3<f32> {
         let pool=smoothstep(0.01,0.35,depth);
         let deep=smoothstep(0.28,1.28,depth);
@@ -15,14 +30,12 @@ graphics {
         let nearPath=depth*mix(1.0,0.40,mask)/max(0.56,facing);
         let below=mix(depth,max(0.042,(0.995-mask)*7.874),subject);
         let longPath=below*mix(1.0,0.67,subject)/max(0.71,facing);
-        let lifted=min(Vec3<f32>(1.0),capture.xyz*Vec3<f32>(1.234,1.215,1.177));
-        let bed=mix(capture.xyz,lifted,select(0.0,subject,deep>0.0));
         let direct=mix(exp(Vec3<f32>(-1.86,-0.974,-0.77)*nearPath),
             exp(Vec3<f32>(-0.649,-0.329,-0.244)*longPath),deep);
         let shallow=mix(Vec3<f32>(0.347,0.547,0.323),Vec3<f32>(0.083,0.382,0.418),pool);
         let scatter=mix(shallow,Vec3<f32>(0.026,0.169,0.276),deep*smoothstep(0.64,3.7,below));
         // Focused sunlight is added after the bed wash, before transmission.
-        let floorLight=bed*(0.96+0.08*warp)+caustic*(1.0-0.76*mask)+Vec3<f32>(0.085,0.103,0.078)*mottle*pool*(1.0-mask);
+        let floorLight=receiverLight(capture.xyz,mask,caustic,warp,mottle,pool,deep,subject);
         return floorLight*direct+scatter*(Vec3<f32>(1.0,1.0,1.0)-direct);
     }
 

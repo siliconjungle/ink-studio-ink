@@ -178,6 +178,13 @@ pub fn evaluate(map:LightMap,local:Bool,p:rig.Point,n:rig.Point,time:f64)->rig.P
     if !uv.inside {return rig.point(0f64,0f64,0f64);}
     return page_light(p,n,time,sample(map.pixels,map.width,map.height,uv));
 }
+// Slate field receivers use distance to the frost front, not terrain
+// snow weight. A dry, uncovered receiver has cold=2 and liquid=0.
+// Cool light passes through the crust. Molten and wet pixels self-light.
+pub fn surface_response(light:rig.Point,cold:f64,liquid:f64,strength:f64)->f64 {
+    let cover=if light.x>light.z {0.82f64*(1f64-smooth(0.76f64,1.08f64,cold))} else {0f64};
+    return strength*(1f64-cover)*math.max(0f64,1f64-liquid);
+}
 pub fn reflect_page_light(base:rig.Point,light:rig.Point,strength:f64)->rig.Point {
     let value=math.max(0f64,base.x*0.25f64+base.y*0.59f64+base.z*0.16f64);
     let grain=0.31f64+0.77f64*value;
@@ -212,6 +219,10 @@ graphics {
         let heat=max(0.0,field.x-max(field.z,field.y));
         let flutter=1.0+heat*(0.063*sin(time*6.53+p.x)+0.037*sin(time*9.72-p.z));
         return field.xyz*(lift*flutter)*(0.89+0.11*max(0.0,n.y));
+    }
+    fn surfaceResponse(light:Vec3<f32>,cold:f32,liquid:f32,strength:f32)->f32 {
+        let cover=select(0.0,0.82*(1.0-smoothstep(0.76,1.08,cold)),light.x>light.z);
+        return strength*(1.0-cover)*max(0.0,1.0-liquid);
     }
     fn reflectPageLight(base:Vec3<f32>,light:Vec3<f32>,strength:f32)->Vec3<f32> {
         let value=max(0.0,dot(base,Vec3<f32>(0.25,0.59,0.16)));

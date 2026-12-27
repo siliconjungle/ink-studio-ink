@@ -21,6 +21,21 @@ pub fn scatterPaintCpu(src:r.Point,coverage:f64,sky:r.Point,amount:f64)->r.Point
     return blendAir(src,r.scale(sky,coverage),amount);
 }
 
+// A front has a cold, diffuse contribution from snowfall. Apply its
+// illumination before blending with the exposed day or twilight panel.
+fn modulateAir(a:r.Point,b:r.Point)->r.Point {
+    return r.point(a.x*b.x,a.y*b.y,a.z*b.z);
+}
+pub fn paintedFrontCpu(clear:r.Point,front:r.Point,light:r.Point,scatter:r.Point,retention:f64,snow:f64,opacity:f64)->r.Point {
+    let cold=r.add(r.scale(front,retention),scatter);
+    return blendAir(clear,modulateAir(blendAir(front,cold,snow),light),opacity);
+}
+// On a thin coat the upper face catches direct light. Under a lip,
+// skylight and the material value below the deposit remain visible.
+pub fn powderLightCpu(powder:r.Point,shade:r.Point,lit:r.Point,rise:f64,bounce:r.Point,value:f64)->r.Point {
+    return r.add(modulateAir(powder,blendAir(shade,lit,rise)),r.scale(bounce,value));
+}
+
 // Intersect a unit ray with a spherical painting from a displaced
 // observer. The offset is in radii. Keep the positive root when the
 // observer looks back across the centre of the sphere.
@@ -65,10 +80,25 @@ pub fn flashFalloffCpu(distance:f64,inverseRadius:f64)->f64 {
     return gain*gain;
 }
 
+// Soft particles use signed eye-space separation. The optional second
+// ramp is for a diffuse fringe that clears earlier than the solid core.
+pub fn particleContactCpu(gap:f64,begin:f64,full:f64)->f64 {
+    return r.smooth(f64_div(gap-begin,full-begin));
+}
 graphics {
+    fn particleContact(gap:f32,ramp:Vec2<f32>)->f32 {
+        return smoothstep(ramp.x,ramp.y,gap);
+    }
     fn flashFalloff(distance:f32,inverseRadius:f32)->f32 {
         let gain=max(0.0,1.0-distance*inverseRadius);
         return select(0.0,gain*gain,inverseRadius>0.0);
+    }
+    fn paintedFront(clear:Vec3<f32>,front:Vec3<f32>,light:Vec3<f32>,scatter:Vec3<f32>,retention:f32,snow:f32,opacity:f32)->Vec3<f32> {
+        let cold=front*retention+scatter;
+        return mix(clear,mix(front,cold,snow)*light,opacity);
+    }
+    fn powderLight(powder:Vec3<f32>,shade:Vec3<f32>,lit:Vec3<f32>,rise:f32,bounce:Vec3<f32>,value:f32)->Vec3<f32> {
+        return powder*mix(shade,lit,rise)+bounce*value;
     }
     // Keep the component additions before the sum. Reassociating a pair
     // of large terms changes the fractional seed of the rain and snow.
