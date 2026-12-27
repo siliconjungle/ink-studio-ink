@@ -20,6 +20,15 @@ graphics {
     fn checkSampling(@builtin(position) p:Vec4<f32>)->Vec4<f32> {
         let bad=Vec4<f32>(1.0,0.0,0.0,1.0);
         let uv=fract(p.xy/32.0);
+        // Opposite corners disagree: bilinear interpolation would bend
+        // both triangles. The diagonal has one shared value.
+        let heights=Vec4<f32>(1.0,3.0,4.0,10.0);
+        let field=sampling.triangleSample(heights,uv);
+        let ramp=1.0+2.0*uv.x+3.0*uv.y;
+        let diagonal=uv.x+uv.y-1.0;
+        let slope=select(Vec2<f32>(2.0,3.0),Vec2<f32>(6.0,7.0),diagonal>0.0);
+        if length(field-Vec3<f32>(ramp+4.0*max(0.0,diagonal),slope))>0.00001 {return bad;}
+        if abs(sampling.triangleSample(heights,Vec2<f32>(0.25,0.75)).x-3.75)>0.00001 {return bad;}
         let tap=sampling.linearTexels(5u,Vec2<f32>(3.0,2.0),uv+Vec2<f32>(1.0,0.0));
         if any(tap.addresses!=Vec4<u32>(6u,7u,9u,10u)) {return bad;}
         let corners=Vec4<u32>(255u,65280u,16711680u,4278190080u);

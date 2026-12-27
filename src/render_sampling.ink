@@ -4,6 +4,19 @@ module Studio.RenderSampling;
 // coordinates in texels (first centre at zero). A caller may take the
 // four loads from any bound atlas without rebinding or copying its data.
 graphics {
+    // Match a terrain grid split from its lower left to upper right.
+    // Corners are top-left, top-right, bottom-left and bottom-right.
+    // The last two components are partials in cell coordinates. Carrying
+    // these alongside the value keeps LOD and normal mapping consistent
+    // inside a branch, where screen-space derivatives may be undefined.
+    fn triangleSample(v:Vec4<f32>,p:Vec2<f32>)->Vec3<f32> {
+        if p.x+p.y<=1.0 {
+            let slope=Vec2<f32>(v.y-v.x,v.z-v.x);
+            return Vec3<f32>(v.x+dot(p,slope),slope);
+        }
+        let slope=Vec2<f32>(v.w-v.z,v.w-v.y);
+        return Vec3<f32>(v.w+dot(p-Vec2<f32>(1.0),slope),slope);
+    }
     record LinearTap { addresses:Vec4<u32>, weights:Vec2<f32>, }
     fn linearTexels(base:u32,size:Vec2<f32>,at:Vec2<f32>)->LinearTap {
         let last=size-Vec2<f32>(1.0);
