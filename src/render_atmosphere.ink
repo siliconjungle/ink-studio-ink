@@ -57,7 +57,34 @@ pub fn celestialAnglesCpu(ray:r.Point)->SkyAngles {
     return SkyAngles{azimuth:math.atan2(ray.x,0f64-ray.z),elevation:math.atan2(ray.y,span)};
 }
 
+// Local, short-lived illumination applied in paint space before exposure.
+// A zero inverse radius is the disabled light record.
+pub fn flashFalloffCpu(distance:f64,inverseRadius:f64)->f64 {
+    if inverseRadius<=0f64 {return 0f64;}
+    let gain=r.max(0f64,1f64-distance*inverseRadius);
+    return gain*gain;
+}
+
 graphics {
+    fn flashFalloff(distance:f32,inverseRadius:f32)->f32 {
+        let gain=max(0.0,1.0-distance*inverseRadius);
+        return select(0.0,gain*gain,inverseRadius>0.0);
+    }
+    // Keep the component additions before the sum. Reassociating a pair
+    // of large terms changes the fractional seed of the rain and snow.
+    fn weatherGrain(p:Vec3<f32>)->f32 {
+        let q=fract(p*0.1031);
+        let shifted=q+Vec3<f32>(dot(q,q.yzx+Vec3<f32>(33.33)));
+        return fract((shifted.x+shifted.y)*shifted.z);
+    }
+    // Expanding rings on a wet surface. Cells stay world locked, with
+    // independent phases and one smooth pulse per impact.
+    fn rainRing(cell:Vec2<f32>,cycles:f32,radius:f32,edge:Vec2<f32>)->f32 {
+        let phase=fract(weatherGrain(Vec3<f32>(floor(cell),3.0))+cycles);
+        let arc=abs(length(fract(cell)-Vec2<f32>(0.5))-phase*radius);
+        return (1.0-smoothstep(edge.x,edge.y,arc))*phase*(1.0-phase);
+    }
+
     fn shellRay(ray:Vec3<f32>,offset:Vec3<f32>,minRoot:f32)->Vec3<f32> {
         let b=dot(ray,offset);
         return offset+ray*(sqrt(max(minRoot,1.0-dot(offset,offset)+b*b))-b);

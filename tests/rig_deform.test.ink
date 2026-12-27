@@ -350,3 +350,19 @@ fn test_abbey_part_order_and_rigid_arm_aim()->Bool {
     return same(r.place(head,sample),r.point(0.07669961102007983f64,0.7711112140909939f64,0.07027923160847281f64))
         && same(r.place(arm,side()),r.place(head,r.add(pin,front())));
 }
+
+fn test_profile_twist_does_not_accumulate_into_the_next_ring()->Bool {
+    let rest=[r.zero(),up(),r.scale(up(),2f64)];
+    let ring=d.Ring{width:0.75f64,twist:r.pi()*0.5f64};
+    let base=move(r.zero());
+    let chain=d.bendProfile(base,rest,rest,side(),[ring]);
+    let first=r.place(chain.at_or(0,base),side());
+    let next=r.place(chain.at_or(1,base),side());
+    return same(first,r.scale(front(),-0.75f64)) && same(next,side());
+}
+fn test_reach_fixes_root_and_saturates_a_distant_target()->Bool {
+    let rest=[r.zero(),up(),r.scale(up(),3f64)];
+    let path=d.reach(rest,[1f64,2f64],r.scale(up(),12f64),1f64,7);
+    return same(path.at_or(0,up()),r.zero()) && same(path.at_or(1,r.zero()),up()) &&
+        same(path.at_or(2,r.zero()),r.scale(up(),3f64));
+}

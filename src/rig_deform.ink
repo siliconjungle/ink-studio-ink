@@ -221,15 +221,22 @@ fn axisLink(points:List<r.Point>,i:u32,guide:r.Point)->AxisLink {
     let size=if i+1==length(points) {m.dist(a,p)} else {m.dist(b,p)};
     return AxisLink{basis:guidedFrame(r.sub(b,a),guide),size:size};
 }
-fn bindLink(a:AxisLink,b:AxisLink,p:r.Point,q:r.Point)->r.Transform {
+record Ring {width:f64,twist:f64,}
+fn bindLink(a:AxisLink,b:AxisLink,p:r.Point,q:r.Point,ring:Ring)->r.Transform {
     let stretch=m.clamp(b.size/r.max(0.0001f64,a.size),0.28f64,2.3f64);
-    let radius=math.pow(stretch,-0.36f64);
-    let frame=r.multiply(b.basis,r.diagonal(radius,stretch,radius));
+    let radius=ring.width*math.pow(stretch,-0.36f64);
+    let turned=if ring.twist==0f64 {b.basis} else {r.multiply(b.basis,r.rotate_y(ring.twist))};
+    let frame=r.multiply(turned,r.diagonal(radius,stretch,radius));
     return r.pivot(r.multiply(frame,r.transpose(a.basis)),p,q);
 }
 // SlateFormRig.chain with unit width and zero twist. Parallel transport
 // the guide independently on both paths, including the one-sided ends.
 pub fn bendChain(parent:r.Transform,rest:List<r.Point>,path:List<r.Point>,guide:r.Point)->List<r.Transform> {
+    return bendProfile(parent,rest,path,guide,[]);
+}
+// Transport the original guide, applying each ring's twist only after
+// frame construction. Feeding twist forward accumulates unwanted roll.
+pub fn bendProfile(parent:r.Transform,rest:List<r.Point>,path:List<r.Point>,guide:r.Point,rings:List<Ring>)->List<r.Transform> {
     if length(rest)<2 || length(path)!=length(rest) {return [];}
     var a:r.Point=guide;
     var b:r.Point=guide;
@@ -238,13 +245,45 @@ pub fn bendChain(parent:r.Transform,rest:List<r.Point>,path:List<r.Point>,guide:
     for pin in rest {
         let bind=axisLink(rest,i,a);
         let pose=axisLink(path,i,b);
-        let local=bindLink(bind,pose,pin,path.at_or(i,pin));
+        let local=bindLink(bind,pose,pin,path.at_or(i,pin),rings.at_or(i,Ring{width:1f64,twist:0f64}));
         a=r.transpose(bind.basis).x;
         b=r.transpose(pose.basis).x;
         out=out.push(chain(parent,local));
         i=i+1;
     }
     return out.freeze();
+}
+// SlateFormRig.reach. Anchor the weighted tip for each backward sweep
+// and the shoulder for each forward sweep. The last tip can fall short
+// when the chain cannot reach its goal.
+pub fn reach(path:List<r.Point>,links:List<f64>,target:r.Point,weight:f64,iterations:u32)->List<r.Point> {
+    if length(path)<2 || length(path)!=length(links)+1 {return path;}
+    let n=length(links);
+    let root=path.at_or(0,r.zero());
+    let tip=m.lerp(path.at_or(n,root),target,r.sat(weight));
+    var points:List<r.Point>=path;
+    var sweep:u32=0;
+    while sweep<iterations && sweep<256 limit 256 {
+        let rev=projectLinks(points,links,tip,true);
+        points=projectLinks(rev,links,root,false);
+        sweep=sweep+1;
+    }
+    return points;
+}
+fn projectLinks(points:List<r.Point>,links:List<f64>,start:r.Point,backward:Bool)->List<r.Point> {
+    var q:r.Point=start;
+    var result:Buffer<r.Point>=Buffer.empty();
+    result=result.push(q);
+    var j:u32=length(links);
+    for edge in links {
+        j=j-1;
+        let size=if backward {links.at_or(j,edge)} else {edge};
+        let delta=r.sub(points.at_or(j,q),q);
+        let axis=if r.dot(delta,delta)<1e-14f64 {r.point(0f64,1f64,0f64)} else {m.unit(delta)};
+        q=m.mad(q,axis,size);
+        result=result.push(q);
+    }
+    return result.freeze();
 }
 fn limbLink(a:r.Point,b:r.Point,c:r.Point,d:r.Point,scale:f64)->r.Transform {
     let axes=r.multiply(limbFrame(r.sub(d,c)),r.diagonal(1f64,scale,1f64));

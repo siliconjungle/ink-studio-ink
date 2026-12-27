@@ -38,4 +38,46 @@ graphics {
     fn broadFoam(foam:f32,silver:f32,mask:f32)->f32 {
         return min(0.84,foam+silver)*(1.0-0.88*mask);
     }
+    // SlateInkStroke's sealed water sector. Return radius and height
+    // in the local radial frame. A zero-width endpoint closes the seam.
+    fn quillWaterSector(u:f32,a:Vec2<f32>,radius:f32,thickness:f32,seed:f32,wobble:f32)->Vec2<f32> {
+        let wave=sin(seed+u*11.0)+0.49*sin(u*22.7-seed);
+        let shoulder=sqrt(max(0.0,sin(3.141593*u)));
+        let width=thickness*shoulder*(0.85+0.217*wave+0.175*sin(u*36.54+seed));
+        return Vec2<f32>(radius+wobble*wave+width*a.x,width*0.38*a.y);
+    }
+    // Closed-form fwidth of the height at the near plane. The view ray
+    // is affine in pane UV. Use its two rise increments so an adjacent
+    // split screen or a dry fragment cannot affect this lens.
+    fn lensWaterBlur(meniscus:f32,plane:f32,riseStep:f32)->f32 {
+        return max(0.0035+0.267*meniscus,1.84*plane*riseStep);
+    }
+    // Integrate the three moving bands along the visible water column,
+    // rather than projecting a bright stripe onto a far receiver.
+    fn lensWaterBeam(source:Vec2<f32>,drift:Vec2<f32>,travel:f32,clock:f32)->f32 {
+        let kx=Vec3<f32>(0.698,0.39,-0.82);
+        let kz=Vec3<f32>(0.388,1.52,0.81);
+        let phase=kx*source.x+kz*source.y+Vec3<f32>(0.31,-0.44,0.37)*clock;
+        let wave=(kx*drift.x+kz*drift.y)*(13.5*(1.0-exp(-travel/13.5)));
+        let sky=cos(phase+0.49*wave)*exp(-0.041*wave*wave);
+        let haze=0.428+dot(Vec3<f32>(0.286,0.169,0.237),sky);
+        return smoothstep(0.27,0.739,haze)*smoothstep(0.74,7.1,travel);
+    }
+    fn lensWaterDay(phase:f32,rain:f32)->f32 {
+        let day=smoothstep(-0.15,0.52,sin((phase+0.006)*6.2831853))*(1.0-0.65*rain);
+        return 0.56+0.44*day;
+    }
+    // Submerged sediment, excluding pebbles and tagged characters.
+    fn basinWaterClay(bed:Vec3<f32>,dye:u32,reed:f32)->Vec3<f32> {
+        let light=dot(bed,Vec3<f32>(0.27,0.63,0.10));
+        var clay=light*Vec3<f32>(0.698,0.792,0.529)+Vec3<f32>(0.028,0.032,0.023);
+        if dye==1u {
+            let duck=light*Vec3<f32>(0.833,0.877,0.324)+Vec3<f32>(0.045,0.052,0.011);
+            clay=mix(clay,duck,reed);
+        }
+        if dye==2u {clay=Vec3<f32>(0.077,0.043,0.135)+Vec3<f32>(0.656,0.587,0.912)*light;}
+        if dye==3u {clay=light*Vec3<f32>(0.417,0.194,0.497)+Vec3<f32>(0.041,0.022,0.057);}
+        if dye==4u {clay=Vec3<f32>(0.026,0.078,0.022)+Vec3<f32>(0.348,0.653,0.194)*light;}
+        return mix(bed,clay,0.947);
+    }
 }

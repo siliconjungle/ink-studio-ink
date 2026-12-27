@@ -76,6 +76,15 @@ fn test_world_locked_storm_volume()->Bool {
     return nearAir(r.point(rain,snow,0f64),r.point(0.09450246691704933f64,8.031523750696806f64,0f64)) &&
         scattering.periodicOffsetCpu(-11f64,22f64)== -11f64 && scattering.periodicOffsetCpu(11f64,22f64)== -11f64;
 }
+// Meadow storm: an eight metre radius, evaluated in three dimensions.
+fn test_flash_falloff()->Bool {
+    return scattering.flashFalloffCpu(0f64,0.125f64)==1f64 &&
+        scattering.flashFalloffCpu(4f64,0.125f64)==0.25f64 &&
+        scattering.flashFalloffCpu(6f64,0.125f64)==0.0625f64 &&
+        scattering.flashFalloffCpu(8f64,0.125f64)==0f64 &&
+        scattering.flashFalloffCpu(10f64,0.125f64)==0f64 &&
+        scattering.flashFalloffCpu(0f64,0f64)==0f64;
+}
 graphics {
     @fragment @location(0)
     fn celestialProbe()->Vec4<f32> {
@@ -83,6 +92,16 @@ graphics {
         let angles=scattering.celestialAngles(72.0*aim);
         let ray=scattering.celestialRay(angles.x,angles.y);
         return Vec4<f32>(abs(angles-Vec2<f32>(0.423794,0.18161173)),length(aim-ray),1.0);
+    }
+    // sprite-surfaces.js rainUV at 6196.25 s in the saved autumn storm.
+    // The same cell at the reset movement clock has no visible ring.
+    @fragment @location(0)
+    fn weatherProbe()->Vec4<f32> {
+        let cell=Vec2<f32>(0.765625,0.5);
+        let edges=Vec2<f32>(0.012,0.04);
+        let saved=scattering.rainRing(cell,6196.25*0.87,0.4,edges);
+        let reset=scattering.rainRing(cell,0.0,0.4,edges);
+        return Vec4<f32>(abs(saved-0.2230835),reset,abs(scattering.flashFalloff(4.0,0.125)-0.25),1.0);
     }
     @fragment @location(0)
     fn atmosphericProbe()->Vec4<f32> {
