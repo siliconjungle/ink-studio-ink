@@ -154,3 +154,37 @@ fn test_two_drains_pack_after_clipping_and_rounding()->Bool {
     let pair=field.pavingPair(3,a,b,[1]);
     return pair==[64+256*90,0,0,128+256*96,256*173,0,0,0,0];
 }
+
+fn test_two_valve_pairs_round_before_water_mesh_quantization()->Bool {
+    let south=0.34099878596838373f64;
+    let north=0.34099873654619967f64;
+    // 64 frames draining then one filling at 60 Hz. Packing the drop
+    // in Q16 first gives 135, but the original light field receives 136.
+    return field.bankGains(south,0.1598f64,north,north)==136 &&
+        field.bankGains(south,south,north,0.1598f64)==136*256 &&
+        field.bankGains(south,0f64,north,north*0.36f64)==255+163*256;
+}
+
+// InkLightMap.mix with the crystal moved from one fire centre to the
+// other. A 4 m grid isolates ownership without running the ray solver.
+fn ends(m:colour.LightMap)->List<u32> {
+    return [m.pixels.at_or(16,0),m.pixels.at_or(18,0)];
+}
+fn shifted(m:colour.LightMap)->Bool {
+    let a=field.Source{..pit(),x: -4f64};
+    let b=field.Source{..pit(),x:4f64,index:Some(2)};
+    let before=[a,field.Source{..quartz(),x: -4f64},b];
+    let after=[a,field.Source{..quartz(),x:4f64},b];
+    let first=room.visit(room.empty(),4f64,before,[]).fold(fn(k)=>k,fn(e)=>room.empty());
+    let next=room.visit(first,4f64,after,[]).fold(fn(k)=>k,fn(e)=>room.empty());
+    let lit=view(m,next,after,[true,true,true]);
+    return length(room.unseen(first,after))==1 && length(next.sources)==3 &&
+        ends(view(m,first,before,[true,true,true]))==[1241488639,1226335743] &&
+        ends(lit)==[1226335743,1241488639] &&
+        ends(colour.mix(lit,Some([false,true,true])))==[1224736768,1241488639] &&
+        ends(colour.mix(lit,Some([true,true,false])))==[1226335743,1241462688] &&
+        ends(colour.mix(lit,Some([false,true,false])))==[1224736768,1241462688];
+}
+fn test_move_crystal_then_switch_each_fire()->Bool {
+    return colour.create(4f64,0f64,0f64).fold(fn(m)=>shifted(m),fn(e)=>false);
+}

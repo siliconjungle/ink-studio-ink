@@ -224,6 +224,13 @@ pub fn resample(b:Bank,n:u32,paint:List<u32>,ground:List<f64>,receiver:u32,level
 pub fn gain(depth:f64,drop:f64)->f64 {
     return if depth>0f64 {number.round(255f64*(1f64-drop/depth))} else {255f64};
 }
+// Keep the same channel order as pavingPair. Quantize the two gains
+// before packing heights for the water mesh, as SlateBankLight does.
+pub fn bankGains(lowDepth:f64,lowDrop:f64,highDepth:f64,highDrop:f64)->u32 {
+    let lo=number.uint32(gain(lowDepth,lowDrop))&255;
+    let hi=number.uint32(gain(highDepth,highDrop))&255;
+    return lo+256*hi;
+}
 record Layer {values:List<f64>,gain:f64,}
 pub fn intensity(layers:List<Layer>,k:u32)->f64 {
     var light:f64=0f64;

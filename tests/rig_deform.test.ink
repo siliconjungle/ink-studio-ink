@@ -366,3 +366,24 @@ fn test_reach_fixes_root_and_saturates_a_distant_target()->Bool {
     return same(path.at_or(0,up()),r.zero()) && same(path.at_or(1,r.zero()),up()) &&
         same(path.at_or(2,r.zero()),r.scale(up(),3f64));
 }
+
+// SlateRime.aperture measures the jaw tip in skull coordinates, even
+// after the skull has pitched and turned into the speaking pose.
+fn test_hinged_child_preserves_parent_pin_and_speech_gap()->Bool {
+    let pin=r.point(0f64,0.757f64,0.214f64);
+    let tip=r.point(0f64,0.758f64,0.284f64);
+    let skull=d.rotateAt(r.point(0f64,0.764f64,0.17f64),r.point(-0.11f64,0.23f64,0f64));
+    let rest=0.027f64+0.022f64*r.sin(1.69f64*0.123f64);
+    let shut=d.hingeX(skull,pin,rest);
+    let open=d.hingeX(skull,pin,rest+0.279f64);
+    let gap=m.dist(r.place(open,tip),r.place(shut,tip));
+    return same(r.place(open,pin),r.place(skull,pin)) && gap>0.019f64 && gap<0.02f64;
+}
+
+fn test_palette_preserves_row_order_and_translation()->Bool {
+    let id=r.Transform{axes:r.identity(),offset:r.zero()};
+    let t=r.Transform{axes:r.diagonal(2f64,3f64,4f64),offset:r.point(1f64,2f64,-1f64)};
+    let words=d.paletteWords([id,t]);
+    return length(words)==24 && words.at_or(10,0)==0x3f800000 &&
+        words.drop(12)==[0x40000000,0,0,0x3f800000,0,0x40400000,0,0x40000000,0,0,0x40800000,0xbf800000];
+}

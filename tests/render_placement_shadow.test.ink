@@ -17,6 +17,14 @@ fn test_packed_height_reference()->Bool {
     let low=floor(255f64*(scaled-floor(scaled))+0.5f64);
     return floor(scaled)==141f64 && low==170f64;
 }
+fn test_caster_frame()->Bool {
+    let a=shade.caster_frame(-0.83f64,0.23f64,25f64,1536f64,0.642f64,-0.352f64);
+    let b=shade.caster_frame(11.174f64,37.132f64,25f64,768f64,0.642f64,-0.352f64);
+    return a.x> -0.830079f64 && a.x< -0.830077f64 && !shade.caster_sphere(a,21.294f64,3f64,27.514f64,8f64) &&
+        shade.caster_sphere(b,21.294f64,3f64,27.514f64,8f64) &&
+        shade.caster_sphere(a,-17f64,6f64,0f64,1f64) &&
+        !shade.caster_sphere(a,15f64,6f64,0f64,1f64);
+}
 graphics {
     @group(0) @binding(1) texture lightSheet:Texture2D<f32>;
     @fragment @location(0)

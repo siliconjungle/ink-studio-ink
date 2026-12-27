@@ -304,6 +304,27 @@ pub fn chain(parent:r.Transform,local:r.Transform)->r.Transform {
     return r.world(local,parent.axes,parent.offset);
 }
 
+// Pitch around a bind-space hinge in an already posed parent frame.
+pub fn hingeX(parent:r.Transform,pin:r.Point,angle:f64)->r.Transform {
+    return chain(parent,rotateAt(pin,r.point(angle,0f64,0f64)));
+}
+
+// Contiguous binary32 affine rows for a skin palette. Each joint
+// occupies three vec4s with the translation in the final lane.
+fn affineRow(out:Buffer<u32>,axis:r.Point,offset:f64)->Buffer<u32> {
+    return out.push(f32_bits(f32_from_f64(axis.x))).push(f32_bits(f32_from_f64(axis.y)))
+        .push(f32_bits(f32_from_f64(axis.z))).push(f32_bits(f32_from_f64(offset)));
+}
+pub fn paletteWords(joints:List<r.Transform>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    for bone in joints {
+        out=affineRow(out,bone.axes.x,bone.offset.x);
+        out=affineRow(out,bone.axes.y,bone.offset.y);
+        out=affineRow(out,bone.axes.z,bone.offset.z);
+    }
+    return out.freeze();
+}
+
 // No resource bindings. A caller can use these maps on a baked XYZ
 // stream or supply live rows from its own armature palette.
 graphics {
@@ -327,6 +348,13 @@ graphics {
     }
     fn rigChain(a:RigRows,b:RigRows)->RigRows {
         return RigRows(rigChainRow(a.x,b),rigChainRow(a.y,b),rigChainRow(a.z,b));
+    }
+    fn rigHingeX(parent:RigRows,pin:Vec3<f32>,angle:f32)->RigRows {
+        let c=cos(angle);
+        let s=sin(angle);
+        let y=Vec4<f32>(0.0,c,-s,pin.y*(1.0-c)+pin.z*s);
+        let z=Vec4<f32>(0.0,s,c,pin.z*(1.0-c)-pin.y*s);
+        return rigChain(parent,RigRows(Vec4<f32>(1.0,0.0,0.0,0.0),y,z));
     }
     fn rigBlend(a:RigRows,b:RigRows,w:f32)->RigRows {
         return RigRows(mix(a.x,b.x,w),mix(a.y,b.y,w),mix(a.z,b.z,w));

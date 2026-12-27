@@ -1,5 +1,20 @@
 module Studio.RenderPlacementShadow;
 
+// The casting pass uses four oblique side planes, independently of
+// camera yaw. Cache their normal lengths and the snapped origin per pane.
+record CasterFrame {x:f64,z:f64,half:f64,sx:f64,sz:f64,nx:f64,nz:f64,}
+pub fn caster_frame(x:f64,z:f64,extent:f64,pixels:f64,sx:f64,sz:f64)->CasterFrame {
+    let step=extent/pixels;
+    return CasterFrame{x:floor(x/step+0.5f64)*step,z:floor(z/step+0.5f64)*step,
+        half:extent*0.5f64,sx:sx,sz:sz,nx:sqrt(1f64+sx*sx),nz:sqrt(1f64+sz*sz)};
+}
+pub fn caster_sphere(frame:CasterFrame,x:f64,y:f64,z:f64,radius:f64)->Bool {
+    let dx=x+frame.sx*y-frame.x;
+    let dz=z+frame.sz*y-frame.z;
+    return choose(dx<0f64,-dx,dx)<=frame.half+radius*frame.nx &&
+        choose(dz<0f64,-dz,dz)<=frame.half+radius*frame.nz;
+}
+
 // A snapped oblique light camera, packed into a square atlas. The packed
 // depth is base-255 (high byte plus fraction); filter before comparison.
 // Each view owns a complete rectangle, including the clamp-to-edge taps.
