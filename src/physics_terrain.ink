@@ -119,3 +119,67 @@ pub fn biomes(values:List<f64>,fallback:u32)->Weights {
     let mixed=values.map_indexed(fn(i)=>fn(x)=>(if i==fallback {x+vacancy} else {x})/multiplier);
     return Weights{weights:mixed,remainder:if fallback>=length(values) {vacancy} else {0f64}};
 }
+
+// Scalar, allocation-free 2D value path for a prepared lattice. The
+// generic simplex() above additionally returns the complete derivative.
+// Keep the same signed integer hash and break equal fractions on x.
+// src/kit/p39-noise-fields.js
+pub fn plane_salt(seed:u32)->u32 {return finish(mix(mix(seed,2),1387033273));}
+fn plane_dot(i:u32,x:f64,y:f64)->f64 {
+    let axis=i&3;
+    let unit=0.7071067811865475244f64;
+    let a=if axis==0 {x} else {if axis==1 {(x+y)*unit} else {if axis==2 {y} else {(y-x)*unit}}};
+    return if (i&4)==0 {a} else {-a};
+}
+fn plane_corner(salt:u32,i:f64,j:f64,x:f64,y:f64)->f64 {
+    let e=0.5f64-x*x-y*y;
+    if e<=0f64 {return 0f64;}
+    let bits=finish(mix(mix(salt,word(i)),word(j)));
+    return e*e*e*e*plane_dot(bits,x,y);
+}
+// KIT.procedural.fields.simplex
+pub fn plane_value(salt:u32,x:f64,y:f64)->f64 {
+    let skew=(x+y)*0.3660254037844386f64;
+    let i=floor(x+skew);
+    let j=floor(y+skew);
+    let u=0.21132486540518708f64;
+    let x0=x-i+(i+j)*u;
+    let y0=y-j+(i+j)*u;
+    let a=if x0>=y0 {1f64} else {0f64};
+    let b=1f64-a;
+    let p=plane_corner(salt,i,j,x0,y0);
+    let q=plane_corner(salt,i+a,j+b,x0-a+u,y0-b+u);
+    let t=plane_corner(salt,i+1f64,j+1f64,x0-1f64+2f64*u,y0-1f64+2f64*u);
+    return 88f64*(p+q+t);
+}
+
+// Use the CPU lattice salt directly in a shader. The same eight unit
+// directions need no permutation texture or per-evaluation trig.
+graphics {
+    fn planeMix(seed:u32,n:u32)->u32 {
+        let h=(seed^n)*2654435761u;
+        return h^(h>>16u);
+    }
+    fn planeCorner(salt:u32,cell:Vec2<f32>,r0:Vec2<f32>)->f32 {
+        let h=planeMix(planeMix(salt,u32(i32(cell.x))),u32(i32(cell.y)));
+        let a=(h^(h>>16u))*2146121005u;
+        let b=(a^(a>>15u))*2221713035u;
+        let id=b^(b>>16u);
+        let across=(id&2u)!=0u;
+        let cardinal=select(r0.x,r0.y,across);
+        let diagonal=(select(r0.x,-r0.x,across)+r0.y)*0.7071067811865475;
+        let value=select(cardinal,diagonal,(id&1u)!=0u);
+        let e=max(0.0,0.5-dot(r0,r0));
+        return e*e*e*e*select(value,-value,(id&4u)!=0u);
+    }
+    fn planeValue(salt:u32,p:Vec2<f32>)->f32 {
+        let cell=floor(p+Vec2<f32>((p.x+p.y)*0.3660254037844386));
+        let u=0.21132486540518708;
+        let first=p-cell+Vec2<f32>((cell.x+cell.y)*u);
+        let step=select(Vec2<f32>(0.0,1.0),Vec2<f32>(1.0,0.0),first.x>=first.y);
+        let a=planeCorner(salt,cell,first);
+        let b=planeCorner(salt,cell+step,first-step+Vec2<f32>(u));
+        let c=planeCorner(salt,cell+Vec2<f32>(1.0),first-Vec2<f32>(1.0-2.0*u));
+        return 88.0*(a+b+c);
+    }
+}

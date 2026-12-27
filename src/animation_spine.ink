@@ -13,6 +13,7 @@ pub fn curve(a:r.Point,b:r.Point,c:r.Point,d:r.Point,t:f64)->r.Point {
 pub fn dense(ctrl:List<r.Point>)->List<r.Point> {
     var out:Buffer<r.Point>=Buffer.empty();
     var i:u32=0;
+    if length(ctrl)<2 {return [];}
     let last=length(ctrl)-1;
     for b in ctrl {
         if i<last {
@@ -121,4 +122,45 @@ pub fn drive(a:r.Point,b:r.Point,rest:r.Point,twist:Bool,angle:f64,squash:Bool,s
     let turned=if twist {r.multiply(aim,m.rot(rest,angle))} else {aim};
     let result=if squash {r.multiply(turned,m.stretch(rest,scale,true))} else {turned};
     return Drive{a:result,t:t};
+}
+
+// KIT.spine stations carry an orthogonal back and binormal. A shaped
+// dense line can be supplied to orient before sampling by arc distance.
+record Station {distance:f64,center:r.Point,tangent:r.Point,}
+record Spine {path:Centreline,frames:List<Frame>,}
+pub fn orient(path:Centreline,hint:fn(Station)->r.Point)->Spine {
+    var out:Buffer<Frame>=Buffer.empty();
+    var prev:r.Point=path.c.at_or(0,r.zero());
+    var i:u32=0;
+    for c in path.c {
+        let t=direction(prev,path.c.at_or(i+1,c));
+        let site=Station{distance:f64_from_u32(i)*path.step,center:c,tangent:t};
+        let axes=back(t,hint(site));
+        out=out.push(Frame{c:c,t:t,d:axes.d,b:axes.b});
+        prev=c;
+        i=i+1;
+    }
+    return Spine{path:path,frames:out.freeze()};
+}
+pub fn spine(ctrl:List<r.Point>,n:u32)->Result<Spine,String> {
+    if length(ctrl)<2 || n==0 {return Err("A spine needs two stations and a positive segment count");}
+    return Ok(orient(line(dense(ctrl),n),fn(site)=>r.identity().y));
+}
+pub fn frameAt(s:Spine,distance:f64)->Frame {
+    let n=length(s.frames)-1;
+    let q=if s.path.step>0f64 {segment(distance,s.path.step,f64_from_u32(n))} else {0f64};
+    let i=m.unsigned(floor(q));
+    let start=Frame{c:r.zero(),t:r.identity().y,d:r.identity().x,b:r.point(0f64,0f64,-1f64)};
+    let a=s.frames.at_or(i,start);
+    return frame(a,s.frames.at_or(i+1,a),q-floor(q));
+}
+
+// KIT.spine.lenAt uses one-based authored controls, not resampled
+// stations. The zero index has no entry, and the far end saturates.
+pub fn lenAt(s:Spine,index:u32)->Option<f64> {
+    let size=length(s.path.arc);
+    if index==0 || size==0 {return None;}
+    let last=size-1;
+    let slot=if index-1>quot_or(last,24,0) {last} else {(index-1)*24};
+    return Some(s.path.arc.at_or(slot,0f64));
 }

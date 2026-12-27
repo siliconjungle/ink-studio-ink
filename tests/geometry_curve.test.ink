@@ -97,3 +97,51 @@ fn test_scaled_hypot_keeps_extreme_stations_finite()->Bool {
     let small=c.arcLength([r.zero(),r.point(3e-200f64,4e-200f64,0f64)]);
     return m.abs(large/1e200f64-5f64)<1e-12f64 && m.abs(small/1e-200f64-5f64)<1e-12f64;
 }
+
+// Remaining seven MeadowSkyline courses. Run the same spline, length,
+// ceil and resample as terrain/skyline.js e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc.
+// The weighted coordinate sum checks all returned samples in order
+// against kp-curve.js ee23e527e767bd90a47edc8a817c6774dbfd7a83.
+fn course(points:List<r.Point>,spacing:f64,distance:f64,count:u32,reference:f64)->Bool {
+    let dense=c.spline(points,10);
+    let arc=c.arcLength(dense);
+    let n=u32_from_f64(ceil(arc/spacing)).fold(fn(v)=>v,fn(unit)=>0);
+    let chain=c.resample(dense,n);
+    var sum:f64=0f64;
+    var j:f64=1f64;
+    for p in chain {
+        sum=sum+j*(p.x+2f64*p.y+3f64*p.z);
+        j=j+1f64;
+    }
+    return length(chain)==count && m.abs(arc-distance)<1e-11f64 && m.abs(sum-reference)<1e-9f64;
+}
+fn test_east_ranges()->Bool {
+    return course([r.point(20f64,8f64,-187f64),r.point(80f64,55f64,-168f64),r.point(129f64,36f64,-145f64),
+        r.point(166f64,84f64,-120f64),r.point(187f64,62f64,-83f64),r.point(218f64,28f64,-61f64)],
+        41f64,305.6427678897813f64,9,-3169.0286256953545f64) &&
+        course([r.point(44f64,16f64,-127f64),r.point(77f64,32f64,-137f64),r.point(115f64,57f64,-103f64),
+        r.point(143f64,42f64,-87f64),r.point(139f64,19f64,-46f64)],27f64,180.95069555613563f64,8,-2386.947703329449f64);
+}
+fn test_southeast_ranges()->Bool {
+    return course([r.point(202f64,18f64,-22f64),r.point(179f64,37f64,18f64),r.point(199f64,55f64,78f64),
+        r.point(133f64,73f64,138f64),r.point(87f64,38f64,148f64),r.point(36f64,65f64,196f64)],
+        41f64,346.87520672758615f64,10,34363.34169589891f64) &&
+        course([r.point(137f64,14f64,17f64),r.point(146f64,28f64,52f64),r.point(114f64,37f64,87f64),
+        r.point(59f64,26f64,110f64),r.point(31f64,9f64,141f64)],27f64,194.85681245216227f64,9,19600.307553462233f64);
+}
+fn test_southern_ranges()->Bool {
+    return course([r.point(-107f64,13f64,174f64),r.point(-164f64,36f64,151f64),r.point(-175f64,61f64,95f64),
+        r.point(-225f64,34f64,72f64)],41f64,192.32401937859132f64,6,4508.891959685908f64) &&
+        course([r.point(-127f64,8f64,36f64),r.point(-143f64,16f64,69f64),r.point(-102f64,35f64,117f64),
+        r.point(-79f64,17f64,130f64),r.point(-42f64,7f64,166f64)],27f64,191.45156869818092f64,9,14795.582176077665f64) &&
+        course([r.point(-11f64,15f64,236f64),r.point(32f64,21f64,214f64),r.point(68f64,54f64,204f64),
+        r.point(101f64,48f64,216f64)],41f64,135.83260474473698f64,5,11759.324793945521f64);
+}
+fn test_stationary_and_empty()->Bool {
+    let p=r.point(2f64,3f64,4f64);
+    let path=c.path([p,p]);
+    return c.arcLength([])==0f64 && c.arcLength([r.point(m.infinity(),0f64,0f64)])==0f64 &&
+        c.sampleSection(c.path([]),0f64,1f64,2)==Err("A curve needs at least one point") &&
+        c.sampleSection(path,1f64,0f64,2)==Ok([p,p,p]) && c.spline([p],2)==[p,p,p] &&
+        c.spline([p,p],2)==[p,p,p];
+}

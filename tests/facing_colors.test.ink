@@ -1,6 +1,7 @@
 module Studio.FacingColorsTest;
 import "../src/facing_colors.ink" as f;
 import "../src/rig.ink" as r;
+import "../src/splats_frames.ink" as frames;
 fn test_direction()->Bool {
     let settings=f.layer([None,Some(f.rgb(0x060911)),Some(f.rgb(0xf6dc91)),None]);
     let d=f.Layer{..settings,front:r.point(3f64,0f64,4f64),blendAngle:15f64};
@@ -85,4 +86,25 @@ fn test_reject_invalid_material()->Bool {
 fn test_null_and_unbound()->Bool {
     return f.table([f.none()],[])==None &&
         f.prepareDirection([]).fold(fn(d)=>d.strength==0f64,fn(e)=>false);
+}
+
+// FacingColors.pose: two IDs on one part share a direction block.
+// The third ID uses GPU skinning, so keep its authored surface normal.
+fn packed(t:f.Binding)->Bool {
+    let data:Buffer<f32>=buffer_fill(64,0.0);
+    let zeros:Buffer<f32>=buffer_fill(84,0.0);
+    let rig=zeros.freeze().concat([0.0,0.0,1.0,0.0,1.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0]);
+    let w=frames.World{..frames.world(data.set(43,29.0).freeze()),rig:rig,bid:[7,7,8,0],
+        pix:[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0],
+        surfaceData:[1.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,
+            1.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0]};
+    let writes=f.poseWorld(t,w);
+    let blank=f.Write{offset:0,xyz:r.zero(),w:0f64};
+    return length(writes)==5 && writes.at_or(0,blank).xyz==r.identity().x &&
+        writes.at_or(1,blank).xyz==r.point(0f64,0f64,-1f64) && writes.at_or(2,blank).xyz==r.identity().x &&
+        writes.at_or(3,blank).xyz==r.identity().x && writes.at_or(3,blank).w== -3f64 &&
+        writes.at_or(4,blank).xyz==r.identity().y && writes.at_or(4,blank).w==2f64;
+}
+fn test_packed_facing()->Bool {
+    return profile().fold(fn(p)=>binding(p).fold(fn(t)=>packed(t),fn(e)=>false),fn(e)=>false);
 }

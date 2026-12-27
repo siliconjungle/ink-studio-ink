@@ -24,7 +24,7 @@ pub fn len(a:r.Point)->f64 {
 }
 pub fn norm(a:r.Point,f:r.Point)->r.Point {
     let s=len(a);
-    if s<=1e-9f64 { return f; }
+    if !(s>1e-9f64) { return f; }
     return divide(a,s);
 }
 fn unit(a:r.Point)->r.Point { return norm(a,r.point(0f64,1f64,0f64)); }

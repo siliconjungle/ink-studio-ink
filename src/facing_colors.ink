@@ -1,5 +1,6 @@
 module Studio.FacingColors;
 import "rig.ink" as r;
+import "splats_frames.ink" as splat;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "portpixel_look.ink" as pixels;
@@ -285,10 +286,29 @@ fn activeSlot(entry:Posed,active:Bool)->u32 {
     return if active {entry.slot.fold(fn(v)=>v,fn(e)=>entry.base)} else {entry.base};
 }
 fn poseRows(rows:u32,profiles:List<Profile>,posed:List<Posed>,samples:List<Sample>)->List<Write> {
+    return sparsePose(rows,profiles,posed,fn(i)=>samples.at_or(i,rest()));
+}
+// FacingColors.pose calls the CPU sampler only for posed, non-free
+// rigid points. Orbit and two-bone skinning already run on the GPU.
+fn facingSample(w:splat.World,i:u32)->Sample {
+    let kind=splat.packed(w.data,i*16)&15;
+    let free=length(w.rig)==0 || w.free.at_or(i,false);
+    let surface=splat.triple(w.surfaceData,i*8+1);
+    let pixel=splat.value(w.pix,i*8)!=0f64;
+    let sample=Sample{normal:surface,pixel:pixel,kind:kind,free:free,frame:None};
+    if free || kind==5 || kind==12 || kind==13 {return sample;}
+    let axes=splat.directions(w,i,splat.binding(w,i),r.identity(),0f64);
+    let normal=splat.normal(r.apply(axes.covector,splat.normalSource(w,i)));
+    return Sample{..sample,frame:Some(Frame{normal:normal,covector:axes.covector})};
+}
+pub fn poseWorld(b:Binding,w:splat.World)->List<Write> {
+    return sparsePose(b.rows,b.profiles,b.posed,fn(i)=>facingSample(w,i));
+}
+fn sparsePose(rows:u32,profiles:List<Profile>,posed:List<Posed>,read:fn(u32)->Sample)->List<Write> {
     var updates:Buffer<Write>=Buffer.empty();
     var seen:Map<u32,Bool>=Map.empty();
     for entry in posed {
-        let sample=samples.at_or(entry.index,rest());
+        let sample=read(entry.index);
         let kind=sample.kind&15;
         let active=!sample.free && kind!=5 && kind!=12 && kind!=13 && sample.frame!=None;
         let frame=sample.frame.fold(fn(v)=>v,fn(e)=>Frame{normal:None,covector:r.identity()});

@@ -15,7 +15,13 @@ fn steps(n:u32)->List<u32> {
     return a.freeze().map_indexed(fn(i)=>fn(v)=>i);
 }
 fn fraction(i:u32,n:u32)->f64 {return f64_from_u32(i)/f64_from_u32(n);}
-fn delta(a:r.Point,b:r.Point)->f64 {return math.hypot_all([a.x-b.x,a.y-b.y,a.z-b.z]);}
+// KIT.curve.length and V.dist use the same scaled three-component
+// hypot. Avoid a dynamic list per edge on the ordinary finite path.
+fn delta(a:r.Point,b:r.Point)->f64 {
+    let v=r.sub(a,b);
+    if is_finite(v.x) && is_finite(v.y) && is_finite(v.z) {return g.len(v);}
+    return math.hypot_all([v.x,v.y,v.z]);
+}
 fn xaxis()->r.Point {return r.point(1f64,0f64,0f64);}
 fn yaxis()->r.Point {return r.point(0f64,1f64,0f64);}
 fn zaxis()->r.Point {return r.point(0f64,0f64,1f64);}
@@ -25,7 +31,7 @@ pub fn path(pts:List<r.Point>)->Path {
     var prev:r.Point=pts.at_or(0,r.zero());
     var stations:Buffer<f64>=Buffer.empty();
     for p in pts {
-        total=total+delta(p,prev);
+        if stations.len()!=0 {total=total+delta(p,prev);}
         stations=stations.push(total);
         prev=p;
     }
@@ -33,8 +39,13 @@ pub fn path(pts:List<r.Point>)->Path {
 }
 pub fn arcLength(pts:List<r.Point>)->f64 {
     var total:f64=0f64;
-    var prev:r.Point=pts.at_or(0,r.zero());
-    for p in pts { total=total+delta(p,prev); prev=p; }
+    var prev:r.Point=r.zero();
+    var first:Bool=true;
+    for p in pts {
+        if !first {total=total+delta(p,prev);}
+        prev=p;
+        first=false;
+    }
     return total;
 }
 pub fn sample(route:Path,t:f64)->r.Point {
@@ -55,13 +66,21 @@ pub fn sample(route:Path,t:f64)->r.Point {
     return g.lerp(a,b,portion);
 }
 pub fn at(pts:List<r.Point>,t:f64)->r.Point {return sample(path(pts),t);}
-fn section(pts:List<r.Point>,a:f64,b:f64,n:u32)->List<r.Point> {
-    if length(pts)==0 {return [];}
-    let route=path(pts);
+// Retain the stations when sampling different densities of the same
+// path. The checked API reports a missing first point instead of
+// attempting the source's pts[0].slice() on an empty curve.
+pub fn sampleSection(route:Path,a:f64,b:f64,n:u32)->Result<List<r.Point>,String> {
+    if length(route.points)==0 {return Err("A curve needs at least one point");}
     // C.resample includes i=0 even for zero intervals. JS 0/0 selects
     // the final edge in C.at, which may itself have zero length.
-    if n==0 {return [sample(route,math.nan())];}
-    return steps(n+1).map(fn(i)=>sample(route,a+(b-a)*f64_from_u32(i)/f64_from_u32(n)));
+    if n==0 {return Ok([sample(route,math.nan())]);}
+    let start:Buffer<r.Point>=Buffer.empty();
+    let out=repeat_until(n+1,start,fn(buf)=>false,
+        fn(i)=>fn(buf)=>buf.push(sample(route,a+(b-a)*f64_from_u32(i)/f64_from_u32(n))));
+    return Ok(out.freeze());
+}
+fn section(pts:List<r.Point>,a:f64,b:f64,n:u32)->List<r.Point> {
+    return sampleSection(path(pts),a,b,n).fold(fn(v)=>v,fn(e)=>[]);
 }
 pub fn resample(pts:List<r.Point>,n:u32)->List<r.Point> {
     return section(pts,0f64,1f64,n);

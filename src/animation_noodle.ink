@@ -114,3 +114,28 @@ pub fn lag(a:Handle,b:Handle,spring:f64)->Handle {
     let width=a.width+(a.width-b.width)*spring;
     return Handle{p:m.mad(a.p,r.sub(a.p,b.p),spring),twist:twist,width:m.clamp(width,0.03f64,8f64)};
 }
+
+// A reusable bend keeps the transported frame and cumulative lengths
+// separate from adjustable twist, width, stretch and volume controls.
+record Noodle {from:r.Point,rest:Axis,path:Ribbon,shape:Shape,}
+pub fn defaults()->Shape {
+    return Shape{stretch:1f64,turn:0f64,thickness:1f64,volume:true,widths:[1f64,1f64],twists:[0f64,0f64]};
+}
+pub fn noodle(from:r.Point,to:r.Point,right:Option<r.Point>,points:List<r.Point>,samples:u32,s:Shape)->Result<Noodle,String> {
+    if length(points)<2 || length(s.widths)<2 || length(s.twists)<2 || from==to {
+        return Err("Expected a rest axis and at least two curve, width and twist controls");
+    }
+    let rest=axis(from,to,right.fold(fn(p)=>p,fn(unit)=>r.zero()),right!=None);
+    let path=build(rest,points,choose(samples==0,64,samples));
+    return Ok(Noodle{from:from,rest:rest,path:path,shape:s});
+}
+pub fn point(curve:Noodle,p:r.Point)->r.Point {
+    let line=curve.path;
+    let q=locate(curve.rest,curve.from,p,line.lengths,line.span);
+    let first=line.knots.at_or(0,Knot{c:r.zero(),right:curve.rest.f.x,back:curve.rest.f.z});
+    return bend(first.c,q,line.knots.at_or(q.index,first),line.knots.at_or(q.index+1,first),
+        line.span,curve.rest.span,curve.shape);
+}
+pub fn pose(curve:Noodle,points:List<r.Point>)->List<r.Point> {
+    return points.map(fn(p)=>point(curve,p));
+}

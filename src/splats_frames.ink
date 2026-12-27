@@ -81,3 +81,131 @@ pub fn skin(kind:f64,p:r.Point,time:f64,a:r.Transform,b:r.Transform,w:f64)->r.Po
     }
     return q;
 }
+
+// Native world columns. Matrix buffers are 12 binary32 values per bone:
+// three rows followed by translation. Missing channels are empty lists.
+record Fragment {base:r.Point,rotation:r.Matrix,transpose:r.Matrix,}
+record World {
+    data:List<f32>,rest:List<f32>,base:List<f32>,pix:List<f32>,normals:List<f32>,surfaceData:List<f32>,
+    bones:List<f32>,rig:List<f32>,bid:List<u32>,free:List<Bool>,fragments:List<Option<Fragment>>,
+}
+pub fn world(data:List<f32>)->World {
+    return World{data:data,rest:[],base:[],pix:[],normals:[],surfaceData:[],
+        bones:[],rig:[],bid:[],free:[],fragments:[]};
+}
+fn value(data:List<f32>,i:u32)->f64 {return f64_from_f32(data.at_or(i,0.0));}
+fn triple(data:List<f32>,i:u32)->r.Point {
+    return r.point(value(data,i),value(data,i+1),value(data,i+2));
+}
+fn transform(rows:List<f32>,id:u32)->r.Transform {
+    let a=id*12;
+    return r.Transform{axes:r.axes(triple(rows,a),triple(rows,a+3),triple(rows,a+6)),offset:triple(rows,a+9)};
+}
+fn normalSource(w:World,i:u32)->r.Point {
+    if value(w.pix,i*8)!=0f64 {return triple(w.pix,i*8+3);}
+    let n=triple(w.normals,i*3);
+    if n!=r.zero() {return n;}
+    if value(w.surfaceData,i*8)!=0f64 {return triple(w.surfaceData,i*8+1);}
+    return r.zero();
+}
+fn packed(data:List<f32>,q:u32)->u32 {return m.unsigned(floor(value(data,q+11)+0.5f64));}
+fn skinKind(tag:u32)->Bool {return (tag&15)==12 || (tag&15)==13;}
+fn blendRows(a:r.Matrix,b:r.Matrix,weight:f64)->r.Matrix {
+    if weight==0f64 {return a;}
+    let t=pose(a,b,weight);
+    return r.axes(m.f32Point(t.x),m.f32Point(t.y),m.f32Point(t.z));
+}
+record Basis {anchor:r.Matrix,covariance:Option<r.Matrix>,}
+record Frame {
+    position:r.Point,opacity:f64,rest:r.Point,normal:Option<r.Point>,covariance:r.Matrix,basis:Basis,
+    covector:r.Matrix,worldNormal:r.Matrix,restNormal:r.Matrix,localDirection:r.Matrix,localOffset:r.Matrix,
+}
+record Binding {part:u32,skinned:Bool,a:u32,b:u32,weight:f64,}
+fn binding(w:World,i:u32)->Binding {
+    let q=i*16;
+    let part=if w.free.at_or(i,false) {0} else {w.bid.at_or(i,0)};
+    let tag=packed(w.data,q);
+    let current=skinKind(tag);
+    let skinned=length(w.bones)>0 && (current || ((tag&32768)==0 && skinKind(packed(w.rest,q))));
+    let rows=if current {w.data} else {w.rest};
+    let weight=if skinned {value(rows,q+14)} else {0f64};
+    let a=if part!=0 {part} else {if skinned {m.unsigned(value(rows,q+12))} else {0}};
+    let b=if weight!=0f64 {m.unsigned(value(rows,q+13))} else {0};
+    return Binding{part:part,skinned:skinned,a:a,b:b,weight:weight};
+}
+fn restPoint(w:World,i:u32,b:Binding)->r.Point {
+    let data=if !b.skinned && length(w.base)>0 {w.base} else {if length(w.rest)>0 {w.rest} else {w.data}};
+    return w.fragments.at_or(i,None).fold(fn(f)=>f.base,fn(unit)=>triple(data,i*16));
+}
+fn basisOrIdentity(a:r.Matrix)->r.Matrix {
+    return if m.abs(m.det(a))>1e-8f64 {a} else {r.identity()};
+}
+record Directions {
+    basis:Basis,covector:r.Matrix,world:r.Matrix,rest:r.Matrix,direction:r.Matrix,offset:r.Matrix,
+}
+// Inverse-transpose carries a covector. GPU skinning follows the primary
+// bone for the shape axes but both bones for a local positional offset.
+fn directions(w:World,i:u32,b:Binding,turn:r.Matrix,angle:f64)->Directions {
+    let rows=if b.part!=0 {w.rig} else {w.bones};
+    let primary=transform(rows,b.a).axes;
+    let mixed=blendRows(primary,transform(rows,b.b).axes,b.weight);
+    let valid=(b.part!=0 || b.skinned) && m.abs(m.det(mixed))>1e-8f64;
+    let a=if valid {mixed} else {r.identity()};
+    let inv=m.inv(a);
+    let back=r.transpose(turn);
+    let covector=r.multiply(turn,r.transpose(inv));
+    let direction=if b.skinned && b.weight!=0f64 {m.inv(basisOrIdentity(primary))} else {inv};
+    let fragment=w.fragments.at_or(i,None);
+    let anchor=fragment.fold(fn(f)=>f.rotation,fn(unit)=>r.multiply(turn,a));
+    let shape:Option<r.Matrix>=if skinKind(packed(w.data,i*16)) {
+        if valid {Some(a)} else {None}
+    } else {if angle!=0f64 {Some(turn)} else {None}};
+    let local=fragment.fold(fn(f)=>f.transpose,fn(unit)=>inv);
+    let axis=fragment.fold(fn(f)=>f.transpose,fn(unit)=>direction);
+    return Directions{basis:Basis{anchor:anchor,covariance:shape},covector:covector,
+        world:fragment.fold(fn(f)=>f.rotation,fn(unit)=>covector),
+        rest:fragment.fold(fn(f)=>f.transpose,fn(unit)=>r.identity()),
+        direction:r.multiply(axis,back),offset:r.multiply(local,back)};
+}
+pub fn covariance(data:List<f32>,q:u32,a:r.Matrix)->r.Matrix {
+    let c=symmetric(triple(data,q+4),triple(data,q+8));
+    return r.multiply(r.multiply(a,c),r.transpose(a));
+}
+fn scaled(c:r.Matrix,k:f64)->r.Matrix {
+    return r.axes(r.scale(c.x,k),r.scale(c.y,k),r.scale(c.z,k));
+}
+fn normal(p:r.Point)->Option<r.Point> {
+    let n=m.len(p);
+    return if n>1e-8f64 {Some(m.divide(p,n))} else {None};
+}
+pub fn sample(w:World,time:f64,i:u32)->Frame {
+    let q=i*16;
+    let p=triple(w.data,q);
+    let tag=packed(w.data,q);
+    let kind=f64_from_u32(tag&15);
+    let ph=value(w.data,q+12);
+    let sp=value(w.data,q+13);
+    let rg=value(w.data,q+14);
+    let ex=value(w.data,q+15);
+    let angle=if kind==5f64 {time*sp} else {0f64};
+    let turn=if angle==0f64 {r.identity()} else {m.rot(r.identity().y,angle)};
+    let b=binding(w,i);
+    let d=directions(w,i,b,turn,angle);
+    let skinning=skinKind(tag) && length(w.bones)>0;
+    let primary=if skinning {transform(w.bones,m.unsigned(ph))} else {r.Transform{axes:turn,offset:r.zero()}};
+    let pos=if skinning {skin(kind,p,time,primary,transform(w.bones,m.unsigned(sp)),rg)}
+        else {position(kind,p,time,ph,sp,rg,ex)};
+    let tensor=covariance(w.data,q,primary.axes);
+    return Frame{position:pos,opacity:opacity(kind,value(w.data,q+3),time,ph,sp,rg),
+        rest:restPoint(w,i,b),normal:normal(r.apply(d.covector,normalSource(w,i))),
+        covariance:scaled(tensor,variance(kind,time,ph,sp,rg,ex)),basis:d.basis,
+        covector:d.covector,worldNormal:d.world,restNormal:d.rest,localDirection:d.direction,localOffset:d.offset};
+}
+// Materialise just the requested IDs, preserving selection order and duplicates.
+pub fn create(w:World,time:f64,ids:List<u32>)->Result<List<Frame>,String> {
+    let count=wrapping_shr(length(w.data),4);
+    if (length(w.data)&15)!=0 || !foldl(ids,true,fn(i)=>fn(ok)=>ok && i<count) {
+        return Err("Expected complete splat rows and in-range IDs");
+    }
+    return Ok(ids.map(fn(i)=>sample(w,time,i)));
+}

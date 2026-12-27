@@ -281,3 +281,14 @@ pub fn foliage(f:r.Matrix,base:r.Point,p:r.Point,o:Plant)->r.Point {
         else {if o.kind=="bush" {bush(q,h,t,o)} else {tree(q,h,o)}};
     return world(f,base,value);
 }
+
+// Keep the artist's local basis fixed while animating the body controls.
+record Body {axes:r.Matrix,base:r.Point,height:f64,waist:f64,stretch:f64,bendX:f64,bendZ:f64,}
+pub fn bodyRest(base:r.Point,up:r.Point,side:Option<r.Point>,height:f64)->Body {
+    let axes=basis(up,side.fold(fn(p)=>p,fn(unit)=>r.zero()),side!=None);
+    return Body{axes:axes,base:base,height:if height==0f64 {1f64} else {height},
+        waist:0f64,stretch:1f64,bendX:0f64,bendZ:0f64};
+}
+pub fn bodyPose(form:Body,points:List<r.Point>)->List<r.Point> {
+    return points.map(fn(p)=>body(form.axes,form.base,p,form.height,form.waist,form.stretch,form.bendX,form.bendZ));
+}
