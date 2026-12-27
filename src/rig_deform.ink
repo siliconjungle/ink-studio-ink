@@ -11,6 +11,13 @@ import "js_math.ink" as math;
 pub fn warp(pivot:r.Point,axis:r.Point,factor:f64,keep:Bool,shift:r.Point)->r.Transform {
     return r.pivot(m.stretch(m.unit(axis),factor,keep),pivot,r.add(pivot,shift));
 }
+// SlatePartDeformation.after reads contiguous joint rows as columns.
+// It transforms each column of the local map, then stores that vector
+// as a row. The translation goes through the same column read.
+pub fn after(base:r.Transform,local:r.Transform)->r.Transform {
+    return r.Transform{axes:r.multiply(r.transpose(local.axes),base.axes),
+        offset:r.add(base.offset,r.apply(r.transpose(base.axes),local.offset))};
+}
 pub fn stretch(p:r.Point,t:r.Transform,weight:f64)->r.Point {
     return m.lerp(p,r.place(t,p),weight);
 }
@@ -43,6 +50,35 @@ pub fn fit(oldStart:r.Point,oldEnd:r.Point,start:r.Point,end:r.Point)->r.Transfo
     let a=m.stretch(unit,along/radial,false);
     let scale=r.axes(r.scale(a.x,radial),r.scale(a.y,radial),r.scale(a.z,radial));
     return r.pivot(r.multiply(align(unit,m.unit(to)),scale),oldStart,start);
+}
+
+// Positional pole, in the same frame as the sockets. An unreachable
+// target stretches both links proportionally while leaving bend room.
+pub fn reachJoint(start:r.Point,end:r.Point,pole:r.Point,upper:f64,lower:f64,margin:f64)->r.Point {
+    let delta=r.sub(end,start);
+    let length=m.len(delta);
+    let dir=m.unit(delta);
+    let scale=r.max(1f64,(length+margin)/r.max(1e-5f64,upper+lower));
+    let a=upper*scale;
+    let b=lower*scale;
+    let distance=r.max(m.abs(a-b)+1e-5f64,r.min(a+b-1e-5f64,length));
+    let along=(a*a-b*b+distance*distance)*0.5f64/distance;
+    let side=r.sub(pole,start);
+    let guide=if m.abs(dir.x)<0.87f64 {r.point(1f64,0f64,0f64)} else {r.point(0f64,0f64,1f64)};
+    let fallback=m.unit(r.cross(dir,r.cross(guide,dir)));
+    let up=m.norm(m.mad(side,dir,-r.dot(side,dir)),fallback);
+    return m.mad(m.mad(start,dir,along),up,sqrt(r.max(0f64,a*a-along*along)));
+}
+// Carry a rigid sleeve between two sockets. Preserve its cross-section
+// even when the new link exceeds the length of the original sculpt.
+pub fn swingLink(base:r.Point,tip:r.Point,start:r.Point,end:r.Point)->r.Transform {
+    let a=r.sub(tip,base);
+    let b=r.sub(end,start);
+    let u=m.unit(a);
+    let v=m.norm(b,u);
+    let scale=m.len(b)/r.max(1e-9f64,m.len(a));
+    let axes=r.multiply(align(u,v),m.stretch(u,scale,false));
+    return r.pivot(axes,base,start);
 }
 
 // Little-endian surface binding: four unsigned 16-bit joint indices,
@@ -137,12 +173,46 @@ pub fn relax(value:f64,target:f64,rate:f64,dt:f64)->f64 {
     return r.mix(value,target,1f64-math.exp(-rate*dt));
 }
 
+// Local Z, then X, then Y. A pivot in bind space stays fixed in the
+// parent frame. Unlike after(), these transforms always store rows.
+pub fn rotateAt(pin:r.Point,angles:r.Point)->r.Transform {
+    let c=r.cos(angles.x);
+    let s=r.sin(angles.x);
+    let pitch=r.axes(r.point(1f64,0f64,0f64),r.point(0f64,c,-s),r.point(0f64,s,c));
+    let axes=r.multiply(r.rotate_y(angles.y),r.multiply(pitch,r.rotate_z(angles.z)));
+    return r.pivot(axes,pin,pin);
+}
+pub fn chain(parent:r.Transform,local:r.Transform)->r.Transform {
+    return r.world(local,parent.axes,parent.offset);
+}
+
 // No resource bindings. A caller can use these maps on a baked XYZ
 // stream or supply live rows from its own armature palette.
 graphics {
     record RigRows {x:Vec4<f32>,y:Vec4<f32>,z:Vec4<f32>,}
     record RigAnchor {point:Vec3<f32>,normal:Vec3<f32>,area2:f32,}
 
+    fn rigRotateAt(pin:Vec3<f32>,angles:Vec3<f32>)->RigRows {
+        let a=cos(angles.x);
+        let b=sin(angles.x);
+        let c=cos(angles.y);
+        let d=sin(angles.y);
+        let e=cos(angles.z);
+        let f=sin(angles.z);
+        let x=Vec3<f32>(c*e+d*b*f,-c*f+d*b*e,a*d);
+        let y=Vec3<f32>(a*f,a*e,-b);
+        let z=Vec3<f32>(-d*e+c*b*f,d*f+c*b*e,c*a);
+        return RigRows(Vec4<f32>(x,pin.x-dot(x,pin)),Vec4<f32>(y,pin.y-dot(y,pin)),Vec4<f32>(z,pin.z-dot(z,pin)));
+    }
+    fn rigChainRow(a:Vec4<f32>,b:RigRows)->Vec4<f32> {
+        return a.x*b.x+a.y*b.y+a.z*b.z+Vec4<f32>(0.0,0.0,0.0,a.w);
+    }
+    fn rigChain(a:RigRows,b:RigRows)->RigRows {
+        return RigRows(rigChainRow(a.x,b),rigChainRow(a.y,b),rigChainRow(a.z,b));
+    }
+    fn rigBlend(a:RigRows,b:RigRows,w:f32)->RigRows {
+        return RigRows(mix(a.x,b.x,w),mix(a.y,b.y,w),mix(a.z,b.z,w));
+    }
     fn rigSquash(point:Vec3<f32>,pivot:Vec3<f32>,axis:Vec3<f32>,factor:f32,keep:Bool)->Vec3<f32> {
         let size=length(axis);
         var dir=Vec3<f32>(0.0,1.0,0.0);

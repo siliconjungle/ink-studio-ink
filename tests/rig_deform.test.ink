@@ -12,6 +12,82 @@ fn side()->r.Point {return r.point(1f64,0f64,0f64);}
 fn front()->r.Point {return r.point(0f64,0f64,1f64);}
 fn move(offset:r.Point)->r.Transform {return r.Transform{axes:r.identity(),offset:offset};}
 
+fn test_snow_throw_extension_keeps_the_elbow_and_cuff_attached()->Bool {
+    // SlateFormRig.knee and SlateRime.swing in normalized body space.
+    let root=r.point(0.265f64,0.689f64,-0.056f64);
+    let elbow=r.point(0.37f64,0.45f64,-0.018f64);
+    let wrist=r.point(0.386f64,0.258f64,0.015f64);
+    let target=r.point(0.238f64,0.764f64,0.453f64);
+    let pole=r.point(0.623f64,0.351f64,-0.306f64);
+    let mid=d.reachJoint(root,target,pole,m.dist(root,elbow),m.dist(elbow,wrist),0.00014f64);
+    let a=d.swingLink(root,elbow,root,mid);
+    let b=d.swingLink(elbow,wrist,mid,target);
+    let across=m.perp(r.sub(wrist,elbow));
+    return same(mid,r.point(0.25396200975568467f64,0.7282566383397273f64,0.23718467852725408f64)) &&
+        same(r.place(a,elbow),mid) && same(r.place(b,elbow),mid) && same(r.place(b,wrist),target) &&
+        near(m.len(r.apply(b.axes,across)),1f64);
+}
+fn test_positional_pole_follows_root_translation_and_collinear_fallback()->Bool {
+    let root=r.point(2f64,4f64,-5f64);
+    let tip=r.add(root,up());
+    let pole=r.add(root,r.scale(up(),2f64));
+    let mid=d.reachJoint(root,tip,pole,1f64,1f64,0f64);
+    return same(mid,r.add(root,r.point(sqrt(0.75f64),0.5f64,0f64)));
+}
+
+fn test_lower_rind_retains_the_root_squash_and_local_volume()->Bool {
+    // SlatePartDeformation.pumpkin, stretch 0.75. Below y=0.08
+    // the lower warp receives 96 percent of the base influence.
+    let p=r.point(0.13f64,0.05f64,-0.21f64);
+    let base=d.warp(r.zero(),up(),0.75f64,true,r.zero());
+    let lower=d.warp(r.zero(),up(),0.78f64,true,r.zero());
+    let q=r.place(base,d.stretch(p,lower,0.96f64));
+    let width=(0.04f64+0.96f64/sqrt(0.78f64))/sqrt(0.75f64);
+    return same(q,r.point(0.13f64*width,0.02958f64,-0.21f64*width));
+}
+
+fn test_portrait_wrist_and_finger_inherit_the_banked_arm()->Bool {
+    // SlatePortraits.pipistrelle, right middle finger at wave 1.3,
+    // bank -0.14, open 1. The source stores basis columns.
+    let wave=1.3f64;
+    let lag=wave-1.76f64+0.448f64*0.5f64;
+    let root=d.rotateAt(r.zero(),r.point(0.115f64+0.036f64*r.sin(wave),0f64,-0.14f64));
+    let arm=d.chain(root,d.rotateAt(r.point(0.184f64,0.508f64,0f64),
+        r.point(0.126f64*r.sin(wave),0.129f64*r.cos(wave-0.38f64),0.263f64+0.79f64*r.sin(wave))));
+    let wrist=d.chain(arm,d.rotateAt(r.point(0.598f64,0.672f64,0.037f64),
+        r.point(0.145f64*r.sin(wave-0.92f64),0.151f64+0.044f64*r.cos(wave),-0.256f64+0.584f64*r.sin(wave-0.855f64))));
+    let pin=r.point(0.751f64,0.591f64,-0.024f64);
+    let finger=d.chain(wrist,d.rotateAt(pin,r.point(0.078f64*r.cos(lag),
+        0.23f64*r.sin(lag)+0.073f64*r.cos(lag),0.2365f64*r.sin(lag))));
+    return same(r.place(finger,pin),r.place(wrist,pin)) &&
+        same(r.place(finger,r.point(0.978f64,0.485f64,0.08f64)),
+            r.point(0.7909328533642189f64,1.034380719045794f64,0.19448466413124144f64));
+}
+fn test_portrait_ear_rotates_about_its_own_bind_pivot()->Bool {
+    let wave=1.3f64;
+    let ear=d.rotateAt(r.point(0.167f64,0.684f64,0.052f64),r.point(0.139f64*r.sin(wave-1.34f64),
+        0.14f64*r.sin(1.48f64*4.44f64),0.11f64*r.cos(wave-1.15f64)));
+    return same(r.place(ear,r.point(0.14f64,0.79f64,0.1f64)),
+        r.point(0.1305691486069563f64,0.7867080005360336f64,0.10091686511488729f64));
+}
+
+fn test_after_uses_the_authored_column_read_for_the_cap()->Bool {
+    let joint=r.Transform{axes:r.axes(r.point(0.8f64,-0.6f64,0f64),r.point(0.6f64,0.8f64,0f64),front()),
+        offset:r.point(0.12f64,-0.02f64,0.03f64)};
+    let cap=d.warp(r.point(0f64,0.695f64,0f64),up(),1.1025f64,true,r.zero());
+    let bent=d.after(joint,cap);
+    // SlatePartDeformation.after, then createReaperSurface.pose on
+    // vertex 9063 at the crown of the indexed showcase mesh.
+    let p=r.point(0.0079810731112957f64,1.0986517667770386f64,-0.0017728268867358565f64);
+    return same(bent.offset,r.point(0.0772575f64,-0.07699f64,0.03f64)) &&
+        same(r.place(bent,p),r.point(-0.5444626919782728f64,0.8973003381604703f64,0.028311593441203944f64)) && same(r.place(d.after(joint,move(r.zero())),p),r.place(joint,p));
+}
+fn test_after_handles_a_non_symmetric_local_map()->Bool {
+    let turn=r.Transform{axes:r.axes(up(),r.scale(side(),-1f64),front()),offset:side()};
+    let local=r.Transform{axes:r.axes(front(),side(),up()),offset:up()};
+    let q=d.after(turn,local);
+    return same(q.axes.x,r.scale(side(),-1f64)) && same(q.axes.y,front()) && same(q.axes.z,up()) && same(q.offset,r.zero());
+}
 fn test_warp_matches_normalized_axis_map_and_preserves_volume()->Bool {
     let pivot=r.point(1f64,2f64,3f64);
     let axis=r.point(3f64,4f64,0f64);

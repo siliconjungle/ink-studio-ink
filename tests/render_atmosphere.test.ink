@@ -1,0 +1,76 @@
+module Studio.RenderAtmosphereTests;
+import "../src/render_atmosphere.ink" as scattering;
+import "../src/rig.ink" as r;
+
+// Rebirth e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc, world/weather.js
+// crossingSky, veilAir, fenAir. Inputs are scene-space, before presentation.
+fn nearAir(a:r.Point,b:r.Point)->Bool {
+    let d=r.sub(a,b);
+    return r.dot(d,d)<1e-22f64;
+}
+fn valley(day:f64,dusk:f64)->r.Point {
+    return scattering.ambientSkyCpu(r.point(0.115f64,0.17f64,0.272f64),r.point(0.493f64,0.677f64,0.784f64),
+        r.point(0.916f64,0.639f64,0.453f64),day,0.48f64*dusk);
+}
+fn amount(depth:f64,rain:f64)->f64 {
+    return scattering.aerialAmountCpu(depth,2f64,25f64,0.091f64,1f64+0.39f64*rain);
+}
+fn test_meadow_depth_clamps()->Bool {
+    let sky=valley(1f64,0f64);
+    let paint=r.point(0.12f64,0.21f64,0.31f64);
+    return amount(-25f64,1f64)==0f64 && amount(2f64,0f64)==0f64 && amount(40f64,0f64)==0.091f64 &&
+        nearAir(scattering.scatterPaintCpu(paint,1f64,sky,amount(25f64,0f64)),r.point(0.153943f64,0.252497f64,0.353134f64));
+}
+fn test_rain_at_partial_coverage()->Bool {
+    let sky=valley(0.38f64,0.72f64);
+    let k=amount(13.5f64,0.63f64);
+    let paint=r.point(0.12f64,0.21f64,0.31f64);
+    return nearAir(sky,r.point(0.485823616f64,0.458163104f64,0.461873664f64)) &&
+        nearAir(scattering.scatterPaintCpu(paint,0.4f64,sky,k),r.point(0.124212944707812f64,0.208484691271481f64,0.302900881123055f64)) &&
+        nearAir(scattering.scatterPaintCpu(r.zero(),0f64,sky,k),r.zero());
+}
+fn test_two_horizon_bands()->Bool {
+    let veil=scattering.horizonBandCpu(0f64,0.0022f64,4.54f64);
+    let fen=scattering.horizonBandCpu(-0.1f64,0.00126f64,5.57f64);
+    return veil>0.80820068f64 && veil<0.80820070f64 && fen>0.55374541f64 && fen<0.55374543f64;
+}
+// editor/orbit.observe points down -Z at azimuth zero. At the quiet
+// telescope's opening time (7.41), undo orbitSky's angular drift to find
+// the centre of the spiral. The lens and Moon use the same direction.
+fn test_quiet_telescope_projection()->Bool {
+    let aim=r.point(0.404458758485106f64,0.180615031199072f64,-0.896544099969235f64);
+    let az=0.423793996311816f64;
+    let alt=0.181611730604884f64;
+    let angles=scattering.celestialAnglesCpu(r.scale(aim,72f64));
+    let da=angles.azimuth-az;
+    let de=angles.elevation-alt;
+    return nearAir(scattering.celestialRayCpu(az,alt),aim) && da*da+de*de<1e-22f64;
+}
+fn test_celestial_poles_and_bearing()->Bool {
+    let high=scattering.celestialAnglesCpu(r.point(0f64,7f64,0f64));
+    let low=scattering.celestialAnglesCpu(r.point(0f64,-7f64,0f64));
+    let east=scattering.celestialAnglesCpu(r.point(17f64,0f64,0f64));
+    return high.azimuth==0f64 && low.azimuth==0f64 && high.elevation>1.57079632f64 &&
+        low.elevation< -1.57079632f64 && east.azimuth>1.57079632f64 && east.elevation==0f64;
+}
+graphics {
+    @fragment @location(0)
+    fn celestialProbe()->Vec4<f32> {
+        let aim=Vec3<f32>(0.40445876,0.18061503,-0.8965441);
+        let angles=scattering.celestialAngles(72.0*aim);
+        let ray=scattering.celestialRay(angles.x,angles.y);
+        return Vec4<f32>(abs(angles-Vec2<f32>(0.423794,0.18161173)),length(aim-ray),1.0);
+    }
+    @fragment @location(0)
+    fn atmosphericProbe()->Vec4<f32> {
+        let sky=scattering.ambientSky(Vec3<f32>(0.115,0.17,0.272),Vec3<f32>(0.493,0.677,0.784),
+            Vec3<f32>(0.916,0.639,0.453),0.38,0.72*0.48);
+        let k=scattering.aerialAmount(13.5,2.0,25.0,0.091,1.0+0.39*0.63);
+        let lit=scattering.scatterPaint(Vec3<f32>(0.12,0.21,0.31),0.4,sky,k);
+        let tone=scattering.pigmentRange(Vec3<f32>(0.12,0.21,0.31),0.4,0.01,Vec3<f32>(0.26,0.62,0.12));
+        let rim=scattering.solarExposure(-0.005,Vec2<f32>(-0.32,0.31),Vec2<f32>(0.02,0.51));
+        let fog=scattering.horizonBand(0.1,0.00126,5.57);
+        return Vec4<f32>(length(lit-Vec3<f32>(0.124212945,0.20848469,0.30290088)),
+            length(tone-Vec3<f32>(0.4965,0.775,0.475)),length(rim-Vec2<f32>(0.5,1.0))+abs(fog-0.55374542),1.0);
+    }
+}

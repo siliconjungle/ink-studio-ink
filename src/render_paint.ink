@@ -6,6 +6,18 @@ import "rig.ink" as r;
 fn ramp(lo:f64,hi:f64,x:f64)->f64 {return r.smooth(f64_div(x-lo,hi-lo));}
 fn magnitude(x:f64)->f64 {return choose(x<0f64,0f64-x,x);}
 fn tint(a:r.Point,b:r.Point,t:f64)->r.Point {return r.add(a,r.scale(r.sub(b,a),t));}
+// The finish chart encodes tangent-space slopes in RG, centred at 0.5.
+// Its perturbed normal is shared by pigment, cast light and linework.
+pub fn reliefNormalCpu(n:r.Point,u:r.Point,v:r.Point,x:f64,y:f64,strength:f64)->r.Point {
+    let a=r.add(n,r.scale(u,(2f64*x-1f64)*strength));
+    return r.unit(r.add(a,r.scale(v,(2f64*y-1f64)*strength)));
+}
+// A paint atlas can reserve part of alpha for luminous markings.
+// Blend the recovered coverage after environmental shading.
+pub fn luminousPaintCpu(shaded:r.Point,colour:r.Point,alpha:f64,base:f64,amount:f64)->r.Point {
+    let mask=if base>=1f64 {0f64} else {r.sat(f64_div(alpha-base,1f64-base))};
+    return tint(shaded,colour,mask*amount);
+}
 pub fn brushedLightCpu(n:r.Point,v:r.Point,l:r.Point,rough:f64)->r.Point {
     let sum=r.add(v,l);
     let facing=r.dot(n,v);
@@ -54,6 +66,15 @@ pub fn forgedLightCpu(pigment:r.Point,n:r.Point,v:r.Point,l:r.Point,enamel:Bool)
 // directions to the key share a frame. All are unit vectors. The finish
 // is additive RGB in the paint's original channel space, before fog.
 graphics {
+    fn reliefNormal(n:Vec3<f32>,u:Vec3<f32>,v:Vec3<f32>,rg:Vec2<f32>,strength:f32)->Vec3<f32> {
+        let tilt=(rg*2.0-Vec2<f32>(1.0))*strength;
+        return normalize(n+u*tilt.x+v*tilt.y);
+    }
+    fn luminousPaint(shaded:Vec3<f32>,colour:Vec3<f32>,alpha:f32,base:f32,amount:f32)->Vec3<f32> {
+        if base>=1.0 {return shaded;}
+        let mask=clamp((alpha-base)/(1.0-base),0.0,1.0);
+        return mix(shaded,colour,mask*amount);
+    }
     // Channels are the stroke core, its soft shoulder and the rim.
     fn brushedLight(n:Vec3<f32>,v:Vec3<f32>,l:Vec3<f32>,rough:f32)->Vec3<f32> {
         let sum=v+l;

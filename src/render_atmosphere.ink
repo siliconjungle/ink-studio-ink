@@ -1,0 +1,79 @@
+module Studio.RenderAtmosphere;
+import "rig.ink" as r;
+import "js_math.ink" as math;
+
+// Atmospheric colours are in the same paint space as the resolved image.
+// Keep opacity separate from scene coverage. The latter is already present
+// in the foreground and only scales light scattered *into* that image.
+fn blendAir(a:r.Point,b:r.Point,t:f64)->r.Point {
+    return r.add(r.scale(a,1f64-t),r.scale(b,t));
+}
+pub fn ambientSkyCpu(night:r.Point,noon:r.Point,rim:r.Point,day:f64,warmth:f64)->r.Point {
+    return blendAir(blendAir(night,noon,day),rim,warmth);
+}
+pub fn horizonBandCpu(level:f64,softnessSquared:f64,falloff:f64)->f64 {
+    return math.exp(0f64-sqrt(softnessSquared+level*level)*falloff);
+}
+pub fn aerialAmountCpu(distance:f64,start:f64,endAt:f64,density:f64,weatherGain:f64)->f64 {
+    return r.smooth(f64_div(distance-start,endAt-start))*density*weatherGain;
+}
+pub fn scatterPaintCpu(src:r.Point,coverage:f64,sky:r.Point,amount:f64)->r.Point {
+    return blendAir(src,r.scale(sky,coverage),amount);
+}
+
+// Azimuth is measured from -Z towards +X, elevation above XZ. Directions
+// are independent of the observer's translation. Use atan2 for elevation
+// so corners interpolated across a sky triangle need no normalization.
+record SkyAngles {azimuth:f64,elevation:f64,}
+pub fn celestialRayCpu(azimuth:f64,elevation:f64)->r.Point {
+    let span=math.cos(elevation);
+    return r.point(math.sin(azimuth)*span,math.sin(elevation),0f64-math.cos(azimuth)*span);
+}
+pub fn celestialAnglesCpu(ray:r.Point)->SkyAngles {
+    let span=sqrt(ray.x*ray.x+ray.z*ray.z);
+    if span==0f64 {
+        return SkyAngles{azimuth:0f64,elevation:choose(ray.y==0f64,0f64,math.atan2(ray.y,0f64))};
+    }
+    return SkyAngles{azimuth:math.atan2(ray.x,0f64-ray.z),elevation:math.atan2(ray.y,span)};
+}
+
+graphics {
+    fn celestialRay(azimuth:f32,elevation:f32)->Vec3<f32> {
+        let span=cos(elevation);
+        return Vec3<f32>(sin(azimuth)*span,sin(elevation),-cos(azimuth)*span);
+    }
+    fn celestialAngles(ray:Vec3<f32>)->Vec2<f32> {
+        let span=length(ray.xz);
+        if span==0.0 {
+            if ray.y==0.0 {return Vec2<f32>(0.0);}
+            return Vec2<f32>(0.0,sign(ray.y)*1.570796327);
+        }
+        return Vec2<f32>(atan2(ray.x,-ray.z),atan2(ray.y,span));
+    }
+    fn ambientSky(night:Vec3<f32>,noon:Vec3<f32>,rim:Vec3<f32>,day:f32,warmth:f32)->Vec3<f32> {
+        return mix(mix(night,noon,day),rim,warmth);
+    }
+    // Squared softness keeps the apparent density smooth on either side of
+    // a curved horizon. The two parameters belong to the sky's art profile.
+    fn horizonBand(level:f32,softnessSquared:f32,falloff:f32)->f32 {
+        return exp(-sqrt(softnessSquared+level*level)*falloff);
+    }
+    fn aerialAmount(depth:f32,start:f32,endAt:f32,density:f32,weatherGain:f32)->f32 {
+        return smoothstep(start,endAt,depth)*density*weatherGain;
+    }
+    fn scatterPaint(src:Vec3<f32>,coverage:f32,sky:Vec3<f32>,amount:f32)->Vec3<f32> {
+        return mix(src,sky*coverage,amount);
+    }
+    // Common exposure gates for painted geometry, mist and the sky.
+    fn solarExposure(altitude:f32,dayRange:Vec2<f32>,rimRange:Vec2<f32>)->Vec2<f32> {
+        return Vec2<f32>(smoothstep(dayRange.x,dayRange.y,altitude),
+            1.0-smoothstep(rimRange.x,rimRange.y,abs(altitude)));
+    }
+    // Value, peak and chroma are measured on pigment before coverage.
+    // A translucent emissive stroke must retain its response at the edge.
+    fn pigmentRange(src:Vec3<f32>,coverage:f32,minimum:f32,weights:Vec3<f32>)->Vec3<f32> {
+        let pigment=src/max(minimum,coverage);
+        let peak=max(pigment.x,max(pigment.y,pigment.z));
+        return Vec3<f32>(dot(pigment,weights),peak,peak-min(pigment.x,min(pigment.y,pigment.z)));
+    }
+}

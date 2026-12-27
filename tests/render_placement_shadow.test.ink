@@ -1,0 +1,32 @@
+module Studio.RenderPlacementShadowTests;
+import "../src/render_placement_shadow.ink" as shade;
+
+// Placement pass uses one shared atlas. Verify all four clamp ranges,
+// including samples whose far bilinear neighbour would cross the seam.
+fn clamped(pixel:f64,origin:f64)->f64 {
+    return origin+choose(pixel<0f64,0f64,choose(pixel>767f64,767f64,pixel));
+}
+fn test_split_border_taps()->Bool {
+    return clamped(767.5f64+0.916f64,0f64)==767f64 &&
+        clamped(-0.5f64-0.91f64,768f64)==768f64 &&
+        clamped(767.5f64+0.95f64,768f64)==1535f64 &&
+        clamped(0.125f64,768f64)==768.125f64;
+}
+fn test_packed_height_reference()->Bool {
+    let scaled=255f64*((8f64-4f64)/72f64+0.5f64);
+    let low=floor(255f64*(scaled-floor(scaled))+0.5f64);
+    return floor(scaled)==141f64 && low==170f64;
+}
+graphics {
+    @group(0) @binding(1) texture lightSheet:Texture2D<f32>;
+    @fragment @location(0)
+    fn placementProbe(@builtin(position) point:Vec4<f32>)->Vec4<f32> {
+        let shear=Vec2<f32>(0.642,-0.352);
+        let lamp=shade.placementLamp(Vec2<f32>(0.0),25.0,shear,1536.0,2u,3u);
+        let p=shade.placementPlane(Vec3<f32>(0.0),lamp);
+        let center=shade.placementClip(p,0.5,lamp);
+        let stored=shade.placementEncode(0.5);
+        let light=shade.placementShade(lightSheet,lamp,p,0.5,Vec2<f32>(0.00047,0.00147),0.077);
+        return Vec4<f32>(center.x-0.5,center.y+0.5,stored.x+stored.y/255.0-0.5,light);
+    }
+}

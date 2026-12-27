@@ -15,6 +15,22 @@ fn near(a:r.Point,b:r.Point)->Bool {
 }
 fn black(a:r.Point)->Bool {return near(a,r.point(0f64,0f64,0f64));}
 
+// Pinned showcase mesh 9370, paint (405,682), material (202,341).
+fn test_spore_rim_finish_uses_two_signed_slopes()->Bool {
+    let axis=finish.reliefNormalCpu(r.point(0f64,0f64,1f64),r.point(1f64,0f64,0f64),up(),
+        116f64/255f64,134f64/255f64,0.52f64);
+    return near(axis,r.point(-0.046834040642741916f64,0.026471414276332407f64,0.9985518698912365f64));
+}
+// Showcase 9063 has alpha 144. Eye 7584 at (971,1185) has alpha 255.
+fn test_luminous_paint_survives_shade_and_blinks()->Bool {
+    let shade=r.point(0.1f64,0.2f64,0.3f64);
+    let glow=r.point(1f64,0.84f64,0.5f64);
+    let base=144f64/255f64;
+    return near(finish.luminousPaintCpu(shade,glow,base,base,1f64),shade) &&
+        near(finish.luminousPaintCpu(shade,glow,1f64,base,1f64),glow) &&
+        near(finish.luminousPaintCpu(shade,glow,1f64,base,0.05f64),r.point(0.145f64,0.232f64,0.31f64)) &&
+        near(finish.luminousPaintCpu(shade,glow,199.5f64/255f64,base,1f64),r.point(0.55f64,0.52f64,0.4f64));
+}
 fn test_stroke_and_turned_normal()->Bool {
     let a=finish.brushedLightCpu(up(),eye(),key(),0.34f64);
     let b=finish.brushedLightCpu(r.scale(up(),-1f64),eye(),key(),0.34f64);
