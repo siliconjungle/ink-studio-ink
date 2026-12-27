@@ -74,51 +74,6 @@ fn areas(initial:Buffer<Projection>,step:f64,p:Painted)->Buffer<Projection> {
     }
     return jobs;
 }
-// Fully occluded lamps produce no rectangle. An enclosed painted patch or
-// a lamp whose entire reach is inside its emitting disc needs no ray pass.
-fn needsFlux(mask:List<f64>,t:kernel.Tile,s:kernel.Lamp)->Bool {
-    if !s.area&&s.reach>s.step&&s.reach>s.radius {return true;}
-    var i:u32=0;
-    var needed:Bool=false;
-    for value in mask {
-        if value==0f64&&!needed {
-            let x=(t.ox+f64_from_u32(rem_or(i,t.size,0)))*s.step-s.x;
-            let z=(t.oz+f64_from_u32(quot_or(i,t.size,0)))*s.step-s.z;
-            needed=s.area||math.hypot_all([x,z])<s.reach;
-        }
-        i=i+1;
-    }
-    return needed;
-}
-fn shade(t:kernel.Tile,l:kernel.Layout,s:kernel.Lamp,mask:List<f64>)->List<f64> {
-    var emits:Bool=false;
-    for v in mask {emits=emits||v>0f64;}
-    if !emits {return [];}
-    let trace=needsFlux(mask,t,s);
-    let field=kernel.Field{mask:mask,incoming:if trace {kernel.solve(mask,t.size)} else {[]},
-        distance:if trace&&s.area {kernel.distance(mask,t.size,s.step)} else {[]}};
-    let cols=angular.steps(t.width);
-    var light:Buffer<f64>=Buffer.empty();
-    var lit:Bool=false;
-    for row in angular.steps(t.height) {
-        for col in cols {
-            let value=kernel.intensity(field,l,t,s,col,row);
-            light=light.push(value);
-            lit=lit||value>0f64;
-        }
-    }
-    return if lit {light.freeze()} else {[]};
-}
-fn tiles(l:kernel.Layout,job:Projection,walls:List<kernel.Wall>)->List<kernel.Output> {
-    if l.xMax-l.a>l.span||l.zMax-l.b>l.span {
-        return kernel.project(l,job.lamp,job.terrain,walls);
-    }
-    let t=kernel.tile(l,l.a,l.b);
-    let mask=kernel.raster(t,job.lamp,job.terrain,walls);
-    let light=shade(t,l,job.lamp,mask);
-    if length(light)==0 {return [];}
-    return [kernel.Output{x:t.x,z:t.z,width:t.width,height:t.height,light:light}];
-}
 fn project(jobs:List<Projection>,walls:List<kernel.Wall>)->Result<List<Rectangle>,String> {
     var out:Buffer<Rectangle>=Buffer.empty();
     var valid:Bool=true;
@@ -127,7 +82,7 @@ fn project(jobs:List<Projection>,walls:List<kernel.Wall>)->Result<List<Rectangle
         let layout=kernel.layout(s,job.box);
         valid=valid&&positive(s.reach)&&is_finite(s.y)&&validColour(job.colour)&&validLayout(layout);
         if valid {
-            for t in tiles(layout,job,walls) {
+            for t in kernel.project(layout,s,job.terrain,walls) {
                 out=out.push(Rectangle{x:t.x,z:t.z,width:t.width,height:t.height,y:s.y,
                     index:job.index,colour:job.colour,light:t.light});
             }
@@ -207,23 +162,57 @@ pub fn sample(b:Bank,x:f64,z:f64)->f64 {
     return number.round(lerp(lo,hi,c-floor(c)));
 }
 
+record Footprint {x0:u32,z0:u32,cols:List<u32>,rows:List<u32>,}
+fn footprint(b:Bank,n:u32)->Footprint {
+    let side=f64_from_u32(n);
+    let x0=number.uint32(math.min(side,math.max(0f64,ceil(b.ox))));
+    let z0=number.uint32(math.min(side,math.max(0f64,ceil(b.oz))));
+    let span=(f64_from_u32(b.size)-1f64)*b.stride;
+    let cols=angular.steps(number.uint32(math.max(0f64,math.min(side,ceil(b.ox+span))-f64_from_u32(x0))));
+    let rows=angular.steps(number.uint32(math.max(0f64,math.min(side,ceil(b.oz+span))-f64_from_u32(z0))));
+    return Footprint{x0:x0,z0:z0,cols:cols,rows:rows};
+}
+// Two independently drained pools on a single height band. Pack their
+// unscaled samples for a shader that applies gain per vertex at draw time.
+// All cells outside the supplied exclusions must be receiving paving.
+fn channel(data:Buffer<u32>,n:u32,b:Bank,weight:u32)->Buffer<u32> {
+    let region=footprint(b,n);
+    var out:Buffer<u32>=data;
+    for row in region.rows {
+        let z=region.z0+row;
+        for col in region.cols {
+            let x=region.x0+col;
+            let k=z*n+x;
+            let value=sample(b,f64_from_u32(x),f64_from_u32(z));
+            let prior=out.at_or(k,0);
+            out=out.set(k,prior+weight*(number.uint32(value)&255));
+        }
+    }
+    return out;
+}
+pub fn pavingPair(n:u32,low:Bank,high:Bank,excluded:List<u32>)->List<u32> {
+    if n==0||n>65535 {return [];}
+    let blank:Buffer<u32>=buffer_fill(n*n,0);
+    let first=channel(blank,n,low,1);
+    var out:Buffer<u32>=channel(first,n,high,256);
+    for k in excluded {
+        if k<n*n {out=out.set(k,0);}
+    }
+    return out.freeze();
+}
+
 // Resample once per trace. Neighbouring tiles then read identical edge
 // values when the water level changes, without another transport solve.
 pub fn resample(b:Bank,n:u32,paint:List<u32>,ground:List<f64>,receiver:u32,level:f64,rise:f64)->Result<List<f64>,String> {
     if n==0||!square(n,length(paint))||length(paint)!=length(ground)||!is_finite(level)||!is_finite(rise)||rise<0f64 {
         return Err("Invalid receiving surface");
     }
-    let side=f64_from_u32(n);
+    let region=footprint(b,n);
     var values:Buffer<f64>=buffer_fill(length(paint),0f64);
-    let x0=number.uint32(math.min(side,math.max(0f64,ceil(b.ox))));
-    let z0=number.uint32(math.min(side,math.max(0f64,ceil(b.oz))));
-    let span=(f64_from_u32(b.size)-1f64)*b.stride;
-    let cols=angular.steps(number.uint32(math.max(0f64,math.min(side,ceil(b.ox+span))-f64_from_u32(x0))));
-    let rows=angular.steps(number.uint32(math.max(0f64,math.min(side,ceil(b.oz+span))-f64_from_u32(z0))));
-    for row in rows {
-        let z=z0+row;
-        for col in cols {
-            let x=x0+col;
+    for row in region.rows {
+        let z=region.z0+row;
+        for col in region.cols {
+            let x=region.x0+col;
             let k=z*n+x;
             if paint.at_or(k,0)==receiver&&math.abs(ground.at_or(k,0f64)-level)<=rise {
                 values=values.set(k,sample(b,f64_from_u32(x),f64_from_u32(z)));
@@ -240,4 +229,25 @@ pub fn intensity(layers:List<Layer>,k:u32)->f64 {
     var light:f64=0f64;
     for layer in layers {light=math.max(light,layer.values.at_or(k,0f64)*layer.gain);}
     return number.round(light/255f64);
+}
+
+// SlateBankLight.install uses the first cell of each connected patch as
+// its water level. Keep these bytes through a drain or refill. Only the
+// gain changes until a blocker moves.
+fn sampled(values:List<f64>)->Result<Layer,String> {
+    return Ok(Layer{values:values,gain:255f64});
+}
+fn invalidLayer(message:String)->Result<Layer,String> {return Err(message);}
+pub fn paving(b:Bank,n:u32,paint:List<u32>,ground:List<f64>,receiver:u32,patch:List<u32>)->Result<Layer,String> {
+    let first=patch.at_or(0,length(ground));
+    if first>=length(ground) {return Err("Missing water level for emitting patch");}
+    return resample(b,n,paint,ground,receiver,ground.at_or(first,0f64),1.48f64).fold(
+        fn(values)=>sampled(values),fn(e)=>invalidLayer(e));
+}
+// Surface position word at a paving vertex. A previously illuminated
+// vertex must lose its high bits when the last contributing pool drains.
+pub fn surfaceWord(previous:f64,layers:List<Layer>,k:u32)->f64 {
+    let low=number.remainder(previous,2f64);
+    let value=intensity(layers,k);
+    return if value>0f64 {low+2f64*(8192f64+value)} else {low};
 }

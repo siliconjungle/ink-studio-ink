@@ -3112,6 +3112,30 @@
     {
       "path": "tests/splats_lod.test.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/facing_colors.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/pixel_look.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_light_room.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/facing_colors.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/pixel_look.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_light_room.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []

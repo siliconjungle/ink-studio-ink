@@ -174,7 +174,7 @@ pub fn receivers(mask:List<f64>,flux:List<Flux>,n:u32,angle:List<f64>,transpose:
 }
 
 record FieldSolution {out:List<f64>,rays:List<List<Beam>>,flux:List<List<Flux>>,}
-fn pass(mask:List<f64>,n:u32,levels:List<Level>,transpose:Bool,prior:List<f64>)->FieldSolution {
+fn pass(mask:List<f64>,n:u32,levels:List<Level>,transpose:Bool,prior:List<f64>,retain:Bool)->FieldSolution {
     let zero=Level{span:1,stride:0,count:0,angle:[]};
     let last=length(levels)-1;
     var beams:Buffer<List<Beam>>=Buffer.empty();
@@ -192,13 +192,14 @@ fn pass(mask:List<f64>,n:u32,levels:List<Level>,transpose:Bool,prior:List<f64>)-
         let i=last-index;
         let parent=levels.at_or(i,zero);
         incoming=reverse(rays.at_or(i-1,[]),incoming,n,parent.span,parent.angle);
-        light=light.push(incoming);
+        if retain {light=light.push(incoming);}
     }
     let out=receivers(mask,incoming,n,levels.at_or(0,zero).angle,transpose,prior);
-    return FieldSolution{out:out,rays:rays,flux:light.freeze()};
+    return FieldSolution{out:out,rays:if retain {rays} else {[]},flux:light.freeze()};
 }
 pub fn solve(mask:List<f64>,n:u32,levels:List<Level>,scratch:Bool)->FieldSolution {
-    let first=pass(mask,n,levels,false,buffer_fill(n*n,0f64).freeze());
-    let second=pass(mask,n,levels,true,first.out);
-    return if scratch {second} else {FieldSolution{out:second.out,rays:[],flux:[]}};
+    // Only the diagnostic path needs the final pyramid. The transposed
+    // sweep starts with zero incident flux and the first sweep's pixels.
+    let first=pass(mask,n,levels,false,buffer_fill(n*n,0f64).freeze(),false);
+    return pass(mask,n,levels,true,first.out,scratch);
 }

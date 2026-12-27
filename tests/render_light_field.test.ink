@@ -79,10 +79,11 @@ fn test_quarter_step()->Bool {
     let layout=kernel.Layout{..kernel.layout(p.lamp,p.box),extra:0f64};
     let tile=kernel.Tile{x:0f64,z: -1f64,width:4,height:4,size:4,ox:0f64,oz: -1f64};
     let mask=kernel.raster(tile,p.lamp,p.terrain,[]);
-    let pixels=lf.shade(tile,layout,p.lamp,mask);
-    let edge=pixels.at_or(7,0f64);
-    return pixels.at_or(4,0f64)==255f64&&pixels.at_or(5,0f64)==249f64
-        &&pixels.at_or(6,0f64)==239f64&&edge>0f64&&edge<239f64;
+    let pixels=kernel.illuminate(tile,layout,p.lamp,mask);
+    // InkLightField.solve on this same cropped mask and the point lamp
+    // attenuation from bake, including receivers outside the fire disc.
+    return pixels==[249f64,245f64,236f64,222f64,255f64,249f64,239f64,225f64,
+        249f64,245f64,236f64,222f64,239f64,236f64,227f64,214f64];
 }
 
 fn test_height_bands()->Bool {

@@ -68,11 +68,11 @@ fn grid(source:List<f64>,n:f64,step:f64,range:f64)->Grid {
     return Grid{size:128,stride:stride,w:stride*step,ox:floor((x0+x1)/2f64)-stride*64f64,oz:floor((z0+z1)/2f64)-stride*64f64};
 }
 fn shoreMask(g:Grid,source:List<f64>,n:f64,blocks:List<Block>)->List<f64> {
-    var mask:Buffer<f64>=buffer_fill(16384,0f64);
+    var mask:Buffer<f64>=buffer_fill(g.size*g.size,0f64);
     for k in source {
         let x=js.uint32(js.round((js.remainder(k,n)-g.ox)/g.stride));
         let z=js.uint32(js.round((floor(k/n)-g.oz)/g.stride));
-        mask=mask.set(z*128+x,1f64);
+        mask=mask.set(z*g.size+x,1f64);
     }
     for b in blocks {
         let dx=(b.u-b.x)/g.stride;
@@ -87,6 +87,17 @@ record Bank {light:List<f64>,size:u32,ox:f64,oz:f64,stride:f64,}
 pub fn bank(source:List<f64>,n:f64,step:f64,range:f64,decay:f64,blocks:List<Block>)->Bank {
     let g=grid(source,n,step,range);
     let mask=shoreMask(g,source,n,blocks);
+    return reflect(g,mask,range,decay);
+}
+fn reflect(g:Grid,mask:List<f64>,range:f64,decay:f64)->Bank {
+    // A pier or deck can cover the whole patch. Preserve its slot and
+    // dimensions so the next patch still follows the correct drain.
+    var emits:Bool=false;
+    for v in mask {emits=emits||v>0f64;}
+    if !emits {
+        let dark:Buffer<f64>=buffer_fill(g.size*g.size,0f64);
+        return Bank{light:dark.freeze(),size:g.size,ox:g.ox,oz:g.oz,stride:g.stride};
+    }
     let field=solve(mask,g.size);
     let distances=distance(mask,g.size,g.w);
     var out:Buffer<f64>=Buffer.empty();
@@ -226,21 +237,43 @@ fn intensity(field:Field,l:Layout,t:Tile,s:Lamp,col:u32,row:u32)->f64 {
     let light=shade(s,d,mask!=0f64,field.incoming.at_or(k,0f64));
     return js.round(255f64*(if s.area {fade(light,t,l,u,v)} else {light}));
 }
-pub fn bake(l:Layout,t:Tile,s:Lamp,p:Terrain,walls:List<Wall>)->List<f64> {
-    let mask=raster(t,s,p,walls);
-    if length(mask)==0 {return [];}
-    let field=Field{mask:mask,incoming:solve(mask,t.size),distance:if s.area {distance(mask,t.size,s.step)} else {[]}};
-    let xs=angular.steps(t.width);
-    var out:Buffer<f64>=Buffer.empty();
-    var any:Bool=false;
+// Fully occluded lamps produce no rectangle. An enclosed painted patch or
+// a lamp whose entire reach is inside its emitting disc needs no ray pass.
+fn needsFlux(mask:List<f64>,t:Tile,s:Lamp)->Bool {
+    if !s.area&&s.reach>s.step&&s.reach>s.radius {return true;}
+    var i:u32=0;
+    var needed:Bool=false;
+    for value in mask {
+        if value==0f64&&!needed {
+            let x=(t.ox+f64_from_u32(rem_or(i,t.size,0)))*s.step-s.x;
+            let z=(t.oz+f64_from_u32(quot_or(i,t.size,0)))*s.step-s.z;
+            needed=s.area||m.hypot_all([x,z])<s.reach;
+        }
+        i=i+1;
+    }
+    return needed;
+}
+fn illuminate(t:Tile,l:Layout,s:Lamp,mask:List<f64>)->List<f64> {
+    var emits:Bool=false;
+    for v in mask {emits=emits||v>0f64;}
+    if !emits {return [];}
+    let trace=needsFlux(mask,t,s);
+    let field=Field{mask:mask,incoming:if trace {solve(mask,t.size)} else {[]},
+        distance:if trace&&s.area {distance(mask,t.size,s.step)} else {[]}};
+    let cols=angular.steps(t.width);
+    var light:Buffer<f64>=Buffer.empty();
+    var lit:Bool=false;
     for row in angular.steps(t.height) {
-        for col in xs {
+        for col in cols {
             let value=intensity(field,l,t,s,col,row);
-            out=out.push(value);
-            any=any || value!=0f64;
+            light=light.push(value);
+            lit=lit||value>0f64;
         }
     }
-    return if any {out.freeze()} else {[]};
+    return if lit {light.freeze()} else {[]};
+}
+pub fn bake(l:Layout,t:Tile,s:Lamp,p:Terrain,walls:List<Wall>)->List<f64> {
+    return illuminate(t,l,s,raster(t,s,p,walls));
 }
 
 record Output {x:f64,z:f64,width:u32,height:u32,light:List<f64>,}
