@@ -8,6 +8,12 @@ graphics {
         origin:Vec2<f32>, inverseExtent:f32, shear:Vec2<f32>,
         tile:Vec2<f32>, side:f32, atlas:f32,
     }
+    // SlateEditPaint keeps the blue end of the day key in occluded
+    // areas. Apply this before albedo, room exposure or specular glints.
+    fn placementDirect(gain:f32,visible:f32)->Vec3<f32> {
+        let diffuse=mix(Vec3<f32>(0.746,0.751,0.834),Vec3<f32>(1.144,1.096,1.02),gain);
+        return mix(diffuse*Vec3<f32>(0.773,0.79,0.893),diffuse,visible);
+    }
     fn placementLamp(focus:Vec2<f32>,extent:f32,shear:Vec2<f32>,atlas:f32,grid:u32,seat:u32)->PlacementLamp {
         let side=atlas/f32(grid);
         let stepSize=extent/side;

@@ -27,6 +27,9 @@ graphics {
         let center=shade.placementClip(p,0.5,lamp);
         let stored=shade.placementEncode(0.5);
         let light=shade.placementShade(lightSheet,lamp,p,0.5,Vec2<f32>(0.00047,0.00147),0.077);
-        return Vec4<f32>(center.x-0.5,center.y+0.5,stored.x+stored.y/255.0-0.5,light);
+        let cool=shade.placementDirect(0.0,0.0);
+        let warm=shade.placementDirect(1.0,1.0);
+        let err=abs(cool-Vec3<f32>(0.576658,0.59329,0.744762))+abs(warm-Vec3<f32>(1.144,1.096,1.02));
+        return Vec4<f32>(Vec3<f32>(center.x-0.5,center.y+0.5,stored.x+stored.y/255.0-0.5)+err,light);
     }
 }
