@@ -22,6 +22,10 @@ fn test_empty_palette_has_no_tile()->Bool {return length(render.paletteTail([],5
 fn slatePermutation()->Bool {
     let values=render.ranks(5412);
     if length(values)!=1024 {return false;}
+    // Local lower-left and the three displaced taps of a 641x359
+    // quadrant. The original uses the first tap in every pane.
+    if values.at_or(0,0)!=493 || values.at_or(1,0)!=593 ||
+        values.at_or(224,0)!=819 || values.at_or(225,0)!=25 {return false;}
     var seen:Buffer<Bool>=buffer_fill(1024,false);
     var valid:Bool=true;
     for value in values {
@@ -38,4 +42,18 @@ fn test_sample_floors_before_toroidal_wrap()->Bool {
     return noise.pixel(-0.125f64,-0.5f64,32f64,32f64)==1023f64 &&
         noise.pixel(32f64,-32f64,32f64,32f64)==0f64 &&
         noise.pixel(-33f64,33.2f64,32f64,32f64)==63f64;
+}
+
+// Rebirth tests/rebirth-display-reference.mjs executes p73 with a
+// negative seed and a rectangular, odd-width torus.
+fn test_blue_noise_signed_seed_and_work()->Bool {
+    let result=noise.blueNoise(5,4,1.4f64,0.13f64,40,-7f64,105000000);
+    return result.fold(fn(t)=>t.converged && t.swaps==1 && t.comparisons==1280 &&
+        t.ranks==[16,13,18,15,3,10,2,4,9,6,19,14,12,17,1,5,7,0,8,11],fn(e)=>false);
+}
+fn test_blue_noise_rejects_invalid_options_before_allocating()->Bool {
+    let message="Blue-noise ranks need a bounded periodic grid, Gaussian width and seed";
+    return noise.blueNoise(97,32,1.4f64,0.13f64,0,0f64,105000000)==Err(message) &&
+        noise.blueNoise(4,4,1.4f64,0.13f64,0,0.5f64,105000000)==Err(message) &&
+        noise.blueNoise(4,4,1.4f64,0.13f64,0,0f64,1)==Err("Blue-noise ranks exceed their work budget");
 }

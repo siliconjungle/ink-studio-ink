@@ -69,6 +69,11 @@ pub fn clip_time(t:f64,d:f64,loop:Bool)->f64 {
     if !loop {return r.min(t,d);}
     return remainder(remainder(t,d)+d,d);
 }
+// KIT.clip.at, one named scalar channel. The caller names the result
+// field, and each destination key carries the easing for its segment.
+pub fn clip(t:f64,duration:f64,loop:Bool,first:m.Key,keys:List<m.Key>)->f64 {
+    return m.kf(clip_time(t,duration,loop),first,keys);
+}
 pub fn crosses(start:f64,end:f64,dt:f64,loop:Bool,duration:f64,cue:f64)->Bool {
     if !loop {return start<=cue && end>cue;}
     let phase=remainder(start,duration);

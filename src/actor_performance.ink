@@ -167,6 +167,31 @@ pub fn supportDrop(previous:f64,hip:r.Point,ankle:r.Point,upper:f64,lower:f64,
     return r.max(previous,drop(hip,ankle,span,limit)*contact);
 }
 
+// Roll about the heel on arrival. During takeoff the ball and flexible
+// toe each sweep their own arc. Grade rotates both segments together.
+fn soleArc(depth:f64,lengthAlong:f64,grade:f64,angle:f64)->r.Point {
+    let dc=m.cos(grade+angle)-m.cos(grade);
+    let ds=m.sin(grade+angle)-m.sin(grade);
+    return r.point(0f64,depth*dc+lengthAlong*ds,depth*ds-lengthAlong*dc);
+}
+pub fn rolledAnkle(ankle:r.Point,depth:f64,heel:f64,toe:f64,ball:f64,share:f64,flex:f64,
+    grade:f64,turn:f64,roll:f64)->r.Point {
+    if roll==0f64 {return ankle;}
+    let move=if roll<0f64 {soleArc(depth,-heel,grade,roll)} else {
+        r.add(soleArc(depth*share,ball,grade,roll),
+            soleArc(depth*(1f64-share),toe-ball,grade,roll*(1f64-flex)))
+    };
+    return r.add(ankle,r.point(move.z*m.sin(turn),move.y,move.z*m.cos(turn)));
+}
+
+// Ease the unloaded end of a stride into the knee instead of dragging
+// the pelvis all the way to a horizontally extended ankle.
+pub fn softenDrop(pressure:f64,limit:f64,compliance:f64)->f64 {
+    if pressure<=limit {return pressure;}
+    if compliance<=0f64 {return limit;}
+    return limit+compliance*(1f64-r.exp_negative((limit-pressure)/compliance));
+}
+
 // Keep the local deformation and the parent rotation independent. Each
 // fits one word, so an impact never has to replace a spring channel.
 fn lane(x:f64,scale:f64,half:f64)->u32 {

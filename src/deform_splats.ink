@@ -36,22 +36,16 @@ pub fn rest(world:World,ids:List<u32>)->Result<Rest,String> {
     return Ok(Rest{data:data.freeze(),frames:frames.freeze()});
 }
 
-fn around(p:r.Point,h:f64)->List<r.Point> {
-    let x=r.point(h,0f64,0f64);
-    let y=r.point(0f64,h,0f64);
-    let z=r.point(0f64,0f64,h);
-    return [r.add(p,x),r.sub(p,x),r.add(p,y),r.sub(p,y),r.add(p,z),r.sub(p,z)];
-}
-fn differences(a:List<r.Point>,h:f64)->r.Matrix {
-    let p=r.zero();
-    return deform.jacobian(a.at_or(0,p),a.at_or(1,p),a.at_or(2,p),a.at_or(3,p),a.at_or(4,p),a.at_or(5,p),h);
-}
 // Differentiate in rest space. Samples across a band or a clamp must
 // use the actual point map on both sides of that boundary.
 // KIT.deform.jac
 pub fn jac(map:fn(r.Point)->r.Point,p:r.Point,epsilon:f64)->r.Matrix {
     let h=if epsilon==0f64 {0.001f64} else {epsilon};
-    return differences(around(p,h).map(map),h);
+    let x=r.point(h,0f64,0f64);
+    let y=r.point(0f64,h,0f64);
+    let z=r.point(0f64,0f64,h);
+    return deform.jacobian(map(r.add(p,x)),map(r.sub(p,x)),map(r.add(p,y)),map(r.sub(p,y)),
+        map(r.add(p,z)),map(r.sub(p,z)),h);
 }
 fn read(a:List<f32>,i:u32)->r.Point {
     return r.point(f64_from_f32(a.at_or(i,0.0)),f64_from_f32(a.at_or(i+1,0.0)),f64_from_f32(a.at_or(i+2,0.0)));
@@ -120,6 +114,6 @@ pub fn applyWith(world:World,ids:List<u32>,source:Rest,map:fn(r.Point)->r.Point,
 pub fn apply(world:World,ids:List<u32>,source:Rest,map:fn(r.Point)->r.Point,shape:Bool)->Result<World,String> {
     if !matches(world,ids,source) {return Err("Expected one rest splat per destination ID");}
     let samples=points(ids,source).map(fn(p)=>Sample{point:map(p),
-        axes:if shape {differences(around(p,0.001f64).map(map),0.001f64)} else {r.identity()}});
+        axes:if shape {jac(map,p,0f64)} else {r.identity()}});
     return write(world,ids,source,samples,shape);
 }

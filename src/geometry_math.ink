@@ -329,6 +329,26 @@ fn integrate(s:Spring,target:f64,k:f64,friction:f64,dt:f64)->Spring {
     let v=s.v+(k*(target-s.x)-friction*s.v)*dt;
     return Spring{x:s.x+v*dt,v:v};
 }
+// KIT.spring for a scalar with an optional kick immediately before step.
+// Keep the common frame-sized update free of temporary vector allocations.
+pub fn spring_scalar(start:Spring,kick:f64,target:f64,stiff:f64,damp:f64,dt:f64)->Spring {
+    let k=if stiff==0f64 {60f64} else {stiff};
+    let n=r.max(1f64,-floor(-dt/0.008f64));
+    let h=dt/n;
+    let friction=2f64*damp*sqrt(k);
+    var state:Spring=Spring{x:start.x,v:start.v+kick};
+    let count=unsigned(n);
+    if count>1024 {
+        let steps=buffer_fill(count,0).freeze();
+        return foldl(steps,state,fn(j)=>fn(s)=>integrate(s,target,k,friction,h));
+    }
+    var i:u32=0;
+    while i<count limit 1024 {
+        state=integrate(state,target,k,friction,h);
+        i=i+1;
+    }
+    return state;
+}
 pub fn spring(x:List<f64>,v:List<f64>,goal:List<f64>,stiff:f64,damp:f64,dt:f64)->List<Spring> {
     let n=r.max(1f64,-floor(-dt/0.008f64));
     let h=dt/n;

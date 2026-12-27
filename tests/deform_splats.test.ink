@@ -115,3 +115,32 @@ fn test_invalid_matrix_and_malformed_capture_are_rejected()->Bool {
     return ink.rest(world(),[0]).fold(fn(s)=>badDerivative(s),fn(issue)=>false) &&
         ink.rest(world(),[3]).fold(fn(s)=>false,fn(issue)=>true);
 }
+
+// Rebirth tests/rebirth-deform-reference.mjs drives these through
+// SlateRime's original body and palm maps, including the default step.
+fn test_rime_chest_at_spine_and_throwing_palm()->Bool {
+    let base=r.point(0f64,0.332f64,-0.055f64);
+    let center=r.point(0f64,0.539f64,-0.055f64);
+    let j=ink.jac(fn(q)=>d.body(r.identity(),base,q,0.553f64,-0.0504f64,0.82f64,0.0216f64,0.1876f64),center,0f64);
+    let to=r.point(0.1f64,0.43f64,-0.2f64);
+    let v=r.point(1.3f64,2.1f64,-0.8f64);
+    let config=d.Smear{..d.smearDefaults(),extent:0.294f64,power:1.32f64,max:0.087f64,threshold:0.83f64,gain:0.037f64};
+    let pull=d.smearFrom(config,v,Some(m.mad(to,m.unit(v),0.117f64)));
+    let a=ink.jac(fn(q)=>d.smearPoint(pull,q),to,0f64);
+    return m.dist(j.x,r.point(1.1187443135696693f64,0.008085352622061611f64,0f64))<1e-11f64 &&
+        m.dist(j.y,r.point(0f64,0.82f64,0f64))<1e-11f64 &&
+        m.dist(j.z,r.point(0f64,0.07022278481012834f64,1.1187443135696715f64))<1e-11f64 &&
+        m.dist(a.x,r.point(1.0547811323813745f64,0.08849250384752178f64,-0.033711479994640026f64))<1e-11f64 &&
+        m.dist(a.y,r.point(0.0884925984622198f64,1.1429494292921338f64,-0.05445700614517546f64))<1e-11f64 &&
+        m.dist(a.z,r.point(-0.0337114660808463f64,-0.05445692544461811f64,1.0207455261505571f64))<1e-11f64;
+}
+fn shearWorld()->ink.World {
+    return ink.World{data:[1.0,2.0,3.0,1.0,4.0,1.0,-1.0,0.0,3.0,2.0,7.0,0.0,0.0,0.0,0.0,0.0],frames:[],rows:[]};
+}
+fn shearRow(s:ink.Rest)->List<f32> {
+    return unpack(ink.apply(shearWorld(),[0],s,fn(p)=>r.point(2f64*p.x-p.y,p.y+p.z,p.x+2f64*p.z),true)).data;
+}
+fn test_shear_transports_the_six_covariance_lanes()->Bool {
+    let expected:List<f32>=[0.0,5.0,7.0,1.0,15.0,-5.0,-1.0,0.0,14.0,18.0,28.0,0.0,0.0,0.0,0.0,0.0];
+    return ink.rest(shearWorld(),[0]).fold(fn(s)=>shearRow(s)==expected,fn(issue)=>false);
+}

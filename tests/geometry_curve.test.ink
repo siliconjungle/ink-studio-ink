@@ -67,3 +67,33 @@ fn test_projected_sections_keep_the_guide_across_joins_and_coincident_points()->
     return near(basis.x,x) && near(basis.y,y) && near(basis.z,z) && length(rows)==5 &&
         near(a.x,z) && near(a.y,x) && near(a.z,y) && near(b.x,z) && near(b.y,y) && near(b.z,r.scale(x,-1f64));
 }
+
+// kp-curve.js with the far and near courses from terrain/skyline.js.
+fn test_ridge_spacing_uses_the_interpolated_arc()->Bool {
+    let far=c.spline([r.point(-210f64,24f64,4f64),r.point(-170f64,46f64,-31f64),
+        r.point(-179f64,35f64,-81f64),r.point(-119f64,85f64,-115f64),
+        r.point(-91f64,61f64,-161f64),r.point(-18f64,22f64,-208f64)],10);
+    let inner=c.spline([r.point(-143f64,13f64,-39f64),r.point(-134f64,45f64,-63f64),
+        r.point(-116f64,48f64,-90f64),r.point(-81f64,28f64,-119f64),r.point(-56f64,15f64,-133f64)],10);
+    let a=c.resample(far,9);
+    let b=c.resample(inner,6);
+    return length(far)==51 && length(inner)==41 && length(a)==10 && length(b)==7 &&
+        m.abs(c.arcLength(far)-355.14253239004654f64)<1e-11f64 &&
+        m.abs(c.arcLength(inner)-156.12246712044103f64)<1e-11f64 &&
+        near(get(a,5),r.point(-120.20104650820444f64,84.45450525028704f64,-114.08649089993186f64)) &&
+        near(get(b,3),r.point(-113.80848850926348f64,47.156078193660015f64,-92.21452754f64));
+}
+fn test_default_spline_and_explicit_zero_resample_are_distinct()->Bool {
+    let line=c.spline([r.zero(),up()],0);
+    let single=c.resample([up()],0);
+    let repeated=c.resample([r.zero(),up(),up()],0);
+    let invalid=c.resample([r.zero(),up()],0);
+    return length(line)==7 && get(line,3)==r.scale(up(),0.5f64) &&
+        length(single)==1 && get(single,0)==up() && length(repeated)==1 && get(repeated,0)==up() &&
+        length(invalid)==1 && is_nan(get(invalid,0).y);
+}
+fn test_scaled_hypot_keeps_extreme_stations_finite()->Bool {
+    let large=c.arcLength([r.zero(),r.point(3e200f64,4e200f64,0f64)]);
+    let small=c.arcLength([r.zero(),r.point(3e-200f64,4e-200f64,0f64)]);
+    return m.abs(large/1e200f64-5f64)<1e-12f64 && m.abs(small/1e-200f64-5f64)<1e-12f64;
+}

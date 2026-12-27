@@ -16,6 +16,13 @@ graphics {
     }
     @fragment @location(0)
     fn checkCorners(@builtin(position) p:Vec4<f32>)->Vec4<f32> {
+        // The derivative of (2x-y,y+z,x+2z) mixes all three axes.
+        // KIT.deform.apply yields these six exact integer entries.
+        let shape=s.splatCarry(Vec3<f32>(4.0,1.0,-1.0),Vec3<f32>(3.0,2.0,7.0),
+            Vec3<f32>(2.0,-1.0,0.0),Vec3<f32>(0.0,1.0,1.0),Vec3<f32>(1.0,0.0,2.0));
+        if any(shape.first!=Vec3<f32>(15.0,-5.0,-1.0)) || any(shape.rest!=Vec3<f32>(14.0,18.0,28.0)) {
+            return Vec4<f32>(1.0,0.0,1.0,1.0);
+        }
         // Include reflected, degenerate and sheared ellipses. An exact
         // match to the four independent evaluations produces solid green.
         let x=f32(i32(p.x)%113-56)/64.0;

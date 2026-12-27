@@ -165,6 +165,16 @@ graphics {
     fn splatProduct(first:Vec3<f32>,rest:Vec3<f32>,v:Vec3<f32>)->Vec3<f32> {
         return Vec3<f32>(dot(first,v),dot(Vec3<f32>(first.y,rest.x,rest.y),v),dot(Vec3<f32>(first.z,rest.y,rest.z),v));
     }
+    // KIT.deform.apply shape transport. The rows can include the
+    // placement transform after the local Jacobian. Keep the six
+    // independent entries in the same order as the source texture.
+    record SplatShape {first:Vec3<f32>,rest:Vec3<f32>,}
+    fn splatCarry(first:Vec3<f32>,rest:Vec3<f32>,a:Vec3<f32>,b:Vec3<f32>,c:Vec3<f32>)->SplatShape {
+        let u=splatProduct(first,rest,a);
+        let v=splatProduct(first,rest,b);
+        let w=splatProduct(first,rest,c);
+        return SplatShape(Vec3<f32>(dot(a,u),dot(b,u),dot(c,u)),Vec3<f32>(dot(b,v),dot(c,v),dot(c,w)));
+    }
     fn splatCovariance(first:Vec3<f32>,rest:Vec3<f32>,cam:Vec3<f32>,
         right:Vec3<f32>,up:Vec3<f32>,back:Vec3<f32>,viewport:Vec2<f32>,focal:f32,ortho:Bool)->Vec3<f32> {
         var dx=right*focal;

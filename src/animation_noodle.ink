@@ -88,17 +88,25 @@ pub fn locate(axis:Axis,base:r.Point,p:r.Point,dist:List<f64>,span:f64)->Cross {
     return Cross{index:q.a,f:f,x:v.x,z:v.z,end:v.y-u*axis.span,t:(f64_from_u32(q.a)+f)/f64_from_u32(n)};
 }
 record Shape {stretch:f64,turn:f64,thickness:f64,volume:Bool,widths:List<f64>,twists:List<f64>,}
+// A transported section can serve a complete ring of positions and
+// normals. The two interpolated axes are normalized independently.
+pub fn section(a:Knot,b:Knot,f:f64)->Knot {
+    return Knot{c:m.lerp(a.c,b.c,f),right:m.unit(m.lerp(a.right,b.right,f)),back:m.unit(m.lerp(a.back,b.back,f))};
+}
+// Preserve the along-axis excess outside the two endpoint planes.
+pub fn onSection(ring:Knot,x:f64,z:f64,excess:f64)->r.Point {
+    let p=m.mad(m.mad(ring.c,ring.right,x),ring.back,z);
+    return m.mad(p,r.cross(ring.back,ring.right),excess);
+}
 pub fn bend(first:r.Point,q:Cross,a:Knot,b:Knot,span:f64,rest:f64,s:Shape)->r.Point {
-    let right=m.unit(m.lerp(a.right,b.right,q.f));
-    let back=m.unit(m.lerp(a.back,b.back,q.f));
-    let tan=r.cross(back,right);
+    let ring=section(a,b,q.f);
     let comp=if s.volume {sqrt(r.max(0.05f64,span*s.stretch/rest))} else {1f64};
     let angle=(pickup(s.twists,q.t)+s.turn)*r.pi()/180f64;
     let k=pickup(s.widths,q.t)*s.thickness/comp;
     let lx=(q.x*m.cos(angle)+q.z*m.sin(angle))*k;
     let lz=(-q.x*m.sin(angle)+q.z*m.cos(angle))*k;
-    let c=m.lerp(first,m.lerp(a.c,b.c,q.f),s.stretch);
-    return m.mad(m.mad(m.mad(c,right,lx),back,lz),tan,q.end*s.stretch);
+    let c=m.lerp(first,ring.c,s.stretch);
+    return onSection(Knot{..ring,c:c},lx,lz,q.end*s.stretch);
 }
 record Handle {p:r.Point,twist:f64,width:f64,}
 pub fn lag(a:Handle,b:Handle,spring:f64)->Handle {

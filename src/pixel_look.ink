@@ -1,6 +1,6 @@
 module Studio.PixelLook;
 import "render_color_stages.ink" as c;
-import "render_ranks.ink" as noise;
+import "portcolor_noise.ink" as noise;
 import "portpixel_look.ink" as pixel;
 import "portpixel_grade.ink" as quant;
 import "portcolor_core.ink" as core;
@@ -34,7 +34,7 @@ fn valid(s:Settings)->Bool {
 fn withRanks(s:Settings,w:u32,h:u32,ranks:List<u32>)->Result<Tone,String> {
     let count=length(ranks);
     if !valid(s) || w==0 || h==0 || quot_or(count,w,0)!=h || rem_or(count,w,0)!=0 {return Err("Invalid tone or tile");}
-    let values=ranks.map(fn(i)=>f32_from_f64((f64_from_u32(i)+0.5f64)/f64_from_u32(count)));
+    let values=ranks.map(fn(i)=>f32_from_f64(noise.threshold(f64_from_u32(i),f64_from_u32(w),f64_from_u32(h))));
     return Ok(Tone{settings:s,width:w,height:h,thresholds:values,palette:s.stops.map(fn(stop)=>stop.color)});
 }
 fn prepareTone(s:Settings)->Result<Tone,String> {

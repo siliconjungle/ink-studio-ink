@@ -15,7 +15,7 @@ fn steps(n:u32)->List<u32> {
     return a.freeze().map_indexed(fn(i)=>fn(v)=>i);
 }
 fn fraction(i:u32,n:u32)->f64 {return f64_from_u32(i)/f64_from_u32(n);}
-fn delta(a:r.Point,b:r.Point)->f64 {return r.magnitude(r.sub(a,b));}
+fn delta(a:r.Point,b:r.Point)->f64 {return math.hypot_all([a.x-b.x,a.y-b.y,a.z-b.z]);}
 fn xaxis()->r.Point {return r.point(1f64,0f64,0f64);}
 fn yaxis()->r.Point {return r.point(0f64,1f64,0f64);}
 fn zaxis()->r.Point {return r.point(0f64,0f64,1f64);}
@@ -46,7 +46,7 @@ pub fn sample(route:Path,t:f64)->r.Point {
     var hi:u32=n-1;
     while lo<hi limit 32 {
         let mid=lo+quot_or(hi-lo,2,0);
-        if route.stations.at_or(mid,0f64)<target {lo=mid+1;} else {hi=mid;}
+        if route.stations.at_or(mid,0f64)>=target {hi=mid;} else {lo=mid+1;}
     }
     let a=route.points.at_or(lo-1,first);
     let b=route.points.at_or(lo,first);
@@ -58,10 +58,13 @@ pub fn at(pts:List<r.Point>,t:f64)->r.Point {return sample(path(pts),t);}
 fn section(pts:List<r.Point>,a:f64,b:f64,n:u32)->List<r.Point> {
     if length(pts)==0 {return [];}
     let route=path(pts);
-    return steps(n+1).map(fn(i)=>sample(route,a+(b-a)*fraction(i,n)));
+    // C.resample includes i=0 even for zero intervals. JS 0/0 selects
+    // the final edge in C.at, which may itself have zero length.
+    if n==0 {return [sample(route,math.nan())];}
+    return steps(n+1).map(fn(i)=>sample(route,a+(b-a)*f64_from_u32(i)/f64_from_u32(n)));
 }
 pub fn resample(pts:List<r.Point>,n:u32)->List<r.Point> {
-    return section(pts,0f64,1f64,intervals(n,1));
+    return section(pts,0f64,1f64,n);
 }
 pub fn trim(pts:List<r.Point>,a:f64,b:f64)->List<r.Point> {
     let extent=f64_from_u32(length(pts))*math.abs(b-a);
@@ -233,6 +236,14 @@ pub fn bezier(a:r.Point,b:r.Point,c:r.Point,d:r.Point,n:u32)->List<r.Point> {
     }
     return out.freeze();
 }
+// Clamp control indices independently of the cubic evaluation order.
+// A normalized profile at t=1 still evaluates its last interval at u=1.
+record Span {before:u32,start:u32,end:u32,after:u32,}
+pub fn controlSpan(size:u32,index:u32)->Span {
+    if size<2 {return Span{before:0,start:0,end:0,after:0};}
+    let i=if index>=size-1 {size-2} else {index};
+    return Span{before:if i==0 {0} else {i-1},start:i,end:i+1,after:if i+2<size {i+2} else {i+1}};
+}
 pub fn cardinal(a:f64,b:f64,c:f64,d:f64,t:f64)->f64 {
     let t2=t*t;
     let t3=t2*t;
@@ -248,10 +259,11 @@ pub fn spline(pts:List<r.Point>,per:u32)->List<r.Point> {
     var out:Buffer<r.Point>=Buffer.empty();
     let divisions=steps(n);
     for i in steps(size-1) {
-        let b=pts.at_or(i,r.zero());
-        let a=if i==0 {b} else {pts.at_or(i-1,b)};
-        let c=pts.at_or(i+1,b);
-        let d=pts.at_or(i+2,c);
+        let q=controlSpan(size,i);
+        let b=pts.at_or(q.start,r.zero());
+        let a=pts.at_or(q.before,b);
+        let c=pts.at_or(q.end,b);
+        let d=pts.at_or(q.after,c);
         for j in divisions {out=out.push(catmull(a,b,c,d,fraction(j,n)));}
     }
     return out.push(pts.at_or(size-1,r.zero())).freeze();

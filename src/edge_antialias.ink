@@ -1,4 +1,18 @@
 module Studio.EdgeAntialias;
+import "std:render" as render;
+
+// KIT.rendering.edgeAntialias.create. The host allocates the full-size
+// target and handles resize/disposal. Keep any additional bindings in
+// their original order around the fragment-only colour source.
+record Stage {target:render.Texture,present:render.Pass,}
+pub fn create(name:String,slot:u32,vertex:String,fragment:String,before:List<render.Binding>,after:List<render.Binding>)->Stage {
+    let source=render.Binding{slot:slot,source:name,resource:render.Resource.FloatTexture,vertex:false,fragment:true};
+    let image=render.Texture{name:name,scale:1,format:render.TextureFormat.Rgba8Unorm};
+    let pass=render.Pass{vertex:vertex,fragment:fragment,topology:render.Topology.Triangles,blend:false,
+        attachments:[render.clear("surface",0x000000ff)],bindings:before.concat([source]).concat(after),
+        draw:render.direct(3,1)};
+    return Stage{target:image,present:pass};
+}
 
 // Ink Studio rendering/edge-antialias. Work in the actual displayed RGB
 // space, before UI compositing. The 0.88-pixel reconstruction fits inside

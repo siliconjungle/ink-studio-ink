@@ -58,6 +58,33 @@ pub fn ease(x:f64,name:String,b:List<f64>)->f64 {
 pub fn lerp(a:List<f64>,b:List<f64>,u:f64)->List<f64> {
     return a.map_indexed(fn(i)=>fn(v)=>r.mix(v,b.at_or(i,0f64),u));
 }
+// kh-animate.js A.keys. A scalar is one lane. Unlike K.kf, ease
+// belongs to the outgoing key. Time is already in the caller's clock:
+// neither the final knot nor a missing duration implies a loop.
+record Key {at:f64,value:List<f64>,curve:String,bezier:List<f64>,}
+pub fn key(at:f64,value:List<f64>)->Key {
+    return Key{at:at,value:value,curve:"smooth",bezier:[]};
+}
+pub fn keys(track:List<Key>,time:f64,fallback:List<f64>)->List<f64> {
+    let count=length(track);
+    if count==0 {return fallback;}
+    let first=track.at_or(0,key(0f64,[]));
+    if time<=first.at {return first.value;}
+    let last=track.at_or(count-1,first);
+    if time>=last.at || count==1 {return last.value;}
+    // Upper bound selects the last of coincident interior keys.
+    var low:u32=1;
+    var high:u32=count-1;
+    while low<high limit 32 {
+        let mid=low+quot_or(high-low,2,0);
+        if track.at_or(mid,last).at>time {high=mid;} else {low=mid+1;}
+    }
+    let left=track.at_or(low-1,first);
+    let right=track.at_or(low,last);
+    let name=if left.curve=="" {"smooth"} else {left.curve};
+    let u=ease(f64_div(time-left.at,right.at-left.at),name,left.bezier);
+    return lerp(left.value,right.value,u);
+}
 pub fn timed(age:f64,duration:f64,ping:Bool,name:String)->f64 {
     let u=age/duration;
     let x=if ping {1f64-m.abs(number.remainder(u,2f64)-1f64)} else {u};

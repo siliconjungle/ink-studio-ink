@@ -3,7 +3,7 @@ import "js_math.ink" as m;
 
 import "js_number.ink" as n;
 
-// Toroidal void-and-cluster ranking. All grid bounds are validated by the adapter.
+// Toroidal void-and-cluster ranking. Validate the grid before multiplying dimensions or allocating taps.
 fn product(a:u32,b:u32)->u32 {return word_narrow_u64_to_u32(word_widen_u32_to_u64(a)*word_widen_u32_to_u64(b));}
 pub fn plus(a:u32,b:u32)->u32 {return word_narrow_u64_to_u32(word_widen_u32_to_u64(a)+word_widen_u32_to_u64(b));}
 fn seed_value(seed:u32)->u32 {
@@ -157,16 +157,28 @@ fn rank(g:Grid,seed:u32,limit:u32,mandatory:u32)->Tile {
     let comparisons=mandatory+result.steps*2*(g.size+length(g.taps));
     return Tile{ranks:values,swaps:swaps,converged:result.done,comparisons:comparisons};
 }
-pub fn tile(w:u32,h:u32,sigma:f64,density:f64,attempts:u32,seed:u32,budget:u32)->Tile {
+// KIT.procedural.materials.blueNoise (p73). Keep the signed safe
+// integer until the procedural hash's unsigned conversion.
+pub fn blueNoise(w:u32,h:u32,sigma:f64,density:f64,attempts:u32,seed:f64,budget:u32)->Result<Tile,String> {
+    if !(w>=4 && w<=96 && h>=4 && h<=96 && sigma>=0.35f64 && sigma<=8f64 &&
+        density>0f64 && density<0.5f64 && attempts<=50000 && budget>=1 && budget<=220000000 &&
+        m.abs(seed)<=9007199254740991f64 && floor(seed)==seed) {
+        return Err("Blue-noise ranks need a bounded periodic grid, Gaussian width and seed");
+    }
     let size=w*h;let half=wrapping_shr(size,1);
     let first=integer(m.min(f64_from_u32(half-1),m.max(1f64,n.round(f64_from_u32(size)*density))));
     let taps=kernel(f64_from_u32(w),f64_from_u32(h),sigma);
     let mandatory=size*size+(first*2+size+size-half)*length(taps);
-    if mandatory>budget {return Tile{ranks:[],swaps:0,converged:false,comparisons:0};}
+    if mandatory>budget {return Err("Blue-noise ranks exceed their work budget");}
     let extra=floor(f64_from_u32(budget-mandatory)/f64_from_u32(2*(size+length(taps))));
     let limit=integer(m.min(f64_from_u32(attempts),extra));
     let g=Grid{width:w,height:h,size:size,half:half,first:first,cells:indices(size),taps:taps};
-    return rank(g,seed,limit,mandatory);
+    return Ok(rank(g,n.uint32(seed),limit,mandatory));
+}
+// The packed renderer uses an empty tile to signal a rejected request.
+pub fn tile(w:u32,h:u32,sigma:f64,density:f64,attempts:u32,seed:u32,budget:u32)->Tile {
+    return blueNoise(w,h,sigma,density,attempts,f64_from_u32(seed),budget).fold(fn(t)=>t,
+        fn(issue)=>Tile{ranks:[],swaps:0,converged:false,comparisons:0});
 }
 pub fn ranks(seed:u32)->List<u32> {return tile(32,32,1.4f64,0.13f64,2048,seed,105000000).ranks;}
 fn modulo(x:f64,d:f64)->f64 {return n.remainder(n.remainder(floor(x),d)+d,d);}

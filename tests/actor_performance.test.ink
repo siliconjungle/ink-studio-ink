@@ -253,3 +253,16 @@ fn test_spore_stride_preserves_two_contacts_and_delays_each_wrist()->Bool {
         near(p.accent(0.305f64,0.21f64,2f64)*r.tau(),1.9833010376133862f64) &&
         near(p.accent(0.805f64,0.21f64,2f64)*r.tau(),5.12489369120318f64);
 }
+// SlateGreenhood.pivot on Pip's inclined sole (rebirth-support-drop.mjs).
+fn test_sole_roll_switches_between_flexible_toe_and_heel()->Bool {
+    let foot=r.point(0.069f64,0.058f64,-0.038f64);
+    let a=p.rolledAnkle(foot,0.058f64,0.048f64,0.107f64,0.07f64,0.47f64,0.778f64,0.16f64,0.121f64,0.43f64);
+    let b=p.rolledAnkle(foot,0.058f64,0.048f64,0.107f64,0.07f64,0.47f64,0.778f64,0.16f64,0.121f64,-0.19f64);
+    return near(a.x,0.072061304430f64) && near(a.y,0.084382432445f64) && near(a.z,-0.012823556684f64) &&
+        near(b.x,0.067746032065f64) && near(b.y,0.067801777449f64) && near(b.z,-0.048312745220f64);
+}
+fn test_straight_boot_pressure_eases_after_the_limit()->Bool {
+    return p.softenDrop(0.021f64,0.041f64,0.014f64)==0.021f64 &&
+        p.softenDrop(0.098f64,0.041f64,0f64)==0.041f64 &&
+        near(p.softenDrop(0.098f64,0.032f64,0.014f64),0.045874472244395885f64);
+}
