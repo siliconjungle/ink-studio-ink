@@ -15,6 +15,7 @@ fn gust_noise(x:f64,y:f64,z:f64)->f64 {
     let a=g.sin(x*1.7f64+y*0.3f64)*g.sin(z*1.3f64+0.7f64*x);
     return (a+g.sin(x*0.61f64+z*0.93f64+y*0.2f64)*0.6f64)/1.6f64;
 }
+// KIT.xpbd.gust
 pub fn gust(base:r.Point,strength:f64,turn:f64,freq:f64,scale:f64,x:f64,y:f64,z:f64,t:f64)->r.Point {
     let phase=t*freq*6.283f64-(x*base.x+z*base.z)*0.15f64;
     let a=turn*gust_noise(x*scale*0.5f64+t*0.4f64,3.1f64,z*scale*0.5f64-t*0.3f64);
@@ -26,8 +27,8 @@ pub fn gust(base:r.Point,strength:f64,turn:f64,freq:f64,scale:f64,x:f64,y:f64,z:
     return r.point((base.x*c-base.z*s)*k,base.y*k+speed*0.12f64*gust_noise(t*1.3f64+x,y,z),(base.x*s+base.z*c)*k);
 }
 
-// The host owns sparse JS index arrays and samples a caller-supplied tear
-// function at each UV. This ordering also defines saved broken-link IDs.
+// Grid coordinates are in row order. This ordering also defines saved
+// broken-link IDs when a caller supplies a different tear ratio per UV.
 record Node { p:r.Point, x:f64, y:f64, a:u32, b:u32, c:u32, d:u32, right:Bool, down:Bool, bend_x:Bool, bend_y:Bool, }
 pub fn cloth_node(s:u32,t:u32,nu:u32,nv:u32,at:r.Point,u:r.Point,v:r.Point)->Node {
     let x=f64_from_u32(s)/f64_from_u32(nu-1);
@@ -73,7 +74,7 @@ pub fn link(a:r.Point,b:r.Point,wi:f64,wj:f64,rest:f64,tear:f64,compliance:f64,h
     let distance=nz(r.magnitude(d),0.000000001f64);
     let sum=wi+wj;
     if tear!=0f64 && distance>rest*tear {
-        return Correction { a:a,b:b,torn:true,stretch:distance/nz(rest,1f64) };
+        return Correction { a:a,b:b,torn:true,stretch:if rest==0f64 {f64_from_bits(9218868437227405312)} else {distance/rest} };
     }
     if sum==0f64 { return Correction { a:a,b:b,torn:false,stretch:0f64 }; }
     let coeff=(rest-distance)/(sum+compliance/h2);
@@ -98,7 +99,7 @@ pub fn field(p:r.Point,old:r.Point,gradient:r.Point,d:f64,friction:f64)->r.Point
 record Contact { point:r.Point,normal:r.Point,distance:f64, }
 pub fn hit(p:r.Point,d:f64,gradient:r.Point,fallback:r.Point)->Contact {
     let len=g.len(gradient);
-    let normal=if len>0.00000001f64 { r.scale(gradient,1f64/len) } else { fallback };
+    let normal=if len>0.00000001f64 && is_finite(len) { r.scale(gradient,1f64/len) } else { fallback };
     return Contact { distance:d,normal:normal,point:g.mad(p,normal,-d) };
 }
 pub fn project(p:r.Point,old:r.Point,normal:r.Point,push:f64,friction:f64)->r.Point {

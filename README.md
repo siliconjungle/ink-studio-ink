@@ -36,6 +36,10 @@ version](src/render_shadow_volume.ink) works without fine derivatives.
 - [Sculpting](src/sculpt.ink), [sampling](src/sampling.ink), [marks](src/marks.ink) and [baking](src/bake.ink) cover implicit shapes, oriented splats and painted materials. [Textured surfaces](src/textured_surface.ink) and [texture addressing](src/texture_address.ink) provide triangle grids and paint sampling.
 - [Terrain](src/terrain.ink), [seeded noise](src/noise.ink), [trees](src/trees.ink), [rails](src/rail.ink) and [frost](src/frost.ink) cover procedural scenery.
 - [Rig baking](src/rig_bake.ink), [walking](src/walker.ink) and [locomotion](src/locomotion.ink) supply bind splats, gait, springs and movement.
+- [Surface sampling](src/render_sampling.ink) supplies clamped atlas addresses, RGBA interpolation, mip blending and anisotropic footprints. The [device check](tests/render_sampling.ink) draws green when all sampler assertions pass.
+- [Splat deformation](src/deform_splats.ink) updates positions and footprint axes together. [Rig deformation](src/rig_deform.ink) and [actor performance](src/actor_performance.ink) handle posed parts and fragment motion.
+- [Jelly](src/physics_jelly.ink) drives soft objects from their rest shapes. [Cloth](src/physics_cloth.ink) builds pinned panels for the [constraint solver](src/physics_solver.ink).
+- [Story triggers](src/story_triggers.ink) and [story lifecycle](src/story_lifecycle.ink) advance authored branches and objectives. [World memories](src/world_memories.ink) track durable and fading reactions between identified actors.
 - [Pixel documents](src/pixel_document.ink) handle indexed artwork, palettes and layers. The [native pixel tools](native/pixel) provide file and command-line access.
 
 See [the migration notes](MIGRATION.md) for the compatibility break and the reference used for comparison.

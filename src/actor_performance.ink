@@ -11,6 +11,21 @@ record Style {
     exaggeration:f64,weight:f64,elasticity:f64,anticipation:f64,followThrough:f64,
     limits:List<Limit>,
 }
+// Keep authored multipliers intact, including values above one. Each
+// performer names the channels that it limits (roll, knee, bank, ...).
+// KIT.performanceMotion.style
+pub fn style(exaggeration:f64,weight:f64,elasticity:f64,anticipation:f64,followThrough:f64,
+    limits:List<Limit>)->Style {
+    return Style{exaggeration:exaggeration,weight:weight,elasticity:elasticity,
+        anticipation:anticipation,followThrough:followThrough,limits:limits};
+}
+pub fn limitFor(s:Style,name:String)->Option<f64> {
+    var found:Option<f64>=None;
+    for entry in s.limits {
+        if entry.name==name {found=Some(entry.value);}
+    }
+    return found;
+}
 
 pub fn pulse(t:f64,start:f64,peak:f64,end:f64)->f64 {
     return r.smooth((t-start)/(peak-start))*r.smooth((end-t)/(end-peak));

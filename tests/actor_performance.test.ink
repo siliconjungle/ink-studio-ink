@@ -6,6 +6,30 @@ import "../src/geometry_math.ink" as m;
 import "../src/rig.ink" as r;
 
 fn near(a:f64,b:f64)->Bool {return m.abs(a-b)<1e-9f64;}
+// actors/performance.js and the pumpkin roll spring at e1d8ce65,
+// sampled against Studio k2-performance.js at ee23e527.
+fn wobble(s:p.Style,prior:p.Spring,roll:f64,recoil:f64,dt:f64)->p.Spring {
+    let limit=p.limitFor(s,"roll").fold(fn(v)=>v,fn(unit)=>0f64);
+    return p.step(prior,roll-0.18f64*recoil,dt,4.62f64/s.weight,0.96f64-0.40f64*s.elasticity,limit);
+}
+fn test_pumpkin_style_preserves_above_unit_gains_and_bounded_follow_through()->Bool {
+    let s=p.style(1.43f64,1.34f64,1.14f64,1.19f64,1.29f64,[p.Limit{name:"roll",value:0.38f64}]);
+    let a=wobble(s,p.spring(0f64),0.195f64,0.44f64,0.016f64);
+    let b=wobble(s,a,-0.27f64,0.1f64,0.032f64);
+    let c=wobble(s,b,0.9f64,0f64,0.06f64);
+    let d=wobble(s,c,0f64,0f64,0.06f64);
+    let e=wobble(s,d,0f64,0f64,0.016f64);
+    return s.exaggeration==1.43f64 && s.anticipation==1.19f64 && s.followThrough==1.29f64 &&
+        near(a.at,0.006151430976418848f64) && near(b.at,-0.03317510653635186f64) &&
+        near(c.at,0.3680307720228966f64) && d.at==0.38f64 && near(d.v,-4.853951167316649f64) &&
+        near(e.at,0.29556853517803144f64);
+}
+fn test_limits_follow_the_named_channels_of_each_actor()->Bool {
+    let s=p.style(1.32f64,1.1f64,0.91f64,1.22f64,1.26f64,[
+        p.Limit{name:"knee",value:0.23f64},p.Limit{name:"bank",value:0.206f64},p.Limit{name:"drop",value:0.081f64}]);
+    return p.limitFor(s,"bank")==Some(0.206f64) && p.limitFor(s,"drop")==Some(0.081f64) &&
+        p.limitFor(s,"roll").fold(fn(value)=>false,fn(unit)=>true);
+}
 fn test_pulse()->Bool {
     return p.pulse(-1f64,0f64,2f64,6f64)==0f64 && p.pulse(1f64,0f64,2f64,6f64)==0.5f64 &&
         p.pulse(2f64,0f64,2f64,6f64)==1f64 && p.pulse(4f64,0f64,2f64,6f64)==0.5f64 &&
@@ -112,4 +136,29 @@ fn test_bow_grip_scales_both_segments_before_ik()->Bool {
     return arm.clamped && arm.mid.x>0f64 && arm.mid.y<0f64 &&
         near(m.dist(shoulder,arm.mid),0.24024f64) && near(m.dist(arm.mid,arm.tip),0.2288f64) &&
         near(arm.tip.z,0.46804f64);
+}
+// SlateHexMotion's open right hand uses these two rest lengths. The
+// original KIT.ik2 works in rig units before applying Hex's 1.87 scale.
+fn glove(goal:r.Point)->motion.Limb {
+    let span=0.234241781089f64;
+    let forearm=0.104808118038f64;
+    let hand=motion.ik2(r.zero(),r.scale(goal,span),span-forearm,forearm,r.point(-0.42f64,-1f64,-0.32f64));
+    return motion.Limb{..hand,mid:r.scale(hand.mid,1.87f64),tip:r.scale(hand.tip,1.87f64)};
+}
+fn test_dash_glove_and_counterbalance_follow_the_same_elbow_pole()->Bool {
+    let run=glove(r.point(-0.59f64,-0.14f64,0.73f64));
+    let perch=glove(r.point(0.216f64,-0.416f64,0.781f64));
+    return !run.clamped && !perch.clamped &&
+        m.dist(run.tip,r.point(-0.2584389570754937f64,-0.061324498289100214f64,0.31976345536459394f64))<1e-10f64 &&
+        m.dist(run.mid,r.point(-0.1638640638836756f64,-0.09409363368126006f64,0.15125732411780055f64))<1e-10f64 &&
+        m.dist(perch.tip,r.point(0.09461494021746888f64,-0.1822213663447549f64,0.34210309402705186f64))<1e-10f64 &&
+        m.dist(perch.mid,r.point(0.018303567113371125f64,-0.17925768020055807f64,0.16160286182841754f64))<1e-10f64;
+}
+fn test_riding_the_slope_clamps_the_open_wrist_inside_its_physical_span()->Bool {
+    let surf=glove(r.point(-0.649f64,-0.614f64,-0.604f64));
+    let folded=glove(r.zero());
+    return surf.clamped && folded.clamped &&
+        m.dist(surf.tip,r.point(-0.2624825084867514f64,-0.24832705733569402f64,-0.2442826427211061f64))<1e-10f64 &&
+        m.dist(surf.mid,r.point(-0.13817173663023014f64,-0.15377473089678298f64,-0.1258798028489962f64))<1e-10f64 &&
+        near(folded.tip.y,-0.04791976917431003f64);
 }

@@ -7,6 +7,7 @@ import "js_math.ink" as math;
 
 // KIT.deform.squash normalizes once when it creates the map. Keep that
 // map affine so it can carry an entire part, its sockets and brush frame.
+// KIT.deform.squash
 pub fn warp(pivot:r.Point,axis:r.Point,factor:f64,keep:Bool,shift:r.Point)->r.Transform {
     return r.pivot(m.stretch(m.unit(axis),factor,keep),pivot,r.add(pivot,shift));
 }
@@ -155,11 +156,16 @@ graphics {
         keep:Bool,shift:Vec3<f32>,weight:f32)->Vec3<f32> {
         return mix(point,rigSquash(point,pivot,axis,factor,keep)+shift,weight);
     }
+    // The fitted hammer projects onto the axis before evaluating drag.
+    // Splats use the same power curve at the six Jacobian samples.
+    fn rigSmearWeight(behind:f32,extent:f32,power:f32)->f32 {
+        return pow(clamp(behind/extent,0.0,1.0),power);
+    }
     // Supply the unit axis and length from animation_deform.velocity.
     fn rigSmear(point:Vec3<f32>,front:Vec3<f32>,dir:Vec3<f32>,extent:f32,power:f32,size:f32)->Vec3<f32> {
         if size==0.0 {return point;}
-        let lag=clamp(dot(front-point,dir)/extent,0.0,1.0);
-        return point-dir*(size*pow(lag,power));
+        let lag=rigSmearWeight(dot(front-point,dir),extent,power);
+        return point-dir*(size*lag);
     }
     fn rigLanes(lo:u32,hi:u32)->Vec4<u32> {
         return Vec4<u32>(lo&65535u,lo>>16u,hi&65535u,hi>>16u);

@@ -29,6 +29,94 @@ fn test_squash_nearly_flat_and_fixed_width()->Bool {
     return same(r.place(thin,p),r.point(1f64/sqrt(0.05f64),0.02f64,0f64)) &&
         same(r.place(fixed,p),r.point(1f64,0.02f64,0f64));
 }
+// D.squash and D.smear at ee23e527. The player uses a velocity trail,
+// while the fieldhand supplies a fixed non-unit direction and length.
+fn test_squash_normalizes_arbitrary_and_stationary_axes()->Bool {
+    let pivot=r.point(0.2f64,0.7f64,0.1f64);
+    let p=r.point(4f64,-1f64,0f64);
+    let a=deform.squash(p,pivot,r.point(-2f64,3.75f64,-6f64),0.73f64,true);
+    let b=deform.squash(p,pivot,r.zero(),0.73f64,true);
+    return same(a,r.point(4.429649015418929f64,-0.881109668520407f64,-0.6707848812982306f64)) &&
+        same(b,r.point(4.647563593452961f64,-0.541f64,-0.017041147196130563f64));
+}
+fn test_player_velocity_smear_remembers_the_front_and_direction_at_rest()->Bool {
+    let p=r.point(0.27f64,-0.14f64,0.65f64);
+    let tip=r.point(0.5f64,0.28f64,0.31f64);
+    let s=deform.smearMap(deform.Smear{..deform.smearDefaults(),extent:0.78f64,power:1.33f64,
+        threshold:0.88f64,gain:0.059f64,max:0.279f64});
+    let a=deform.smearFrom(s,r.point(2.7f64,4.5f64,-1.35f64),Some(tip));
+    let b=deform.smearFrom(a,r.zero(),None);
+    let c=deform.smearFrom(b,r.scale(up(),0.88f64),None);
+    let e=deform.smearFrom(c,r.point(8f64,10f64,-3f64),None);
+    return near(a.len,0.26778433606693547f64) && a.dir==b.dir && b.len==0f64 && deform.smearPoint(b,p)==p &&
+        same(deform.smearPoint(a,p),r.point(0.18654539421189592f64,-0.2790910096468402f64,0.691727302894052f64)) &&
+        c.len==0f64 && c.dir==up() && e.front==tip && e.len==0.279f64 &&
+        same(deform.smearPoint(e,p),r.point(0.1667726185193419f64,-0.2690342268508227f64,0.6887102680552468f64));
+}
+fn test_fieldhand_drag_has_anchored_tip_and_limited_tail()->Bool {
+    let tip=r.point(0.5f64,0.28f64,0.31f64);
+    let s=deform.smearMap(deform.Smear{..deform.smearDefaults(),dir:r.point(0f64,0.27f64,0.96f64),
+        front:tip,extent:0.118f64,len:0.019f64*0.84f64});
+    let a=deform.smearPoint(s,r.point(0.49f64,0.26f64,0.24f64));
+    let b=deform.smearPoint(s,r.point(0.4f64,0.2f64,0.1f64));
+    return deform.smearPoint(s,tip)==tip && same(a,r.point(0.49f64,0.25800474775146653f64,0.23290576978299204f64)) &&
+        same(b,r.point(0.4f64,0.1956789005923842f64,0.08463609099514378f64));
+}
+
+// combat/flock.js e1d8ce65. Piece 2 sits directly over the source,
+// exercising the deterministic radial fallback.
+fn centers()->List<r.Point> {
+    return [r.point(-0.8f64,0.2f64,0f64),r.point(0.8f64,0.2f64,0f64),
+        r.point(0f64,0.4f64,0f64),r.point(0.24f64,-0.12f64,0.41f64)];
+}
+fn flock()->deform.BurstMap {
+    return deform.burstMap(centers(),Some(r.point(0f64,0.2f64,0f64)),
+        deform.Launch{speed:2.38f64,up:0.82f64,gravity:-5.2f64,drag:2.4f64,shrink:0.20f64,life:0.73f64,vary:0.85f64});
+}
+fn pieceMatches(b:deform.BurstMap,i:u32,t:f64,p:r.Point,scale:f64)->Bool {
+    return deform.piece(b,i,t).fold(fn(q)=>same(q.point,p) && near(q.scale,scale),fn(issue)=>false);
+}
+fn test_flock_sample_and_map_match_the_same_moving_piece_even_after_life()->Bool {
+    let b=flock();
+    let t=0.327f64;
+    let k=0.7601568464560118f64;
+    let edge=r.point(0.29f64,-0.03f64,0.35f64);
+    return pieceMatches(b,0,t,r.point(-1.2443833541053693f64,0.29751314158276776f64,0f64),k) &&
+        pieceMatches(b,1,t,r.point(1.2374760085453627f64,0.3250774770265924f64,0f64),k) &&
+        pieceMatches(b,2,t,r.point(0.2764685858757185f64,0.4222344798908031f64,-0.14334867580777155f64),k) &&
+        pieceMatches(b,3,t,r.point(0.4125395631960711f64,-0.1393844703200987f64,0.7047550871266215f64),k) &&
+        same(deform.burstPoint(b,edge,t),r.point(0.4505474055188717f64,-0.07097035413905767f64,0.6591456763392607f64)) &&
+        pieceMatches(b,2,0.946f64,r.point(0.45590735852659137f64,-1.4316579706539987f64,-0.2363874938224787f64),0.2f64);
+}
+fn test_default_burst_uses_centroid_and_random_access_tracks()->Bool {
+    let b=deform.burstMap(centers(),None,deform.burstDefaults());
+    let t=0.421f64;
+    let k=0.7268362011539596f64;
+    return pieceMatches(b,3,t,r.point(0.40389348703835204f64,-0.23889252335538155f64,0.6899847070238514f64),k) &&
+        pieceMatches(b,0,t,r.point(-1.2416779645447436f64,0.214472638847236f64,-0.05264185042539093f64),k) &&
+        same(deform.burstPoint(b,r.point(0.02f64,0.34f64,-0.06f64),t),
+            r.point(-0.13262876671767587f64,0.2843534003951089f64,-0.2950178854180275f64));
+}
+fn test_burst_frame_tracks_all_independent_pieces_from_one_launch()->Bool {
+    let b=flock();
+    var ok:Bool=true;
+    for t in [-0.1f64,0f64,0.327f64,0.946f64] {
+        let f=deform.burstFrame(b,t);
+        let points=deform.centersAt(b,f);
+        ok=ok && length(points)==4;
+        for i in 0..4 {ok=ok && pieceMatches(b,i,t,points.at_or(i,r.zero()),f.scale);}
+    }
+    return ok && deform.centersAt(b,deform.burstFrame(b,0f64))==centers();
+}
+fn test_piece_failures_preroll_and_nearest_tie()->Bool {
+    let b=deform.burstMap([side(),r.scale(side(),-1f64)],None,
+        deform.Launch{..deform.burstDefaults(),drag:0f64,shrink:1f64,vary:0f64,gravity:0f64,up:0f64});
+    let nan=f64_from_bits(9221120237041090560);
+    return pieceMatches(b,0,-0.3f64,side(),1f64) && deform.burstPoint(b,front(),nan)==front() &&
+        deform.piece(b,0,nan).fold(fn(q)=>false,fn(issue)=>true) &&
+        deform.piece(b,2,0f64).fold(fn(q)=>false,fn(issue)=>true) &&
+        same(deform.burstPoint(b,r.zero(),0.3f64),r.scale(side(),0.48f64));
+}
 fn test_rigid_joint_keeps_socket_offset_and_follows_stretched_center()->Bool {
     let base=r.pivot(m.rot(up(),r.pi()/2f64),up(),r.point(1f64,3f64,0f64));
     let rigid=d.joint(base,up(),up(),up(),4f64,front(),0f64);

@@ -1,0 +1,143 @@
+module StudioPhysicsSolverTests;
+import "../src/physics_solver.ink" as p;
+import "../src/physics_xpbd.ink" as xp;
+import "../src/rig.ink" as r;
+import "../src/geometry_math.ink" as g;
+
+fn test_empty()->Bool {return p.sim(p.empty(),p.defaults()).torn==0;}
+fn test_fall()->Bool {
+    let s=p.sim(p.Net{..p.empty(),points:[p.point(r.zero(),1f64,0f64)]},p.defaults());
+    let q=p.step(s,0.3f64,1f64,p.idle());
+    return q.motion.positions.at_or(0,r.zero()).y== -0.006295719183981419f64 &&
+        q.motion.velocities.at_or(0,r.zero()).y== -0.3228829801082611f64;
+}
+fn ramp(point:r.Point)->f64 {return point.y-0.22f64*point.x+0.07f64*point.z;}
+fn onRamp(s:p.Simulation,d:p.Drive)->p.Simulation {return p.stepField(s,0.5f64,1.6f64,d,fn(point)=>ramp(point));}
+fn test_sdf_predicts_normal_and_friction_before_recovering_speed()->Bool {
+    let options=p.Options{..p.defaults(),substeps:2,damp:0.7f64,field:true,friction:0.6f64,thick:0.04f64};
+    let nodes=[p.point(r.point(0.3f64,0.01f64,0.1f64),1f64,0.03f64),p.point(r.point(0.3f64,1f64,0.1f64),1f64,0.03f64)];
+    let s=p.sim(p.Net{..p.empty(),points:nodes},options);
+    let force=r.point(2f64,0f64,-1f64);
+    let d=p.Drive{..p.idle(),forces:[force,force]};
+    let next=onRamp(s,d);
+    return next.near==[0] &&
+        next.motion.positions.at_or(0,r.zero())==r.point(0.2900680601596832f64,0.12615646421909332f64,0.10297881066799164f64) &&
+        next.motion.velocities.at_or(0,r.zero())==r.point(-0.6292498111724854f64,7.130826950073242f64,0.1953953504562378f64) &&
+        next.motion.positions.at_or(1,r.zero())==r.point(0.3016602098941803f64,0.9919592142105103f64,0.09916988760232925f64);
+}
+
+// ks-xpbd.js @ ee23e527. Four 30 Hz frames with three substeps, two
+// moving faces, a gust, a moving pin, variable rest length and two
+// sequential sphere contacts. The last projection is a sliding floor.
+fn panel()->p.Simulation {
+    let points=[p.point(r.point(0f64,0.2f64,0f64),1f64,0.014f64),
+        p.point(r.point(0.28f64,0.04f64,0.01f64),1.3f64,0.02f64),
+        p.Point{..p.point(r.point(0.43f64,-0.31f64,-0.02f64),1.9f64,0.032f64),drag:3.6f64},
+        p.point(r.point(0.25f64,-0.28f64,0.03f64),0.65f64,0.038f64)];
+    let links=[p.join(points,0,1,0.00012f64,0f64),p.join(points,1,2,0.00002f64,0f64),
+        p.link(2,3,0.18f64,0.00008f64,0f64),p.join(points,3,0,0.002f64,0f64)];
+    let net=p.Net{points:points,links:links,pins:[p.pin(0,r.zero())],ties:[p.tie(1,r.zero(),0.0012f64)],
+        faces:[p.face(0,1,3,0.93f64),p.face(1,2,3,1.28f64)]};
+    return p.sim(net,p.Options{..p.defaults(),gravity:r.point(0f64,-7.3f64,0.04f64),damp:4.1f64,
+        substeps:3,fixed:true,substepPins:true,friction:0.37f64});
+}
+fn lineLengths(links:List<p.Link>,t:f64)->List<f64> {
+    return links.map_indexed(fn(i)=>fn(l)=>if i==2 {0.18f64+0.03f64*t} else {l.rest});
+}
+fn drive(s:p.Simulation,t:f64)->p.Drive {
+    let forces=s.net.points.map_indexed(fn(i)=>fn(o)=>r.point(f64_from_u32(i)*0.12f64,-0.26f64*t,0.25f64));
+    let spheres=[p.Sphere{center:r.point(0.21f64,-0.18f64,0.09f64),radius:0.145f64},
+        p.Sphere{center:r.point(0.39f64,-0.23f64,-0.07f64),radius:0.095f64}];
+    let air=p.Wind{base:r.point(0.42f64,0f64,0.19f64),gust:true,strength:0.52f64,turn:0.18f64,freq:0.32f64,scale:0.88f64};
+    return p.Drive{pins:[r.point(0.02f64*t,0.2f64-0.01f64*t,0f64)],
+        ties:[r.point(0.32f64,0.051f64*t,0.008f64)],lengths:lineLengths(s.net.links,t),forces:forces,spheres:spheres,wind:[air]};
+}
+fn slide(p0:r.Point,prev:r.Point)->r.Point {
+    if p0.y>= -0.34f64 {return p0;}
+    return r.point(p0.x+0.74f64*(prev.x-p0.x),-0.34f64,p0.z);
+}
+fn project(b:p.Batch)->List<r.Point> {
+    return b.positions.map_indexed(fn(i)=>fn(q)=>if i==0 {q} else {slide(q,b.previous.at_or(i,q))});
+}
+fn frame(s:p.Simulation,i:u32)->p.Simulation {
+    let out=p.stepWith(s,1f64/30f64,f64_from_u32(i)/30f64,3,fn(m,t)=>drive(s,t),fn(b)=>project(b));
+    return out.fold(fn(q)=>q,fn(e)=>s);
+}
+fn test_gust_faces_drag_actuator_and_moving_anchors()->Bool {
+    let first=frame(panel(),1);
+    let last=frame(frame(frame(first,2),3),4);
+    let x=last.motion.positions;
+    let v=last.motion.velocities;
+    return first.motion.positions.at_or(3,r.zero())==r.point(0.2708311378955841f64,-0.3400000035762787f64,-0.03657413646578789f64) &&
+        first.motion.velocities.at_or(3,r.zero())==r.point(0.10658025741577148f64,0f64,-1.8464328050613403f64) &&
+        x.at_or(1,r.zero())==r.point(0.2856189012527466f64,0.0236493069678545f64,0.007234171032905579f64) &&
+        x.at_or(2,r.zero())==r.point(0.3989585041999817f64,-0.3377344608306885f64,-0.0018996887374669313f64) &&
+        x.at_or(3,r.zero())==r.point(0.2825116813182831f64,-0.2920226454734802f64,-0.13931067287921906f64) &&
+        v.at_or(0,r.zero())==r.point(0.019999995827674866f64,-0.010000616312026978f64,0f64) &&
+        v.at_or(2,r.zero())==r.point(-0.2205204963684082f64,0.05357176065444946f64,-0.4605737328529358f64);
+}
+fn x(v:f64)->r.Point {return r.point(v,0f64,0f64);}
+fn tether(sub:Bool)->p.Simulation {
+    let points=[p.point(x(0f64),1f64,0f64),p.point(x(1f64),1f64,0f64),p.point(x(2f64),1f64,0f64)];
+    let links=[p.link(0,1,1f64,0f64,1.4f64),p.Link{..p.link(1,2,0.2f64,0f64,1.2f64),guards:[0]}];
+    let net=p.Net{..p.empty(),points:points,links:links,pins:[p.pin(0,x(-1f64)),p.pin(1,x(1f64))]};
+    return p.sim(net,p.Options{..p.defaults(),substeps:1,substepPins:sub,gravity:r.zero()});
+}
+fn test_tear_guards_see_new_breaks_before_the_next_link()->Bool {
+    let moving=p.step(tether(true),0.01f64,0.01f64,p.idle());
+    let fixed=p.step(tether(false),0.01f64,0.01f64,p.idle());
+    return moving.torn==1 && moving.motion.broken==[true,false] &&
+        moving.tears==[p.Tear{index:0,ratio:2f64}] && fixed.motion.broken==[false,true] &&
+        fixed.tears==[p.Tear{index:1,ratio:5f64}] &&
+        p.breakLink(moving,0,19f64)==moving;
+}
+fn test_cut_tests_endpoints_once_and_preserves_ids_on_append()->Bool {
+    let base=tether(true);
+    let both=p.sim(p.append(base.net,base.net),p.defaults());
+    let shared=p.cut(both,x(0.5f64),0.5f64);
+    let cut=p.cut(shared,x(1f64),0.01f64);
+    let marked=both.net.links.at_or(3,p.link(0,0,0f64,0f64,0f64));
+    return marked.a==4 && marked.b==5 && marked.guards==[2] &&
+        shared.torn==0 && cut.torn==4 && p.cut(cut,x(1f64),1f64)==cut;
+}
+fn failed(q:Result<p.Simulation,String>)->Bool {return q.fold(fn(s)=>false,fn(e)=>true);}
+fn test_restore_is_atomic_and_reset_preserves_tears()->Bool {
+    let fresh=tether(true);
+    let old=p.step(fresh,0.01f64,0.01f64,p.idle());
+    let restored=p.restoreMotion(fresh,old.motion).fold(fn(q)=>q,fn(e)=>fresh);
+    let reset=p.resetPose(restored,fresh.motion.positions).fold(fn(q)=>q,fn(e)=>fresh);
+    let inf=f64_from_bits(9218868437227405312);
+    return restored.motion==old.motion && restored.previous==old.motion.positions && restored.torn==1 &&
+        reset.motion.velocities==fresh.motion.velocities && reset.motion.broken==[true,false] && reset.age==99 &&
+        failed(p.restoreMotion(old,p.Motion{..old.motion,broken:[]})) &&
+        failed(p.restoreMotion(old,p.Motion{..old.motion,velocities:[x(0f64),x(inf),x(0f64)]})) &&
+        failed(p.resetPose(old,[x(1f64)])) && failed(p.resetPose(old,[x(1f64),x(2f64),x(inf-inf)]));
+}
+fn invalidCount(s:p.Simulation,seconds:f64)->Bool {
+    return failed(p.stepWith(s,seconds,1f64,0,fn(m,t)=>p.idle(),fn(b)=>b.positions));
+}
+fn test_empty_interval_precedes_substep_validation()->Bool {
+    return !invalidCount(panel(),0f64) && invalidCount(panel(),1f64);
+}
+fn above(s:p.Simulation,height:f64)->p.Simulation {
+    return p.stepField(s,0.01f64,1f64,p.idle(),fn(point)=>point.y-height);
+}
+fn test_sdf_cache_and_reset()->Bool {
+    let s=p.sim(p.Net{..p.empty(),points:[p.point(r.zero(),1f64,0f64)]},
+        p.Options{..p.defaults(),field:true,gravity:r.zero(),substeps:2});
+    var q:p.Simulation=above(s,-1f64);
+    for i in 0..6 {q=above(q,0f64);}
+    let refreshed=above(q,0f64);
+    return q.age==6 && q.motion.positions==[r.zero()] && refreshed.near==[0] &&
+        refreshed.motion.positions.at_or(0,r.zero()).y>0.019f64;
+}
+fn slideContact(up:r.Point)->r.Point {
+    return p.contact(x(0.2f64),r.zero(),0.17f64,0.25f64,up,fn(point)=>point.y);
+}
+fn test_contact_field_fallback_and_tangential_friction()->Bool {
+    let up=r.point(0f64,1f64,0f64);
+    let q=slideContact(up);
+    let zero=p.contactField(r.zero(),0.1f64,0f64,up,fn(point)=>g.len(point)-1f64);
+    return g.dist(q,r.point(0.15f64,0.17f64,0f64))<1e-12f64 &&
+        zero.fold(fn(h)=>h.normal==up && h.point==up,fn(unit)=>false);
+}

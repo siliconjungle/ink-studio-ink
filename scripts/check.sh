@@ -29,3 +29,4 @@ trap 'rm -r -- "$scratch"' EXIT
 OUT=$scratch sh scripts/build.sh --shaders
 "$ink" build-render tests/quad_shadows.ink frame --graphics tests/quad_shadows.ink -o "$scratch/shadow-check"
 "$ink" build-render tests/projected_splats.ink frame --graphics tests/projected_splats.ink -o "$scratch/splat-check"
+"$ink" build-render tests/render_sampling.ink frame --graphics tests/render_sampling.ink -o "$scratch/sampling-check"
