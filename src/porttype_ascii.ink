@@ -9,22 +9,40 @@ fn bit(g:Glyph,i:u32)->u32 {
     let word=if i<24 {g.lo} else {g.hi};
     return word_and(wrapping_shr(word,rem_or(i,24,0)),1);
 }
-fn sample(g:Glyph,c:r.Point)->f64 {
-    var total:f64=0f64;
-    var lit:f64=0f64;
-    for i in 0..768 {
-        let x=f64_from_u32(rem_or(i,24,0))*0.25f64+0.125f64;
-        let y=floor(f64_from_u32(i)/24f64)*0.25f64+0.125f64;
-        let dx=x-c.x;
-        let dy=y-c.y;
-        if dx*dx+dy*dy<=3.0625f64 {
-            total=total+1f64;
-            lit=lit+f64_from_u32(bit(g,n.uint32(floor(y)*6f64+floor(x))));
-        }
-    }
-    return lit/total;
+// The six kza-ascii.js circles sample a 6x8 cell. Accumulate the
+// quarter-pixel samples once per circle, then reuse across all glyphs.
+record Weight {pixel:u32,count:u32,}
+record Stencil {pixels:List<Weight>,total:u32,}
+pub fn circles()->List<r.Point> {
+    return [r.point(1.55f64,1.95f64,0f64),r.point(4.45f64,1.55f64,0f64),
+        r.point(1.55f64,4.25f64,0f64),r.point(4.45f64,3.85f64,0f64),
+        r.point(1.55f64,6.55f64,0f64),r.point(4.45f64,6.15f64,0f64)];
 }
-fn vector(g:Glyph,centers:List<r.Point>)->List<f64> {
+fn radius()->f64 {return 1.75f64;}
+fn stencil(c:r.Point)->Stencil {
+    let limit2=radius()*radius();
+    var pixels:Buffer<Weight>=Buffer.empty();
+    var total:u32=0;
+    for j in 0..48 {
+        let x=f64_from_u32(rem_or(j,6,0))+0.125f64-c.x;
+        let y=f64_from_u32(quot_or(j,6,0))+0.125f64-c.y;
+        var count:u32=0;
+        for i in 0..16 {
+            let dx=x+0.25f64*f64_from_u32(rem_or(i,4,0));
+            let dy=y+0.25f64*f64_from_u32(quot_or(i,4,0));
+            if dx*dx+dy*dy<=limit2 {count=count+1;}
+        }
+        if count>0 {pixels=pixels.push(Weight{pixel:j,count:count});}
+        total=total+count;
+    }
+    return Stencil{pixels:pixels.freeze(),total:total};
+}
+fn sample(g:Glyph,c:Stencil)->f64 {
+    var lit:u32=0;
+    for w in c.pixels {lit=lit+w.count*bit(g,w.pixel);}
+    return f64_from_u32(lit)/f64_from_u32(c.total);
+}
+fn vector(g:Glyph,centers:List<Stencil>)->List<f64> {
     var values:Buffer<f64>=Buffer.empty();
     for center in centers {values=values.push(sample(g,center));}
     var total:f64=0f64;
@@ -56,8 +74,8 @@ fn table(groups:List<List<u32>>,features:List<List<f64>>,count:u32)->List<f64> {
     for indices in groups {
         for row in group(indices,features) {
             for j in 0..4 {
-                data=data.set(offset+j,row.at_or(j,0f64));
-                data=data.set(offset+count*4+j,row.at_or(j+4,0f64));
+                data=data.set(offset+j,m.fround(row.at_or(j,0f64)));
+                data=data.set(offset+count*4+j,m.fround(row.at_or(j+4,0f64)));
             }
             offset=offset+4;
         }
@@ -65,6 +83,7 @@ fn table(groups:List<List<u32>>,features:List<List<f64>>,count:u32)->List<f64> {
     return data.freeze();
 }
 pub fn atlas(centers:List<r.Point>)->Atlas {
+    let weights=centers.map(fn(c)=>stencil(c));
     let codes=font.codes();
     let lo=font.lo();
     let hi=font.hi();
@@ -74,10 +93,10 @@ pub fn atlas(centers:List<r.Point>)->Atlas {
     var id:u32=0;
     for code in codes {
         let g=Glyph{lo:lo.at_or(id,0),hi:hi.at_or(id,0)};
-        features=features.push(vector(g,centers));
+        features=features.push(vector(g,weights));
         let base=wrapping_shr(id,6)*3072+rem_or(id,64,0)*6;
         for j in 0..48 {
-            let row=n.uint32(floor(f64_from_u32(j)/6f64));
+            let row=quot_or(j,6,0);
             pixels=pixels.set(base+row*384+rem_or(j,6,0),bit(g,j)*255);
         }
         id=id+1;
@@ -89,6 +108,18 @@ pub fn atlas(centers:List<r.Point>)->Atlas {
     return Atlas{codes:codes,pixels:pixels.freeze(),table:table(groups,features.freeze(),total),counts:counts,height:h};
 }
 
+// Standard atlas(circles()) extents and [start,count] pairs for
+// ascii, symbols, braille and blocks, in the renderer’s SET order.
+record Layout {width:u32,per:u32,radius:f64,centers:List<r.Point>,sets:List<Vec2<u32>>,columns:u32,}
+pub fn layout(a:Atlas)->Layout {
+    var sets:Buffer<Vec2<u32>>=Buffer.empty();
+    var start:u32=0;
+    for count in a.counts {
+        sets=sets.push(vec2(start,count));
+        start=start+count;
+    }
+    return Layout{width:384,per:64,radius:radius(),centers:circles(),sets:sets.freeze(),columns:start};
+}
 fn lum(c:r.Point)->f64 {return c.x*0.299f64+c.y*0.587f64+c.z*0.114f64;}
 pub fn palette(colors:List<f64>)->List<r.Point> {
     return colors.map(fn(h)=>r.point(n.bit_and(n.right(h,16f64),255f64)/255f64,n.bit_and(n.right(h,8f64),255f64)/255f64,n.bit_and(h,255f64)/255f64));

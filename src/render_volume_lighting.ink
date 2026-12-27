@@ -1,6 +1,7 @@
 module Studio.RenderVolumeLighting;
 
 import "rig.ink" as r;
+import "portsky_order.ink" as sort;
 import "js_math.ink" as math;
 
 // The six packed symmetric covariance entries in a Studio splat are
@@ -72,8 +73,12 @@ fn shift(i:u32)->u32 {return (i & 3)*8;}
 fn value(words:List<u32>,i:u32)->u32 {
     return wrapping_shr(words.at_or(wrapping_shr(i,2),0),shift(i)) & 255;
 }
-fn put(g:Grid,data:Buffer<u32>,q:r.Point)->Buffer<u32> {
-    if !inside(g,q) {return data;}
+record Region {lo:r.Point,hi:r.Point,}
+fn entire(g:Grid)->Region {
+    return Region{lo:r.zero(),hi:r.point(f64_from_u32(g.nx),f64_from_u32(g.ny),f64_from_u32(g.nz))};
+}
+fn put(g:Grid,data:Buffer<u32>,q:r.Point,box:Region)->Buffer<u32> {
+    if q.x<box.lo.x || q.y<box.lo.y || q.z<box.lo.z || q.x>=box.hi.x || q.y>=box.hi.y || q.z>=box.hi.z {return data;}
     let x=uint(floor(q.x));
     let y=uint(floor(q.y));
     let z=uint(floor(q.z));
@@ -90,8 +95,11 @@ fn put(g:Grid,data:Buffer<u32>,q:r.Point)->Buffer<u32> {
 // The longest covariance column spreads broad splats across neighbouring
 // cells. Ties are resolved Y before Z before X, as in Studio's deposit.
 pub fn deposit(g:Grid,data:Buffer<u32>,p:r.Point,c:r.Matrix)->Buffer<u32> {
+    return depositWithin(g,data,p,c,entire(g));
+}
+fn depositWithin(g:Grid,data:Buffer<u32>,p:r.Point,c:r.Matrix,box:Region)->Buffer<u32> {
     let q=cellSpace(g,p);
-    let one=put(g,data,q);
+    let one=put(g,data,q,box);
     let sx=sqrt(r.max(0f64,c.x.x));
     let sy=sqrt(r.max(0f64,c.y.y));
     let sz=sqrt(r.max(0f64,c.z.z));
@@ -105,8 +113,8 @@ pub fn deposit(g:Grid,data:Buffer<u32>,p:r.Point,c:r.Matrix)->Buffer<u32> {
         let step=f64_from_u32(i+1);
         if step<=count {
             let offset=r.scale(dir,step/count);
-            next=put(g,next,r.add(q,offset));
-            next=put(g,next,r.sub(q,offset));
+            next=put(g,next,r.add(q,offset),box);
+            next=put(g,next,r.sub(q,offset),box);
         }
     }
     return next;
@@ -596,6 +604,24 @@ graphics {
         if levels>0.0 {alpha=floor(alpha*levels+0.5+(threshold-0.5)*0.6)/levels;}
         return dim+a.xyz*(alpha/lum);
     }
+    // Air is depth tested against the resolved solids, then blended
+    // far-to-near with ONE, ONE_MINUS_SRC_ALPHA on both attachments.
+    fn volumeAirAlpha(alpha:f32,g:f32,depth:f32,solidDepth:f32)->f32 {
+        let a=select(min(0.99,g),0.99*smoothstep(0.38,0.62,g),alpha>=1.0);
+        if a<0.004 || depth>solidDepth+0.0004 {return 0.0;}
+        return a;
+    }
+    fn volumeAirLit(aux:Vec4<f32>,cutoff:f32,threshold:f32)->Bool {
+        return aux.z/max(aux.w,0.0001)>cutoff+(threshold-0.5)*0.3;
+    }
+    fn volumeMistInterval(origin:Vec3<f32>,dir:Vec3<f32>,bounds:Vec4<f32>,limit:f32)->Vec2<f32> {
+        let delta=origin-bounds.xyz;
+        let b=dot(delta,dir);
+        let disc=b*b-dot(delta,delta)+bounds.w*bounds.w;
+        if disc<=0.0 {return Vec2<f32>(0.0);}
+        let span=sqrt(disc);
+        return Vec2<f32>(max(-b-span,0.0),min(-b+span,limit));
+    }
     fn volumeAirCoverage(alpha:f32,levels:f32,most:f32,threshold:f32,blend:Bool)->f32 {
         if alpha<=0.004 {return 0.0;}
         var q=min(alpha,most);
@@ -604,4 +630,380 @@ graphics {
         if q>threshold {return 1.0;}
         return 0.0;
     }
+}
+
+// Retained volumeLighting.create. Identity tokens stand for the world
+// and its light object; zero light means no lighting. Receiver and caster
+// runs are half open, in authored splat order.
+record Run {first:u32,end:u32,}
+record Binding {a:u32,b:u32,weight:f64,}
+record Scene {world:u64,light:u64,dabs:List<Caster>,bindings:List<Binding>,bones:List<r.Transform>,normals:List<r.Point>,}
+record Options {
+    grid:Option<Grid>,cast:List<Run>,skip:List<Run>,contact:List<Run>,shadow:List<Run>,air:List<Run>,
+    sway:f64,every:u32,refresh:u32,reach:f64,strength:f64,steps:f64,
+}
+record Disabled {contact:Bool,shadows:Bool,air:Bool,mist:Bool,}
+record Lighting {
+    world:u64,light:u64,options:Options,base:List<u32>,volume:Option<Field>,moving:List<u32>,box:Region,
+    receivers:Run,band:Window,tick:u32,airIds:List<u32>,normals:List<u32>,width:u32,height:u32,released:Bool,
+}
+pub fn enabled()->Disabled {return Disabled{contact:false,shadows:false,air:false,mist:false};}
+pub fn defaults(count:u32)->Options {
+    let all=[Run{first:0,end:count}];
+    return Options{grid:None,cast:all,skip:[],contact:[],shadow:all,air:[],sway:0.5f64,every:6,refresh:6,
+        reach:0.36f64,strength:0.48f64,steps:3f64};
+}
+fn noBand()->Window {return Window{first:0,end:0,next:0};}
+fn noBox()->Region {return Region{lo:r.zero(),hi:r.zero()};}
+pub fn create()->Lighting {
+    return Lighting{world:0,light:0,options:defaults(0),base:[],volume:None,moving:[],box:noBox(),
+        receivers:Run{first:0,end:0},band:noBand(),tick:0,airIds:[],normals:[],width:0,height:0,released:false};
+}
+pub fn active(s:Lighting,w:Scene)->Bool {return !s.released && w.light!=0 && s.world==w.world;}
+pub fn dispose(s:Lighting)->Lighting {return Lighting{..create(),released:true};}
+pub fn input(s:Lighting,width:u32,height:u32)->Lighting {
+    if s.released || (s.width==width && s.height==height) {return s;}
+    return Lighting{..s,width:width,height:height};
+}
+fn inRuns(runs:List<Run>,i:u32)->Bool {
+    return foldl(runs,false,fn(run)=>fn(found)=>found || (i>=run.first && i<run.end));
+}
+fn receiverSpan(n:u32,o:Options,off:Disabled)->Run {
+    let contactRuns:List<Run>=if off.contact {[]} else {o.contact};
+    let shadowRuns:List<Run>=if off.shadows {[]} else {o.shadow};
+    var a:u32=n;
+    var b:u32=0;
+    for run in contactRuns.concat(shadowRuns) {
+        if run.first<a {a=run.first;}
+        if run.end>b {b=run.end;}
+    }
+    return Run{first:a,end:b};
+}
+fn ids(runs:List<Run>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    for run in runs {
+        if run.end>run.first {
+            out=repeat_until(run.end-run.first,out,fn(v)=>false,fn(i)=>fn(v)=>v.push(run.first+i));
+        }
+    }
+    return out.freeze();
+}
+fn blankCaster()->Caster {return Caster{position:r.zero(),cov:r.identity(),alpha:0f64,tag:0};}
+fn lower(a:r.Point,b:r.Point)->r.Point {return r.point(r.min(a.x,b.x),r.min(a.y,b.y),r.min(a.z,b.z));}
+fn upper(a:r.Point,b:r.Point)->r.Point {return r.point(r.max(a.x,b.x),r.max(a.y,b.y),r.max(a.z,b.z));}
+fn movingBox(g:Grid,dabs:List<Caster>,moving:List<u32>,sway:f64)->Region {
+    if length(moving)==0 {return noBox();}
+    let big=r.point(1e9f64,1e9f64,1e9f64);
+    var lo:r.Point=big;
+    var hi:r.Point=r.scale(big,-1f64);
+    for i in moving {
+        let d=r.sub(dabs.at_or(i,blankCaster()).position,g.origin);
+        let q=r.point(d.x/g.cell,d.y/g.cell,d.z/g.cell);
+        lo=lower(lo,q);
+        hi=upper(hi,q);
+    }
+    let pad=ceil(choose(sway==0f64,0.5f64,sway)/g.cell);
+    let start=r.sub(floored(lo),r.point(pad,pad,pad));
+    let end=r.add(r.point(ceil(hi.x),ceil(hi.y),ceil(hi.z)),r.point(pad+1f64,pad+1f64,pad+1f64));
+    return Region{lo:upper(r.zero(),start),hi:lower(end,entire(g).hi)};
+}
+fn posed(w:Scene,i:u32,p:r.Point)->r.Point {
+    if length(w.bones)==0 {return p;}
+    let binding=w.bindings.at_or(i,Binding{a:0,b:0,weight:0f64});
+    let identity=r.Transform{axes:r.identity(),offset:r.zero()};
+    let a=r.place(w.bones.at_or(binding.a,identity),p);
+    if binding.weight<=0f64 {return a;}
+    let b=r.place(w.bones.at_or(binding.b,identity),p);
+    return offset(a,r.sub(b,a),binding.weight);
+}
+// Only the padded subvolume is uploaded in the source. Clip all moving
+// deposits to that box, retaining the original covariance at the new center.
+fn live(s:Lighting,w:Scene,g:Grid)->Field {
+    var data:Buffer<u32>=Buffer.empty();
+    for word in s.base {data=data.push(word);}
+    for i in s.moving {
+        let d=w.dabs.at_or(i,blankCaster());
+        data=depositWithin(g,data,posed(w,i,d.position),d.cov,s.box);
+    }
+    return finish(g,data);
+}
+fn loadField(s:Lighting,w:Scene,g:Grid,off:Disabled)->Lighting {
+    let o=s.options;
+    var moving:Buffer<u32>=Buffer.empty();
+    var data:Buffer<u32>=empty(g);
+    var i:u32=0;
+    for d in w.dabs {
+        let kind=casterKind(d);
+        if kind!=0 && inRuns(o.cast,i) && !inRuns(o.skip,i) {
+            if kind==2 {moving=moving.push(i);}
+            else {data=deposit(g,data,d.position,d.cov);}
+        }
+        i=i+1;
+    }
+    let slots=moving.freeze();
+    let receivers=receiverSpan(length(w.dabs),o,off);
+    if length(slots)==0 {return Lighting{..s,receivers:receivers,volume:Some(finish(g,data))};}
+    let next=Lighting{..s,receivers:receivers,base:data.freeze(),moving:slots,box:movingBox(g,w.dabs,slots,o.sway)};
+    return Lighting{..next,volume:Some(live(next,w,g))};
+}
+pub fn load(s:Lighting,w:Scene,o:Options,off:Disabled)->Lighting {
+    if s.released {return s;}
+    let fresh=Lighting{..create(),world:w.world,light:w.light,width:s.width,height:s.height};
+    if w.light==0 {return fresh;}
+    let count=length(w.dabs);
+    let normals:List<u32>=if length(w.normals)>=count {w.normals.take(count).map(fn(n)=>normalWord(n))} else {[]};
+    let ready=Lighting{..fresh,options:o,airIds:ids(o.air),normals:normals};
+    return o.grid.fold(fn(g)=>loadField(ready,w,g,off),fn(u)=>ready);
+}
+fn advance(s:Lighting,w:Scene,field:Field,loaded:Bool)->Lighting {
+    let every=choose(s.options.every==0,6,s.options.every);
+    let move= !loaded && length(s.moving)>0 && length(w.bones)>0 && rem_or(s.tick,every,0)==0;
+    let band=refreshRows(length(w.dabs),s.receivers.first,s.receivers.end,s.band.next,s.tick>0,s.options.refresh);
+    let next=if move {live(s,w,field.grid)} else {field};
+    return Lighting{..s,tick:s.tick+1,volume:Some(next),band:band};
+}
+pub fn prepare(s:Lighting,w:Scene,o:Options,off:Disabled)->Lighting {
+    if s.released {return s;}
+    let loaded=s.world!=w.world || s.light!=w.light;
+    let ready=if loaded {load(s,w,o,off)} else {s};
+    return ready.volume.fold(fn(field)=>advance(ready,w,field,loaded),fn(u)=>ready);
+}
+
+record Units {volume:u32,normal:u32,air:u32,}
+pub fn setup()->Units {return Units{volume:17,normal:18,air:19};}
+record AirPass {next:Lighting,draw:Bool,order:List<u32>,}
+fn airOn(s:Lighting,off:Disabled)->Bool {return !off.air && length(s.airIds)>0;}
+pub fn wants(s:Lighting,w:Scene,off:Disabled,mists:List<Mist>)->Bool {
+    return active(s,w) && (airOn(s,off) || (!off.mist && length(mists)>0));
+}
+// Off-screen rows keep their authored positions in ids but are not drawn.
+// Depth is narrowed before sorting; equal keys retain run order.
+pub fn drawAir(s:Lighting,w:Scene,off:Disabled,viewZ:r.Point,translation:f64,width:u32,height:u32)->AirPass {
+    if !active(s,w) || !airOn(s,off) {return AirPass{next:s,draw:false,order:[]};}
+    var depth:Buffer<f64>=Buffer.empty();
+    var visibleIds:Buffer<u32>=Buffer.empty();
+    for id in s.airIds {
+        let d=w.dabs.at_or(id,blankCaster());
+        if d.alpha>0f64 && d.position.y>= -30f64 {
+            visibleIds=visibleIds.push(id);
+            depth=depth.push(math.fround(r.dot(viewZ,d.position)+translation));
+        }
+    }
+    let kept=visibleIds.freeze();
+    let sorted=sort.sortedIndices(depth.freeze(),kept.map_indexed(fn(i)=>fn(v)=>i));
+    return AirPass{next:input(s,width,height),draw:true,order:sorted.map(fn(i)=>kept.at_or(i,0))};
+}
+fn swatch(w:u32)->r.Point {
+    return r.point(f64_from_u32(wrapping_shr(w,16)&255)/255f64,f64_from_u32(wrapping_shr(w,8)&255)/255f64,
+        f64_from_u32(w&255)/255f64);
+}
+fn familyHue(c:r.Point)->f64 {
+    let hi=r.max(c.x,r.max(c.y,c.z));
+    let d=hi-r.min(c.x,r.min(c.y,c.z));
+    if d<0.04f64 {return -1f64;}
+    if hi==c.x {
+        let h=(c.y-c.z)/d+6f64;
+        return (h-6f64*floor(h/6f64))*60f64;
+    }
+    return if hi==c.y {((c.z-c.x)/d+2f64)*60f64} else {((c.x-c.y)/d+4f64)*60f64};
+}
+record Tone {hue:f64,lum:f64,}
+fn tone(c:r.Point)->Tone {return Tone{hue:familyHue(c),lum:r.dot(c,r.point(0.299f64,0.587f64,0.114f64))};}
+fn distanceHue(a:f64,b:f64)->f64 {
+    if a<0f64 || b<0f64 {return choose(a<0f64 && b<0f64,0f64,99f64);}
+    let h=b-a+540f64;
+    return math.abs(h-floor(h/360f64)*360f64-180f64);
+}
+fn darkerIndex(colors:List<Tone>,i:u32)->u32 {
+    if i>=length(colors) {return i;}
+    let c=colors.at_or(i,Tone{hue:0f64,lum:0f64});
+    var score:f64=1e9f64;
+    var best:u32=i;
+    var j:u32=0;
+    for q in colors {
+        let delta=c.lum-q.lum;
+        let h=distanceHue(c.hue,q.hue);
+        let value=delta+h/300f64;
+        if j!=0 && delta>=0.03f64 && h<=40f64 && value<score {score=value;best=j;}
+        j=j+1;
+    }
+    return best;
+}
+pub fn darker(palette:List<u32>)->List<u32> {
+    let colors=palette.take(64).map(fn(w)=>tone(swatch(w)));
+    return buffer_fill(64,0).freeze().map_indexed(fn(i)=>fn(v)=>darkerIndex(colors,i));
+}
+pub fn lampSource(position:r.Point,reach:f64,power:f64)->Lamp {
+    return Lamp{position:position,reach:reach,power:power,radius:0.2f64,shadow:1f64,clearance:0.3f64};
+}
+// An explicitly empty dynamic list also overrides animation lamps.
+// Mist uses the unmodified animation list, independently of this choice.
+pub fn lampsOf(dynamic:Option<List<Lamp>>,animation:List<Lamp>)->List<Lamp> {
+    return dynamic.fold(fn(v)=>v,fn(u)=>animation).take(8);
+}
+record Pass {cache:Bool,reach:f64,strength:f64,steps:f64,contact:List<Run>,shadow:List<Run>,lamps:List<Lamp>,fdn:List<u32>,}
+pub fn begin(s:Lighting,w:Scene,off:Disabled,lamps:List<Lamp>,palette:List<u32>)->Pass {
+    let on=active(s,w) && w.light==s.light;
+    let cache=on && s.receivers.first<s.receivers.end;
+    let o=s.options;
+    let contactOn=cache && !off.contact && length(o.contact)>0;
+    let lights=lamps.take(8).map(fn(l)=>if off.shadows || length(o.shadow)==0 {Lamp{..l,shadow:0f64}} else {l});
+    return Pass{cache:cache,reach:if contactOn {choose(o.reach==0f64,0.36f64,o.reach)} else {0f64},
+        strength:choose(contactOn,o.strength,0f64),steps:if contactOn {choose(o.steps==0f64,3f64,o.steps)} else {0f64},
+        contact:o.contact.take(2),shadow:o.shadow.take(2),lamps:lights,fdn:if on {darker(palette)} else {[]}};
+}
+fn bakeReceiver(field:Field,d:Caster,n:r.Point,i:u32,pass:Pass)->u32 {
+    let reach=choose(inRuns(pass.contact,i),pass.reach,0f64);
+    let shadow=inRuns(pass.shadow,i);
+    let a=if shadow {pass.lamps.at_or(0,unlit())} else {unlit()};
+    let b=if shadow {pass.lamps.at_or(1,unlit())} else {unlit()};
+    return cacheWord(bake(field,d.position,normal(d.cov,n),reach,a,b));
+}
+// Only rewrite the scissored band. Outside it the previous RGBA8 value
+// survives until that row's turn in the refresh cycle.
+pub fn refresh(s:Lighting,w:Scene,pass:Pass,i:u32,previous:u32)->u32 {
+    let row=wrapping_shr(i,9);
+    if !pass.cache || row<s.band.first || row>=s.band.end {return previous;}
+    if i>=length(w.dabs) {return 0xffffff00;}
+    let n=if i<length(s.normals) {decodeNormal(s.normals.at_or(i,0))} else {r.zero()};
+    return s.volume.fold(fn(field)=>bakeReceiver(field,w.dabs.at_or(i,blankCaster()),n,i,pass),fn(u)=>previous);
+}
+
+// Composite inputs. Mist lights come from the animation list, independent
+// of the dynamic lamps used by the cache. A missing tint is warm white;
+// an explicit None suppresses the corresponding lamp.
+record Fog {volumes:List<Mist>,colors:List<Option<r.Point>>,steps:u32,levels:f64,dim:f64,gain:f64,reach:f64,lampGain:f64,}
+record Glow {light:Lamp,color:r.Point,}
+record Clouds {mists:List<Mist>,lamps:List<Glow>,center:r.Point,radius:f64,steps:u32,levels:f64,dim:f64,gain:f64,}
+record Camera {eye:r.Point,view:r.Matrix,ortho:Bool,x:f64,y:f64,near:f64,far:f64,}
+record Ray {origin:r.Point,dir:r.Point,first:f64,end:f64,}
+record Air {levels:f64,most:f64,lit:f64,blend:Bool,palette:List<r.Point>,grade:List<r.Point>,bright:List<r.Point>,}
+record Pixel {x:u32,y:u32,depth:f64,base:r.Point,air:r.Point,alpha:f64,auxBlue:f64,auxAlpha:f64,}
+pub fn mist(center:r.Point,extent:r.Point)->Mist {
+    return Mist{center:center,extent:extent,density:0.3f64,grain:0.7f64};
+}
+pub fn fog(volumes:List<Mist>)->Fog {
+    return Fog{volumes:volumes,colors:[],steps:14,levels:5f64,dim:0.25f64,gain:1f64,reach:1f64,lampGain:1f64};
+}
+fn uniform(p:r.Point)->r.Point {return r.point(math.fround(p.x),math.fround(p.y),math.fround(p.z));}
+fn glow(l:Lamp,tint:r.Point,m:Fog)->Glow {
+    let reach=l.reach*choose(m.reach==0f64,1f64,m.reach);
+    let lamp=Lamp{..l,position:uniform(l.position),reach:math.fround(reach),power:1f64};
+    return Glow{light:lamp,color:uniform(r.scale(tint,l.power*m.lampGain))};
+}
+fn lampsForFog(m:Fog,lights:List<Lamp>)->List<Glow> {
+    var rows:Buffer<Glow>=Buffer.empty();
+    var i:u32=0;
+    var count:u32=0;
+    let warm=r.point(1f64,0.62f64,0.25f64);
+    for l in lights {
+        let c=m.colors.at_or(i,Some(warm));
+        if count<4 && c.fold(fn(v)=>true,fn(u)=>false) {
+            rows=rows.push(glow(l,c.fold(fn(v)=>v,fn(u)=>warm),m));
+            count=count+1;
+        }
+        i=i+1;
+    }
+    return rows.freeze();
+}
+fn mistUniform(v:Mist)->Mist {
+    return Mist{center:uniform(v.center),extent:uniform(v.extent),density:math.fround(v.density),grain:math.fround(v.grain)};
+}
+pub fn clouds(m:Fog,lights:List<Lamp>)->Clouds {
+    let volumes=m.volumes.take(4);
+    let big=r.point(1e9f64,1e9f64,1e9f64);
+    let lo=foldl(volumes,big,fn(v)=>fn(p)=>lower(p,r.sub(v.center,v.extent)));
+    let hi=foldl(volumes,r.scale(big,-1f64),fn(v)=>fn(p)=>upper(p,r.add(v.center,v.extent)));
+    let steps=if m.steps==0 {14} else {choose(m.steps<4,4,choose(m.steps>32,32,m.steps))};
+    let radius=if length(volumes)==0 {0f64} else {0.5f64*r.magnitude(r.sub(hi,lo))};
+    return Clouds{mists:volumes.map(fn(v)=>mistUniform(v)),lamps:lampsForFog(m,lights),
+        center:r.scale(r.add(lo,hi),0.5f64),radius:radius,steps:steps,levels:m.levels,dim:m.dim,gain:m.gain};
+}
+pub fn mistRay(c:Camera,m:Clouds,u:f64,v:f64,depth:f64)->Ray {
+    let x=(2f64*u-1f64)*c.x;
+    let y=(2f64*v-1f64)*c.y;
+    let rv=if c.ortho {r.point(0f64,0f64,-1f64)} else {r.unit(r.point(x,y,-1f64))};
+    let view=r.transpose(c.view);
+    let dir=r.apply(view,rv);
+    let eye=if c.ortho {r.add(c.eye,r.apply(view,r.point(x,y,0f64)))} else {c.eye};
+    let stop=if depth>=0.999f64 {1e4f64} else {(c.near+depth*(c.far-c.near))/r.max(-rv.z,0.05f64)};
+    let oc=r.sub(eye,m.center);
+    let b=r.dot(oc,dir);
+    let disc=b*b-r.dot(oc,oc)+m.radius*m.radius;
+    if disc<=0f64 {return Ray{origin:eye,dir:dir,first:0f64,end:0f64};}
+    return Ray{origin:eye,dir:dir,first:r.max(-b-sqrt(disc),0f64),end:r.min(-b+sqrt(disc),stop)};
+}
+fn shine(field:Option<Field>,p:r.Point,l:Glow,th:f64)->r.Point {
+    if r.magnitude(r.sub(l.light.position,p))>=l.light.reach {return r.zero();}
+    let vis=field.fold(fn(f)=>visible(f,p,l.light.position,th),fn(u)=>1f64);
+    return mistLamp(p,l.light,l.color,vis);
+}
+fn scatterAt(field:Option<Field>,m:Clouds,a:Scatter,p:r.Point,dt:f64,time:f64,th:f64)->Scatter {
+    let density=foldl(m.mists,0f64,fn(v)=>fn(d)=>d+mistDensity(p,v,time));
+    if density<=0f64 {return a;}
+    let light=foldl(m.lamps,r.zero(),fn(l)=>fn(sum)=>r.add(sum,shine(field,p,l,th)));
+    return mistStep(a,light,density,dt,m.dim);
+}
+pub fn march(field:Option<Field>,ray:Ray,m:Clouds,time:f64,th:f64,base:r.Point)->r.Point {
+    if length(m.mists)==0 || length(m.lamps)==0 || ray.end<=ray.first {return base;}
+    let dt=(ray.end-ray.first)/f64_from_u32(m.steps);
+    var a:Scatter=Scatter{rgb:r.zero(),transmission:1f64};
+    for i in 0..32 {
+        if i<m.steps {
+            let p=offset(ray.origin,ray.dir,ray.first+(f64_from_u32(i)+th)*dt);
+            a=scatterAt(field,m,a,p,dt,time,th);
+        }
+    }
+    return mistColor(base,a,m.gain,m.levels,th);
+}
+pub fn air(palette:List<u32>,grade:List<r.Point>,lit:List<r.Point>)->Air {
+    let colors=palette.take(64).map(fn(w)=>uniform(swatch(w)));
+    return Air{levels:6f64,most:0.9f64,lit:0.3f64,blend:false,palette:colors,grade:grade,bright:lit};
+}
+fn closest(colors:List<r.Point>,p:r.Point)->u32 {
+    var distance:f64=1e9f64;
+    var best:u32=0;
+    var i:u32=0;
+    for c in colors {
+        let d=r.sub(c,p);
+        let score=0.30f64*d.x*d.x+0.55f64*d.y*d.y+0.15f64*d.z*d.z;
+        if score<distance {distance=score;best=i;}
+        i=i+1;
+    }
+    return best;
+}
+// Fragment input is the dab's opacity and its sampled Gaussian value.
+// As in the renderer, a solid ember has a smooth but narrow edge.
+pub fn airAlpha(alpha:f64,g:f64,depth:f64,solidDepth:f64)->f64 {
+    let a=if alpha>=1f64 {0.99f64*r.smooth((g-0.38f64)/0.24f64)} else {r.min(0.99f64,g)};
+    return choose(a<0.004f64 || depth>solidDepth+0.0004f64,0f64,a);
+}
+fn rgba8(x:f64)->f64 {return f64_from_u32(unorm(x))/255f64;}
+pub fn airOver(p:Pixel,color:r.Point,lit:f64,a:f64)->Pixel {
+    if a<=0f64 {return p;}
+    let c=r.add(r.scale(color,a),r.scale(p.air,1f64-a));
+    return Pixel{..p,air:r.point(rgba8(c.x),rgba8(c.y),rgba8(c.z)),alpha:rgba8(a+(1f64-a)*p.alpha),
+        auxBlue:rgba8(lit*a+(1f64-a)*p.auxBlue),auxAlpha:rgba8(a+(1f64-a)*p.auxAlpha)};
+}
+pub fn compositeAir(a:Air,p:Pixel,base:r.Point,th:f64)->r.Point {
+    let amount=airCoverage(p.alpha,a.levels,a.most,th,a.blend);
+    if amount<=0f64 {return base;}
+    let i=closest(a.palette,r.scale(p.air,1f64/p.alpha));
+    let lit=p.auxBlue/r.max(p.auxAlpha,0.0001f64)>a.lit+(th-0.5f64)*0.3f64;
+    let colors=if length(a.grade)==0 {a.palette} else {if lit && length(a.bright)>0 {a.bright} else {a.grade}};
+    let color=colors.at_or(i,r.zero());
+    return if amount==1f64 {color} else {offset(base,r.sub(color,base),amount)};
+}
+// finish(grid, fine) finalizes R8 data. This is the separate final pass
+// over the completed picture, with air in front of the lit mist.
+pub fn composite(s:Lighting,off:Disabled,cam:Camera,m:Clouds,a:Air,time:f64,p:Pixel)->r.Point {
+    if s.light==0 || p.x>=s.width || p.y>=s.height {return p.base;}
+    let th=bayer(p.x,p.y);
+    var base:r.Point=p.base;
+    if !off.mist && length(m.mists)>0 && length(m.lamps)>0 {
+        let u=(f64_from_u32(p.x)+0.5f64)/f64_from_u32(s.width);
+        let v=(f64_from_u32(p.y)+0.5f64)/f64_from_u32(s.height);
+        base=march(s.volume,mistRay(cam,m,u,v,p.depth),m,time,th,p.base);
+    }
+    return if airOn(s,off) {compositeAir(a,p,base,th)} else {base};
 }

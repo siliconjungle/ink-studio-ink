@@ -181,3 +181,116 @@ graphics {
         return Vec4<f32>(rgb,vol.volumeAirCoverage(cache.z,6.0,0.9,threshold,true));
     }
 }
+
+// rendering/volume-lighting.js ee23e527e767bd90a47edc8a817c6774dbfd7a83.
+// Six authored splats, two rig matrices, one rotating refresh band.
+fn scene()->vol.Scene {
+    let a=dab(r.point(0.5f64,0.5f64,0.5f64));
+    let b=vol.Caster{..dab(r.point(1.5f64,1.5f64,1.5f64)),tag:12};
+    let c=dab(r.point(2f64,0.5f64,-2f64));
+    let d=dab(r.point(2f64,0.5f64,-3f64));
+    let e=dab(r.point(2f64,-31f64,-4f64));
+    let bone=r.Transform{axes:r.identity(),offset:r.identity().x};
+    return vol.Scene{world:1,light:2,dabs:[a,b,c,d,e,c],bindings:buffer_fill(6,vol.Binding{a:0,b:1,weight:0.25f64}).freeze(),
+        bones:[bone,r.Transform{..bone,offset:r.point(3f64,0f64,0f64)}],normals:[]};
+}
+fn options()->vol.Options {
+    return vol.Options{..vol.defaults(6),grid:Some(vol.grid(r.zero(),r.point(8f64,4f64,4f64),1f64,1.6f64)),
+        sway:2f64,every:2,contact:[vol.Run{first:0,end:6}],air:[vol.Run{first:2,end:6}]};
+}
+fn firstFrame()->vol.Lighting {return vol.prepare(vol.create(),scene(),options(),vol.enabled());}
+fn occupied(s:vol.Lighting,slot:u32)->Bool {
+    return s.volume.fold(fn(f)=>vol.value(f.words,0)==96 && vol.value(f.words,slot)==96 &&
+        vol.value(f.words,84-slot)==0,fn(u)=>false);
+}
+fn test_original_pose_refresh()->Bool {
+    let a=firstFrame();
+    let w=vol.Scene{..scene(),bones:[r.Transform{axes:r.identity(),offset:r.point(-1f64,0f64,0f64)},
+        r.Transform{axes:r.identity(),offset:r.point(3f64,0f64,0f64)}]};
+    let b=vol.prepare(a,w,options(),vol.enabled());
+    let c=vol.prepare(b,w,options(),vol.enabled());
+    return a.box.lo==r.zero() && a.box.hi==r.point(5f64,4f64,4f64) && a.moving==[1] &&
+        occupied(a,43) && occupied(b,43) && occupied(c,41) && c.tick==3 && c.band.first==0 && c.band.end==1;
+}
+fn test_original_air_pass()->Bool {
+    let s=firstFrame();
+    let pass=vol.drawAir(s,scene(),vol.enabled(),r.identity().z,0f64,4,3);
+    let off=vol.Disabled{..vol.enabled(),air:true};
+    return pass.draw && pass.order==[3,2,5] && pass.next.width==4 && pass.next.height==3 &&
+        vol.wants(s,scene(),vol.enabled(),[]) && !vol.wants(s,scene(),off,[]) &&
+        !vol.drawAir(s,scene(),off,r.identity().z,0f64,2,2).draw;
+}
+fn test_original_palette_and_cache()->Bool {
+    let pal:List<u32>=[0,0x202020,0x404040,0xff0000,0x990000,0x111111,0xcc1100,0x1100cc,0x070777,0xffffff];
+    let s=firstFrame();
+    let pass=vol.begin(s,scene(),vol.enabled(),[light()],pal);
+    return pass.fdn.take(10)==[0,5,1,4,4,5,4,8,8,2] && pass.fdn.at_or(63,0)==63 &&
+        pass.cache && pass.reach==0.36f64 && pass.strength==0.48f64 && pass.steps==3f64 &&
+        vol.refresh(s,scene(),pass,6,0)==0xffffff00 && vol.refresh(s,scene(),pass,512,123)==123;
+}
+fn pockets()->vol.Clouds {
+    let m=vol.mist(r.point(1f64,2f64,3f64),r.point(2f64,1f64,3f64));
+    let f=vol.Fog{..vol.fog([m]),colors:[None,Some(r.identity().y)],reach:2f64};
+    let b=vol.Lamp{..light(),position:r.point(1f64,1f64,2f64),reach:8f64,power:1f64};
+    let c=vol.Lamp{..light(),position:r.point(1f64,2f64,2f64),reach:7f64,power:2f64};
+    return vol.clouds(f,[light(),b,c]);
+}
+fn test_original_mist_packet()->Bool {
+    let m=pockets();
+    return m.center==r.point(1f64,2f64,3f64) && close(m.radius,3.741657386773941f64) &&
+        m.steps==14 && m.levels==5f64 && m.dim==0.25f64 && m.gain==1f64 &&
+        m.lamps.map(fn(v)=>v.light.reach)==[16f64,14f64] &&
+        m.lamps.map(fn(v)=>v.color)==[r.identity().y,r.point(2f64,1.2400000095367432f64,0.5f64)] &&
+        m.mists.map(fn(v)=>v.grain)==[0.699999988079071f64];
+}
+fn camera()->vol.Camera {
+    return vol.Camera{eye:r.point(1f64,2f64,10f64),view:r.identity(),ortho:false,x:2f64,y:1f64,near:0f64,far:20f64};
+}
+fn test_ray_and_depth()->Bool {
+    let m=pockets();
+    let cut=vol.mistRay(camera(),m,0.5f64,0.5f64,0.1f64);
+    let sky=vol.mistRay(camera(),m,0.5f64,0.5f64,0.999f64);
+    let side=vol.mistRay(vol.Camera{..camera(),ortho:true},m,1f64,0.5f64,1f64);
+    let base=r.point(0.4f64,0.5f64,0.6f64);
+    return close(cut.first,7f64-sqrt(14f64)) && cut.end==2f64 && close(sky.end,7f64+sqrt(14f64)) &&
+        side.origin.x==3f64 && side.dir.z== -1f64 && vol.march(None,cut,m,0f64,0.5f64,base)==base &&
+        vol.march(None,sky,m,0f64,0.5f64,base)!=base;
+}
+fn test_air_after_mist()->Bool {
+    let s=vol.input(firstFrame(),1,1);
+    let a=vol.air([0,0xff0000],[r.zero(),r.identity().y],[r.zero(),r.identity().z]);
+    let p=vol.Pixel{x:0,y:0,depth:1f64,base:r.zero(),air:r.point(0.5f64,0f64,0f64),alpha:0.5f64,auxBlue:0.4f64,auxAlpha:0.5f64};
+    let dark=vol.Pixel{..p,auxBlue:0f64};
+    return vol.composite(s,vol.enabled(),camera(),pockets(),a,0f64,p)==r.identity().z &&
+        vol.compositeAir(a,dark,r.zero(),0.4f64)==r.identity().y &&
+        vol.compositeAir(vol.Air{..a,blend:true},p,r.zero(),0.9f64)==r.point(0f64,0f64,0.5f64);
+}
+fn test_air_depth_and_premultiplication()->Bool {
+    let pixel=vol.Pixel{x:0,y:0,depth:0.5f64,base:r.zero(),air:r.zero(),alpha:0f64,auxBlue:0f64,auxAlpha:0f64};
+    let back=vol.airOver(pixel,r.identity().x,1f64,vol.airAlpha(0.2f64,0.5f64,0.5004f64,pixel.depth));
+    let front=vol.airOver(back,r.identity().y,0f64,0.5f64);
+    return close(vol.airAlpha(1f64,0.5f64,0f64,0.5f64),0.495f64) &&
+        vol.airAlpha(1f64,1f64,0.500401f64,pixel.depth)==0f64 &&
+        vol.airAlpha(0.2f64,0.0039f64,0f64,pixel.depth)==0f64 &&
+        pointClose(front.air,r.point(64f64/255f64,128f64/255f64,0f64)) &&
+        close(front.alpha,192f64/255f64) && front.auxBlue==front.air.x;
+}
+fn test_filtered_cast_and_reload()->Bool {
+    let w=scene();
+    let o=vol.Options{..options(),skip:[vol.Run{first:0,end:2}]};
+    let a=vol.prepare(vol.create(),w,o,vol.enabled());
+    let b=vol.prepare(a,vol.Scene{..w,light:0},o,vol.enabled());
+    let c=vol.prepare(b,vol.Scene{..w,world:2},options(),vol.enabled());
+    let dead=vol.dispose(vol.dispose(c));
+    return length(a.moving)==0 && a.volume.fold(fn(f)=>vol.value(f.words,0)==0,fn(u)=>false) &&
+        !vol.active(b,vol.Scene{..w,light:0}) && length(b.airIds)==0 && b.tick==0 && c.tick==1 && occupied(c,43) &&
+        dead.released && !vol.active(dead,w) && vol.setup().air==19;
+}
+fn test_live_receiver_and_disabled_shadows()->Bool {
+    let s=firstFrame();
+    let l=vol.lampSource(r.point(2f64,0f64,0f64),4f64,2f64);
+    let off=vol.Disabled{..vol.enabled(),contact:true,shadows:true};
+    let pass=vol.begin(s,scene(),off,vol.lampsOf(None,[l]),[]);
+    return vol.refresh(s,scene(),pass,0,0)==0xffffff00 && pass.reach==0f64 &&
+        pass.lamps.at_or(0,vol.unlit()).shadow==0f64 && length(vol.lampsOf(Some([]),[l]))==0;
+}

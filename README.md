@@ -6,7 +6,7 @@ Ink Studio is a library of Ink modules for building and rendering scenes. Import
 
 ## Build and check
 
-Use the [Ink compiler at 9085be79](https://github.com/siliconjungle/ink-lang/commit/9085be797b0b40580d473d2a4c90379c3180268a). Set `INK` to the executable if it is outside your PATH.
+Use the [Ink compiler at 4fb0057c](https://github.com/siliconjungle/ink-lang/commit/4fb0057ca95d33b1b3439b4a4de05d733f5d9509). Set `INK` to the executable if it is outside your PATH.
 
 ```sh
 scripts/check.sh
@@ -15,6 +15,8 @@ scripts/build.sh --shaders
 ```
 
 The check runs the source boundary, Ink tests and shader compilation. Run `scripts/check.sh --sources` to check the source boundary alone. Use a fresh output directory or set `OUT` for an isolated build. Native hosts expect artifacts in `build/`.
+
+The [cellular sandbox](src/sandbox.ink) accepts a packed splat scene and a [grid specification](src/sand_grid.ink). Use `attach` before animation starts. Call `update` with time in seconds and clear dirty rows once uploaded. Local mode advances in place on the caller's tick. In worker mode, deliver each request to `serve` in order and pass returned packets to `receive`. The host owns the worker and timer. The [checkpoint and display tests](tests/sandbox.test.ink) cover both modes. The full check runs two longer sandbox traces with a separate interpreter budget.
 
 The [library check](scripts/check-library.py) verifies compiler receipts against
 every Ink source digest, including modules outside the unit test graph. Add

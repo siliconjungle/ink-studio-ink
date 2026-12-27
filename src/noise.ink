@@ -76,3 +76,16 @@ pub fn fbm(noise: Noise, x: f64, y: f64, z: f64, octaves: u32) -> f64 {
             weight: o.weight + o.amplitude });
     return result.sum / result.weight;
 }
+
+// Sequential mulberry32 and indexed noise use the same Weyl counter.
+// The state is the word *before* the next draw, including after a skip.
+record Stream { state:u32, }
+record Draw { next:Stream, value:f64, }
+pub fn mulberry32(seed:u32)->Stream { return Stream{state:seed}; }
+pub fn advance(stream:Stream,count:u32)->Stream {
+    return Stream{state:stream.state+count*1831565813};
+}
+pub fn range(stream:Stream,lo:f64,hi:f64)->Draw {
+    let u=fraction(random_word(stream.state,0));
+    return Draw{next:advance(stream,1),value:lo+(hi-lo)*u};
+}

@@ -1,4 +1,7 @@
 module Studio.RenderColorStages;
+import "render_spatial_grade.ink" as spatial;
+import "portsky_order.ink" as order;
+import "rig.ink" as rig;
 
 // Display-referred channels. Surface RGB is a signed offset, never an
 // absolute tint. The fourth float selects a one-based lit layer or zero.
@@ -22,7 +25,7 @@ fn nearest(x:f64)->f64 {
 fn byte(x:f64)->u32 {
     return u32_from_f64(nearest(clip(x)*255f64)).fold(fn(k)=>k,fn(e)=>0);
 }
-fn litWord(c:RGB)->u32 {
+pub fn litWord(c:RGB)->u32 {
     return 4278190080+byte(c.r)+256*byte(c.g)+65536*byte(c.b);
 }
 fn rowAddress(index:u32)->Address {
@@ -37,11 +40,11 @@ fn materialDelta(packed:u32,paint:RGB)->RGB {
     let c=unpack(packed);
     return rgb(paint.r-c.r,paint.g-c.g,paint.b-c.b);
 }
-fn material(c:RGB,row:Row)->RGB {
+pub fn material(c:RGB,row:Row)->RGB {
     return rgb(clip(c.r+row.delta.r),clip(c.g+row.delta.g),clip(c.b+row.delta.b));
 }
 fn readChannel(words:List<u32>,i:u32)->f64 {return f64_from_f32(f32_from_bits(words.at_or(i,0)));}
-fn rowAt(words:List<u32>,index:u32,enabled:Bool)->Row {
+pub fn rowAt(words:List<u32>,index:u32,enabled:Bool)->Row {
     if !enabled || index>=quot_or(length(words),4,0) {return Row{delta:rgb(0f64,0f64,0f64),slot:0};}
     let k=4*index;
     let c=rgb(readChannel(words,k),readChannel(words,k+1),readChannel(words,k+2));
@@ -55,7 +58,7 @@ fn rowWords(row:Row)->List<u32> {
 // Upload order is layer, green, blue, red. Red and green filter inside
 // each 25-square tile. Blue interpolates between adjacent tiles.
 fn lutIndex(layer:u32,r:u32,g:u32,b:u32)->u32 {return layer*15625+g*625+b*25+r;}
-fn lattice(index:u32)->RGB {
+pub fn lattice(index:u32)->RGB {
     let k=rem_or(index,15625,0);
     return rgb(f64_div(f64_from_u32(rem_or(k,25,0)),24f64),
         f64_div(f64_from_u32(quot_or(k,625,0)),24f64),
@@ -109,7 +112,7 @@ fn square(a:u32,b:u32,c:u32,d:u32,x:f64,y:f64)->RGB {
 }
 // CPU reference samples the same packed RGBA8 buffer as the shader.
 // Index the large table in this scope to avoid copying it for each tap.
-fn lit(c:RGB,slot:f64,words:List<u32>)->RGB {
+pub fn lit(c:RGB,slot:f64,words:List<u32>)->RGB {
     if slot<=0.5f64 {return c;}
     let label=u32_from_f64(floor(slot)).fold(fn(i)=>i,fn(e)=>0);
     let layers=quot_or(length(words),15625,0);
@@ -133,7 +136,7 @@ fn lit(c:RGB,slot:f64,words:List<u32>)->RGB {
 record Point {x:f64,y:f64,z:f64,}
 record Sample {position:Point,worldPosition:Point,normal:List<Point>,time:f64,}
 record Source {packed:u32,color:RGB,albedo:List<u32>,cacheKey:u64,sample:List<Sample>,}
-fn sourceAt(base:List<f32>,pixels:List<f32>,index:u32,ref:u32,masked:Bool)->Source {
+pub fn sourceAt(base:List<f32>,pixels:List<f32>,index:u32,ref:u32,masked:Bool)->Source {
     let i=16*index;
     let n=8*index;
     let packed=u32_from_f64(f64_from_f32(base.at_or(i+7,0.0))).fold(fn(k)=>k,fn(e)=>0);
@@ -241,7 +244,7 @@ fn finish(s:Layers,rows:List<u32>,height:u32,used:Bool,maximum:u32,reflection:Li
     let groups=if append {s.groups.push(reflection)} else {s.groups};
     return Ok(Plan{height:height,used:used,rows:rows,groups:groups.freeze(),reflectionSlot:choose(append,count,0)});
 }
-fn prepareSurfaces(points:List<Surface>,capacity:u32,maximum:u32,reflection:List<Active>)->Result<Plan,String> {
+pub fn prepareSurfaces(points:List<Surface>,capacity:u32,maximum:u32,reflection:List<Active>)->Result<Plan,String> {
     let height=rowHeight(length(points),capacity);
     if height>2097151 {return Err("Surface row buffer too large");}
     let trie=Paths{links:Map.empty(),nodes:0,masks:Map.empty(),samples:0,leaf:0};
@@ -299,18 +302,23 @@ graphics {
         let high=stageSlice(origin+min(b+1u,24u)*25u,dx,dy,k.xy);
         return mix(low,high,k.z);
     }
-    // The rank tile follows RGB swatches in stageLit. p is measured from
-    // the bottom left of the framebuffer. Resolve ties in authored order.
-    fn renderStagePalette(c:Vec3<f32>,p:Vec2<i32>,start:u32,swatches:u32,tile:u32,side:u32,strength:f32)->Vec3<f32> {
+    // Protected swatches follow the searchable colors. The original
+    // continuous rank and compact ordinal tile share the same decision.
+    fn stageQuantize(c:Vec3<f32>,start:u32,swatches:u32,total:u32,strength:f32,rank:f32)->Vec3<f32> {
         if swatches==0u {return c;}
         let weights=Vec3<f32>(0.30,0.55,0.15);
         var first=Vec3<f32>(0.0);
         var second=Vec3<f32>(0.0);
         var a=1000000000.0;
         var b=1000000000.0;
-        for (var i=0u;i<swatches;i++) {
+        for (var i=0u;i<total;i++) {
             let ink=stageTexel(start+i);
             let delta=ink-c;
+            if i>=swatches {
+                let d=abs(delta);
+                if max(d.x,max(d.y,d.z))<=0.5/255.0 {return ink;}
+                continue;
+            }
             let error=dot(weights,delta*delta);
             if error<a {
                 b=a;
@@ -322,17 +330,306 @@ graphics {
                 second=ink;
             }
         }
-        if swatches<2u || side==0u || strength<=0.0 {return first;}
-        let address=tile+(u32(p.y)%side)*side+u32(p.x)%side;
-        let rank=(f32(stageLit[address])+0.5)/f32(side*side);
+        if swatches<2u || strength<=0.0 {return first;}
         if rank>=0.5 {return first;}
         let axis=second-first;
         let k=0.5+(rank-0.5)*strength;
         if dot(weights*axis,c-first)>=k*dot(weights*axis,axis) {return second;}
         return first;
     }
+    fn renderStagePalette(c:Vec3<f32>,p:Vec2<i32>,start:u32,swatches:u32,tile:u32,side:u32,strength:f32)->Vec3<f32> {
+        var rank=1.0;
+        if swatches>=2u && side>0u && strength>0.0 {
+            let address=tile+(u32(p.y)%side)*side+u32(p.x)%side;
+            rank=(f32(stageLit[address])+0.5)/f32(side*side);
+        }
+        return stageQuantize(c,start,swatches,swatches,strength,rank);
+    }
+    // paletteWords layout. Convert frame coordinates to the original
+    // bottom-up palette coordinates once before indexing the rank tile.
+    fn stagePalettePass(c:Vec3<f32>,p:Vec2<u32>,height:u32,start:u32,info:Vec4<u32>,strength:f32)->Vec3<f32> {
+        var rank=1.0;
+        if info.x>=2u && strength>0.0 {
+            let address=start+48u+((height-1u-p.y)%info.w)*info.z+p.x%info.z;
+            rank=reinterpret<f32>(stageLit[address]);
+        }
+        return stageQuantize(c,start,info.x,info.y,strength,rank);
+    }
+    // Return normalized coordinates and a validity lane. Hosts supply the
+    // sampled grade volume. Camera axes are columns of inverse rotation.
+    fn stageWorldMask(uv:Vec2<f32>,depth:f32,eye:Vec3<f32>,right:Vec3<f32>,up:Vec3<f32>,back:Vec3<f32>,
+        camera:Vec4<f32>,ortho:Bool,lo:Vec3<f32>,invSpan:Vec3<f32>)->Vec4<f32> {
+        if depth>=0.999 || depth<0.0 {return Vec4<f32>(0.0);}
+        let z=mix(camera.z,camera.w,depth);
+        let plane=(uv*2.0-1.0)*camera.xy*select(z,1.0,ortho);
+        let world=eye+(right*plane.x+up*plane.y-back*z);
+        let q=(world-lo)*invSpan;
+        if min(q.x,min(q.y,q.z))<0.0 || max(q.x,max(q.y,q.z))>1.0 {return Vec4<f32>(0.0);}
+        return Vec4<f32>(q,1.0);
+    }
+    fn stageFrameWeight(rule:Vec2<f32>,masks:Vec4<f32>)->f32 {
+        if rule.x<0.0 {return rule.y;}
+        if rule.x<1.0 {return rule.y*masks.x;}
+        if rule.x<2.0 {return rule.y*masks.y;}
+        if rule.x<3.0 {return rule.y*masks.z;}
+        return rule.y*masks.w;
+    }
     fn renderStageLit(color:Vec3<f32>,slot:f32)->Vec3<f32> {
         if slot>0.5 {return renderStageLut(color,max(1u,u32(slot))-1u);}
         return color;
     }
+}
+
+// The host supplies prepared RenderStages rules (stable ids for stack.sample)
+// and evaluated material deltas. Raw masks keep their paths until upload.
+// Palette colors here use the original policy's 0xRRGGBB byte order.
+record Palette {count:u32,packed:List<u32>,width:u32,height:u32,ranks:List<f32>,amount:f64,}
+record Policy {palette:Palette,weight:f64,masked:Bool,}
+record FrameRule {stack:Active,order:f64,selected:Bool,mask:Option<spatial.Mask>,}
+record Layer {channel:f64,amount:f64,rules:List<Active>,}
+record Frames {rules:List<FrameRule>,layers:List<Layer>,volume:Option<spatial.Grade>,}
+record Pool {linked:Bool,wet:Bool,first:u32,end:u32,tint:RGB,deepTint:RGB,surface:RGB,extinction:RGB,
+    near:f64,far:f64,reflection:List<Active>,}
+record Upload {planned:Bool,stage:String,capacity:u32,maximum:u32,surfaces:List<Surface>,pool:Pool,optics:Bool,
+    skipMasks:Bool,grade:Option<spatial.Grade>,frames:List<FrameRule>,palettes:List<Policy>,}
+record Stages {active:Bool,post:Bool,blackStable:Bool,surfaces:Plan,frame:Frames,palettes:List<Palette>,
+    pool:Pool,width:u32,height:u32,released:Bool,}
+fn black()->RGB {return rgb(0f64,0f64,0f64);}
+pub fn dry()->Pool {
+    let c=black();
+    return Pool{linked:false,wet:false,first:0,end:0,tint:c,deepTint:c,surface:c,extinction:c,
+        near:0f64,far:0f64,reflection:[]};
+}
+pub fn defaults()->Upload {
+    return Upload{planned:false,stage:"",capacity:0,maximum:256,surfaces:[],pool:dry(),optics:false,
+        skipMasks:false,grade:None,frames:[],palettes:[]};
+}
+fn noFrames()->Frames {return Frames{rules:[],layers:[],volume:None};}
+fn noPlan()->Plan {return Plan{height:1,used:false,rows:[],groups:[],reflectionSlot:0};}
+pub fn create()->Stages {
+    return Stages{active:false,post:false,blackStable:false,surfaces:noPlan(),frame:noFrames(),palettes:[],
+        pool:dry(),width:0,height:0,released:false};
+}
+pub fn resize(s:Stages,width:u32,height:u32)->Stages {
+    if s.released || (s.width==width && s.height==height) {return s;}
+    return Stages{..s,width:width,height:height};
+}
+pub fn dispose(s:Stages)->Stages {return Stages{..create(),released:true};}
+fn enabled(stage:String,name:String)->Bool {return stage=="" || stage==name;}
+fn masked(rule:FrameRule)->Bool {return rule.mask.fold(fn(m)=>true,fn(u)=>false);}
+fn slot(g:Option<spatial.Grade>,rule:FrameRule)->f64 {
+    return rule.mask.fold(fn(m)=>spatial.channel(g,m),fn(u)=> -1f64);
+}
+fn selectFrames(u:Upload)->List<FrameRule> {
+    let rows=u.frames.filter(fn(r)=> !r.selected && (!masked(r) || (!u.skipMasks && slot(u.grade,r)>=0f64)));
+    let ids=order.sortedIndices(rows.map(fn(r)=>r.order),rows.map_indexed(fn(i)=>fn(v)=>i));
+    return ids.map(fn(i)=>rows.at_or(i,FrameRule{stack:Active{id:0,weight:0f64,stackAmount:0f64},order:0f64,selected:false,mask:None}));
+}
+fn floatLane(v:f64)->f64 {return f64_from_f32(f32_from_f64(v));}
+fn layer(g:Option<spatial.Grade>,rule:FrameRule)->Layer {
+    let a=rule.stack;
+    return Layer{channel:slot(g,rule),amount:floatLane(a.weight*a.stackAmount),
+        rules:[Active{..a,weight:1f64,stackAmount:1f64}]};
+}
+pub fn uploadFrame(u:Upload)->Frames {
+    if !u.planned || !enabled(u.stage,"frame") {return noFrames();}
+    let rows=selectFrames(u);
+    if length(rows)==0 {return noFrames();}
+    if length(rows.filter(fn(r)=>masked(r)))==0 {
+        let group=Layer{channel:-1f64,amount:1f64,rules:rows.map(fn(r)=>r.stack)};
+        return Frames{rules:rows,layers:[group],volume:None};
+    }
+    return Frames{rules:rows,layers:rows.map(fn(r)=>layer(u.grade,r)),volume:u.grade};
+}
+fn surfacePlan(u:Upload,pool:Pool)->Result<Plan,String> {
+    let paint=u.planned && enabled(u.stage,"material");
+    let shade=u.planned && enabled(u.stage,"lit");
+    if !paint && !shade {
+        if length(pool.reflection)==0 {return Ok(noPlan());}
+        if u.maximum==0 {return Err("Too many WebGL lit look combinations");}
+        return Ok(Plan{..noPlan(),groups:[pool.reflection],reflectionSlot:1});
+    }
+    let points=u.surfaces.map(fn(p)=>Surface{..p,painted:paint && p.painted,shade:if shade {p.shade} else {[]}});
+    return prepareSurfaces(points,u.capacity,u.maximum,pool.reflection);
+}
+fn policyRgb(w:u32)->RGB {return rgb(channel(wrapping_shr(w,16)),channel(wrapping_shr(w,8)),channel(w));}
+fn diff(a:RGB,b:RGB)->RGB {return rgb(a.r-b.r,a.g-b.g,a.b-b.b);}
+fn weighted(a:RGB,b:RGB)->f64 {return 0.30f64*a.r*b.r+0.55f64*a.g*b.g+0.15f64*a.b*b.b;}
+fn within(v:f64)->Bool {return v>= -0.5f64/255f64 && v<=0.5f64/255f64;}
+fn rankAt(p:Palette,x:u32,y:u32)->f64 {
+    return f64_from_f32(p.ranks.at_or(rem_or(y,p.height,0)*p.width+rem_or(x,p.width,0),0.5));
+}
+// The trailing protected swatches participate only on a half-byte match.
+pub fn quantizeStage(p:Palette,c:RGB,x:u32,y:u32,dither:Bool)->RGB {
+    var a:f64=1e9f64;
+    var b:f64=1e9f64;
+    var first:RGB=black();
+    var second:RGB=black();
+    var locked:Bool=false;
+    var i:u32=0;
+    for word in p.packed {
+        let ink=policyRgb(word);
+        let d=diff(ink,c);
+        if i>=p.count {
+            if !locked && within(d.r) && within(d.g) && within(d.b) {first=ink;locked=true;}
+        } else {
+            let err=weighted(d,d);
+            if err<a {b=a;second=first;a=err;first=ink;}
+            else {if err<b {b=err;second=ink;}}
+        }
+        i=i+1;
+    }
+    if locked || !dither || p.amount<=0f64 || p.count<2 {return first;}
+    let rank=rankAt(p,x,y);
+    let delta=diff(second,first);
+    let k=0.5f64+(rank-0.5f64)*floatLane(p.amount);
+    if rank<0.5f64 && weighted(delta,diff(c,first))>=k*weighted(delta,delta) {return second;}
+    return first;
+}
+fn validPalette(p:Palette)->Bool {
+    return p.count>0 && p.count<=length(p.packed) && length(p.packed)<=48 && p.width>0 && p.height>0 &&
+        quot_or(length(p.ranks),p.width,0)==p.height && rem_or(length(p.ranks),p.width,0)==0;
+}
+// Store the same 48 RGBA8 swatches as the source, followed by the
+// active rectangle of the rank texture without inter-layer padding.
+pub fn paletteWords(p:Palette)->List<u32> {
+    if !validPalette(p) {return [];}
+    let colors=p.packed.map(fn(v)=>litWord(policyRgb(v)));
+    let pad:Buffer<u32>=buffer_fill(48-length(colors),0);
+    return colors.concat(pad.freeze()).concat(p.ranks.map(fn(v)=>f32_bits(v)));
+}
+fn policies(u:Upload)->List<Palette> {
+    if !u.planned || !enabled(u.stage,"palette") {return [];}
+    return u.palettes.filter(fn(p)=> !p.masked && p.weight>=0.5f64).map(fn(p)=>p.palette);
+}
+fn optics(u:Upload,transform:fn(RGB)->RGB)->Pool {
+    let p=u.pool;
+    if !u.optics || u.stage!="" {return Pool{..p,reflection:[]};}
+    if !p.wet {return p;}
+    return Pool{..p,tint:transform(p.tint),deepTint:transform(p.deepTint),surface:transform(p.surface)};
+}
+pub fn upload(s:Stages,u:Upload,sample:fn(u32,RGB)->RGB,transform:fn(RGB)->RGB)->Result<Stages,String> {
+    if s.released {return Err("Color stages disposed");}
+    let p=optics(u,transform);
+    let plan=surfacePlan(u,p)?;
+    let frame=uploadFrame(u);
+    let palettes=policies(u);
+    if length(frame.rules)>64 || length(palettes)>64 {return Err("Expected up to 64 render stage rules");}
+    if length(palettes.filter(fn(v)=> !validPalette(v)))>0 {return Err("Invalid stage palette");}
+    let stable=length(frame.rules.filter(fn(v)=>sample(v.stack.id,black())!=black()))==0 &&
+        length(palettes.filter(fn(v)=>quantizeStage(v,black(),0,0,false)!=black()))==0;
+    return Ok(Stages{..s,active:u.planned && u.stage!="off",post:length(frame.layers)>0 || length(palettes)>0,
+        blackStable:stable,surfaces:plan,frame:frame,palettes:palettes,pool:p});
+}
+pub fn bindSurface(s:Stages,on:Bool,index:u32)->Row {
+    return rowAt(s.surfaces.rows,index,on && s.surfaces.used);
+}
+record Optics {pool:Pool,reflectionSlot:u32,}
+pub fn bindPoolOptics(s:Stages,on:Bool)->Optics {
+    let p=if on && s.pool.wet {s.pool} else {Pool{..dry(),linked:s.pool.linked}};
+    return Optics{pool:p,reflectionSlot:choose(on,s.surfaces.reflectionSlot,0)};
+}
+
+// Trace follows the unquantized stack, while presentation samples the
+// uploaded RGBA8 / RGBA16F lookup. Keep the two interpolation orders distinct.
+record Contribution {rule:FrameRule,maskWeight:f64,effectiveWeight:f64,applied:Bool,input:RGB,transformed:Option<RGB>,output:RGB,}
+record Trace {rgb:RGB,contributions:List<Contribution>,}
+fn applyWeight(a:RGB,b:RGB,t:f64)->RGB {
+    if t==1f64 {return b;}
+    return rgb(a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t);
+}
+fn masks(frame:Frames,p:rig.Point)->List<f64> {
+    let q=spatial.probe(spatial.context(frame.volume),"spatial-grade",p);
+    return q.reply.value.map(fn(v)=>v.amount);
+}
+fn coverage(weights:List<f64>,index:f64)->f64 {
+    if index<0f64 {return 1f64;}
+    return weights.at_or(u32_from_f64(index).fold(fn(i)=>i,fn(u)=>4),0f64);
+}
+pub fn trace(s:Stages,p:rig.Point,c:RGB,sample:fn(u32,RGB)->RGB)->Trace {
+    let weights=masks(s.frame,p);
+    var color:RGB=c;
+    var rows:Buffer<Contribution>=Buffer.empty();
+    for r in s.frame.rules {
+        let w=coverage(weights,slot(s.frame.volume,r));
+        let t=r.stack.weight*r.stack.stackAmount*w;
+        let input=color;
+        let value:Option<RGB>=if t>0f64 {Some(sample(r.stack.id,input))} else {None};
+        color=value.fold(fn(v)=>applyWeight(input,v,t),fn(u)=>input);
+        rows=rows.push(Contribution{rule:r,maskWeight:w,effectiveWeight:t,applied:t>0f64,input:input,transformed:value,output:color});
+    }
+    return Trace{rgb:color,contributions:rows.freeze()};
+}
+fn half(v:f64)->f64 {return f64_from_f32(f32_from_bits(surfaceWord(v)));}
+pub fn lookupTexel(group:List<Active>,index:u32,continuous:Bool,sample:fn(u32,RGB)->RGB)->RGB {
+    let c=foldl(group,lattice(index),fn(a)=>fn(input)=>if a.weight*a.stackAmount>0f64 {
+        applyWeight(input,sample(a.id,input),a.weight*a.stackAmount)
+    } else {input});
+    return stored(c,continuous);
+}
+fn stored(c:RGB,continuous:Bool)->RGB {
+    if continuous {return rgb(half(c.r),half(c.g),half(c.b));}
+    return unpack(litWord(c));
+}
+// Stream contiguous ranges in original layer/green/blue/red order. A row
+// is 625 texels and a full layer is 15625. Lit groups always use RGBA8.
+pub fn uploadLookup(first:u32,count:u32,continuous:Bool,apply:fn(RGB)->RGB)->List<RGB> {
+    if first>=15625 {return [];}
+    let size=choose(count>15625-first,15625-first,count);
+    return buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(v)=>stored(apply(lattice(first+i)),continuous));
+}
+record Camera {eye:rig.Point,view:rig.Matrix,near:f64,far:f64,x:f64,y:f64,ortho:Bool,}
+record Pixel {x:u32,y:u32,depth:f64,color:RGB,}
+// view is the world-to-camera rotation (rows). The source view's inverse
+// rotation is used for the ray, including the orthographic camera case.
+pub fn worldLookPoint(cam:Camera,x:f64,y:f64,depth:f64)->Option<rig.Point> {
+    if depth<0f64 || depth>=0.999f64 {return None;}
+    let z=cam.near*(1f64-depth)+cam.far*depth;
+    let k=choose(cam.ortho,1f64,z);
+    let v=rig.point((x*2f64-1f64)*cam.x*k,(y*2f64-1f64)*cam.y*k,-z);
+    return Some(rig.add(cam.eye,rig.apply(rig.transpose(cam.view),v)));
+}
+fn pixelMasks(s:Stages,cam:Camera,p:Pixel)->List<f64> {
+    if !s.frame.volume.fold(fn(v)=>true,fn(u)=>false) {return [];}
+    let u=(f64_from_u32(p.x)+0.5f64)/f64_from_u32(s.width);
+    let v=(f64_from_u32(p.y)+0.5f64)/f64_from_u32(s.height);
+    return worldLookPoint(cam,u,v,p.depth).fold(fn(at)=>masks(s.frame,at),fn(unit)=>[]);
+}
+fn tile(x:Axis,y:Axis,z:u32,texels:List<RGB>)->RGB {
+    let a=blend(texels.at_or(lutIndex(0,x.lo,y.lo,z),black()),texels.at_or(lutIndex(0,x.hi,y.lo,z),black()),x.t);
+    let b=blend(texels.at_or(lutIndex(0,x.lo,y.hi,z),black()),texels.at_or(lutIndex(0,x.hi,y.hi,z),black()),x.t);
+    return blend(a,b,y.t);
+}
+pub fn sampleLookup(c:RGB,texels:List<RGB>)->RGB {
+    let x=axis(c.r);
+    let y=axis(c.g);
+    let z=axis(c.b);
+    return blend(tile(x,y,z.lo,texels),tile(x,y,z.hi,texels),z.t);
+}
+record Destination {direct:Bool,source:Address,}
+// Grade before the NEAREST blit. Resolve output coordinates before
+// reading the depth and color at the same source pixel.
+pub fn destination(s:Stages,size:Address,at:Address)->Option<Destination> {
+    if s.released || s.width==0 || s.height==0 || at.x>=size.x || at.y>=size.y {return None;}
+    let direct=size.x==s.width && size.y==s.height;
+    let src=if direct {at} else {Address{x:nearestSource(at.x,s.width,size.x),y:nearestSource(at.y,s.height,size.y)}};
+    return Some(Destination{direct:direct,source:src});
+}
+// fetch(layer, color) samples the selected frame LUT, e.g. via sampleLookup.
+pub fn present(s:Stages,p:Pixel,cam:Camera,fetch:fn(u32,RGB)->RGB)->RGB {
+    if p.x>=s.width || p.y>=s.height || s.released {return p.color;}
+    if s.blackStable && p.color==black() {return p.color;}
+    let weights=pixelMasks(s,cam,p);
+    var color:RGB=p.color;
+    var i:u32=0;
+    for group in s.frame.layers {
+        let amount=coverage(weights,group.channel)*group.amount;
+        if amount>0f64 {color=blend(color,fetch(i,color),amount);}
+        i=i+1;
+    }
+    return foldl(s.palettes,color,fn(policy)=>fn(v)=>quantizeStage(policy,v,p.x,s.height-1-p.y,true));
+}
+fn nearestSource(p:u32,source:u32,destinationSize:u32)->u32 {
+    let k=(f64_from_u32(p)+0.5f64)*f64_from_u32(source)/f64_from_u32(destinationSize);
+    return u32_from_f64(floor(k)).fold(fn(i)=>i,fn(u)=>0);
 }

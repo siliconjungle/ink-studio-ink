@@ -92,3 +92,24 @@ fn test_tent_and_halo()->Bool {
     let wide=s.clean(data,grid,r.zero(),16f64,s.Filter{..settings(),radius:1.65f64},0,true);
     return near(narrow,1f64-0.8f64*0.63f64) && near(wide,0.8f64);
 }
+
+// rendering/shadow-volume.js receiverGLSL and sprite-surfaces.js:
+// a grazing normal uses the 0.20 incidence floor; exactly side-on is flat.
+fn test_receiver_bias_and_slope()->Bool {
+    let f=s.receiver(0.8f64,1f64,None).fold(fn(v)=>v,fn(e)=>s.Filter{..settings(),bias:0f64});
+    let n=s.slope(f,overhead(),r.point(0.4f64,-0.1f64,0.6f64));
+    let side=s.slope(f,overhead(),r.point(1f64,0f64,0f64));
+    return f==settings() && near(n.sx,-2f64) && near(n.sy,3f64) && side==f &&
+        s.receiver(1f64,0f64,Some(0f64)).fold(fn(v)=>v.bias==0f64,fn(e)=>false) &&
+        s.receiver(1f64,0f64,Some(-1f64)).fold(fn(v)=>false,fn(e)=>e=="Invalid directional shadow bias") &&
+        s.receiver(1f64,0f64,Some(f64_from_bits(9218868437227405312))).fold(fn(v)=>false,fn(e)=>true);
+}
+fn test_clamped_receiver_cross()->Bool {
+    let q=r.point(-0.8f64,0f64,0f64);
+    let g=s.Grid{width:2,height:1};
+    let f=s.Filter{..settings(),bias:0f64,sx:1f64};
+    // UV x=.1, clamped left and center sample x=.25, right x=.75.
+    return near(s.filtered([0.7f64,0.99f64],g,q,1f64,f),0.84f64) &&
+        near(s.filtered([0.6f64,0.99f64],g,q,1f64,f),0.2f64) &&
+        s.filtered([0.6f64,0.99f64],g,q,1f64,s.Filter{..f,radius:0f64})==1f64;
+}

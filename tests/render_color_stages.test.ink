@@ -1,5 +1,7 @@
 module Studio.RenderColorStagesTests;
 import "../src/render_color_stages.ink" as stage;
+import "../src/render_spatial_grade.ink" as volume;
+import "../src/rig.ink" as rig;
 
 fn test_linear_grade_addressing_and_stop_clamps()->Bool {
     let dark=stage.rgb(0f64,0f64,0f64);
@@ -164,4 +166,115 @@ graphics {
     fn stageFragment(v:StagePoint)->Vec4<f32> {
         return Vec4<f32>(stage.renderStageLit(v.tint.xyz,v.tint.w),1.0);
     }
+}
+
+// Captured texture and uniform data from rendering/color-stages.js
+// ee23e527e767bd90a47edc8a817c6774dbfd7a83, with a one-voxel wet mask.
+fn wetGrade()->volume.Grade {
+    let b=volume.Bounds{min:rig.zero(),max:rig.point(1f64,1f64,1f64),size:rig.point(1f64,1f64,1f64)};
+    return volume.Grade{bounds:b,names:["wet"],bytes:[128,0,0,0]};
+}
+fn swatches()->stage.Palette {
+    return stage.Palette{count:2,packed:[0,16777215,16711680],width:2,height:1,ranks:[0.25,0.75],amount:1f64};
+}
+fn settings()->stage.Upload {
+    let mask=stage.FrameRule{stack:stage.Active{id:2,weight:0.5f64,stackAmount:0.5f64},order:3f64,
+        mask:Some(volume.mask("wet")),selected:false};
+    let base=stage.FrameRule{..mask,stack:stage.Active{id:1,weight:0.75f64,stackAmount:0.5f64},order:1f64,mask:None};
+    let policy=stage.Policy{palette:swatches(),weight:0.5f64,masked:false};
+    return stage.Upload{..stage.defaults(),planned:true,frames:[mask,base],grade:Some(wetGrade()),
+        palettes:[policy,stage.Policy{..policy,weight:0.49f64},stage.Policy{..policy,masked:true}]};
+}
+fn loaded(u:stage.Upload)->stage.Stages {
+    return stage.upload(stage.create(),u,fn(id,c)=>c,fn(c)=>c).fold(fn(v)=>v,fn(e)=>stage.create());
+}
+fn test_frame_layers()->Bool {
+    let s=loaded(settings());
+    let layers=s.frame.layers;
+    return s.active && s.post && s.blackStable && length(s.palettes)==1 &&
+        s.frame.rules.map(fn(v)=>v.stack.id)==[1,2] && layers.map(fn(v)=>v.channel)==[-1f64,0f64] &&
+        layers.map(fn(v)=>v.amount)==[0.375f64,0.25f64] &&
+        layers.map(fn(v)=>v.rules.at_or(0,reflection()).weight)==[1f64,1f64];
+}
+fn test_disabled_and_skip()->Bool {
+    let off=loaded(stage.Upload{..settings(),stage:"off"});
+    let skip=loaded(stage.Upload{..settings(),skipMasks:true});
+    return !off.active && !off.post && skip.active && skip.post && skip.frame.rules.map(fn(v)=>v.stack.id)==[1] &&
+        skip.frame.layers.map(fn(v)=>v.amount)==[1f64] && skip.frame.layers.map(fn(v)=>v.channel)==[-1f64];
+}
+fn test_protected_swatch_and_rectangular_rank_tile()->Bool {
+    let red=stage.rgb(0.999f64,0f64,0f64);
+    let c=stage.rgb(0.4f64,0.4f64,0.4f64);
+    return matches(stage.quantizeStage(swatches(),red,0,0,true),1f64,0f64,0f64) &&
+        matches(stage.quantizeStage(swatches(),c,2,3,true),1f64,1f64,1f64) &&
+        matches(stage.quantizeStage(swatches(),c,3,1,true),0f64,0f64,0f64);
+}
+fn camera()->stage.Camera {
+    return stage.Camera{eye:rig.point(0.5f64,0.5f64,1.5f64),view:rig.identity(),near:0f64,far:2f64,x:0.5f64,y:0.5f64,ortho:false};
+}
+fn changeColor(id:u32,c:stage.RGB)->stage.RGB {
+    return if id==1 {stage.rgb(1f64,0f64,0f64)} else {stage.rgb(0f64,0f64,1f64)};
+}
+fn framed()->stage.Stages {
+    let u=stage.Upload{..settings(),stage:"frame"};
+    return stage.upload(stage.create(),u,fn(id,c)=>changeColor(id,c),fn(c)=>c).fold(fn(v)=>v,fn(e)=>stage.create());
+}
+fn test_trace()->Bool {
+    let s=framed();
+    let t=stage.trace(s,rig.point(0.5f64,0.5f64,0.5f64),stage.rgb(0f64,0f64,0f64),fn(id,c)=>changeColor(id,c));
+    return !s.blackStable && t.contributions.map(fn(v)=>v.effectiveWeight)==[0.375f64,32f64/255f64] &&
+        matches(t.rgb,0.375f64*(1f64-32f64/255f64),0f64,32f64/255f64);
+}
+record Present {direct:Bool,source:stage.Address,color:stage.RGB,}
+fn shown(s:stage.Stages,depth:f64)->Present {
+    let dest=stage.Address{x:8,y:4};
+    let p=stage.Address{x:3,y:2};
+    let d=stage.destination(s,dest,p).fold(fn(v)=>v,fn(u)=>stage.Destination{direct:true,source:p});
+    let value=stage.Pixel{x:d.source.x,y:d.source.y,depth:depth,color:stage.rgb(0f64,0f64,0f64)};
+    let color=stage.present(s,value,camera(),fn(i,j)=>changeColor(i+1,j));
+    return Present{direct:d.direct,source:d.source,color:color};
+}
+fn test_present_and_resize()->Bool {
+    let s=stage.resize(stage.resize(framed(),4,2),4,2);
+    let v=shown(s,0.5f64);
+    return !v.direct && v.source==stage.Address{x:1,y:1} &&
+        matches(v.color,0.375f64*(1f64-32f64/255f64),0f64,32f64/255f64) &&
+        matches(shown(s,0.999f64).color,0.375f64,0f64,0f64) &&
+        stage.dispose(stage.dispose(s)).released;
+}
+fn test_upload_lookup()->Bool {
+    let a=stage.uploadLookup(15624,2,false,fn(c)=>stage.rgb(c.r,0.5f64,2f64));
+    let b=stage.uploadLookup(0,1,true,fn(c)=>stage.rgb(-1f64,0.5f64,2f64));
+    return a==[stage.rgb(1f64,128f64/255f64,1f64)] && b==[stage.rgb(-1f64,0.5f64,2f64)];
+}
+fn test_palette_upload_and_layer_filter()->Bool {
+    let words=stage.paletteWords(swatches());
+    let texels=stage.uploadLookup(0,2,false,fn(v)=>v);
+    let c=stage.sampleLookup(stage.rgb(0.5f64/24f64,0f64,0f64),texels);
+    return words.take(3)==[4278190080,4294967295,4278190335] && words.drop(48)==[f32_bits(0.25),f32_bits(0.75)] &&
+        matches(c,5.5f64/255f64,0f64,0f64);
+}
+fn test_receiver_projection()->Bool {
+    let c=stage.Camera{..camera(),view:rig.axes(rig.identity().y,rig.identity().z,rig.identity().x)};
+    let p=stage.worldLookPoint(c,1f64,0f64,0.25f64);
+    let q=stage.worldLookPoint(stage.Camera{..c,ortho:true},1f64,0f64,0.25f64);
+    return p.fold(fn(v)=>v==rig.point(0f64,0.75f64,1.25f64),fn(u)=>false) &&
+        q.fold(fn(v)=>v==rig.point(0f64,1f64,1f64),fn(u)=>false) &&
+        stage.worldLookPoint(c,0f64,0f64,-0.1f64).fold(fn(v)=>false,fn(u)=>true);
+}
+fn test_pool_and_surface_binding()->Bool {
+    let tint=stage.rgb(0.25f64,0.5f64,0.75f64);
+    let pool=stage.Pool{..stage.dry(),linked:true,wet:true,first:10,end:15,tint:tint,reflection:[reflection()]};
+    let u=stage.Upload{..settings(),surfaces:[point([rule(1,1f64)])],pool:pool,optics:true,maximum:2};
+    let s=stage.upload(stage.create(),u,fn(id,c)=>c,fn(c)=>stage.rgb(c.b,c.g,c.r)).fold(fn(v)=>v,fn(e)=>stage.create());
+    let a=stage.bindPoolOptics(s,true);
+    let b=stage.bindPoolOptics(s,false);
+    return a.reflectionSlot==2 && matches(a.pool.tint,0.75f64,0.5f64,0.25f64) &&
+        b.reflectionSlot==0 && b.pool.linked && !b.pool.wet && b.pool.first==0 &&
+        stage.bindSurface(s,true,0).slot==1 && stage.bindSurface(s,false,0).slot==0;
+}
+fn test_lookup_texel()->Bool {
+    let a=stage.Active{id:1,weight:0.75f64,stackAmount:0.5f64};
+    let value=stage.lookupTexel([a],0,false,fn(i,c)=>changeColor(i,c));
+    return matches(value,96f64/255f64,0f64,0f64);
 }

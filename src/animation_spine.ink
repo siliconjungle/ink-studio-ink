@@ -164,3 +164,63 @@ pub fn lenAt(s:Spine,index:u32)->Option<f64> {
     let slot=if index-1>quot_or(last,24,0) {last} else {(index-1)*24};
     return Some(s.path.arc.at_or(slot,0f64));
 }
+
+// KIT.spine
+// One point on a four-control Catmull-Rom spine, without allocating a
+// station array on the GPU. Each span has the same endpoint tangents
+// as dense(). Integrate speed over two halves with Simpson's rule,
+// then invert just the selected half. This approximates distance on
+// the continuous curve; CPU line() retains the 24-chord table.
+graphics {
+    record SpineInterval {speed:Vec3<f32>,lengths:Vec2<f32>,}
+    fn spineInterval(d:Vec3<f32>,l:Vec3<f32>,r:Vec3<f32>,ends:Vec2<f32>)->SpineInterval {
+        // Cubic Hermite derivative at 1/4, 1/2 and 3/4 of the span.
+        let s=Vec3<f32>(length(1.125*d+0.1875*l-0.3125*r),
+            length(1.5*d-0.25*(l+r)),length(1.125*d+0.1875*r-0.3125*l));
+        let halves=(ends+4.0*s.xz+Vec2<f32>(s.y))/12.0;
+        return SpineInterval(s,Vec2<f32>(halves.x,halves.x+halves.y));
+    }
+    fn spineParameter(velocity:Vec3<f32>,distance:f32,total:f32)->f32 {
+        // Integrate the quadratic interpolant through the three speeds.
+        let p=velocity.x;
+        let q=0.5*(4.0*velocity.y-3.0*p-velocity.z);
+        let r=(2.0/3.0)*(p-2.0*velocity.y+velocity.z);
+        var x=clamp(distance/max(0.000001,total),0.0,1.0);
+        var i=0u;
+        while i<3u {
+            let error=x*(p+x*(q+x*r))-2.0*distance;
+            let speed=p+x*(2.0*q+3.0*r*x);
+            x=clamp(x-error/max(0.000001,speed),0.0,1.0);
+            i=i+1u;
+        }
+        return x;
+    }
+    fn spineFour(a:Vec3<f32>,b:Vec3<f32>,c:Vec3<f32>,d:Vec3<f32>,u:f32)->Vec3<f32> {
+        let va=b-a;
+        let vb=0.5*(c-a);
+        let vc=0.5*(d-b);
+        let vd=d-c;
+        let v=Vec4<f32>(length(va),length(vb),length(vc),length(vd));
+        let first=spineInterval(va,va,vb,v.xy);
+        let mid=spineInterval(c-b,vb,vc,v.yz);
+        let last=spineInterval(vd,vc,vd,v.zw);
+        let cut=first.lengths.y+mid.lengths.y;
+        let goal=clamp(u,0.0,1.0)*(cut+last.lengths.y);
+        let m=goal>first.lengths.y;
+        let n=goal>cut;
+        let local=goal-select(select(0.0,first.lengths.y,m),cut,n);
+        let lengths=select(select(first.lengths,mid.lengths,m),last.lengths,n);
+        let rates=select(select(first.speed,mid.speed,m),last.speed,n);
+        let ends=select(select(v.xy,v.yz,m),v.zw,n);
+        let right=local>lengths.x;
+        let speeds=select(Vec3<f32>(ends.x,rates.xy),Vec3<f32>(rates.yz,ends.y),right);
+        let offset=select(0.0,lengths.x,right);
+        let t=spineParameter(speeds,local-offset,select(lengths.x,lengths.y,right)-offset);
+        let f=0.5*t+select(0.0,0.5,right);
+        let origin=select(select(a,b,m),c,n);
+        let delta=select(select(va,c-b,m),vd,n);
+        let l=select(select(va,vb,m),vc,n);
+        let r=select(select(vb,vc,m),vd,n);
+        return origin+f*((1.0-f)*(1.0-f)*l+f*((3.0-2.0*f)*delta+(f-1.0)*r));
+    }
+}

@@ -54,3 +54,13 @@ fn test_resize()->Bool {
         p.fit(low,50f64,40f64,0f64,1).fold(fn(v)=>v.width==50f64 && v.height==40f64,fn(u)=>false) &&
         p.fit(low,0f64,40f64,1f64,1).fold(fn(v)=>false,fn(u)=>true) && p.pixels(p.reset(low))==40000f64;
 }
+fn test_exact_stall_boundary()->Bool {
+    let a=run(start(),84,25f64);
+    return p.pixels(run(a,1,200f64))==991440f64 && p.pixels(run(a,1,201f64))==1296000f64 &&
+        p.pixels(run(a,1,0f64))==1296000f64 && p.pixels(run(a,1,-20f64))==1296000f64;
+}
+fn test_jitter_and_independent_clocks()->Bool {
+    let fast=run(start(),120,8f64);
+    let jitter=repeat_until(500,fast,fn(v)=>false,fn(i)=>fn(v)=>run(run(v,1,10f64),1,6.7f64));
+    return p.pixels(jitter)==1296000f64 && jitter.clock.screen.high && p.pixels(mixed(fast,90))==576000f64;
+}

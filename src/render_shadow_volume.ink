@@ -105,6 +105,19 @@ pub fn runs(boxes:List<Box>,v:Volume,modes:List<f64>)->List<u32> {
 
 record Grid { width:u32, height:u32, }
 record Filter { strength:f64, radius:f64, bias:f64, sx:f64, sy:f64, }
+// The ordinary depth receiver uses the source constant (0.065 by
+// default), independently of the clean two-caster receiver bias.
+pub fn receiver(strength:f64,radius:f64,bias:Option<f64>)->Result<Filter,String> {
+    let b=bias.fold(fn(v)=>v,fn(u)=>0.065f64);
+    if !is_finite(b) || b<0f64 {return Err("Invalid directional shadow bias");}
+    return Ok(Filter{strength:strength,radius:radius,bias:b,sx:0f64,sy:0f64});
+}
+pub fn slope(f:Filter,basis:Basis,n:r.Point)->Filter {
+    let z=r.dot(basis.light,n);
+    let sign=if z==0f64 {0f64} else {choose(z>0f64,1f64,-1f64)};
+    let k=sign/r.max(0.2f64,g.abs(z));
+    return Filter{..f,sx:r.dot(basis.right,n)*k,sy:r.dot(basis.up,n)*k};
+}
 record Plane { y:f64, tolerance:f64, left:f64, nearZ:f64, right:f64, farZ:f64, }
 record Pixel { x:f64,y:f64,u:f64,v:f64,depth:f64, }
 fn axis(x:f64,n:u32)->f64 {return g.clamp(floor(x),0f64,f64_from_u32(n)-1f64);}
@@ -286,6 +299,39 @@ graphics {
             +shadowTap(receiver,b,grid,slope,depths.y)+shadowTap(receiver,d,grid,slope,depths.z)
             +shadowTap(receiver,e,grid,slope,depths.w);
         return 1.0-strength*0.2*hits;
+    }
+    // Ordinary single-caster depth texture. The slope is a derivative
+    // per UV unit, applied to the clamped cell center even at the border.
+    fn shadowSlope(normal:Vec3<f32>,right:Vec3<f32>,up:Vec3<f32>,light:Vec3<f32>)->Vec2<f32> {
+        let z=dot(light,normal);
+        return Vec2<f32>(dot(right,normal),dot(up,normal))*sign(z)/max(0.20,abs(z));
+    }
+    fn shadowMapTap(map:Texture2D<f32>,rcv:Vec4<f32>,grid:Vec2<f32>,slope:Vec2<f32>,delta:Vec2<f32>)->f32 {
+        let cell=shadowCell(rcv,grid,delta);
+        return shadowTap(rcv,cell,grid,slope,textureLoad(map,Vec2<i32>(cell),0).x);
+    }
+    fn shadowFilteredTransmission(map:Texture2D<f32>,q:Vec3<f32>,slope:Vec2<f32>,
+        extent:f32,bias:f32,radius:f32,strength:f32)->f32 {
+        let rcv=shadowReceiver(q,extent,bias);
+        if rcv.w>=1.0 || strength<=0.0 {return 1.0;}
+        let grid=Vec2<f32>(textureDimensions(map));
+        if radius<=0.0 {
+            let cell=shadowCell(rcv,grid,Vec2<f32>(0.0));
+            return select(1.0,1.0-strength,rcv.z>textureLoad(map,Vec2<i32>(cell),0).x);
+        }
+        let delta=Vec2<f32>(radius,0.0);
+        let hits=shadowMapTap(map,rcv,grid,slope,Vec2<f32>(0.0))
+            +shadowMapTap(map,rcv,grid,slope,delta)+shadowMapTap(map,rcv,grid,slope,-delta)
+            +shadowMapTap(map,rcv,grid,slope,delta.yx)+shadowMapTap(map,rcv,grid,slope,-delta.yx);
+        return 1.0-strength*0.2*hits;
+    }
+    fn shadowSurfaceTransmission(map:Texture2D<f32>,p:Vec3<f32>,bounds:Vec4<f32>,plane:Vec2<f32>,
+        centerExtent:Vec4<f32>,right:Vec3<f32>,up:Vec3<f32>,light:Vec3<f32>,bias:f32,radius:f32,strength:f32)->f32 {
+        if strength<=0.0 {return 1.0;}
+        let adjusted=shadowSurface(p,bounds,plane);
+        if adjusted.w==0.0 {return 1.0;}
+        let q=shadowSpace(adjusted.xyz,centerExtent,right,up,light);
+        return shadowFilteredTransmission(map,q,Vec2<f32>(0.0),centerExtent.w,bias,radius,strength);
     }
     // R32Uint stores both 12-bit depths contiguously. Keep the byte
     // adapter for RGBA8 textures shared with the original Studio API.

@@ -79,6 +79,11 @@ fn capture_part(field: bake.Field, authored: RigSculpt, tags: Bindings, out: Cap
 // Resolving the owner after projection keeps a row bound to the visible
 // material's joints, including where a cut exposes another part's surface.
 pub fn bind_sculpt(authored: RigSculpt, seed: u32) -> List<gaussian.SkinPoint> {
+    return bind_from(authored, seed, noise.mulberry32(seed ^ 1540483477));
+}
+
+pub fn bind_from(authored: RigSculpt, seed: u32, stream: noise.Stream) -> List<gaussian.SkinPoint> {
+    let random = stream.state;
     let parts = authored.solids.concat(authored.cuts);
     let models = parts.map(fn(part) => part.geometry);
     let solid_count = length(authored.solids);
@@ -86,7 +91,6 @@ pub fn bind_sculpt(authored: RigSculpt, seed: u32) -> List<gaussian.SkinPoint> {
         negative: authored.cuts.map_indexed(fn(i) => fn(part) => member(part, solid_count + i)) };
     let field = bake.prepare_indexed_bake(models, scene, seed, None);
     let tags = Bindings { solid: authored.solids.map(fn(part) => part.binding), cut: authored.cuts.map(fn(part) => part.binding) };
-    let random = seed ^ 1540483477;
     let empty = Capture { rows: Buffer.empty(), count: 0 };
     let opaque = foldl(parts, empty, fn(part) => fn(out) => capture_part(field, authored, tags, out, part, false, random));
     return foldl(authored.ghosts, opaque, fn(part) => fn(out) => capture_part(field, authored, tags, out, part, true, random)).rows.freeze();

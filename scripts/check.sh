@@ -26,8 +26,19 @@ esac
 for file in tests/*.test.ink; do "$ink" test "$file"; done
 scratch=$(mktemp -d)
 trap 'rm -r -- "$scratch"' EXIT
+printf '[]\n' > "$scratch/no-args.json"
+check_trace() {
+    trace=$("$ink" run "tests/$1.test.ink" "$2" "$scratch/no-args.json" --evaluation-budget 1800000000)
+    if [ "$trace" != true ]; then
+        echo "Studio trace failed in $1.$2" >&2
+        exit 1
+    fi
+}
+check_trace sand_grid resumed_fire_progression_keeps_the_temperature_and_life_draws
+check_trace sandbox local_budget_baked_handover_and_clock_reset
 OUT=$scratch sh scripts/build.sh --shaders
 "$ink" build-render tests/quad_shadows.ink frame --graphics tests/quad_shadows.ink -o "$scratch/shadow-check"
 "$ink" build-render tests/projected_splats.ink frame --graphics tests/projected_splats.ink -o "$scratch/splat-check"
 "$ink" build-render tests/render_sampling.ink frame --graphics tests/render_sampling.ink -o "$scratch/sampling-check"
 "$ink" build-render tests/render_live_surface.ink frame --graphics tests/render_live_surface.ink -o "$scratch/live-surface-check"
+"$ink" build-render tests/spine_samples.ink frame --graphics tests/spine_samples.ink -o "$scratch/spine-check"
