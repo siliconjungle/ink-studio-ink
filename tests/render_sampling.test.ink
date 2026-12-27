@@ -18,6 +18,16 @@ fn test_gap_strict_thresholds()->Bool {
 }
 graphics {
     @fragment @location(0)
+    fn triangleWeightProbe()->Vec4<f32> {
+        let a=tap.triangleWeights(Vec2<f32>(0.25,0.5));
+        let b=tap.triangleWeights(Vec2<f32>(0.875,0.625));
+        let c=tap.triangleWeights(Vec2<f32>(0.75,0.25));
+        let normal=a-Vec4<f32>(0.25,0.25,0.5,0.0);
+        let flipped=b-Vec4<f32>(0.5,0.375,0.125,3.0);
+        return abs(normal)+abs(flipped)+abs(c-Vec4<f32>(0.0,0.75,0.25,0.0));
+    }
+
+    @fragment @location(0)
     fn depthGapProbe()->Vec4<f32> {
         return Vec4<f32>(f32(tap.depthGapStep(0.53,0.321,0.322)-1),
             f32(tap.depthGapStep(0.53,0.531,0.322)),f32(tap.depthGapStep(0.53,-1.0,-1.0)),

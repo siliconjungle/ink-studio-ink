@@ -24,6 +24,14 @@ graphics {
         return 0;
     }
 
+    // Three taps for a triangle strip ordered TL, TR, BL, BR. xyz are
+    // weights. w selects TL (0) or BR (3) opposite the shared TR–BL edge.
+    // Useful when each corner needs a separate chart or seam lookup.
+    fn triangleWeights(p:Vec2<f32>)->Vec4<f32> {
+        if p.x+p.y>1.0 {return Vec4<f32>(p.x+p.y-1.0,1.0-p.y,1.0-p.x,3.0);}
+        return Vec4<f32>(1.0-p.x-p.y,p.x,p.y,0.0);
+    }
+
     // Match a terrain grid split from its lower left to upper right.
     // Corners are top-left, top-right, bottom-left and bottom-right.
     // The last two components are partials in cell coordinates. Carrying

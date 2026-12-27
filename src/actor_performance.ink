@@ -73,15 +73,23 @@ pub fn curve(keys:List<Key>,loop:Bool)->Result<Curve,String> {
     if loop && first.value!=last {return Err("Loop endpoints must match");}
     return Ok(Curve{keys:keys,loop:loop});
 }
+fn localTime(a:Key,b:Key,time:f64,loop:Bool)->f64 {
+    let span=b.at-a.at;
+    return if loop {a.at+m.frac((time-a.at)/span)*span} else {time};
+}
+fn between(left:Key,right:Key,t:f64)->f64 {
+    if t<=left.at {return left.value;}
+    if t>=right.at {return right.value;}
+    let ease=if left.ease=="" {"smooth"} else {left.ease};
+    let weight=timing.ease((t-left.at)/(right.at-left.at),ease,left.bezier);
+    return r.mix(left.value,right.value,weight);
+}
 pub fn sample(c:Curve,time:f64)->f64 {
     let a=c.keys.at_or(0,key(0f64,0f64,""));
     let b=c.keys.at_or(length(c.keys)-1,a);
-    let span=b.at-a.at;
-    let t=if c.loop {a.at+m.frac((time-a.at)/span)*span} else {time};
+    let t=localTime(a,b,time,c.loop);
     if t<=a.at {return a.value;}
     if t>=b.at {return b.value;}
-    // Pose accents are short tracks. Keep the bracketing pair as the
-    // list advances, switching to the next interval on an exact key.
     var left:Key=a;
     var right:Key=a;
     for k in c.keys {
@@ -90,9 +98,39 @@ pub fn sample(c:Curve,time:f64)->f64 {
             right=k;
         }
     }
-    let ease=if left.ease=="" {"smooth"} else {left.ease};
-    let weight=timing.ease((t-left.at)/(right.at-left.at),ease,left.bezier);
-    return r.mix(left.value,right.value,weight);
+    return between(left,right,t);
+}
+
+// A delayed part can cross the loop seam independently of its parent.
+// Evaluate both clocks in one traversal, even for a reverse scrub.
+record Samples {current:f64,delayed:f64,}
+pub fn samplePair(c:Curve,time:f64,delay:f64)->Samples {
+    let first=c.keys.at_or(0,key(0f64,0f64,""));
+    let last=c.keys.at_or(length(c.keys)-1,first);
+    let t=localTime(first,last,time,c.loop);
+    let u=localTime(first,last,time-delay,c.loop);
+    var now:f64=first.value;
+    var lag:f64=first.value;
+    var left:Key=first;
+    for right in c.keys {
+        if left.at<=t && t<right.at {now=between(left,right,t);}
+        if left.at<=u && u<right.at {lag=between(left,right,u);}
+        left=right;
+    }
+    return Samples{current:choose(t>=last.at,last.value,now),delayed:choose(u>=last.at,last.value,lag)};
+}
+
+// Secondary deformation after the primary motion has been overridden by
+// an action. Keep the delayed track untouched. The angular spring runs on
+// wall time while the authored track may be paused or retimed.
+record Follow {hz:f64,damping:f64,limit:f64,turn:f64,rebound:f64,base:f64,tip:f64,}
+record Bands {bend:f64,baseDelta:f64,tipDelta:f64,}
+pub fn follow(s:Spring,target:f64,dt:f64,tune:Follow)->Spring {
+    return step(s,target,dt,tune.hz,tune.damping,tune.limit);
+}
+pub fn bands(tune:Follow,s:Spring,angle:f64,stretch:Samples)->Bands {
+    return Bands{bend:tune.turn*(s.at-angle)+tune.rebound*(stretch.current-stretch.delayed),
+        baseDelta:tune.base*(stretch.current-1f64),tipDelta:tune.tip*(stretch.delayed-1f64)};
 }
 
 // A negative swing is the planted interval. The foot travels backwards
@@ -118,4 +156,118 @@ pub fn reach(a:f64,b:f64,minFlex:f64)->f64 {
 pub fn drop(hip:r.Point,ankle:r.Point,span:f64,maxDrop:f64)->f64 {
     let d=r.sub(hip,ankle);
     return m.clamp(d.y-sqrt(r.max(0f64,span*span-d.x*d.x-d.z*d.z)),0f64,maxDrop);
+}
+
+// Keep the local deformation and the parent rotation independent. Each
+// fits one word, so an impact never has to replace a spring channel.
+fn lane(x:f64,scale:f64,half:f64)->u32 {
+    let q=m.clamp(floor(x*scale+0.5f64),-half,half-1f64);
+    return u32_from_f64(choose(q<0f64,q+2f64*half,q)).fold(fn(v)=>v,fn(unit)=>0);
+}
+pub fn packBands(b:Bands)->u32 {
+    return lane(b.bend,2048f64,2048f64) | wrapping_shl(lane(b.tipDelta,2048f64,128f64),12) |
+        wrapping_shl(lane(b.baseDelta,4096f64,2048f64),20);
+}
+pub fn readBands(word:u32)->Bands {
+    let q=word^0x80080800;
+    return Bands{bend:(f64_from_u32(q&4095)-2048f64)/2048f64,
+        tipDelta:(f64_from_u32(wrapping_shr(q,12)&255)-128f64)/2048f64,
+        baseDelta:(f64_from_u32(wrapping_shr(q,20))-2048f64)/4096f64};
+}
+
+// Project the local horizontal rotation axis onto a diamond. One turn
+// has 4096 addresses, with the four cardinal axes represented exactly.
+// The remaining lanes hold 0..4 radians and a pivot in 0..127 cm.
+record Tilt {axis:r.Point,angle:f64,height:f64,}
+pub fn packTilt(dx:f64,dz:f64,heading:f64,angle:f64,height:f64)->u32 {
+    if angle==0f64 || (dx==0f64 && dz==0f64) {return 0;}
+    let c=m.cos(heading);
+    let s=m.sin(heading);
+    let x=dz*c-dx*s;
+    let z=-dx*c-dz*s;
+    let u=x/(m.abs(x)+m.abs(z));
+    let arc=choose(z>=0f64,1f64-u,3f64+u);
+    let address=lane(arc,1024f64,8192f64)&4095;
+    let turn=lane(m.abs(angle),2048f64,8192f64);
+    if turn==0 {return 0;}
+    let pivot=lane(r.max(0f64,height),100f64,128f64);
+    return (address^choose(angle<0f64,2048,0)) | wrapping_shl(turn,12) | wrapping_shl(pivot,25);
+}
+pub fn readTilt(word:u32)->Tilt {
+    let code=f64_from_u32(word&4095);
+    let x=m.abs(code-2048f64)-1024f64;
+    let z=(1024f64-m.abs(x))*choose(code<2048f64,1f64,-1f64);
+    return Tilt{axis:r.unit(r.point(x,0f64,z)),angle:f64_from_u32(wrapping_shr(word,12)&8191)/2048f64,
+        height:f64_from_u32(wrapping_shr(word,25))/100f64};
+}
+
+// A travelling wave on equally spaced hinges. Each axis is the sum
+// of waves with one common joint delay. Store sine and cosine components
+// so an additional gait or gesture need not add work at every joint.
+record Wave {sine:f64,cosine:f64,}
+pub fn wave(amplitude:f64,phase:f64)->Wave {
+    return Wave{sine:amplitude*m.sin(phase),cosine:amplitude*m.cos(phase)};
+}
+pub fn overlay(a:Wave,b:Wave)->Wave {
+    return Wave{sine:a.sine+b.sine,cosine:a.cosine+b.cosine};
+}
+pub fn wavePoint(p:r.Point,first:r.Point,stepBy:r.Point,count:u32,link:f64,delay:f64,
+    pitch:Wave,roll:Wave,bias:f64)->r.Point {
+    var point:r.Point=p;
+    var remaining:u32=count;
+    while remaining>0 limit 256 {
+        remaining=remaining-1;
+        let i=f64_from_u32(remaining);
+        if link+1f64>i {
+            let pin=m.mad(first,stepBy,i);
+            let c=m.cos(i*delay);
+            let s=m.sin(i*delay);
+            let z=roll.sine*c-roll.cosine*s;
+            let x=bias+pitch.sine*c-pitch.cosine*s;
+            let local=r.apply(m.rot(r.point(0f64,0f64,1f64),z),m.sub(point,pin));
+            let bent=r.apply(m.rot(r.point(1f64,0f64,0f64),x),local);
+            point=m.lerp(point,m.add(pin,bent),r.sat(link+1f64-i));
+        }
+    }
+    return point;
+}
+
+graphics {
+    // Child to parent order. A fractional tip blends two neighbouring
+    // bones before their shared ancestors turn the result.
+    fn performanceWavePoint(p:Vec3<f32>,first:Vec3<f32>,stepBy:Vec3<f32>,count:u32,link:f32,
+        delay:f32,pitch:Vec2<f32>,roll:Vec2<f32>,bias:f32)->Vec3<f32> {
+        var point=p;
+        for (var n=0u;n<count;n=n+1u) {
+            let i=f32(count-1u-n);
+            if link+1.0>i {
+                let pin=first+stepBy*i;
+                let lag=Vec2<f32>(cos(i*delay),-sin(i*delay));
+                let z=dot(roll,lag);
+                let x=bias+dot(pitch,lag);
+                let q=point-pin;
+                let y=sin(z)*q.x+cos(z)*q.y;
+                let bent=Vec3<f32>(cos(z)*q.x-sin(z)*q.y,cos(x)*y-sin(x)*q.z,sin(x)*y+cos(x)*q.z);
+                point=mix(point,pin+bent,min(1.0,link+1.0-i));
+            }
+        }
+        return point;
+    }
+    fn performanceBands(word:u32)->Vec3<f32> {
+        let q=word^0x80080800u;
+        let v=Vec3<f32>(f32(q&4095u),f32((q>>12u)&255u),f32(q>>20u));
+        return (v-Vec3<f32>(2048.0,128.0,2048.0))/Vec3<f32>(2048.0,2048.0,4096.0);
+    }
+    fn performancePivot(word:u32)->f32 {return f32(word>>25u)*0.01;}
+    // Directions (and inverse cavity rays) have no pivot translation.
+    fn performanceTurn(q:Vec3<f32>,word:u32,direction:f32)->Vec3<f32> {
+        if word==0u {return q;}
+        let code=f32(word&4095u);
+        let x=abs(code-2048.0)-1024.0;
+        let z=(1024.0-abs(x))*select(-1.0,1.0,code<2048.0);
+        let axis=normalize(Vec3<f32>(x,0.0,z));
+        let angle=f32((word>>12u)&8191u)*direction/2048.0;
+        let cs=cos(angle);
+        return q*cs+cross(axis,q)*sin(angle)+axis*dot(axis,q)*(1.0-cs);
+    }
 }

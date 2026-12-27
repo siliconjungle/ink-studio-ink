@@ -162,3 +162,77 @@ fn test_riding_the_slope_clamps_the_open_wrist_inside_its_physical_span()->Bool 
         m.dist(surf.mid,r.point(-0.13817173663023014f64,-0.15377473089678298f64,-0.1258798028489962f64))<1e-10f64 &&
         near(folded.tip.y,-0.04791976917431003f64);
 }
+
+fn test_delayed_track_crosses_loop_independently_and_respects_steps()->Bool {
+    let c=p.Curve{loop:true,keys:[p.key(2f64,0f64,"step"),p.key(3f64,1f64,"smooth"),p.key(4f64,0f64,"")]};
+    let wrap=p.samplePair(c,2.02f64,0.27f64);
+    let back=p.samplePair(c,-1f64,0.01f64);
+    let end=p.samplePair(p.Curve{..c,loop:false},5f64,4f64);
+    return near(wrap.current,0f64) && near(wrap.delayed,0.15625f64) &&
+        back.current==1f64 && back.delayed==0f64 && end.current==0f64 && end.delayed==0f64;
+}
+// editor/objects.js jack and actors/deformation.js pumpkin at e1d8ce65.
+// Two successive 16 ms spring steps with the second track running at 132%.
+fn test_attack_replaces_primary_track_only()->Bool {
+    let c=p.Curve{loop:true,keys:[p.key(0f64,1f64,"smooth"),p.key(0.53f64,1.03f64,"smooth"),
+        p.key(0.70f64,0.985f64,"smooth"),p.key(0.88f64,1.13f64,"smooth"),p.key(3.15f64,1f64,"smooth")]};
+    let a=p.samplePair(c,0.6907614057734608f64,0.083f64);
+    let b=p.samplePair(c,0.7118814057734608f64,0.083f64);
+    let t=p.Follow{hz:2.98f64,damping:0.54f64,limit:0.36f64,turn:0.65f64,rebound:0.44f64,base:0.88f64,tip:0.17f64};
+    let first=p.follow(p.spring(0f64),0.13338f64,0.016f64,t);
+    let second=p.follow(first,0.26f64,0.016f64,t);
+    let q=p.bands(t,first,0.13338f64,p.Samples{..a,current:0.70683f64});
+    let r2=p.bands(t,second,0.26f64,p.Samples{..b,current:1.31f64});
+    return near(a.current,0.985384256491567f64) && near(a.delayed,1.0103671997294854f64) &&
+        near(b.current,0.9868119050276094f64) && near(b.delayed,1.002037265356195f64) &&
+        near(first.at,0.005349587323375704f64) && near(second.v,1.635196355720093f64) &&
+        near(q.bend,-0.21677613612077934f64) && near(q.tipDelta,0.0017624239540125197f64) &&
+        near(q.baseDelta,-0.2579896f64) && near(r2.bend,-0.017868551061100912f64) &&
+        near(r2.tipDelta,0.00034633511055316425f64) && near(r2.baseDelta,0.2728f64);
+}
+
+// EnemyHurt.bend with a .43 m pivot, sampled at a point on the crown.
+// This uses the unquantized reference transform for the expected point.
+fn test_secondary_parent_turn_preserves_tip_and_cavity_direction()->Bool {
+    let word=p.packTilt(0.975295461063655f64,0.220904421930918f64,0.374f64,
+        0.156476190476f64+1.1604015097616f64,0.43f64);
+    let t=p.readTilt(word);
+    let q=r.point(0.025f64,0.89f64-t.height,-0.02f64);
+    let at=r.apply(m.rot(t.axis,t.angle),q);
+    let back=r.apply(m.rot(t.axis,-t.angle),at);
+    return word==1453890425 && near(t.height,0.43f64) &&
+        m.dist(at,r.point(0.4446407347782709f64,0.088712364528705f64,-0.08396269025921935f64))<0.0004f64 &&
+        m.dist(back,q)<1e-9f64;
+}
+fn test_secondary_turn_axes_and_independent_deformation_lanes()->Bool {
+    let b=p.Bands{bend:-0.21677613612077934f64,tipDelta:0.0017624239540125197f64,baseDelta:-0.2579896f64};
+    let word=p.packBands(b);
+    let q=p.readBands(word);
+    var ok:Bool=true;
+    for i in 0..4096 {
+        let pose=p.readTilt(i|2097152);
+        ok=ok && p.packTilt(-pose.axis.z,pose.axis.x,0f64,pose.angle,0f64)==(i|2097152);
+    }
+    return ok && word==3186642500 && m.abs(q.bend-b.bend)<0.000245f64 &&
+        m.abs(q.tipDelta-b.tipDelta)<0.000245f64 && m.abs(q.baseDelta-b.baseDelta)<0.000123f64 &&
+        p.packTilt(0f64,0f64,1f64,0.2f64,0.43f64)==0 &&
+        p.packTilt(0f64,1f64,0f64,-0.25f64,0f64)==2099200 &&
+        p.packTilt(0f64,1f64,0f64,0.25f64,0f64)==2097152;
+}
+
+// SlatePortraits.kine at e1d8ce65. Reference points use the original
+// nested Z then X rotations and linear skin weights from SlateFormRig.
+fn tail(point:r.Point,t:f64,pace:f64,run:f64,phase:f64)->r.Point {
+    let x=p.overlay(p.wave(0.075f64,t*2.01f64),p.wave(0.081f64*run,r.tau()*phase));
+    let z=p.wave(0.108f64+0.167f64*r.max(0f64,m.sin(t*1.35f64)),t*3.92f64);
+    return p.wavePoint(point,r.point(0.029f64,0.69f64,-0.467f64),r.point(0.008f64,-0.09f64,-0.025f64),
+        6,5f64*r.sat((0.713f64-point.y)/0.491f64),0.54f64,x,z,0.108f64*pace);
+}
+fn test_wave_chain_at_rest_and_between_running_joints()->Bool {
+    let tuft=tail(r.point(0.069f64,0.213f64,-0.6f64),2.022680800571107f64,0f64,0f64,0f64);
+    let mid=tail(r.point(0.061f64,0.352f64,-0.568f64),1.48f64,1f64,1f64,0.375f64);
+    let tip=tail(r.point(0.069f64,0.222f64,-0.614f64),5.35f64,0.7f64,0.4f64,0.2f64);
+    return m.dist(tuft,r.point(0.21853261124666276f64,0.2503913567126593f64,-0.5867119721479703f64))<1e-9f64 &&
+        m.dist(mid,r.point(-0.0690676777971126f64,0.4782528688419742f64,-0.7013050286990072f64))<1e-9f64 &&
+        m.dist(tip,r.point(0.2947892323807386f64,0.36164409292608435f64,-0.682206684230183f64))<1e-9f64;
+}
