@@ -61,9 +61,11 @@ fn pack(items:List<Body>,marks:List<Strip>,players:u32)->List<f32> {
             if ((16+i-s.top)&15)<s.down {down=down|s.bit;}
         }
         let b=items.at_or(i,empty());
-        let active=b.strength>0f64;
+        // finish tests the Float32 strength lane, including underflow
+        // during a fade. An inactive row must not write a player load.
+        let active=narrow(b.strength)>0f64;
         let ground=if i>=12 && i<12+players {items.at_or(i-12,empty())} else {empty()};
-        let gain=choose(ground.strength>0f64,ground.pressure,0f64);
+        let gain=choose(narrow(ground.strength)>0f64,ground.pressure,0f64);
         let value=choose(active,b.strength,gain);
         result=result.push(f32_from_f64(value)).push(row(across)).push(row(down)).push(choose(active && i<players,1.0,0.0));
     }

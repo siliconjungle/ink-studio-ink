@@ -27,6 +27,25 @@ graphics {
     // most three words. The last word is needed only on byte phase 3.
     // Supply one guard word at the end if unconditionally fetching three.
     fn rgb24Word(base:u32,pixel:u32)->u32 {return base+((3u*pixel)>>2u);}
+    // Lossless 8 by 8 RGB blocks. Each block stores three minima and
+    // three bit widths. Subtracting green before packing keeps gradients
+    // small and remains invertible for saturated colours via byte wrap.
+    // The producer appends two guard words for constant blocks at EOF.
+    record RgbBlock { word:u32, shift:u32, base:u32, widths:Vec3<u32>, }
+    fn rgbBlock(header:Vec2<u32>,pixel:u32)->RgbBlock {
+        let widths=Vec3<u32>((header.x>>24u)&15u,header.x>>28u,header.y>>28u);
+        let at=(widths.x+widths.y+widths.z)*pixel;
+        return RgbBlock((header.y&0x0fffffffu)+(at>>5u),at&31u,header.x,widths);
+    }
+    fn blockRgb24(q:RgbBlock,words:Vec2<u32>)->Vec3<f32> {
+        // Splitting the left shift avoids a shift by 32 on word boundaries.
+        let code=(words.x>>q.shift)|((words.y<<1u)<<(31u-q.shift));
+        let lo=q.base;
+        let g=(lo&255u)+(code&((1u<<q.widths.x)-1u));
+        let red=((lo>>8u)&255u)+((code>>q.widths.x)&((1u<<q.widths.y)-1u));
+        let blue=((lo>>16u)&255u)+((code>>(q.widths.x+q.widths.y))&((1u<<q.widths.z)-1u));
+        return Vec3<f32>(f32((red+g+128u)&255u),f32(g),f32((blue+g+128u)&255u))/255.0;
+    }
     // Single RGB tap in a sparse chart. The final pixel starts at phase 1
     // on a 16-square tile. Callers may supply zero for b on phases 0 and 1.
     fn rgb24Pixel(a:u32,b:u32,pixel:u32)->u32 {

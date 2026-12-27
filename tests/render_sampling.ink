@@ -52,6 +52,15 @@ graphics {
             sampling.rgb24Pixel(0x03020100u,0x07060504u,1u)!=0x050403u ||
             sampling.rgb24Pixel(0x07060504u,0x0b0a0908u,2u)!=0x080706u ||
             sampling.rgb24Pixel(0x0b0a0908u,0u,255u)!=0x0b0a09u {return bad;}
+        // 5 green, 3 red-green and 2 blue-green bits, starting at bit 30.
+        // Residuals 29, 6 and 3 give RGB (35,39,54) from bases (10,118,140).
+        let block=sampling.rgbBlock(Vec2<u32>(0x358c760au,0x20000005u),3u);
+        if block.word!=5u || block.shift!=30u {return bad;}
+        let restored=sampling.blockRgb24(block,Vec2<u32>(0x40000000u,247u));
+        if length(restored*255.0-Vec3<f32>(35.0,39.0,54.0))>0.0001 {return bad;}
+        let solid=sampling.rgbBlock(Vec2<u32>(0x00817fffu,0u),63u);
+        let white=sampling.blockRgb24(solid,Vec2<u32>(0xffffffffu));
+        if length(white*255.0-Vec3<f32>(254.0,255.0,0.0))>0.0001 {return bad;}
         let border=sampling.linearTexels(5u,Vec2<f32>(3.0,2.0),Vec2<f32>(-0.5,2.2));
         if any(border.addresses!=Vec4<u32>(8u,9u,8u,9u)) || length(border.weights)>0.00001 {return bad;}
         let a=sampling.anisotropicFootprint(Vec2<f32>(12.0,0.0),Vec2<f32>(0.0,2.0),4.0);
