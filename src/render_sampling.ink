@@ -27,6 +27,21 @@ graphics {
     // most three words. The last word is needed only on byte phase 3.
     // Supply one guard word at the end if unconditionally fetching three.
     fn rgb24Word(base:u32,pixel:u32)->u32 {return base+((3u*pixel)>>2u);}
+    // Single RGB tap in a sparse chart. The final pixel starts at phase 1
+    // on a 16-square tile. Callers may supply zero for b on phases 0 and 1.
+    fn rgb24Pixel(a:u32,b:u32,pixel:u32)->u32 {
+        let shift=((pixel*3u)&3u)*8u;
+        var color=a>>shift;
+        if shift>=16u {color=color|(b<<(32u-shift));}
+        return color&16777215u;
+    }
+    // Directory address and tile-local pixel for row-major 16x16 pages.
+    // The virtual stride is in texels and must be a multiple of 16.
+    fn tile16(base:u32,stride:u32,pixel:u32)->Vec2<u32> {
+        let x=pixel%stride;
+        let y=pixel/stride;
+        return Vec2<u32>(base+(y>>4u)*(stride>>4u)+(x>>4u),((y&15u)<<4u)+(x&15u));
+    }
     fn rgb24Pair(words:Vec3<u32>,pixel:u32)->Vec2<u32> {
         let phase=(pixel*3u)&3u;
         var pair=Vec2<u32>(words.x,(words.x>>24u)|(words.y<<8u));

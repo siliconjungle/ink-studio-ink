@@ -50,6 +50,7 @@ pub fn pack(p:r.Point,c:r.Point,q:Cov,opacity:f64,scale:f64)->List<f64> {
 }
 
 record Input {p:r.Point,normal:r.Point,alpha:f64,flags:f64,variance:List<f64>,style:f64,fine:f64,locked:Bool,labels:List<f64>,}
+record Brush {point:r.Point,radius:f64,}
 record Key {values:List<f64>,id:u32,}
 record Group {sum:r.Point,square:f64,count:f64,}
 fn empty()->Group {return Group{sum:r.zero(),square:0f64,count:0f64};}
@@ -72,6 +73,38 @@ fn same(a:List<f64>,b:List<f64>)->Bool {
         i=i+1;
     }
     return ok;
+}
+// Keep the largest projected brush in each local-space voxel. The first
+// occurrence owns the draw slot even if a later brush replaces it. Compare
+// complete signed coordinates so rows in large volumes cannot alias.
+pub fn dominant(rows:List<Brush>,cell:f64)->List<u32> {
+    if !(cell>0f64) {return [];}
+    var table:Map<u32,List<Key>>=Map.empty();
+    var picks:Buffer<u32>=Buffer.empty();
+    var sizes:Buffer<f64>=Buffer.empty();
+    var slots:u32=0;
+    var i:u32=0;
+    for row in rows {
+        let p=row.point;
+        let values=[n.round(p.x/cell),n.round(p.y/cell),n.round(p.z/cell)];
+        let h=hash(values);
+        let bucket=table.get_or(h,[]);
+        var id:u32=0;
+        for item in bucket {if same(item.values,values) {id=item.id;}}
+        if id==0 {
+            slots=slots+1;
+            table=table.set(h,bucket.concat([Key{values:values,id:slots}]));
+            picks=picks.push(i);
+            sizes=sizes.push(row.radius);
+        } else {
+            if row.radius>sizes.at_or(id-1,0f64) {
+                picks=picks.set(id-1,i);
+                sizes=sizes.set(id-1,row.radius);
+            }
+        }
+        i=i+1;
+    }
+    return picks.freeze();
 }
 fn eligible(row:Input)->Bool {
     if row.locked||row.alpha<1f64||row.p.y< -30f64||row.fine>0.5f64 {return false;}

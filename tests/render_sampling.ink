@@ -41,6 +41,17 @@ graphics {
         let actual=sampling.linearRgb24(firstRow,lastRow,panel);
         let sample=Vec3<f32>(weights.x+weights.w,weights.y+weights.w,weights.z+weights.w);
         if length(actual-sample)>0.00001 {return bad;}
+        // Two texels straddle the page directory both horizontally and
+        // vertically. Verify all byte offsets, including the last pixel.
+        let edge=sampling.linearTexels(0u,Vec2<f32>(48.0,32.0),uv+Vec2<f32>(15.0));
+        if any(sampling.tile16(8u,48u,edge.addresses.x)!=Vec2<u32>(8u,255u)) {return bad;}
+        if any(sampling.tile16(8u,48u,edge.addresses.y)!=Vec2<u32>(9u,240u)) {return bad;}
+        if any(sampling.tile16(8u,48u,edge.addresses.z)!=Vec2<u32>(11u,15u)) {return bad;}
+        if any(sampling.tile16(8u,48u,edge.addresses.w)!=Vec2<u32>(12u,0u)) {return bad;}
+        if sampling.rgb24Pixel(0x03020100u,0u,0u)!=0x020100u ||
+            sampling.rgb24Pixel(0x03020100u,0x07060504u,1u)!=0x050403u ||
+            sampling.rgb24Pixel(0x07060504u,0x0b0a0908u,2u)!=0x080706u ||
+            sampling.rgb24Pixel(0x0b0a0908u,0u,255u)!=0x0b0a09u {return bad;}
         let border=sampling.linearTexels(5u,Vec2<f32>(3.0,2.0),Vec2<f32>(-0.5,2.2));
         if any(border.addresses!=Vec4<u32>(8u,9u,8u,9u)) || length(border.weights)>0.00001 {return bad;}
         let a=sampling.anisotropicFootprint(Vec2<f32>(12.0,0.0),Vec2<f32>(0.0,2.0),4.0);
