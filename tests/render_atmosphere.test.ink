@@ -1,6 +1,7 @@
 module Studio.RenderAtmosphereTests;
 import "../src/render_atmosphere.ink" as scattering;
 import "../src/rig.ink" as r;
+import "../src/js_math.ink" as math;
 
 // Rebirth e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc, world/weather.js
 // crossingSky, veilAir, fenAir. Inputs are scene-space, before presentation.
@@ -52,6 +53,28 @@ fn test_celestial_poles_and_bearing()->Bool {
     let east=scattering.celestialAnglesCpu(r.point(17f64,0f64,0f64));
     return high.azimuth==0f64 && low.azimuth==0f64 && high.elevation>1.57079632f64 &&
         low.elevation< -1.57079632f64 && east.azimuth>1.57079632f64 && east.elevation==0f64;
+}
+// crossingDome, eye 17 m south of each entry, looking east along
+// the horizon. Cinder moves the dome centre 24 m and uses radius 278.
+fn test_book_world_silhouettes()->Bool {
+    let ray=r.point(1f64,0f64,0f64);
+    let blend=r.smooth(0.12f64);
+    let inv=f64_div(1f64-blend,138f64)+f64_div(blend,305f64);
+    let dune=scattering.domeOffsetCpu(r.point(0f64,0f64,44f64),inv,0.86f64);
+    let reach=scattering.domeOffsetCpu(r.point(-3.3f64,0f64,68f64),f64_div(1f64,278f64),0.86f64);
+    let far=scattering.domeOffsetCpu(r.point(500f64,0f64,0f64),inv,0.86f64);
+    return nearAir(scattering.shellRayCpu(ray,dune,0.01f64),r.point(0.9501142325190067f64,0f64,0.31190214036588265f64)) &&
+        nearAir(scattering.shellRayCpu(ray,reach,0.01f64),r.point(0.9696229825693548f64,0f64,0.2446043165467626f64)) &&
+        nearAir(far,r.point(0.86f64,0f64,0f64)) && nearAir(scattering.shellRayCpu(ray,far,0.01f64),ray);
+}
+// SlateWeather.paint diamond zero, 320 seconds, local anchor z=21.
+// Z is identical for all four corners in the due-north view.
+fn test_world_locked_storm_volume()->Bool {
+    let z=0.10429556667804718f64*22f64+0.24f64*320f64;
+    let rain=scattering.periodicOffsetCpu(z-277f64,22f64);
+    let snow=scattering.periodicOffsetCpu(z+0.6f64*0.46f64*math.sin(0.3934142589569092f64*57f64+480f64)-533f64,22f64);
+    return nearAir(r.point(rain,snow,0f64),r.point(0.09450246691704933f64,8.031523750696806f64,0f64)) &&
+        scattering.periodicOffsetCpu(-11f64,22f64)== -11f64 && scattering.periodicOffsetCpu(11f64,22f64)== -11f64;
 }
 graphics {
     @fragment @location(0)

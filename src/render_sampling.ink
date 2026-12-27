@@ -1,9 +1,29 @@
 module Studio.RenderSampling;
 
+// Reconstruct a single missing depth sample only between two agreeing
+// nearer neighbours. Return 1 for the positive tap, 2 for negative, 0 for
+// the original. Rebirth's native post pass tests vertical before horizontal.
+fn gapTap(center:f64,a:f64,b:f64)->u32 {
+    let gap=center-choose(a>b,a,b);
+    let spread=choose(a>b,a-b,b-a);
+    if center<= -0.5f64 || a<= -0.5f64 || b<= -0.5f64 || gap<=0.004f64 || spread>=0.6f64*gap {return 0;}
+    return choose(a<b,1,2);
+}
+
 // Bilinear clamp sampler for packed RGBA charts. Offsets are in words,
 // coordinates in texels (first centre at zero). A caller may take the
 // four loads from any bound atlas without rebinding or copying its data.
 graphics {
+    // Return the signed unit step on the caller's axis. Equal depths use
+    // the negative tap, as in render/shaders.js holeFill.
+    fn depthGapStep(center:f32,a:f32,b:f32)->i32 {
+        let gap=center-max(a,b);
+        if min(center,min(a,b))> -0.5 && gap>0.004 && abs(a-b)<0.6*gap {
+            return select(-1,1,a<b);
+        }
+        return 0;
+    }
+
     // Match a terrain grid split from its lower left to upper right.
     // Corners are top-left, top-right, bottom-left and bottom-right.
     // The last two components are partials in cell coordinates. Carrying

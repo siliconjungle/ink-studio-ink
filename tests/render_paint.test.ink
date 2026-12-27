@@ -15,13 +15,28 @@ fn near(a:r.Point,b:r.Point)->Bool {
 }
 fn black(a:r.Point)->Bool {return near(a,r.point(0f64,0f64,0f64));}
 
-// Pinned showcase mesh 9370, paint (405,682), material (202,341).
+// Legacy showcase mesh 9370, paint (405,682), material (202,341).
 fn test_spore_rim_finish_uses_two_signed_slopes()->Bool {
     let axis=finish.reliefNormalCpu(r.point(0f64,0f64,1f64),r.point(1f64,0f64,0f64),up(),
         116f64/255f64,134f64/255f64,0.52f64);
     return near(axis,r.point(-0.046834040642741916f64,0.026471414276332407f64,0.9985518698912365f64));
 }
-// Showcase 9063 has alpha 144. Eye 7584 at (971,1185) has alpha 255.
+// Pinned showcase 35311 has paint (255,205,115,255) at (232,250).
+// The half-size finish at (116,125) carries (124,130,227,53).
+fn test_pinned_lid_finish_uses_the_showcase_override()->Bool {
+    let axis=finish.reliefNormalCpu(r.point(0f64,0f64,1f64),r.point(1f64,0f64,0f64),up(),
+        124f64/255f64,130f64/255f64,0.52f64);
+    return near(axis,r.point(-0.014272314022852672f64,0.010194510016323297f64,0.9998461746778653f64));
+}
+fn test_sculpt_day_tint_leaves_the_rim_and_glint_uncoloured()->Bool {
+    let dye=r.point(0.8f64,0.33f64,0.18f64);
+    let day=r.point(0.75f64,0.8f64,0.95f64);
+    let lit=finish.sculptLightCpu(dye,up(),eye(),sun(),day,1f64,0.14f64,0.64f64);
+    let shade=finish.sculptLightCpu(dye,up(),eye(),sun(),day,0.42f64,0.14f64,0.64f64);
+    return near(lit,r.point(0.7393782798623868f64,0.3640582247259797f64,0.26047470359305647f64)) &&
+        near(shade,r.point(0.6066251526958296f64,0.2830632159035125f64,0.20159771557313133f64));
+}
+// Showcase 9370 has alpha 144. Both 35311 and 35921 have alpha 255.
 fn test_luminous_paint_survives_shade_and_blinks()->Bool {
     let shade=r.point(0.1f64,0.2f64,0.3f64);
     let glow=r.point(1f64,0.84f64,0.5f64);

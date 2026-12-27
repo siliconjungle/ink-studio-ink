@@ -305,3 +305,48 @@ graphics {
         return Vec4<f32>(d.rigNormal(b,anchor.normal),min(1.0,anchor.area2*50000.0));
     }
 }
+
+fn test_form_rig_sizes_local_columns_before_turning()->Bool {
+    let pin=r.point(0.017f64,0.547f64,0.224f64);
+    let target=r.point(0.06f64,0.5f64,0.22f64);
+    let angles=r.point(0.19f64,-0.43f64,0.23f64);
+    let sample=r.add(pin,r.point(0.1f64,0.16f64,0.2f64));
+    let head=d.sizedAt(pin,target,angles,r.point(1.41f64,1.38f64,1.22f64));
+    let chest=d.squashAt(pin,target,angles,up(),0.84f64);
+    return same(r.place(head,pin),target) && same(r.place(chest,pin),target)
+        && same(r.place(head,sample),r.point(0.0196916151497315f64,0.6966015004124421f64,0.5164670709308863f64))
+        && same(r.place(chest,sample),r.point(0.0271211441660436f64,0.6117201878241523f64,0.4730311245586115f64));
+}
+fn test_limb_uses_a_directional_pole_and_preserves_pad_rotation()->Bool {
+    let hip=r.point(0f64,0.4f64,0f64);
+    let elbow=r.point(0f64,0.2f64,0.15f64);
+    let goal=r.point(0.1f64,0.1f64,0f64);
+    let start=r.add(hip,goal);
+    let bend=d.limb(hip,elbow,r.zero(),front(),start,goal,r.rotate_y(r.pi()*0.5f64));
+    let a=bend.at_or(0,move(r.zero()));
+    let b=bend.at_or(1,move(r.zero()));
+    let c=bend.at_or(2,move(r.zero()));
+    return same(r.place(a,hip),start) && same(r.place(a,elbow),r.add(elbow,goal))
+        && same(r.place(b,elbow),r.place(a,elbow)) && same(r.place(b,r.zero()),goal)
+        && same(r.place(c,front()),r.add(goal,side()));
+}
+fn test_chain_transports_the_guide_and_follows_the_parent()->Bool {
+    let path=[r.zero(),up(),r.add(up(),front())];
+    let bent=[r.zero(),front(),r.sub(front(),up())];
+    let rows=d.bendChain(move(side()),path,bent,side());
+    let mid=rows.at_or(1,move(r.zero()));
+    let end=rows.at_or(2,move(r.zero()));
+    return length(rows)==3 && same(r.place(mid,up()),r.add(side(),front()))
+        && same(r.apply(mid.axes,front()),r.scale(up(),-1f64))
+        && same(r.place(end,r.add(up(),front())),r.add(side(),r.sub(front(),up())))
+        && length(d.bendChain(mid,path,[up()],side()))==0;
+}
+fn test_abbey_part_order_and_rigid_arm_aim()->Bool {
+    let root=move(r.zero());
+    let pin=r.point(0f64,0.574f64,0.007f64);
+    let head=d.partAt(root,pin,r.point(0.19f64,-0.43f64,0.23f64),r.point(0.1f64,0f64,0f64));
+    let sample=r.add(pin,r.point(0.05f64,0.2f64,0.03f64));
+    let arm=d.aimAt(head,r.zero(),side(),pin,r.add(pin,r.scale(front(),2f64)));
+    return same(r.place(head,sample),r.point(0.07669961102007983f64,0.7711112140909939f64,0.07027923160847281f64))
+        && same(r.place(arm,side()),r.place(head,r.add(pin,front())));
+}

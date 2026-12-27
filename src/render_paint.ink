@@ -18,6 +18,20 @@ pub fn luminousPaintCpu(shaded:r.Point,colour:r.Point,alpha:f64,base:f64,amount:
     let mask=if base>=1f64 {0f64} else {r.sat(f64_div(alpha-base,1f64-base))};
     return tint(shaded,colour,mask*amount);
 }
+// Slate editor paint for a non-emissive sculpt. Day colour belongs to
+// the diffuse wash. Both the reflected glint and edge are additive.
+pub fn sculptLightCpu(paint:r.Point,n:r.Point,eye:r.Point,sun:r.Point,day:r.Point,visible:f64,spec:f64,edge:f64)->r.Point {
+    let k=r.sat(0.23f64+0.79f64*r.dot(n,sun));
+    let base=tint(r.point(0.746f64,0.751f64,0.834f64),r.point(1.144f64,1.096f64,1.02f64),k);
+    let shade=tint(r.point(0.773f64,0.79f64,0.893f64),r.point(1f64,1f64,1f64),visible);
+    let dye=r.point(paint.x*base.x*shade.x*day.x,paint.y*base.y*shade.y*day.y,paint.z*base.z*shade.z*day.z);
+    let h=r.max(0f64,r.dot(n,r.unit(r.add(eye,sun))));
+    let fourth=h*h*h*h;
+    let spark=spec*fourth*fourth*fourth*fourth*visible;
+    let rim=1f64-magnitude(r.dot(n,eye));
+    let halo=r.scale(r.point(0.093f64,0.114f64,0.148f64),rim*rim*(0.46f64+0.54f64*visible)*edge);
+    return r.add(r.add(dye,r.point(spark,spark,spark)),halo);
+}
 pub fn brushedLightCpu(n:r.Point,v:r.Point,l:r.Point,rough:f64)->r.Point {
     let sum=r.add(v,l);
     let facing=r.dot(n,v);
@@ -76,6 +90,16 @@ graphics {
         return mix(shaded,colour,mask*amount);
     }
     // Channels are the stroke core, its soft shoulder and the rim.
+    fn sculptLight(paint:Vec4<f32>,n:Vec3<f32>,eye:Vec3<f32>,sun:Vec3<f32>,day:Vec3<f32>,visible:f32,edge:f32)->Vec3<f32> {
+        let light=clamp(0.23+0.79*dot(n,sun),0.0,1.0);
+        let base=mix(Vec3<f32>(0.746,0.751,0.834),Vec3<f32>(1.144,1.096,1.02),light);
+        let direct=mix(base*Vec3<f32>(0.773,0.79,0.893),base,visible)*day;
+        let sum=eye+sun;
+        let h=dot(n,sum)*inverseSqrt(max(0.0000000000000001,dot(sum,sum)));
+        let spark=paint.w*pow(max(0.0,h),16.0)*visible;
+        let rim=1.0-abs(dot(n,eye));
+        return paint.xyz*direct+Vec3<f32>(spark)+Vec3<f32>(0.093,0.114,0.148)*rim*rim*(0.46+0.54*visible)*edge;
+    }
     fn brushedLight(n:Vec3<f32>,v:Vec3<f32>,l:Vec3<f32>,rough:f32)->Vec3<f32> {
         let sum=v+l;
         let facing=dot(n,v);

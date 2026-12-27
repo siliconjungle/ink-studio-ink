@@ -21,6 +21,26 @@ pub fn scatterPaintCpu(src:r.Point,coverage:f64,sky:r.Point,amount:f64)->r.Point
     return blendAir(src,r.scale(sky,coverage),amount);
 }
 
+// Intersect a unit ray with a spherical painting from a displaced
+// observer. The offset is in radii. Keep the positive root when the
+// observer looks back across the centre of the sphere.
+pub fn shellRayCpu(ray:r.Point,offset:r.Point,minRoot:f64)->r.Point {
+    let b=r.dot(ray,offset);
+    let root=r.max(minRoot,1f64-r.dot(offset,offset)+b*b);
+    return r.add(offset,r.scale(ray,sqrt(root)-b));
+}
+pub fn domeOffsetCpu(eye:r.Point,inverseRadius:f64,limitRadius:f64)->r.Point {
+    let raw=r.scale(eye,inverseRadius);
+    let size=r.magnitude(raw);
+    if size<=limitRadius {return raw;}
+    return r.scale(raw,f64_div(limitRadius,size));
+}
+// Keep the precipitation lattice world-locked as an observer crosses
+// volume boundaries. The positive half-span wraps to the negative side.
+pub fn periodicOffsetCpu(distance:f64,span:f64)->f64 {
+    return distance-span*floor(f64_div(distance,span)+0.5f64);
+}
+
 // Azimuth is measured from -Z towards +X, elevation above XZ. Directions
 // are independent of the observer's translation. Use atan2 for elevation
 // so corners interpolated across a sky triangle need no normalization.
@@ -38,6 +58,18 @@ pub fn celestialAnglesCpu(ray:r.Point)->SkyAngles {
 }
 
 graphics {
+    fn shellRay(ray:Vec3<f32>,offset:Vec3<f32>,minRoot:f32)->Vec3<f32> {
+        let b=dot(ray,offset);
+        return offset+ray*(sqrt(max(minRoot,1.0-dot(offset,offset)+b*b))-b);
+    }
+    fn domeOffset(eye:Vec3<f32>,inverseRadius:f32,limitRadius:f32)->Vec3<f32> {
+        let raw=eye*inverseRadius;
+        return raw*min(1.0,limitRadius/max(0.000001,length(raw)));
+    }
+    fn periodicOffset(distance:Vec3<f32>,span:Vec3<f32>)->Vec3<f32> {
+        return distance-span*floor(distance/span+Vec3<f32>(0.5));
+    }
+
     fn celestialRay(azimuth:f32,elevation:f32)->Vec3<f32> {
         let span=cos(elevation);
         return Vec3<f32>(sin(azimuth)*span,sin(elevation),-cos(azimuth)*span);

@@ -1,6 +1,7 @@
 module Studio.RigDeform;
 
 import "rig.ink" as r;
+import "animation_motion.ink" as ik;
 import "geometry_math.ink" as m;
 import "animation_contact_surfaces.ink" as contacts;
 import "js_math.ink" as math;
@@ -181,6 +182,84 @@ pub fn rotateAt(pin:r.Point,angles:r.Point)->r.Transform {
     let pitch=r.axes(r.point(1f64,0f64,0f64),r.point(0f64,c,-s),r.point(0f64,s,c));
     let axes=r.multiply(r.rotate_y(angles.y),r.multiply(pitch,r.rotate_z(angles.z)));
     return r.pivot(axes,pin,pin);
+}
+// AbbeyActors.part applies X, then Z, then Y in its parent's frame.
+// A displacement is local to the parent, independent of the new turn.
+pub fn partAt(parent:r.Transform,pin:r.Point,angles:r.Point,move:r.Point)->r.Transform {
+    let pitch=rotateAt(r.zero(),r.point(angles.x,0f64,0f64)).axes;
+    let axes=r.multiply(r.rotate_y(angles.y),r.multiply(r.rotate_z(angles.z),pitch));
+    return chain(parent,r.pivot(axes,pin,r.add(pin,move)));
+}
+// AbbeyActors.fit rotates a rigid segment without scaling to the target.
+pub fn aimAt(parent:r.Transform,a:r.Point,b:r.Point,start:r.Point,end:r.Point)->r.Transform {
+    let turn=m.aim(m.unit(r.sub(b,a)),m.unit(r.sub(end,start)));
+    return chain(parent,r.pivot(turn,a,start));
+}
+// SlateFormRig.sized and squash scale the bind axes before rotating.
+// The target already includes any motion inherited from the parent.
+pub fn sizedAt(pin:r.Point,target:r.Point,angles:r.Point,size:r.Point)->r.Transform {
+    let turn=rotateAt(r.zero(),angles).axes;
+    return r.pivot(r.multiply(turn,r.diagonal(size.x,size.y,size.z)),pin,target);
+}
+pub fn squashAt(pin:r.Point,target:r.Point,angles:r.Point,axis:r.Point,factor:f64)->r.Transform {
+    let turn=rotateAt(r.zero(),angles).axes;
+    return r.pivot(r.multiply(turn,m.stretch(m.unit(axis),factor,true)),pin,target);
+}
+fn guidedFrame(v:r.Point,guide:r.Point)->r.Matrix {
+    let y=m.unit(v);
+    let x=r.point(1f64,0f64,0f64);
+    let fallback=if m.abs(y.x)<0.87f64 {x} else {r.point(0f64,0f64,1f64)};
+    let z=m.norm(r.cross(guide,y),m.unit(r.cross(fallback,y)));
+    return r.transpose(r.axes(r.cross(y,z),y,z));
+}
+fn limbFrame(v:r.Point)->r.Matrix {return guidedFrame(v,r.point(1f64,0f64,0f64));}
+record AxisLink {basis:r.Matrix,size:f64,}
+fn axisLink(points:List<r.Point>,i:u32,guide:r.Point)->AxisLink {
+    let p=points.at_or(i,r.zero());
+    let a=if i==0 {p} else {points.at_or(i-1,p)};
+    let b=points.at_or(i+1,p);
+    let size=if i+1==length(points) {m.dist(a,p)} else {m.dist(b,p)};
+    return AxisLink{basis:guidedFrame(r.sub(b,a),guide),size:size};
+}
+fn bindLink(a:AxisLink,b:AxisLink,p:r.Point,q:r.Point)->r.Transform {
+    let stretch=m.clamp(b.size/r.max(0.0001f64,a.size),0.28f64,2.3f64);
+    let radius=math.pow(stretch,-0.36f64);
+    let frame=r.multiply(b.basis,r.diagonal(radius,stretch,radius));
+    return r.pivot(r.multiply(frame,r.transpose(a.basis)),p,q);
+}
+// SlateFormRig.chain with unit width and zero twist. Parallel transport
+// the guide independently on both paths, including the one-sided ends.
+pub fn bendChain(parent:r.Transform,rest:List<r.Point>,path:List<r.Point>,guide:r.Point)->List<r.Transform> {
+    if length(rest)<2 || length(path)!=length(rest) {return [];}
+    var a:r.Point=guide;
+    var b:r.Point=guide;
+    var i:u32=0;
+    var out:Buffer<r.Transform>=Buffer.empty();
+    for pin in rest {
+        let bind=axisLink(rest,i,a);
+        let pose=axisLink(path,i,b);
+        let local=bindLink(bind,pose,pin,path.at_or(i,pin));
+        a=r.transpose(bind.basis).x;
+        b=r.transpose(pose.basis).x;
+        out=out.push(chain(parent,local));
+        i=i+1;
+    }
+    return out.freeze();
+}
+fn limbLink(a:r.Point,b:r.Point,c:r.Point,d:r.Point,scale:f64)->r.Transform {
+    let axes=r.multiply(limbFrame(r.sub(d,c)),r.diagonal(1f64,scale,1f64));
+    return r.pivot(r.multiply(axes,r.transpose(limbFrame(r.sub(b,a)))),a,c);
+}
+// SlateFormRig.limb without a post-solve warp. Work in metres so the
+// extra 1.5 mm of extension clears the IK reach limit for small limbs.
+pub fn limb(hip:r.Point,elbow:r.Point,wrist:r.Point,pole:r.Point,
+    start:r.Point,goal:r.Point,rotation:r.Matrix)->List<r.Transform> {
+    let u=m.dist(hip,elbow);
+    let v=m.dist(elbow,wrist);
+    let scale=r.max(1f64,(m.dist(start,goal)+0.0015f64)/r.max(1e-9f64,u+v));
+    let k=ik.ik2(start,goal,u*scale,v*scale,pole);
+    return [limbLink(hip,elbow,start,k.mid,scale),limbLink(elbow,wrist,k.mid,k.tip,scale),
+        r.pivot(rotation,wrist,k.tip)];
 }
 pub fn chain(parent:r.Transform,local:r.Transform)->r.Transform {
     return r.world(local,parent.axes,parent.offset);
