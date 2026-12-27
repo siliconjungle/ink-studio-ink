@@ -3340,6 +3340,30 @@
     {
       "path": "tests/world_carry.test.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_frame_pacing.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_spatial_grade.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_splat_upload.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_frame_pacing.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_spatial_grade.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_splat_upload.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []
