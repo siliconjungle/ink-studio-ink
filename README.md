@@ -10,10 +10,16 @@ Use the [Ink compiler at 9085be79](https://github.com/siliconjungle/ink-lang/com
 
 ```sh
 scripts/check.sh
+python3 scripts/check-library.py
 scripts/build.sh --shaders
 ```
 
 The check runs the source boundary, Ink tests and shader compilation. Run `scripts/check.sh --sources` to check the source boundary alone. Use a fresh output directory or set `OUT` for an isolated build. Native hosts expect artifacts in `build/`.
+
+The [library check](scripts/check-library.py) verifies compiler receipts against
+every Ink source digest, including modules outside the unit test graph. Add
+`--json` to list the modules outside that graph and any compiler failures.
+An import alone says nothing about how much of a module the tests exercise.
 
 The [shadow comparison](tests/quad_shadows.ink) checks the two depth layers
 on an odd-sized grid. The script compiles this frame. Rendering it in wgpu

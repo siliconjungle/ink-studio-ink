@@ -1,6 +1,7 @@
 module StudioSplatsCodec;
 import "js_math.ink" as math;
 import "js_number.ink" as number;
+import "std:binary64_decimal" as decimal;
 
 pub fn maxEncodedBytes(count:f64)->f64 {
     return 8f64+16f64*(4f64*count-floor(-count/2048f64));
@@ -141,3 +142,167 @@ pub fn axial(a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,tolerance:f64)->List<f64> {
     let spread=centeredSign(m,mean)*sqrt(if gap<0f64 { 0f64 } else { gap });
     return fit(m,mean-spread/3f64,mean+spread*(2f64/3f64),tolerance*tolerance*norm);
 }
+
+// IRC1 is a little-endian stream of independently encoded 2048-row
+// blocks. Each input item is one unsigned byte. Keep column descriptors
+// during validation, never allocate row data from an unchecked header.
+record Decoded {count:u32,data:List<f32>,}
+record Column {mode:u32,field:u32,first:u32,rows:u32,at:u32,end:u32,compact:u32,}
+fn planes(bytes:List<u32>,start:u32,rows:u32,i:u32,n:u32)->u32 {
+    var value:u32=0;
+    var p:u32=0;
+    while p<n limit 4 {
+        value=value|wrapping_shl(bytes.at_or(start+rows*p+i,0),8*p);
+        p=p+1;
+    }
+    return value;
+}
+fn word(bytes:List<u32>,at:u32)->u32 {return planes(bytes,at,1,0,4);}
+fn bound(bytes:List<u32>,at:u32)->f64 {return f64_from_f32(f32_from_bits(word(bytes,at)));}
+fn masked(bytes:List<u32>,at:u32,i:u32)->Bool {
+    return (bytes.at_or(at+wrapping_shr(i,3),0)&wrapping_shl(1,i&7))!=0;
+}
+fn maskSize(rows:u32)->u32 {return wrapping_shr(rows+7,3);}
+fn checkAxes(bytes:List<u32>,col:Column)->Result<Column,String> {
+    let payload=col.at+maskSize(col.rows);
+    if payload>length(bytes) {return Err("Truncated splat covariance mask");}
+    let padding=col.rows&7;
+    if padding!=0 && wrapping_shr(bytes.at_or(payload-1,0),padding)!=0 {
+        return Err("Invalid splat covariance mask");
+    }
+    var compact:u32=0;
+    var i:u32=0;
+    while i<col.rows limit 2048 {
+        if masked(bytes,col.at,i) {compact=compact+1;}
+        i=i+1;
+    }
+    let end=payload+7*compact+24*(col.rows-compact);
+    if end>length(bytes) {return Err("Truncated splat covariance payload");}
+    var j:u32=0;
+    while j<compact && bytes.at_or(payload+2*compact+j,0)<64 limit 2048 {j=j+1;}
+    if j!=compact {return Err("Invalid splat covariance direction");}
+    return Ok(Column{..col,end:end,compact:compact});
+}
+fn finiteWord(bits:u32)->Bool {return (bits&0x7f800000)!=0x7f800000;}
+fn checkColumn(bytes:List<u32>,col:Column)->Result<Column,String> {
+    if col.mode==3 && col.field==4 {return checkAxes(bytes,col);}
+    if col.mode<=1 {
+        let n:u32=choose(col.mode==0,1,col.rows);
+        let end=col.at+n*4;
+        if end>length(bytes) {return Err("Truncated splat codec column");}
+        if col.field<3 {
+            var i:u32=0;
+            while i<n && finiteWord(planes(bytes,col.at,n,i,4)) limit 2048 {i=i+1;}
+            if i!=n {return Err("Splat position must be finite");}
+        }
+        return Ok(Column{..col,end:end});
+    }
+    if col.mode==2 && col.field<3 {
+        let end=col.at+8+2*col.rows;
+        if end>length(bytes) {return Err("Truncated splat codec column");}
+        let lo=bound(bytes,col.at);
+        let hi=bound(bytes,col.at+4);
+        if !is_finite(lo)||!is_finite(hi)||lo>=hi {return Err("Invalid splat position bounds");}
+        return Ok(Column{..col,end:end});
+    }
+    return Err("Invalid or missing splat codec column");
+}
+fn columns(bytes:List<u32>,count:u32)->Result<List<Column>,String> {
+    var out:Buffer<Column>=Buffer.empty();
+    var first:u32=0;
+    var at:u32=8;
+    var field:u32=0;
+    var axialBlock:Bool=false;
+    var error:String="";
+    // 1954 blocks at MAX_ROWS and at most 16 tags per block.
+    while first<count && error=="" limit 31264 {
+        let rows:u32=choose(count-first>2048,2048,count-first);
+        let col=Column{mode:bytes.at_or(at,255),field:field,first:first,rows:rows,at:at+1,end:at,compact:0};
+        let checked=checkColumn(bytes,col);
+        error=checked.fold(fn(c)=>"",fn(e)=>e);
+        let next=checked.fold(fn(c)=>c,fn(e)=>col);
+        out=out.push(next);
+        at=next.end;
+        if field==4 {axialBlock=col.mode==3;}
+        field=if axialBlock && field==4 {7} else {if axialBlock && field==7 {11} else {field+1}};
+        if field==16 {first=first+rows;field=0;axialBlock=false;}
+    }
+    if error!="" {return Err(error);}
+    if at!=length(bytes) {return Err("Unexpected trailing splat codec data");}
+    return Ok(out.freeze());
+}
+fn tensor(bytes:List<u32>,col:Column,i:u32)->List<f64> {
+    let start=col.at+maskSize(col.rows);
+    let n=col.compact;
+    let code=planes(bytes,start,n,i,3);
+    let lp=planes(bytes,start+3*n,n,i,2);
+    let la=planes(bytes,start+5*n,n,i,2);
+    return covariance(f64_from_u32(code&2047),f64_from_u32(wrapping_shr(code,11)),f64_from_u32(lp),f64_from_u32(la));
+}
+fn unpackAxes(bytes:List<u32>,col:Column,data:Buffer<f32>)->Buffer<f32> {
+    let raw=col.at+maskSize(col.rows)+7*col.compact;
+    let exact=col.rows-col.compact;
+    var out:Buffer<f32>=data;
+    var j:u32=0;
+    var i:u32=0;
+    while i<col.rows limit 2048 {
+        let compact=masked(bytes,col.at,i);
+        let values=if compact {tensor(bytes,col,j)} else {[]};
+        let base=(col.first+i)*16;
+        for k in 0..6 {
+            let value=if compact {f32_from_f64(values.at_or(k,0f64))}
+                else {f32_from_bits(planes(bytes,raw+k*4*exact,exact,i-j,4))};
+            out=out.set(base+k+choose(k<3,4,5),value);
+        }
+        if compact {j=j+1;}
+        i=i+1;
+    }
+    return out;
+}
+fn unpackPositions(bytes:List<u32>,col:Column,data:Buffer<f32>)->Buffer<f32> {
+    var codes:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    while i<col.rows limit 2048 {
+        codes=codes.push(f64_from_u32(planes(bytes,col.at+8,col.rows,i,2)));
+        i=i+1;
+    }
+    let values=positions(codes.freeze(),bound(bytes,col.at),bound(bytes,col.at+4));
+    var out:Buffer<f32>=data;
+    var j:u32=col.first*16+col.field;
+    for value in values {out=out.set(j,f32_from_f64(value));j=j+16;}
+    return out;
+}
+fn unpack(bytes:List<u32>,col:Column,data:Buffer<f32>)->Buffer<f32> {
+    if col.mode==3 {return unpackAxes(bytes,col,data);}
+    if col.mode==2 {return unpackPositions(bytes,col,data);}
+    let constant=word(bytes,col.at);
+    var out:Buffer<f32>=data;
+    var i:u32=0;
+    while i<col.rows limit 2048 {
+        let bits=if col.mode==0 {constant} else {planes(bytes,col.at,col.rows,i,4)};
+        out=out.set((col.first+i)*16+col.field,f32_from_bits(bits));
+        i=i+1;
+    }
+    return out;
+}
+fn label(n:u32)->String {return decimal.finite(f64_from_u32(n)).fold(fn(s)=>s,fn(unit)=>"0");}
+pub fn decodeLimited(bytes:List<u32>,maxRows:u32,expectedCount:Option<u32>)->Result<Decoded,String> {
+    if length(bytes)<8 {return Err("Invalid splat codec header");}
+    if maxRows>4000000 {return Err("Invalid splat codec row limit");}
+    if word(bytes,0)!=0x31435249 {return Err("Unsupported splat codec format");}
+    let count=word(bytes,4);
+    if count>maxRows {return Err("Splat codec row limit exceeded");}
+    let expected=expectedCount.fold(fn(n)=>n,fn(unit)=>count);
+    if expected>4000000 {return Err("Invalid expected splat row count");}
+    if expected!=count {
+        return Err(string_concat("Expected ",string_concat(label(expected),string_concat(" splat rows, got ",label(count)))));
+    }
+    var valid:Bool=true;
+    for byte in bytes {valid=valid && byte<=255;}
+    if !valid {return Err("Invalid splat codec byte");}
+    let descriptors=columns(bytes,count)?;
+    var data:Buffer<f32>=buffer_fill(count*16,0.0);
+    for col in descriptors {data=unpack(bytes,col,data);}
+    return Ok(Decoded{count:count,data:data.freeze()});
+}
+pub fn decode(bytes:List<u32>)->Result<Decoded,String> {return decodeLimited(bytes,4000000,None);}

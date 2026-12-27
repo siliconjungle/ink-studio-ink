@@ -160,7 +160,15 @@ fn scan(g:Grid,f:Raster,o:Output,j:u32,edges:List<h.Edge>)->Output {
     var next:Output=o;
     for offset in range(bounds) {
         let i=j*g.nx+bounds.lo+offset;
-        if mixed(g,f,i) {next=emit(g,next,i,corners(g,f,i),edges);}
+        if next.count<=g.capacity && mixed(g,f,i) {
+            // Match the live mesher: reject the first excess vertex
+            // before writing either the vertex or its adjacent quads.
+            if next.count==g.capacity {
+                next=Output{..next,count:g.capacity+1};
+            } else {
+                next=emit(g,next,i,corners(g,f,i),edges);
+            }
+        }
     }
     return next;
 }
@@ -170,7 +178,11 @@ pub fn mesh(g:Grid,f:Field)->Result<Packet,String> {
     let ys=poly.indices(g.ny-1);
     var out:Output=Output{vertices:Buffer.empty(),indices:Buffer.empty(),ids:buffer_fill(2*g.layer,0),count:0};
     for z in poly.indices(g.nz-1) {
-        for y in ys {out=scan(g,raster,out,z*g.ny+y,edges);}
+        if out.count<=g.capacity {
+            for y in ys {
+                if out.count<=g.capacity {out=scan(g,raster,out,z*g.ny+y,edges);}
+            }
+        }
     }
     if out.count>g.capacity {return Err("Live surface vertex budget exhausted");}
     let indices=out.indices.freeze();

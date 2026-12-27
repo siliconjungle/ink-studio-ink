@@ -82,6 +82,8 @@ fn test_quarter_metre_partial_occlusion()->Bool {
     let cells=[35851f64,36108f64,36365f64];
     let pillar=kernel.Block{x:129f64,z:139f64,u:129f64,v:140f64,radius:0.12f64};
     let mask=kernel.shoreMask(g,cells,257f64,[pillar]);
+    let reversed=kernel.Block{..pillar,z:pillar.v,v:pillar.z};
+    if kernel.shoreMask(g,cells,257f64,[reversed])!=mask {return false;}
     let b=kernel.reflect(g,mask,6f64,0.43f64);
     return b.light==[154f64,0f64,0f64,0f64,178f64,0f64,0f64,8f64,
         156f64,0f64,115f64,45f64,75f64,115f64,61f64,34f64];
@@ -187,4 +189,33 @@ fn shifted(m:colour.LightMap)->Bool {
 }
 fn test_move_crystal_then_switch_each_fire()->Bool {
     return colour.create(4f64,0f64,0f64).fold(fn(m)=>shifted(m),fn(e)=>false);
+}
+
+// Pinned editor/bank-light.js worker input from rebirth-bounce.mjs.
+// Even a decreasing run retains both endpoints when the wall moves.
+fn test_bank_points_and_reversed_capsule_in_cell_space()->Bool {
+    let wall=field.bankBlock(3,0.25f64,0f64,0.25f64,0f64,-0.25f64,0.39f64);
+    let jar=field.bankBlock(3,0.25f64,0.25f64,0f64,0.25f64,0f64,0.424f64);
+    let moved=field.moveBlock(wall,3,0.25f64,-0.25f64,0.25f64,0.39f64);
+    return wall==field.Block{x:1f64,z:2f64,u:1f64,v:0f64,radius:0.39f64} &&
+        jar==field.Block{x:2f64,z:1f64,u:2f64,v:1f64,radius:0.424f64} &&
+        moved==field.Block{..wall,x:0f64,u:0f64};
+}
+fn test_overlap_considers_every_emitter_and_retains_painted_occluders()->Bool {
+    let both=field.Wall{..pot(9f64),u: -9f64};
+    let high=field.Wall{..both,base:2f64,top:3f64};
+    let items=[pot(-9f64),both,high,pot(8f64)];
+    return room.occluders(items,[pit(),quartz()],false)==[pot(-9f64),both,pot(8f64)] &&
+        room.occluders(items,[quartz()],false)==[both,pot(8f64)] &&
+        room.occluders(items,[],true)==items;
+}
+fn pavingValue(a:f64,b:f64)->f64 {
+    let first=field.Layer{values:[211f64],gain:field.gain(1f64,a)};
+    let second=field.Layer{values:[18f64],gain:field.gain(1f64,b)};
+    return field.intensity([first,second],0);
+}
+fn test_reversing_valves_on_overlapping_paving()->Bool {
+    return pavingValue(0f64,1f64)==211f64 && pavingValue(0.36f64,1f64)==135f64 &&
+        pavingValue(1f64,1f64)==0f64 && pavingValue(1f64,0.36f64)==12f64 &&
+        pavingValue(1f64,0f64)==18f64 && pavingValue(0f64,0f64)==211f64;
 }

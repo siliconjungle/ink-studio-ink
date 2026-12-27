@@ -121,6 +121,18 @@ fn plan(step:f64,sources:List<Source>,walls:List<kernel.Wall>,painted:Option<Pai
 // Bank coordinates and capsule endpoints are in terrain cells. Radius,
 // step and reach are in world units. Each patch has its own moving level.
 record Block {x:f64,z:f64,u:f64,v:f64,radius:f64,}
+// SlateBankLight.cell maps a world-space segment to terrain indices.
+// The solver converts its physical radius using each patch's own stride.
+pub fn bankBlock(n:u32,step:f64,x:f64,z:f64,u:f64,v:f64,radius:f64)->Block {
+    let center=(f64_from_u32(n)-1f64)*0.5f64;
+    return Block{x:center+x/step,z:center+z/step,u:center+u/step,v:center+v/step,radius:radius};
+}
+// Editor translation keeps the vector to the far end, including for a
+// reversed segment. Point obstacles have a zero vector.
+pub fn moveBlock(b:Block,n:u32,step:f64,x:f64,z:f64,radius:f64)->Block {
+    let anchor=bankBlock(n,step,x,z,x,z,radius);
+    return Block{..anchor,u:anchor.x+(b.u-b.x),v:anchor.z+(b.v-b.z)};
+}
 record Bank {size:u32,ox:f64,oz:f64,stride:f64,light:List<f64>,}
 pub fn bank(n:u32,step:f64,patches:List<List<u32>>,blocks:List<Block>,reach:f64,decay:f64)->Result<List<Bank>,String> {
     if n==0||!positive(step)||!positive(reach)||!is_finite(decay)||decay<0f64 {
@@ -257,4 +269,28 @@ pub fn surfaceWord(previous:f64,layers:List<Layer>,k:u32)->f64 {
     let low=number.remainder(previous,2f64);
     let value=intensity(layers,k);
     return if value>0f64 {low+2f64*(8192f64+value)} else {low};
+}
+
+// Two independent bank layers share one word. Match SlateBankLight.update:
+// multiply and take the maximum per paving vertex, round to a byte, then
+// interpolate along the terrain triangles. Never blend gains across pools.
+graphics {
+    fn bankBytes(word:u32)->Vec2<f32> {
+        return Vec2<f32>(f32(word&255u),f32((word>>8u)&255u));
+    }
+    fn bankVertex(word:u32,gain:Vec2<f32>)->f32 {
+        let v=bankBytes(word)*gain;
+        return floor(max(v.x,v.y)/255.0+0.5)/255.0;
+    }
+    fn bankTriangle(a:u32,b:u32,c:u32,d:u32,gains:u32,t:Vec2<f32>)->f32 {
+        let gain=bankBytes(gains);
+        let x=bankVertex(b,gain);
+        let y=bankVertex(c,gain);
+        if t.x+t.y<1.0 {
+            let start=bankVertex(a,gain);
+            return start+(x-start)*t.x+(y-start)*t.y;
+        }
+        let last=bankVertex(d,gain);
+        return last+(y-last)*(1.0-t.x)+(x-last)*(1.0-t.y);
+    }
 }

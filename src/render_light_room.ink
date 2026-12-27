@@ -19,6 +19,18 @@ pub fn near(b:field.Wall,s:field.Source)->Bool {
     let along=s.z>=math.min(b.z,b.v)-pad&&s.z<=math.max(b.z,b.v)+pad;
     return across&&along&&b.base<=s.y+0.42f64&&b.top>=s.y-0.72f64;
 }
+// Painted emitters can occupy any cell. For isolated point sources,
+// retain a capsule if either end or the span overlaps any source band.
+pub fn occluders(walls:List<field.Wall>,sources:List<field.Source>,painted:Bool)->List<field.Wall> {
+    if painted {return walls;}
+    var out:Buffer<field.Wall>=Buffer.empty();
+    for b in walls {
+        var hit:Bool=false;
+        for s in sources {hit=hit || near(b,s);}
+        if hit {out=out.push(b);}
+    }
+    return out.freeze();
+}
 fn missing(a:List<field.Wall>,b:List<field.Wall>)->List<field.Wall> {
     var lost:Buffer<field.Wall>=Buffer.empty();
     for wall in a {

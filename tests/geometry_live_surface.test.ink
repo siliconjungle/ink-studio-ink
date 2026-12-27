@@ -69,3 +69,27 @@ fn test_smooth_and_recorded()->Bool {
     let d=l.blend(stroke,f32_from_f64(-0.5f64),0f64,0f64);
     return near(f64_from_f32(d),-0.5225f64)&&c.k==0.09000000357627869f64;
 }
+
+// slate-crossing/src/kit/live-surface-net.js at e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc.
+// A float32 worker tape with a carve on an off-centre ellipsoid.
+fn asymmetric(p:l.Packet)->Bool {
+    return p.count==24 && p.written==132 &&
+        p.indices.take(12)==[4,1,0,4,0,3,5,2,1,5,1,4] &&
+        p.indices.drop(126)==[23,22,19,23,19,20] &&
+        at(p,0)== -0.11415409296751022f64 && at(p,5)== -0.7746013402938843f64 &&
+        at(p,138)==0.5658876299858093f64 && at(p,143)==0.9213694334030151f64;
+}
+fn actors(s:l.Stream)->Bool {
+    let fill=l.dab(r.point(0.27f64,-0.4f64,0.19f64),r.point(0.71f64,0.51f64,0.45f64),0.09f64);
+    let cut=l.carve(r.point(0.34f64,-0.21f64,0.28f64),r.point(0.16f64,0.24f64,0.45f64),0.1f64);
+    let work=l.submit(s,[[],[ball()],[],[fill,cut]]);
+    let front=l.complete(work,l.evaluate(work));
+    let clear=l.submit(front,[]);
+    let done=l.complete(clear,l.evaluate(clear));
+    return front.ready && shape(packet(front,1)) && asymmetric(packet(front,3)) &&
+        done.ready && packet(done,3).written==0 && packet(done,1).count==0;
+}
+fn test_four_slot_stream()->Bool {
+    let blot=l.Spec{..spec(),cell:0.5f64,capacity:128};
+    return l.surfaceStream([spec(),spec(),spec(),blot]).fold(fn(s)=>actors(s),fn(e)=>false);
+}
