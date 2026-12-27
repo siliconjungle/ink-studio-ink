@@ -26,6 +26,21 @@ graphics {
         let color=sampling.linearRgba(corners,tap.weights);
         let weights=Vec4<f32>((1.0-uv.x)*(1.0-uv.y),uv.x*(1.0-uv.y),(1.0-uv.x)*uv.y,uv.x*uv.y);
         if length(color-weights)>0.00001 {return bad;}
+        // Bytes 1..12. The second pixel straddles words one and two.
+        let seq=Vec3<u32>(0x04030201u,0x08070605u,0x0c0b0a09u);
+        if any(sampling.rgb24Pair(seq,0u)!=Vec2<u32>(0x030201u,0x060504u)) {return bad;}
+        if any(sampling.rgb24Pair(seq,1u)!=Vec2<u32>(0x060504u,0x090807u)) {return bad;}
+        if any(sampling.rgb24Pair(seq,2u)!=Vec2<u32>(0x050403u,0x080706u)) {return bad;}
+        if any(sampling.rgb24Pair(seq,3u)!=Vec2<u32>(0x040302u,0x070605u)) {return bad;}
+        if sampling.rgb24Word(8u,3u)!=10u || sampling.rgb24Word(8u,4u)!=11u {return bad;}
+        let single=sampling.chartSpan(9u,Vec2<u32>(3u,1u),Vec2<u32>(2u,1u),Vec2<f32>(2.3,0.8));
+        if single.first!=12u || single.second!=12u || any(single.weights!=Vec2<f32>(1.0,0.0)) {return bad;}
+        let panel=sampling.chartSpan(4u,Vec2<u32>(0u),Vec2<u32>(2u),uv);
+        let firstRow=Vec3<u32>(255u,255u,0u);
+        let lastRow=Vec3<u32>(4294901760u,65535u,0u);
+        let actual=sampling.linearRgb24(firstRow,lastRow,panel);
+        let sample=Vec3<f32>(weights.x+weights.w,weights.y+weights.w,weights.z+weights.w);
+        if length(actual-sample)>0.00001 {return bad;}
         let border=sampling.linearTexels(5u,Vec2<f32>(3.0,2.0),Vec2<f32>(-0.5,2.2));
         if any(border.addresses!=Vec4<u32>(8u,9u,8u,9u)) || length(border.weights)>0.00001 {return bad;}
         let a=sampling.anisotropicFootprint(Vec2<f32>(12.0,0.0),Vec2<f32>(0.0,2.0),4.0);

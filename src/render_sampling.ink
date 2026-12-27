@@ -23,6 +23,32 @@ graphics {
         let b=mix(rgbaChannels(words.z),rgbaChannels(words.w),k.x);
         return mix(a,b,k.y);
     }
+    // Two neighbouring pixels in a little-endian RGB24 image span at
+    // most three words. The last word is needed only on byte phase 3.
+    // Supply one guard word at the end if unconditionally fetching three.
+    fn rgb24Word(base:u32,pixel:u32)->u32 {return base+((3u*pixel)>>2u);}
+    fn rgb24Pair(words:Vec3<u32>,pixel:u32)->Vec2<u32> {
+        let phase=(pixel*3u)&3u;
+        var pair=Vec2<u32>(words.x,(words.x>>24u)|(words.y<<8u));
+        if phase==1u {pair=Vec2<u32>(words.x>>8u,words.y);}
+        if phase==2u {pair=Vec2<u32>((words.x>>16u)|(words.y<<16u),words.y>>8u);}
+        if phase==3u {pair=Vec2<u32>((words.x>>24u)|(words.y<<8u),(words.y>>16u)|(words.z<<16u));}
+        return pair&Vec2<u32>(16777215u);
+    }
+    // Clamp a chart within a wider sheet, with no bleed onto adjacent
+    // charts. Keep two horizontal taps in range even at the far edge.
+    // For a one-pixel-wide sheet use linearTexels with single loads.
+    record RgbSpan { first:u32, second:u32, weights:Vec2<f32>, }
+    fn chartSpan(stride:u32,origin:Vec2<u32>,size:Vec2<u32>,at:Vec2<f32>)->RgbSpan {
+        let last=size-Vec2<u32>(1u);
+        let p=clamp(at,Vec2<f32>(0.0),Vec2<f32>(last));
+        let q=min(Vec2<u32>(p),Vec2<u32>(last.x-1u,last.y));
+        let a=origin.x+q.x+stride*(origin.y+q.y);
+        return RgbSpan(a,a+select(0u,stride,q.y<last.y),p-Vec2<f32>(q));
+    }
+    fn linearRgb24(a:Vec3<u32>,b:Vec3<u32>,span:RgbSpan)->Vec3<f32> {
+        return linearRgba(Vec4<u32>(rgb24Pair(a,span.first),rgb24Pair(b,span.second)),span.weights).xyz;
+    }
     // log2(span / level) over one octave. The approximation and f32
     // operand order match the existing trilinear surface shader.
     fn octaveBlend(span:f32,level:f32)->f32 {
