@@ -1,6 +1,7 @@
 module Studio.RenderStageMasks;
 import "splats_effects.ink" as fx;
 import "portpixel_stamp.ink" as stamp;
+import "render_mask_cels.ink" as cels;
 import "render_spatial_grade.ink" as spatial;
 import "render_effect_context.ink" as fields;
 import "render_field_query.ink" as queries;
@@ -9,8 +10,8 @@ import "rig.ink" as r;
 
 // KIT.splatEffects.prepareMask, used by KIT.rendering.colorStages.create.
 // Surface material and lit rules sample the authored point at time 0.
-// A texture has RGB or RGBA byte frames. An indexed mask takes the
-// selected PixelStamps cel with -1 for unpainted and 0 for slot zero.
+// A texture has RGB or RGBA byte frames. An indexed mask takes a
+// static or time-selected PixelStamps cel with -1 for unpainted and 0 for slot zero.
 record Frame {basis:fx.Basis,origin:r.Point,radius:f64,}
 enum Projection {Axial(Frame),Ribbon(List<fx.Segment>),}
 record Texture {
@@ -20,9 +21,10 @@ record Indexed {
     width:u32,height:u32,slots:List<i32>,alpha:List<u32>,size:fx.UV,
     wrap:Bool,top:Bool,projection:Projection,
 }
+record Sequence {strip:cels.Strip,size:fx.UV,wrap:Bool,top:Bool,projection:Projection,}
 record Query {context:spatial.Context,channel:String,fallback:Option<f64>,}
 record Field {projection:Projection,channel:fields.Channel,}
-enum Source {Color(Texture),Cut(Indexed),Grade(Query),Projected(Field),Queried(queries.Query),}
+enum Source {Color(Texture),Cut(Indexed),Animated(Sequence),Grade(Query),Projected(Field),Queried(queries.Query),}
 record Binding {next:fields.Context,source:Source,revision:u32,reused:Bool,}
 fn finite(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
 fn uv(u:f64,v:f64)->fx.UV {return fx.UV{u:u,v:v};}
@@ -99,6 +101,16 @@ pub fn indexed(t:Indexed)->Result<Source,String> {
     }
     return Ok(Source.Cut(t));
 }
+pub fn animated(a:cels.Art,size:fx.UV,wrap:Bool,top:Bool,projection:Projection)->Result<Source,String> {
+    if !positive(size) {return Err("Invalid indexed mask size");}
+    let strip=cels.prepare(a)?;
+    return Ok(Source.Animated(Sequence{strip:strip,size:size,wrap:wrap,top:top,projection:projection}));
+}
+fn image(seq:Sequence,time:f64)->Indexed {
+    let frame=cels.frame(seq.strip,time);
+    return Indexed{width:seq.strip.width,height:seq.strip.height,slots:frame.slots,alpha:frame.alpha,
+        size:seq.size,wrap:seq.wrap,top:seq.top,projection:seq.projection};
+}
 // A missing channel uses fallback. A defined field outside the volume
 // has value 0, which is still subject to the authored range and invert.
 pub fn query(grade:Option<spatial.Grade>,channel:String,fallback:Option<f64>)->Result<Source,String> {
@@ -113,8 +125,7 @@ pub fn field(c:fields.Context,name:String,channel:String,time:f64,projection:Pro
     return Ok(Binding{next:bound.next,source:s,revision:bound.revision,reused:bound.reused});
 }
 
-fn color(t:Texture,p:r.Point,time:f64)->Option<f64> {
-    let coords=project(t.projection,p);
+fn color(t:Texture,coords:fx.UV,time:f64)->Option<f64> {
     if !validUV(coords) {return None;}
     let at=fx.texel(t.image,coords,t.offset,t.scale,time);
     if at.offset<0f64 {return Some(0f64);}
@@ -124,8 +135,7 @@ fn color(t:Texture,p:r.Point,time:f64)->Option<f64> {
     return Some(fx.channel(t.channel,f64_from_u32(data.at_or(k,0)),f64_from_u32(data.at_or(k+1,0)),
         f64_from_u32(data.at_or(k+2,0)),f64_from_u32(alpha)));
 }
-fn cut(t:Indexed,p:r.Point)->Option<f64> {
-    let coords=project(t.projection,p);
+fn cut(t:Indexed,coords:fx.UV)->Option<f64> {
     if !validUV(coords) {return None;}
     let at=stamp.layout(coords.u,coords.v,t.size.u,t.size.v,f64_from_u32(t.width),f64_from_u32(t.height),t.wrap,t.top);
     if at<0f64 {return Some(0f64);}
@@ -144,24 +154,39 @@ fn readGrade(q:Query,p:r.Point)->Option<f64> {
     for v in result.value {if v.name==q.channel {value=Some(v.amount);}}
     return value;
 }
-fn readField(f:Field,p:r.Point)->Option<f64> {
-    let point=project(f.projection,p);
+fn readField(f:Field,p:r.Point,point:fx.UV)->Option<f64> {
     if !validUV(point) {return None;}
     return Some(fields.sample(f.channel,p,point));
 }
 fn request(s:Source)->Option<queries.Query> {
     return match s {
         Source.Queried(q)=>Some(q),
-        Source.Color(t)=>None,Source.Cut(t)=>None,Source.Grade(q)=>None,Source.Projected(f)=>None,
+        Source.Color(t)=>None,Source.Cut(t)=>None,Source.Animated(t)=>None,Source.Grade(q)=>None,Source.Projected(f)=>None,
+    };
+}
+fn projection(s:Source)->Option<Projection> {
+    return match s {
+        Source.Color(t)=>Some(t.projection),Source.Cut(t)=>Some(t.projection),
+        Source.Animated(t)=>Some(t.projection),Source.Projected(f)=>Some(f.projection),
+        Source.Grade(q)=>None,Source.Queried(q)=>None,
+    };
+}
+// Caller-supplied projection result. Invalid or absent UVs have no
+// coverage. A valid UV outside a cropped image has coverage zero,
+// which can still be inverted after sampling.
+pub fn mapped(s:Source,p:r.Point,time:f64,coords:fx.UV)->Option<f64> {
+    if !finite(p) {return None;}
+    return match s {
+        Source.Color(t)=>if is_finite(time) {color(t,coords,time)} else {None},
+        Source.Cut(t)=>cut(t,coords),
+        Source.Animated(t)=>cut(image(t,time),coords),
+        Source.Projected(f)=>readField(f,p,coords),
+        Source.Grade(q)=>readGrade(q,p),
+        Source.Queried(q)=>q.fallback,
     };
 }
 pub fn sample(s:Source,p:r.Point,time:f64)->Option<f64> {
-    if !finite(p) || !is_finite(time) {return None;}
-    return match s {
-        Source.Color(t)=>color(t,p,time),
-        Source.Cut(t)=>cut(t,p),
-        Source.Grade(q)=>readGrade(q,p),
-        Source.Projected(f)=>readField(f,p),
-        Source.Queried(q)=>q.fallback,
-    };
+    if !finite(p) {return None;}
+    let coords=projection(s).fold(fn(m)=>project(m,p),fn(unit)=>uv(0f64,0f64));
+    return mapped(s,p,time,coords);
 }
