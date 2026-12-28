@@ -27,7 +27,7 @@ for file in tests/*.test.ink; do
     case "$file" in
         tests/render_stage_scene.test.ink|tests/render_stage_composition.test.ink|\
         tests/render_stage_sources.test.ink|tests/render_stage_curves.test.ink|\
-        tests/render_stage_curve_space.test.ink)
+        tests/render_stage_curve_space.test.ink|tests/render_effect_materials.test.ink)
             "$ink" test --deep-tests "$file" ;;
         *) "$ink" test "$file" ;;
     esac

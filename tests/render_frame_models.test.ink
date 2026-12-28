@@ -33,17 +33,22 @@ fn pair(d:frame.Draw,m:models.Model)->frame.Draw {
     let first=models.model(d,m,p);
     return models.model(first,m,models.pose(r.zero()));
 }
-fn transform()->Result<Bool,String> {
+fn transform()->Result<List<f32>,String> {
     let m=snapshot()?;
     let f=destination()?;
     let g=frame.update(f,span(),0f64,0f64,fn(dt)=>fn(t)=>fn(d)=>pair(d,m))?;
-    let data=g.stage.scene.data;
-    return Ok(length(m.rows)==1 && g.stage.rows==[1] &&
-        data.take(16)==[13.0,23.0,31.0,1.5,1.25,0.75,0.0,5420418.0,2.25,0.0,0.0625,32.0,0.0,0.0,0.0,0.0] &&
-        data.drop(16).take(4)==[1.0,1.0,2.0,3.0] && g.stage.scene.base.at_or(3,0.0)==1.5);
+    if length(m.rows)!=1 || g.stage.rows!=[1] || g.stage.scene.base.at_or(3,0.0)!=1.5 {
+        return Err("Unexpected capture size, dirty rows or painter alpha");
+    }
+    return Ok(g.stage.scene.data);
 }
 fn test_capture_includes_the_local_pivot_flags_and_full_covariance()->Bool {
-    return transform().fold(fn(q)=>q,fn(e)=>false);
+    let data=transform().fold(fn(q)=>q,fn(e)=>[]);
+    let covariance=[data.at_or(4,0.0),data.at_or(5,0.0),data.at_or(6,0.0),
+        data.at_or(8,0.0),data.at_or(9,0.0),data.at_or(10,0.0)];
+    return data.take(4)==[13.0,23.0,31.0,1.5] && covariance==[1.25,0.75,0.0,2.25,0.0,0.0625] &&
+        data.at_or(7,0.0)==5420418.0 && data.drop(11).take(5)==[32.0,0.0,0.0,0.0,0.0] &&
+        data.drop(16).take(4)==[1.0,1.0,2.0,3.0];
 }
 fn bent(p:r.Point)->r.Point {return r.point(p.x+p.z*p.z,p.y*p.z,p.x*p.y);}
 fn bend(d:frame.Draw,m:models.Model)->frame.Draw {

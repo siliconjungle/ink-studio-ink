@@ -118,6 +118,51 @@
       "excerpt": "d.plan.indices==[1,3,4,5,6,7,8,9,10]",
       "overlap": "Both compile the same eleven surface samples in 0.25-unit cells and compare all nine retained indices in order, including exceptions.",
       "residual": "This pair addresses retained indices. Other terms or tests cover representative links, scale, hidden and edited members, protected owners and invalid cell size."
+    },
+    {
+      "id": "tests/splat-effects.test.js:7:1",
+      "title": "a captured model uses a fixed local pivot and transforms its full covariance",
+      "assertion": "assert.deepEqual([4, 5, 6, 8, 9, 10].map(i => W.data[i]), [1.25, 0.75, 0, 2.25, 0, 0.0625])",
+      "candidate": "tests/render_frame_models.test.ink:test_capture_includes_the_local_pivot_flags_and_full_covariance",
+      "excerpt": "covariance==[1.25,0.75,0.0,2.25,0.0,0.0625]",
+      "overlap": "A radius 0.5 splat pivoted at [2,0,0] receives the same shear and scale. Both compare its six independent covariance components in storage order.",
+      "residual": "The original clears the mutable source after capture. Ink snapshots an immutable world. The comparison covers the covariance only."
+    },
+    {
+      "id": "tests/splat-effects.test.js:34:1",
+      "title": "frames reuse their reserved rows and hide leftovers without touching scenery or particles",
+      "assertion": "assert.deepEqual(Array.from(W.data.slice(16, 21)), [1, 1, 0, 2, 1])",
+      "candidate": "tests/render_frame_splats.test.ink:test_a_streak_reuses_two_slots_and_publishes_only_the_dirty_page",
+      "excerpt": "row.take(5)==[1.0,1.0,0.0,2.0,1.0]",
+      "overlap": "Both replace an occupied two-slot draw with a width 0.25 streak from [0,1,0] to [2,1,0], checking center, opacity and the first covariance element at offset 16.",
+      "residual": "Ink first fills the slots with points and leaves the neighboring particle slot parked. The original captures models, emits an adjacent particle and checks retained callbacks and a third frame."
+    },
+    {
+      "id": "tests/splat-effects.test.js:70:1",
+      "title": "vortex phase rotates the streaks around an arbitrary axis while preserving their height",
+      "assertion": "near(W.data[2], 1.75)",
+      "candidate": "tests/render_frame_brushes.test.ink:test_vortex_phase_rotates_the_streaks_about_an_arbitrary_axis_and_preserves_height",
+      "excerpt": "first.at_or(2,0.0)==1.75",
+      "overlap": "For the same two arms, two segments, X axis and radii 1 and 2, both place the first streak center at Z 1.75 before rotation.",
+      "residual": "This assertion checks one coordinate. Other terms compare height and the subsequent quarter turn."
+    },
+    {
+      "id": "tests/projected-effects.test.js:104:1",
+      "title": "emission is deterministic across seeks, accepts birth positions and inherits source colors",
+      "assertion": "assert.deepEqual(active(world.data), active(data))",
+      "candidate": "tests/render_effect_emitter.test.ink:test_seek_rebuilds_the_same_visible_rows_and_hides_the_surplus",
+      "excerpt": "visible.after==visible.before",
+      "overlap": "Both rebuild all twelve visible Float32 words of each emitted splat after seeking from 0.39 to 0.85 and back. Seed, drift, source motion, inherited green and lifetime interval match.",
+      "residual": "The original also renders a 100 by 100 image and checks the detail channel. This replay ends with the stage buffer and registered particle span."
+    },
+    {
+      "id": "tests/projected-effects.test.js:206:1",
+      "title": "surface sources select a named, visible material and inherit lit color",
+      "assertion": "assert.deepEqual(hit.rgb, [170 / 255, 187 / 255, 238 / 255])",
+      "candidate": "tests/render_effect_lighting.test.ink:test_named_sphere_surface_passes_grazing_and_inherits_the_projected_rim_color",
+      "excerpt": "hit.rgb==Some(r.point(170f64/255f64,187f64/255f64,238f64/255f64))",
+      "overlap": "Both use the rim material, grazing threshold 0.5, minimum luminance 0.45, eye [0,0,4] and seed 13 and compare all projected RGB components.",
+      "residual": "The Ink fixture retains all 1977 candidate bindings and the one selected position, normal and visibility from the original ball. It does not rebake the full sculpt or compare other sphere samples."
     }
   ]
 }

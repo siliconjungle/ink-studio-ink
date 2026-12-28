@@ -41,7 +41,19 @@ fn play(p:Playback,t:f64)->Result<Playback,String> {
 fn rows(p:Playback,n:u32,expected:u32)->Bool {
     return fixture.rows(p.frame,p.system.span,n,expected);
 }
-fn replay(o:fx.Options)->Result<Bool,String> {
+record Seek {before:List<f32>,after:List<f32>,}
+fn active(data:List<f32>)->List<f32> {
+    var out:Buffer<f32>=Buffer.empty();
+    var i:u32=0;
+    while i<length(data) limit 4096 {
+        if data.at_or(i+3,0.0)>0.0 {
+            for j in 0..12 {out=out.push(data.at_or(i+j,0.0));}
+        }
+        i=i+16;
+    }
+    return out.freeze();
+}
+fn replay(o:fx.Options)->Result<Seek,String> {
     let raw=open(o)?;
     let start=play(raw,0f64)?;
     let a=play(start,0.39f64)?;
@@ -49,13 +61,16 @@ fn replay(o:fx.Options)->Result<Bool,String> {
     let back=play(later,0.39f64)?;
     let data=a.frame.stage.scene.data;
     let after=back.frame.stage.scene.data;
-    return Ok(rows(start,0,2166136261) && rows(a,11,70855001) && rows(later,12,948878589) &&
+    let ok=rows(start,0,2166136261) && rows(a,11,70855001) && rows(later,12,948878589) &&
         after.take(11*16)==data.take(11*16) && after.at_or(11*16+3,1.0)==0.0 &&
         after.at_or(11*16+1,0.0)==-99.0 && after.at_or(7,0.0)==65280.0 &&
-        back.frame.effectParticles==[ps.Pool{first:0,n:19}]);
+        back.frame.effectParticles==[ps.Pool{first:0,n:19}];
+    if !ok {return Err("Particle words, slot registration or hidden storage changed");}
+    return Ok(Seek{before:active(data),after:active(after)});
 }
 fn test_seek_rebuilds_the_same_visible_rows_and_hides_the_surplus()->Bool {
-    return replay(options()).fold(fn(ok)=>ok,fn(e)=>false);
+    let visible=replay(options()).fold(fn(q)=>q,fn(e)=>Seek{before:[],after:[]});
+    return length(visible.before)==132 && visible.after==visible.before;
 }
 fn conditioned(t:f64,k:f64,random:b.Dice)->Result<fx.Sample,String> {
     if k==1f64 {return Ok(fx.Sample{hit:None,random:random});}

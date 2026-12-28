@@ -29,19 +29,21 @@ fn step(f:fs.Frame,t:f64)->Result<fs.Frame,String> {
 }
 // tests/splat-effects.test.js. The replacement streak resets stroke flags.
 // The second previously occupied slot is parked and painter alpha is cleared.
-fn reuse(f:fs.Frame)->Result<Bool,String> {
+fn reuse(f:fs.Frame)->Result<List<f32>,String> {
     let initial=f.stage.scene.data;
     let a=step(f,0f64)?;
     let b=step(a,1f64)?;
     let q=b.stage.scene.data;
     let writes=ps.transfers(b.stage,0)?;
-    return Ok(q.take(16)==initial.take(16) && q.drop(48)==initial.drop(48) && b.stage.rows==[1] &&
+    let ok=q.take(16)==initial.take(16) && q.drop(48)==initial.drop(48) && b.stage.rows==[1] &&
         a.stage.scene.data.at_or(35,0.0)==2.0 && q.at_or(35,1.0)==0.0 && q.at_or(33,0.0)==-99.0 &&
-        b.stage.scene.base.at_or(35,1.0)==0.0 && length(writes)==1 &&
-        q.drop(16).take(12)==[1.0,1.0,0.0,2.0,1.0,0.0,0.0,2504220.0,0.0625,0.0,0.0625,16.0]);
+        b.stage.scene.base.at_or(35,1.0)==0.0 && length(writes)==1;
+    if !ok {return Err("Lost the neighboring row, hidden slot or dirty upload");}
+    return Ok(q.drop(16).take(12));
 }
 fn test_a_streak_reuses_two_slots_and_publishes_only_the_dirty_page()->Bool {
-    return setup().fold(fn(f)=>reuse(f).fold(fn(v)=>v,fn(e)=>false),fn(e)=>false);
+    let row=setup().fold(fn(f)=>reuse(f).fold(fn(data)=>data,fn(e)=>[]),fn(e)=>[]);
+    return row.take(5)==[1.0,1.0,0.0,2.0,1.0] && row.drop(5)==[0.0,0.0,2504220.0,0.0625,0.0,0.0625,16.0];
 }
 
 fn hideAll(f:fs.Frame)->Result<fs.Frame,String> {

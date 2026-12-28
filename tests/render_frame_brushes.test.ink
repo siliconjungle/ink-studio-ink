@@ -16,20 +16,22 @@ fn centered(d:frame.Draw,t:f64)->frame.Draw {
         height:4f64,turns:0f64,phase:t*r.pi()/2f64,arms:2,segments:2};
     return brush.vortex(d,r.point(1f64,2f64,3f64),s);
 }
-fn phases(f:frame.Frame)->Result<Bool,String> {
+fn phases(f:frame.Frame)->Result<List<f32>,String> {
     let a=frame.update(f,f.stage.pool,0f64,0f64,fn(dt)=>fn(t)=>fn(d)=>centered(d,t))?;
     let b=frame.update(a,a.stage.pool,0.02f64,1f64,fn(dt)=>fn(t)=>fn(d)=>centered(d,t))?;
     let first=a.stage.scene.data;
     let next=b.stage.scene.data;
     // Hash the original Float32Array directly. The last covariance's YZ
     // component is -0, which would be converted to 0 by JSON serialization.
-    return Ok(first.at_or(0,0.0)==2.0 && first.at_or(16,0.0)==4.0 &&
-        first.at_or(32,0.0)==2.0 && first.at_or(48,0.0)==4.0 &&
-        first.at_or(2,0.0)==1.75 && first.at_or(34,0.0)==4.25 &&
-        next.at_or(1,0.0)==3.25 && fixture.rows(b,b.stage.pool,4,1920007587));
+    if next.at_or(1,0.0)!=3.25 || !fixture.rows(b,b.stage.pool,4,1920007587) {
+        return Err("Vortex frame changed after rotation");
+    }
+    return Ok(first);
 }
 fn test_vortex_phase_rotates_the_streaks_about_an_arbitrary_axis_and_preserves_height()->Bool {
-    return setup(4).fold(fn(f)=>phases(f).fold(fn(ok)=>ok,fn(e)=>false),fn(e)=>false);
+    let first=setup(4).fold(fn(f)=>phases(f).fold(fn(q)=>q,fn(e)=>[]),fn(e)=>[]);
+    let heights=[first.at_or(0,0.0),first.at_or(16,0.0),first.at_or(32,0.0),first.at_or(48,0.0)];
+    return heights==[2.0,4.0,2.0,4.0] && first.at_or(2,0.0)==1.75 && first.at_or(34,0.0)==4.25;
 }
 // KIT.frameSplats at ee23e527e767bd90a47edc8a817c6774dbfd7a83,
 // draw.sweep(sections,{width:.04,spacing:.2,color:1,density:2}).
