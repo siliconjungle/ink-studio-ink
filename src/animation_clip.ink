@@ -209,8 +209,19 @@ pub fn ghosts(c:Clip,t:f64,spacing:f64)->List<f64> {
     for tr in c.tracks {for key in tr.keys {keys=keys.push(key.at);}}
     return pose.ghost_keys(keys.freeze(),t);
 }
+pub fn named(c:Clip)->List<events.Named> {return c.events.map(fn(v)=>events.named(v.id,v.at));}
+pub fn legacy(c:Clip)->List<events.Legacy> {
+    return c.cues.map(fn(v)=>events.Legacy{time:v.at,name:v.id,enabled:true,typed:false});
+}
+pub fn playback(c:Clip,mode:String,speed:f64)->Result<events.Playback,String> {
+    return events.playback(named(c),legacy(c),c.duration,c.loop,mode,speed);
+}
+// Emission indices address the prepared rows, including eligible legacy
+// cues before named events. Preserve their order at simultaneous times.
 pub fn eventsBetween(c:Clip,start:f64,end:f64,speed:f64)->events.Window {
-    return events.between(events.track(c.events.map(fn(e)=>e.at),c.duration,speed,c.loop),start,end);
+    if length(c.cues)==0&&length(c.events)==0 {return events.Window{cycles:false,overflow:false,events:[]};}
+    return playback(c,"clip",speed).fold(fn(p)=>events.between(p.lane,start,end),
+        fn(err)=>events.Window{cycles:false,overflow:true,events:[]});
 }
 pub fn play(c:Clip,start:f64,end:f64)->Play {
     let at=time(c,end);
@@ -233,7 +244,7 @@ fn sourcePose(s:Source,t:f64,start:f64)->List<Value> {
     if length(s.parts)==0 {return values;}
     return values.filter(fn(v)=>foldl(s.parts,false,fn(i)=>fn(found)=>found || i==v.part));
 }
-fn driver(d:Driver,base:List<Value>)->f64 {
+pub fn driver(d:Driver,base:List<Value>)->f64 {
     let neutral=if timing.multiplies(d.channel) {1f64} else {0f64};
     let v=get(base,d.part,d.channel,[]).at_or(d.axis,neutral);
     if !is_finite(v) {return 0f64;}
@@ -255,4 +266,13 @@ pub fn layers(c:Clip,base:List<Value>,t:f64,phase:String)->List<Value> {
     var values:List<Value>=base;
     for i in plan.order {values=applyLayer(c.layers.at_or(i,layer([])),base,values,t,c.duration);}
     return values;
+}
+
+// A.blend replaces all channels on participating parts, leaving other
+// parts in the caller's destination intact. Rotations are linear here.
+// Shortest-path rotation belongs to timed graph crossfades.
+pub fn blendInto(a:List<Value>,b:List<Value>,w:f64,out:List<Value>)->List<Value> {
+    let rows=blend(a,b,w);
+    let kept=out.filter(fn(v)=>foldl(rows,true,fn(row)=>fn(ok)=>ok&&row.part!=v.part));
+    return kept.concat(rows);
 }

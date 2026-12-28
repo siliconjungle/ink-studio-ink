@@ -10,12 +10,14 @@ import "splats_effects.ink" as fx;
 import "portlook_core.ink" as core;
 import "render_effect_ramp.ink" as ramps;
 import "render_effect_lighting.ink" as light;
+import "render_effect_rings.ink" as waves;
+import "render_ring_sampler.ink" as rings;
 
 // surface-look.js tangent, bump and view-dependent light responses.
 // Work in local material coordinates. World-space projections still receive
 // the unmodified incident position and the original geometric normal.
 record Grain {kind:String,along:r.Point,across:r.Point,scale:f64,}
-record Bump {noise:Bool,axis:r.Point,across:r.Point,amplitude:f64,scale:f64,speed:f64,}
+record Bump {noise:Bool,axis:r.Point,across:r.Point,amplitude:f64,scale:f64,speed:f64,ring:Option<rings.Normal>,}
 record Shape {origin:r.Point,scale:f64,seed:f64,grain:Grain,bump:Bump,}
 record Face {axis:light.Geometry,tangent:r.Point,side:r.Point,half:r.Point,position:r.Point,}
 record Gloss {
@@ -55,16 +57,20 @@ fn variation(raw:j.Json)->Result<Bump,String> {
         return Err("Surface normal variation must be an object");
     }
     if !is_finite(amp) || !is_finite(scale) || !is_finite(speed) ||
-        (name!="" && name!="waves" && name!="noise") || (cadence!="" && cadence!="scene" && cadence!="water") {
-        return Err("Expected a finite noise or wave normal variation");
+        (name!="" && name!="waves" && name!="noise" && name!="rings") || (cadence!="" && cadence!="scene" && cadence!="water") {
+        return Err("Expected a finite noise, wave or ring normal variation");
     }
-    return Ok(Bump{noise:name=="noise",axis:vector(v.get(m,"axis"),r.identity().x),
-        across:vector(v.get(m,"cross"),r.identity().z),amplitude:amp,scale:positive(scale),speed:speed});
+    let axis=vector(v.get(m,"axis"),r.identity().x);
+    let across=vector(v.get(m,"cross"),r.identity().z);
+    let config=Bump{noise:name=="noise",axis:axis,across:across,amplitude:amp,scale:positive(scale),speed:speed,ring:None};
+    if name!="rings" {return Ok(config);}
+    let packet=waves.prepare(m,axis,across,amp,config.scale)?;
+    return Ok(Bump{..config,ring:Some(packet)});
 }
 fn flat()->Shape {
     let frame=r.identity();
     let grain=Grain{kind:"fixed",along:frame.x,across:frame.y,scale:1f64};
-    let bump=Bump{axis:frame.x,across:frame.z,noise:false,amplitude:0f64,scale:0.3f64,speed:0f64};
+    let bump=Bump{axis:frame.x,across:frame.z,noise:false,amplitude:0f64,scale:0.3f64,speed:0f64,ring:None};
     return Shape{grain:grain,bump:bump,origin:r.zero(),scale:1f64,seed:0f64};
 }
 pub fn shape(raw:j.Json)->Result<Shape,String> {
@@ -104,6 +110,10 @@ fn variationAt(b:Bump,p:r.Point,seed:f64,t:f64)->fx.UV {
 }
 fn bumped(s:Shape,n:r.Point,t:r.Point,p:r.Point,time:f64,footprint:f64)->r.Point {
     let b=s.bump;
+    if b.ring!=None {
+        let delta=b.ring.fold(fn(packet)=>rings.ringSampler(packet,p,time,footprint),fn(e)=>r.zero());
+        return light.unit(r.add(n,delta),n);
+    }
     if b.amplitude==0f64 {return n;}
     let gain=fx.coverage(footprint,0.35f64*b.scale,0.85f64*b.scale,0,true);
     if gain==0f64 {return n;}

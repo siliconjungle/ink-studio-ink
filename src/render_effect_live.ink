@@ -5,6 +5,7 @@ import "pixel_values.ink" as v;
 import "rig.ink" as r;
 import "render_effect_lighting.ink" as light;
 import "render_effect_finish.ink" as shine;
+import "render_ring_sampler.ink" as rings;
 import "render_effect_gate.ink" as gate;
 import "render_field_mask.ink" as masks;
 import "render_effect_projection.ink" as projection;
@@ -89,6 +90,16 @@ pub fn prepare(w:world.World,settings:light.Scene,o:surface.Options,c:reg.Regist
     return Ok(Program{source:selector,materials:materials});
 }
 
+// Bind the current KIT.ripple.field normal to an existing live material.
+// Keep the original finish and draw order across add/remove/prune/clear.
+pub fn withRings(p:Program,slot:u32,n:rings.Normal)->Result<Program,String> {
+    if slot==0 || slot>length(p.materials) {return Err("No live material at the selected surface");}
+    let fallback=Material{finish:light.neutral(),shape:shine.flat(),rows:[],fields:[]};
+    let old=p.materials.at_or(slot-1,fallback);
+    let bump=shine.Bump{..old.shape.bump,ring:Some(n)};
+    let nextMaterial=Material{..old,shape:shine.Shape{..old.shape,bump:bump}};
+    return Ok(Program{..p,materials:p.materials.take(slot-1).concat([nextMaterial]).concat(p.materials.drop(slot))});
+}
 pub fn snapshot(m:Material,s:light.Prepared,h:surface.Incident,c:reg.Registry,footprint:f64)->Result<Capture,String> {
     let exposure=reg.capture(c,m.fields,h.time)?;
     let albedo=light.original(h.sample.rgb,s.albedo.at_or(h.index,0));

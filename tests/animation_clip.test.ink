@@ -56,3 +56,18 @@ fn test_drivers_read_same_snapshot()->Bool {
     return clip.get(v,0,"rot",[])==[0f64,0f64,29.25f64] && clip.get(v,0,"stretch",[])==[1.325f64] &&
         near(clip.get(v,1,"pos",[]).at_or(0,0f64),0.06046795490537585f64);
 }
+fn test_blend_destination()->Bool {
+    let a=clip.Value{part:0,channel:"rot",v:[0f64,170f64,0f64]};
+    let b=clip.Value{..a,v:[0f64,-170f64,0f64]};
+    let scale=clip.Value{part:0,channel:"scale",v:[3f64]};
+    let hat=clip.Value{part:1,channel:"show",v:[1f64]};
+    let out=clip.blendInto([a],[b,scale],0.5f64,[hat,clip.Value{..hat,part:0}]);
+    return length(out)==3&&clip.get(out,1,"show",[])==[1f64]&&clip.get(out,0,"scale",[])==[2f64]&&clip.get(out,0,"rot",[])==[0f64,0f64,0f64];
+}
+fn test_legacy_event_order()->Bool {
+    let cues=[clip.Cue{at:0.2f64,id:"left"},clip.Cue{at:0.9f64,id:"right"}];
+    let v=clip.Clip{..clip.clip("step",1f64,true,[]),cues:cues,events:[clip.Cue{at:0.2f64,id:"mark"}]};
+    let window=clip.eventsBetween(v,0.8f64,1.3f64,1f64);
+    return window.events.map(fn(row)=>row.index)==[1,0,2]&&window.events.map(fn(row)=>row.time)==[0.9f64,1.2f64,1.2f64]&&
+        window.events.map(fn(row)=>row.cycle)==[0f64,1f64,1f64];
+}

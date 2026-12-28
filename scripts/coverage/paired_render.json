@@ -280,6 +280,24 @@
       "excerpt": "l.settings(Some(bad),None)==Err(\"A relight color needs #rrggbb\")",
       "overlap": "Both reject the named point light at [1,2,3] when its color is the string red instead of a six-digit hex color.",
       "residual": "The paired assertion is the settings error only. Other Ink tests sample time-dependent lighting at the carrier level."
+    },
+    {
+      "id": "tests/scene-optics.test.js:27:1",
+      "title": "ripple sources can be added and removed after their normal has been bound",
+      "assertion": "assert.equal(field.prune(5, 2), 1)",
+      "candidate": "tests/render_ripple.test.ink:test_prune_removes_one_expired_packet_and_keeps_the_repeater",
+      "excerpt": "removedCount==1",
+      "overlap": "Both add and remove the 0.5-second impact, add a repeating and a single origin drop, and prune at time 5 with reach 2, width 0.6 and speed 1. Both require one removal.",
+      "residual": "The pre-arrival samples, footprint fade, removal and clearing of the normal are checked separately."
+    },
+    {
+      "id": "tests/scene-optics.test.js:153:1",
+      "title": "packed ripple frames agree with surface normals on tilted planes and respect source times",
+      "assertion": "assert.equal(ripple.frame(.48, storage).count, 1)",
+      "candidate": "tests/render_ripple_frame.test.ink:test_one_front_reaches_the_frame_before_the_second_drop_starts",
+      "excerpt": "active(0.48f64)==1",
+      "overlap": "The same three timed sources occupy the tilted z and [1,1,0] plane at wavelength 0.42. Both pack into 12 Float32 values and require a single active front at 0.48 seconds.",
+      "residual": "The sampled slopes, other times, storage reuse and capacity checks have separate Ink assertions."
     }
   ]
 }
