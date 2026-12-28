@@ -32,8 +32,22 @@ KIT.ascii.draw implemented porttype_ascii.draw ascii_draw.test_draw_clipped_cell
 KIT.ascii.zone partial porttype_core.zoneFrame -
 
 # Editor kernels generally consume already validated records or one layer, frame or dab.
+# cli/pixel-art.js uses these operations within an editor. Copy returns a
+# clip. Paste validates it and stages writes against the current drawing.
+KIT.pixelSelectionTransforms.capture partial pixel_document.copy_pixel_editor_selection,pixel_document.paint_pixel_editor -
+KIT.pixelSelectionTransforms.validate partial pixel_document.paint_pixel_editor -
+KIT.pixelSelectionTransforms.stage partial pixel_document.paint_pixel_editor -
+# Inspection describes flat layers and omits projected source passes.
+KIT.pixelInspection.document partial pixel_document.inspect_pixel_command -
+# Paint consumes the cleanup plan and shape mask. Fill traverses selected
+# writable pixels matching the seed slot, including wrapped grids. The
+# editor does not expose arbitrary predicates or a general region iterator.
+KIT.pixelCleanup.plan partial pixel_document.paint_pixel_editor -
+KIT.pixelShapes.raster partial pixel_document.paint_pixel_editor -
+KIT.pixelPaintTools.fillPixels partial pixel_document.paint_pixel_editor -
+KIT.pixelPaintTools.region partial pixel_document.paint_pixel_editor -
 KIT.pixelBrushes.validate partial portpixel_brush.valid_slots -
-KIT.pixelBrushes.capture partial portpixel_brushplan.capture,portpixel_brushplan.palette -
+KIT.pixelBrushes.capture partial portpixel_brushplan.capture,portpixel_brushplan.palette,pixel_document.capture_pixel_editor_brush -
 KIT.pixelBrushes.footprint partial portpixel_brush.plan,portpixel_brush.tip -
 KIT.pixelBrushes.retained partial portpixel_brush.retained,portpixel_brush.slot_at -
 KIT.pixelBrushes.stroke partial portpixel_brush.place,portpixel_paint.segment -
@@ -61,11 +75,14 @@ KIT.pixelCraft.regions partial portpixel_flood.regions -
 KIT.pixelCraft.analyze partial portpixel_craft.image,portpixel_craft.prepare,portpixel_craft.metrics -
 KIT.pixelLayerStack.validOffset implemented portpixel_layers.valid_offset -
 KIT.pixelLayerStack.prepare partial portpixel_layers.tree -
-KIT.pixelLayerStack.compose partial portpixel_layers.program,portpixel_layers.execute,portpixel_layers.overlay -
+# The document path composes an authored frame. It takes the frame and
+# layer scope in place of the original callback and optional trace.
+KIT.pixelLayerStack.compose partial portpixel_layers.program,portpixel_layers.execute,portpixel_layers.overlay,pixel_document.rasterize_pixel_frame -
 KIT.pixelLayerStack.inspect partial portpixel_layers.observe,portpixel_layers.contributors -
 KIT.pixelLayerStack.mergePlan partial portpixel_layers.merge -
 KIT.pixelLayerStack.bake partial portpixel_layers.bake -
-KIT.pixelLayerStack.image partial portpixel_layers.colors,portpixel_layers.opacity -
+# The live editor returns a width, height and packed RGBA words.
+KIT.pixelLayerStack.image partial portpixel_layers.colors,portpixel_layers.opacity,pixel_document.rasterize_pixel_editor -
 KIT.pixelPaintTools.dimensions implemented portpixel_paint.dimensions -
 KIT.pixelPaintTools.drawingGrid partial portpixel_paint.axis,portpixel_paint.quantize,portpixel_paint.oriented,portpixel_paint.copies -
 KIT.pixelPaintTools.visit partial portpixel_paint.expand,portpixel_paint.lift -
@@ -84,7 +101,9 @@ KIT.pixelSelections.contains implemented portpixel_select.contains -
 KIT.pixelSelections.fromPixels partial portpixel_select.grid,portpixel_select.literal -
 KIT.pixelSelections.combine partial portpixel_select.merge -
 KIT.pixelSelections.modify partial portpixel_select.modify -
-KIT.pixelSelections.mask partial portpixel_select.marquee,portpixel_select.lasso,portpixel_select.cluster,portpixel_select.wand -
+# The raster evaluator supports nested queries, saved masks and swatches.
+# Projected semantic selection callbacks still require an external source.
+KIT.pixelSelections.mask partial portpixel_select.marquee,portpixel_select.lasso,portpixel_select.cluster,portpixel_select.wand,pixel_document.select_pixel_words_from_raster -
 KIT.pixelSelections.pixels implemented portpixel_select.pixels -
 KIT.pixelStamps.paint partial portpixel_stamp.paint -
 KIT.pixelStamps.image partial portpixel_stamp.rgba,portpixel_stamp.visible -

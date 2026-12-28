@@ -48,20 +48,29 @@ pub fn stable(a:r.Matrix,b:r.Matrix,size:f64,tolerance:f64)->Bool {
 }
 
 record Pixel {red:f64,green:f64,blue:f64,alpha:f64,}
-fn addPixel(values:List<f64>,origin:u32,stride:u32,scale:u32,i:u32,c:Pixel)->Pixel {
-    let row=n.uint32(floor(f64_from_u32(i)/f64_from_u32(scale)));
-    let index=origin+row*stride+(i-row*scale)*4;
-    return Pixel{red:c.red+values.at_or(index,0f64),green:c.green+values.at_or(index+1,0f64),
-        blue:c.blue+values.at_or(index+2,0f64),alpha:c.alpha+values.at_or(index+3,0f64)};
+fn addPixel(c:Pixel,v:Pixel)->Pixel {
+    return Pixel{red:c.red+v.red,green:c.green+v.green,blue:c.blue+v.blue,alpha:c.alpha+v.alpha};
 }
-pub fn mip(values:List<f64>,stride:u32,scale:u32,offsets:List<u32>)->List<f64> {
+// Share the original one-round filter between byte-addressed reference
+// rows and the native atlas, which stores a complete RGBA texel per word.
+pub fn mipPixel(origin:u32,stride:u32,step:u32,scale:u32,read:fn(u32)->Pixel)->Pixel {
     let area=scale*scale;
     let count=f64_from_u32(area);
     let zero=Pixel{red:0f64,green:0f64,blue:0f64,alpha:0f64};
+    let c=repeat_until(area,zero,fn(v)=>false,fn(i)=>fn(v)=>
+        addPixel(v,read(origin+quot_or(i,scale,0)*stride+rem_or(i,scale,0)*step)));
+    return Pixel{red:n.round(c.red/count),green:n.round(c.green/count),
+        blue:n.round(c.blue/count),alpha:n.round(c.alpha/count)};
+}
+fn rgba(values:List<f64>,index:u32)->Pixel {
+    return Pixel{red:values.at_or(index,0f64),green:values.at_or(index+1,0f64),
+        blue:values.at_or(index+2,0f64),alpha:values.at_or(index+3,0f64)};
+}
+pub fn mip(values:List<f64>,stride:u32,scale:u32,offsets:List<u32>)->List<f64> {
     var out:Buffer<f64>=Buffer.empty();
     for origin in offsets {
-        let c=repeat_until(area,zero,fn(v)=>false,fn(i)=>fn(v)=>addPixel(values,origin,stride,scale,i,v));
-        out=out.push(n.round(c.red/count)).push(n.round(c.green/count)).push(n.round(c.blue/count)).push(n.round(c.alpha/count));
+        let c=mipPixel(origin,stride,4,scale,fn(i)=>rgba(values,i));
+        out=out.push(c.red).push(c.green).push(c.blue).push(c.alpha);
     }
     return out.freeze();
 }

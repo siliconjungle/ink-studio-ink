@@ -139,11 +139,14 @@ def parse(path, text):
             continue
         if head[0] == "pub":
             head = head[1:]
+        modified = head[:2] in (["adaptive", "fn"], ["adaptive", "query"], ["learn", "change"])
+        if modified:
+            head = head[1:]
         if body is None or len(head) < 3 or head[0] not in ("fn", "change", "query"):
             continue
         name = head[1]
         defs[name] = set(calls(head, body))
-        if (path.endswith(".test.ink") and path.startswith("tests/") and name.startswith("test_")
+        if (not modified and path.endswith(".test.ink") and path.startswith("tests/") and name.startswith("test_")
                 and head[0] == "fn" and head[2:] == ["(", ")", "->", "Bool"]):
             tests.add((path, name))
     return imports, defs, tests

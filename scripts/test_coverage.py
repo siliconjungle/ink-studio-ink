@@ -1,8 +1,13 @@
 """Run python3 -B scripts/test_coverage.py. The pinned check uses local Git objects."""
+import contextlib
+import copy
 import importlib.util
+import io
+import json
 from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 # Avoid the unrelated Python coverage package when discovered from another cwd.
 spec = importlib.util.spec_from_file_location("studio_api", Path(__file__).with_name("coverage.py"))
@@ -22,11 +27,52 @@ ROWS = """| `KIT.one` | namespace |  |  |
 class Coverage(unittest.TestCase):
     def test_document_calls(self):
         source = """
-query read_tile() -> Image reads(Pixels) {
-change paint_tile(p: Point) -> Unit writes(Pixels) {
-fn hidden() -> Bool {
+query read_tile() -> Image reads(Pixels) { return tile; }
+change paint_tile(p: Point) -> Unit writes(Pixels) { }
+fn hidden() -> Bool { return true; }
 """
-        self.assertEqual(api.PUBLIC.findall(source), ["read_tile", "paint_tile"])
+        self.assertEqual(list(api.top_level(source, api.PUBLIC)), ["read_tile", "paint_tile"])
+
+    def test_state_operations_are_source_endpoints_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "tests").mkdir()
+            (root / "src/drawing.ink").write_text('''
+module Drawing;
+private state Canvas: Bool = true;
+pub query visible() -> Bool reads(Canvas) { return true; }
+pub change clear() -> Unit writes(Canvas) {}
+adaptive query monitor() -> Bool reads(Canvas) { return true; }
+pub learn change update() -> Unit writes(Canvas) {}
+pub adaptive fn weight() -> Bool { return true; }
+pub /* explicit */ fn colour<T>(x:T) -> T { return x; }
+fn local() -> String { return "} query inside() { "; }
+spec query signature() -> Bool reads(Canvas);
+spec change abstract_clear() -> Unit writes(Canvas);
+// pub query stale() -> Bool { return true; }
+/* nested /* comment */ change stale() -> Unit {} */
+graphics { fn shader() -> Bool { return true; } }
+pub fn test_fixture() -> Bool { return true; }
+query test_debug() -> Bool { return false; }
+''', encoding="utf8")
+            (root / "src/private.test.ink").write_text("query fixture() -> Unit {}", encoding="utf8")
+            (root / "tests/drawing.test.ink").write_text('''
+query test_query() -> Bool { return true; }
+change test_change() -> Bool { return false; }
+graphics { fn test_shader() -> Bool { return true; } }
+pub fn test_pencil() -> Bool { return true; }
+fn test_seeded(seed:u64) -> Bool { return true; }
+fn observation() -> Bool { return false; }
+''', encoding="utf8")
+            (root / "tests/manual.ink").write_text("fn test_other() -> Bool {}", encoding="utf8")
+            hashes = {}
+            public, evidence = api.symbols(root, hashes)
+            self.assertEqual(public, {name: ["drawing." + name] for name in
+                                      ("visible", "clear", "monitor", "update", "weight", "colour")})
+            self.assertEqual(evidence, {"drawing.test_pencil", "probe:drawing.observation"})
+            self.assertEqual(set(hashes), {"src/private.test.ink", "src/drawing.ink",
+                                           "tests/drawing.test.ink", "tests/manual.ink"})
 
     def test_aliases(self):
         paths, aliases, routes = api.inventory([("sample", ROWS)])
@@ -98,16 +144,26 @@ fn hidden() -> Bool {
         self.assertEqual(result["documents"]["api-empty.md"], api.counts([]))
 
     def test_ink_declarations(self):
-        code = api.NONCODE.sub(" ", """
+        code = """
 // pub fn commented() {}
 /* fn test_deleted()->Bool {return false;} */
 pub fn active()->String {return "fn test_fake()->Bool {";}
 fn test_wrong(x:u32)->Bool {return false;}
 fn test_value()->u32 {return 0;}
 fn test_good() -> Bool {return true;}
-""")
-        self.assertEqual(api.PUBLIC.findall(code), ["active"])
-        self.assertEqual(api.BOOLEAN.findall(code), ["test_good"])
+"""
+        self.assertEqual(list(api.top_level(code, api.PUBLIC)), ["active"])
+        self.assertEqual(list(api.top_level(code, api.BOOLEAN)), ["test_good"])
+
+    def test_pixel_document_actions(self):
+        source = (api.ROOT / "src/pixel_document.ink").read_text(encoding="utf8")
+        public = set(api.top_level(source, api.PUBLIC))
+        for kind, example in (("query", "pixel_edit_links"), ("change", "observe_pixel_edit")):
+            declarations = {words[1] for words, end in api.ink.headers(source)
+                            if end == "{" and words[:1] == [kind]}
+            self.assertIn(example, declarations)
+            self.assertFalse(declarations - public)
+        self.assertNotIn("snapshot_editor", public)
 
     def test_pinned_inventory_and_audit(self):
         repo = api.ROOT.parent / "ink-studio"
@@ -127,6 +183,170 @@ fn test_good() -> Bool {return true;}
         self.assertIn("api-kit-a-f.md", result["documents"])
         self.assertEqual(result["rows"], sorted(result["rows"], key=lambda r: r["path"]))
         self.assertGreater(result["counts"]["with_evidence"], 0)
+        by_path = {row["path"]: row for row in result["rows"]}
+        for path, action in (
+                ("node.createPixelEditor().apply", "observe_pixel_edit"),
+                ("node.createPixelEditor().apply", "pixel_edit_links"),
+                ("KIT.pixelSelectionTransforms.capture", "copy_pixel_editor_selection"),
+                ("KIT.pixelSelectionTransforms.stage", "paint_pixel_editor"),
+                ("KIT.pixelInspection.document", "inspect_pixel_command"),
+                ("KIT.pixelLayerStack.image", "rasterize_pixel_editor")):
+            with self.subTest(path=path, action=action):
+                self.assertIn("pixel_document." + action, by_path[path]["implementations"])
+
+
+class Comparison(unittest.TestCase):
+    old = """
+KIT.demo.up partial mod.b mod.test_a
+KIT.demo.down implemented mod.a mod.test_b
+KIT.demo.remove partial mod.a mod.test_a
+KIT.demo.swap implemented mod.a,mod.b mod.test_a,probe:mod.trace
+KIT.demo.same implemented mod.a,mod.b mod.test_a,mod.test_b
+"""
+    new = """
+KIT.demo.up implemented mod.b mod.test_a
+KIT.demo.down partial mod.a mod.test_b
+KIT.demo.add implemented mod.a mod.test_a
+KIT.demo.swap implemented mod.b,mod.c mod.test_b
+KIT.demo.same implemented mod.b,mod.a mod.test_b,mod.test_a
+"""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        (self.root / "src").mkdir()
+        (self.root / "tests").mkdir()
+        (self.root / "src/mod.ink").write_text("".join(
+            f"pub fn {name}()->Bool {{return true;}}\n" for name in "abc"), encoding="utf8")
+        (self.root / "tests/mod.test.ink").write_text("".join(
+            f"fn {name}()->Bool {{return true;}}\n" for name in ("test_a", "test_b", "trace")), encoding="utf8")
+        self.doc = "| `KIT.demo` | namespace |  |  |\n"
+        self.doc += "".join(f"| `KIT.demo.{key}` | function | `()` |  |\n"
+                            for key in ("up", "down", "add", "remove", "swap", "same"))
+        self.doc += "| `node.demo` | alias | `Alias of KIT.demo` |  |\n"
+
+    def report(self, mapping, **options):
+        with patch.object(api, "ROOT", self.root), patch.object(api, "AUDIT", mapping), \
+                patch.object(api, "documents", return_value=[("api-demo.md", self.doc), ("api-empty.md", "")]):
+            return api.report(None, **options)
+
+    def test_mapping_status_evidence_and_declaration_changes_are_independent(self):
+        delta = api.compare(self.report(self.old), self.report(self.new))
+        self.assertEqual(delta["counts"], dict(
+            mappings_added=1, mappings_removed=1, upgraded=1, downgraded=1, reclassified=2,
+            scope_changed=4, implementations_added=2, implementations_lost=2,
+            stable_scope_implementation_changes=1, named_tests_added=2, named_tests_lost=2,
+            first_named_link=1, last_named_link_lost=1, probes_added=0, probes_lost=1))
+        rows = {r["path"]: r for r in delta["rows"]}
+        self.assertNotIn("KIT.demo.same", rows)
+        self.assertEqual(rows["KIT.demo.down"]["transition"], "downgraded")
+        self.assertEqual(rows["KIT.demo.swap"]["changes"],
+                         dict(implementations=dict(added=["mod.c"], lost=["mod.a"]),
+                              named_tests=dict(added=["mod.test_b"], lost=["mod.test_a"]),
+                              probes=dict(added=[], lost=["probe:mod.trace"])))
+        self.assertEqual(delta["files"]["changed"], [])
+
+    def test_probes_do_not_replace_named_links(self):
+        before = self.report("KIT.demo.up implemented mod.a mod.test_a")
+        after = self.report("KIT.demo.up implemented mod.a probe:mod.trace")
+        self.assertEqual(before["counts"], after["counts"])
+        counts = api.compare(before, after)["counts"]
+        self.assertEqual((counts["last_named_link_lost"], counts["probes_added"], counts["scope_changed"]),
+                         (1, 1, 0))
+
+    def test_raw_file_edits_keep_stable_mapping_status(self):
+        unlinked = self.root / "src/old.ink"
+        unlinked.write_text("// old\n", encoding="utf8")
+        before = self.report(self.old)
+        unlinked.unlink()
+        (self.root / "tests/fixture.ink").write_text("fn test_unlisted()->Bool {return true;}", encoding="utf8")
+        for file in ["src/mod.ink", "tests/mod.test.ink"]:
+            path = self.root / file
+            path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        after = self.report(self.old)
+        delta = api.compare(before, after)
+        self.assertFalse(any(delta["counts"].values()))
+        self.assertEqual(delta["files"], dict(available=True, added=["tests/fixture.ink"],
+                                               removed=["src/old.ink"], changed=["src/mod.ink", "tests/mod.test.ink"],
+                                               stable_rows_with_file_edits=5))
+        self.assertTrue(all(r["changed_files"] == delta["files"]["changed"] for r in delta["rows"]))
+
+    def test_published_format_has_unknown_file_changes(self):
+        before = self.report(self.old)
+        for field in ("ink_files", "schema", "filters"):
+            del before[field]
+        with patch.object(Path, "open", mock_open(read_data=json.dumps(before))) as opened:
+            loaded = api.read_baseline("previous.json")
+            opened.assert_called_once_with(encoding="utf8")
+        delta = api.compare(loaded, self.report(self.new))
+        self.assertFalse(delta["files"]["available"])
+        self.assertEqual(delta["counts"]["scope_changed"], 4)
+
+    def test_limits_alerts_without_burying_downgrades(self):
+        delta = api.compare(self.report(self.old), self.report(self.new))
+        upgrade = next(row for row in delta["rows"] if row["transition"] == "upgraded")
+        delta["rows"][:0] = [dict(upgrade, path=f"KIT.demo.added{x}") for x in range(18)]
+        summary = io.StringIO()
+        with contextlib.redirect_stdout(summary):
+            api.show_comparison(delta, False)
+        self.assertIn("Showing 12 of 21", summary.getvalue())
+        self.assertIn("KIT.demo.down", summary.getvalue())
+        self.assertIn("KIT.demo.remove", summary.getvalue())
+        self.assertEqual(len(delta["rows"]), 23)
+
+    def test_incompatible_and_incomplete_baselines(self):
+        now = self.report(self.new)
+        for mutation, reason in [
+            (lambda d: d.update(revision="other"), "revision"),
+            (lambda d: d["rows"].append(d["rows"][0]), "duplicate coverage"),
+            (lambda d: d["rows"].pop(), "incomplete"),
+            (lambda d: d["rows"][0].update(path="KIT.demo.fake"), "canonical path set"),
+            (lambda d: d["rows"][0].update(signature="new"), "reference"),
+            (lambda d: d["rows"][0].update(subsystem="KIT.other"), "metadata"),
+            (lambda d: d["rows"][0].update(scope="unmapped"), "scope"),
+            (lambda d: d["rows"][0].pop("evidence"), "references"),
+            (lambda d: d["rows"][0]["implementations"].append("mod.a"), "duplicate references"),
+            (lambda d: d["counts"].update(implemented=0), "counts"),
+            (lambda d: d["documents"].pop("api-empty.md"), "counts"),
+            (lambda d: d["subsystems"].clear(), "counts"),
+            (lambda d: d["namespace_aliases"].clear(), "alias table"),
+            (lambda d: d["callable_aliases"].update({"node.demo.add": "KIT.demo.down"}), "alias table"),
+            (lambda d: d["ink_files"]["sha256"].update({"src/mod.ink": "bad"}), "invalid Ink"),
+            (lambda d: d["ink_files"]["sha256"].clear(), "incomplete Ink"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                prior = copy.deepcopy(now)
+                mutation(prior)
+                api.compare(prior, now)
+        for filtered in (dict(prefix="KIT.demo"), dict(gaps=True)):
+            with self.assertRaisesRegex(ValueError, "unfiltered"):
+                api.compare(self.report(self.old, **filtered), now)
+        with patch.object(api.sys, "stdin", io.StringIO('{"rows": [], "rows": []}')), \
+                self.assertRaisesRegex(ValueError, "duplicate baseline JSON key"):
+            api.read_baseline("-")
+
+    def test_cli_allows_reusing_full_json_and_calls_out_losses(self):
+        def command(*args):
+            output = io.StringIO()
+            baseline = json.dumps(self.report(self.old))
+            with patch.object(api, "report", return_value=self.report(self.new)), \
+                    patch.object(api.sys, "argv", ["coverage.py", "--baseline", "-", *args]), \
+                    patch.object(api.sys, "stdin", io.StringIO(baseline)), \
+                    contextlib.redirect_stdout(output):
+                api.main()
+            return output.getvalue()
+
+        summary = command()
+        self.assertIn("KIT.demo.down\timplemented\t->\tpartial", summary)
+        self.assertIn("KIT.demo.remove\tpartial\t->\tunmapped", summary)
+        self.assertNotIn("KIT.demo.swap", summary)
+        self.assertIn("KIT.demo.swap", command("--list"))
+        loaded = json.loads(command("--json"))
+        self.assertEqual(loaded["comparison"]["counts"]["downgraded"], 1)
+        self.assertEqual(api.compare(loaded, self.report(self.new))["rows"], [])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            command("--gaps")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,9 @@ node.createPixelEditor().snap implemented pixel_document.snap_pixel_editor -
 node.createPixelEditor().stamp implemented pixel_document.export_pixel_command_stamp -
 node.createPixelEditor().png partial pixel_document.export_pixel_command_png -
 node.createPixelEditor().execute partial pixel_document.plan_pixel_command,pixel_document.resolve_pixel_edit -
-node.createPixelEditor().apply partial pixel_document.resolve_pixel_edit,pixel_document.paint_pixel_editor,pixel_document.edit_pixel_editor_palette,pixel_document.edit_pixel_editor_canvas,pixel_document.edit_pixel_editor_guides,pixel_document.edit_pixel_editor_timeline,pixel_document.save_pixel_editor_selection,pixel_document.replace_guarded_pixels,pixel_document.accept_pixel_edit -
+# For shared cels the caller retains the pre-edit state, then checks the
+# changed drawing and detached holds. Full receipt replay remains separate.
+node.createPixelEditor().apply partial pixel_document.resolve_pixel_edit,pixel_document.observe_pixel_edit,pixel_document.paint_pixel_editor,pixel_document.edit_pixel_editor_palette,pixel_document.edit_pixel_editor_canvas,pixel_document.edit_pixel_editor_guides,pixel_document.edit_pixel_editor_timeline,pixel_document.save_pixel_editor_selection,pixel_document.replace_guarded_pixels,pixel_document.accept_pixel_edit,pixel_document.pixel_edit_links -
 node.createPixelEditor().applyBatch partial pixel_document.plan_pixel_batch_step,pixel_document.pixel_batch_plan,pixel_document.pixel_batch_count -
 node.createPixelEditor().recordBatch partial pixel_document.pixel_batch_draft,pixel_document.pixel_batch_anchor -
 node.createPixelEditor().replayBatch partial pixel_document.pixel_batch_receipt,pixel_document.plan_pixel_batch_step -

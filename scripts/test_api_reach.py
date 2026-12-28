@@ -109,6 +109,30 @@ graphics {
         self.assertEqual(state["links"][0]["paths"]["nested/math.read"][-2:],
                          ["src/nested/math.ink::store", "src/nested/math.ink::read"])
 
+    def test_state_modifiers_preserve_local_paths(self):
+        self.write("src/monitor.ink", '''
+module Monitor;
+pub adaptive fn weight() -> Bool { return true; }
+adaptive query read() -> Bool reads(Input) { return weight(); }
+pub learn change save() -> Bool writes(Input) { return read(); }
+spec change signature() -> Bool writes(Input);
+''')
+        self.write("tests/watch.test.ink", '''
+module Watch;
+import "../src/monitor.ink" as op;
+query test_query() -> Bool { return op.read(); }
+change test_change() -> Bool { return op.save(); }
+adaptive fn test_adaptive() -> Bool { return true; }
+fn test_watch() -> Bool { return op.save(); }
+''')
+        edges, starts = reach.graph(self.root)
+        start = ("tests/watch.test.ink", "test_watch")
+        self.assertEqual({item for item in starts if item[0] == start[0]}, {start})
+        path = "src/monitor.ink"
+        self.assertEqual(reach.paths(edges, [start]), {start: None, (path, "save"): start,
+                         (path, "read"): (path, "save"), (path, "weight"): (path, "read")})
+        self.assertNotIn((path, "signature"), edges)
+
     def test_probes_helpers_and_graphics_are_not_implicit_tests(self):
         self.assertEqual(self.data["test_declarations"], 5)
         self.assertEqual(self.entries["KIT.gone"]["status"], "no_path")

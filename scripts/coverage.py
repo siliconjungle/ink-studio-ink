@@ -3,20 +3,33 @@
 python3 scripts/coverage.py --original /path/to/ink-studio
 python3 scripts/coverage.py --prefix KIT.authoring --gaps
 python3 scripts/coverage.py --json
+python3 scripts/coverage.py --baseline previous-full-audit.json [--json | --list]
 
 Counts describe source mappings. This script neither runs tests nor infers parity.
+Use --baseline - to read a full --json report from stdin. Compare only audits
+of the same original API. Raw Ink file hashes track edits independently of
+reviewed declarations. File changes alone do not establish port progress.
 """
 import argparse
 from collections import Counter, defaultdict
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 REV = "ee23e527e767bd90a47edc8a817c6774dbfd7a83"
 DOCS = "docs/reference"
+
+# Share the top-level lexer with the test import audit. Nested graphics
+# functions, quoted examples and block comments are not module operations.
+spec = importlib.util.spec_from_file_location("studio_ink_headers", Path(__file__).with_name("test_reach.py"))
+ink = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ink)
 
 # ## Source audit methodology
 # - Count each documented `function` once. Namespace aliases have separate routes.
@@ -139,25 +152,46 @@ def expand(members, aliases):
     return routes
 
 
-# Ignore quoted examples and commented-out declarations.
-NONCODE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
-# State-backed APIs are exported as queries and changes by Ink. They are
-# callable even though they do not have a 'pub fn' declaration.
-PUBLIC = re.compile(r"^\s*(?:pub\s+fn|query|change)\s+(\w+)\s*(?:<[^>{}]*>)?\s*\(", re.M)
+# Ink 4fb0057c core/src/syntax.rs accepts optional pub on queries and changes.
+# src/packages/api.rs treats both as callable. Source imports can also reach
+# plain fn helpers, but only explicit pub fn and state operations are eligible
+# as public endpoints in this audit. A spec has no implementation.
+PUBLIC = re.compile(r"^\s*(?:pub\s+(?:adaptive\s+)?fn|(?:pub\s+)?(?:(?:adaptive\s+)?query|(?:learn\s+)?change))"
+                    r"\s+(?!test_)(\w+)\s*(?:<[^>{}]*>)?\s*\(", re.M)
 BOOLEAN = re.compile(r"^\s*(?:pub\s+)?fn\s+(\w+)\s*\(\s*\)\s*->\s*Bool\s*\{", re.M)
 
 
-def symbols(root):
+def top_level(text, pattern):
+    for words, delimiter in ink.headers(text):
+        if delimiter == "{":
+            match = pattern.match(" ".join(words) + " {")
+            if match:
+                yield match[1]
+
+
+def symbols(root, hashes=None):
+    def read(file):
+        raw = file.read_bytes()
+        if hashes is not None:
+            hashes[file.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
+        return raw.decode("utf8")
+
     exports = defaultdict(list)
     evidence = set()
     for file in sorted((root / "src").rglob("*.ink")):
+        body = read(file)
+        if file.name.endswith(".test.ink"):
+            continue
         stem = file.relative_to(root / "src").with_suffix("").as_posix()
-        for name in PUBLIC.findall(NONCODE.sub(" ", file.read_text(encoding="utf8"))):
+        for name in top_level(body, PUBLIC):
             exports[name].append(stem + "." + name)
-    for file in sorted((root / "tests").glob("*.test.ink")):
+    for file in sorted((root / "tests").glob("*.ink")):
+        if not file.name.endswith(".test.ink"):
+            if hashes is not None:
+                read(file)  # Include non-suite fixtures in the file inventory only.
+            continue
         stem = file.name[:-len(".test.ink")]
-        code = NONCODE.sub(" ", file.read_text(encoding="utf8"))
-        for name in BOOLEAN.findall(code):
+        for name in top_level(read(file), BOOLEAN):
             prefix = "" if name.startswith("test_") else "probe:"
             evidence.add(prefix + stem + "." + name)
     return exports, evidence
@@ -230,7 +264,8 @@ def report(repo, prefix="", gaps=False):
             yield name, body
 
     functions, aliases, routes = inventory(originals())
-    exports, evidence = symbols(ROOT)
+    hashes = {}
+    exports, evidence = symbols(ROOT, hashes)
     rows = list(audit(functions, exports, evidence, mappings(ROOT / "scripts" / "coverage")))
     by_path = {r["path"]: r for r in rows}
 
@@ -248,11 +283,222 @@ def report(repo, prefix="", gaps=False):
         categories[row["reference"].rsplit(":", 1)[0]].append(row)
     links = {p: target for p, target in sorted(routes.items())
              if wanted(p) and include(by_path[target])}
-    return dict(revision=REV, counts=counts(rows),
+    return dict(revision=REV, schema=2, filters=dict(prefix=prefix, gaps=gaps),
+                ink_files=dict(count=len(hashes), sha256=hashes), counts=counts(rows),
                 subsystems={key: counts(group) for key, group in sorted(groups.items())},
                 documents={name: counts(group) for name, group in categories.items()},
                 namespace_aliases={p: t for p, t in sorted(aliases.items()) if wanted(p)},
                 callable_aliases=links, rows=rows)
+
+
+def read_baseline(name):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate baseline JSON key " + key)
+            result[key] = value
+        return result
+
+    if name == "-":
+        return json.load(sys.stdin, object_pairs_hook=unique)
+    with Path(name).open(encoding="utf8") as stream:
+        return json.load(stream, object_pairs_hook=unique)
+
+
+def linked_file(ref, test=False):
+    stem, _, name = ref.removeprefix("probe:").rpartition(".")
+    if (not stem or not name.isidentifier() or any(p in ("", ".", "..") for p in stem.split("/"))
+            or ":" in stem or "\\" in stem or (test and "/" in stem)
+            or ref.startswith("probe:") != (test and not name.startswith("test_"))):
+        raise ValueError("invalid declaration reference " + ref)
+    return "tests/" + stem + ".test.ink" if test else "src/" + stem + ".ink"
+
+
+def checked_hashes(data):
+    # Published pre-schema JSON contains neither selection metadata nor hashes.
+    # Its complete row and alias sets are still checked against the current pin.
+    if not any(k in data for k in ("schema", "filters", "ink_files")):
+        return None
+    if data.get("schema") != 2 or data.get("filters") != dict(prefix="", gaps=False):
+        raise ValueError("baseline must be an unfiltered full coverage report")
+    inventory = data.get("ink_files")
+    hashes = inventory.get("sha256") if isinstance(inventory, dict) else None
+    if not isinstance(hashes, dict) or inventory.get("count") != len(hashes):
+        raise ValueError("incomplete Ink file inventory")
+    for path, digest in hashes.items():
+        if (not re.fullmatch(r"(src/.+|tests/[^/]+)\.ink", path)
+                or any(p in ("", ".", "..") for p in path.split("/")) or "\\" in path
+                or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+            raise ValueError("invalid Ink file hash for " + path)
+    return hashes
+
+
+def checked_rows(data, current):
+    if not isinstance(data, dict) or data.get("revision") != REV:
+        raise ValueError("incompatible original revision, expected " + REV)
+    hashes = checked_hashes(data)
+    for key in ("namespace_aliases", "callable_aliases"):
+        aliases = data.get(key)
+        if not isinstance(aliases, dict):
+            raise ValueError("incompatible original alias table " + key)
+        if aliases != current[key]:
+            changed = sorted(p for p in aliases.keys() | current[key].keys()
+                             if p not in aliases or p not in current[key] or aliases[p] != current[key][p])
+            first = changed[0]
+            raise ValueError(f"incompatible original alias table {key} ({len(changed)} differences, "
+                             f"{first} changed from {aliases.get(first, '<absent>')} "
+                             f"to {current[key].get(first, '<absent>')})")
+    if not isinstance(data.get("rows"), list):
+        raise ValueError("expected a full coverage JSON report with rows")
+    index = {}
+    groups = defaultdict(list)
+    docs = {name: [] for name in current["documents"]}
+    for row in data["rows"]:
+        if not isinstance(row, dict) or not isinstance(row.get("path"), str):
+            raise ValueError("incomplete baseline row")
+        path = row["path"]
+        if path in index:
+            raise ValueError("duplicate coverage row " + path)
+        index[path] = row
+        for field in ("implementations", "evidence", "name_matches"):
+            refs = row.get(field)
+            if (not isinstance(refs, list) or not all(isinstance(x, str) for x in refs)
+                    or len(refs) != len(set(refs))):
+                raise ValueError(f"{path} missing or duplicate references in {field}")
+            for ref in refs:
+                file = linked_file(ref, field == "evidence")
+                if hashes is not None and file not in hashes:
+                    raise ValueError(f"{path} missing Ink file hash for {file}")
+        scope = row.get("scope")
+        if (scope not in ("implemented", "partial", "unmapped")
+                or bool(row["implementations"]) != (scope != "unmapped")
+                or (row["evidence"] and scope == "unmapped")
+                or (row["name_matches"] and scope != "unmapped")):
+            raise ValueError("invalid mapping scope or references for " + path)
+        if (row.get("subsystem") != subsystem(path) or not isinstance(row.get("signature"), str)
+                or not isinstance(row.get("reference"), str)):
+            raise ValueError("incomplete canonical metadata for " + path)
+        doc = row["reference"].rsplit(":", 1)[0]
+        if doc not in docs:
+            raise ValueError("incompatible original reference for " + path)
+        groups[row["subsystem"]].append(row)
+        docs[doc].append(row)
+    if (counts(data["rows"]) != data.get("counts")
+            or {k: counts(v) for k, v in groups.items()} != data.get("subsystems")
+            or {k: counts(v) for k, v in docs.items()} != data.get("documents")):
+        raise ValueError("incomplete or inconsistent coverage counts")
+    return index, hashes
+
+
+def file_changes(old, new):
+    if old is None or new is None:
+        return dict(available=False, reason="Pre-schema report has no Ink file hashes")
+    return dict(available=True,
+                added=sorted(new.keys() - old.keys()), removed=sorted(old.keys() - new.keys()),
+                changed=sorted(p for p in old.keys() & new.keys() if old[p] != new[p]),
+                stable_rows_with_file_edits=0)
+
+
+def declarations(row):
+    return dict(implementations=set(row["implementations"]),
+                named_tests={x for x in row["evidence"] if not x.startswith("probe:")},
+                probes={x for x in row["evidence"] if x.startswith("probe:")})
+
+
+def compare(baseline, current):
+    """Compare sets per canonical API path. Aliases and name hints never count."""
+    new, new_hashes = checked_rows(current, current)
+    old, old_hashes = checked_rows(baseline, current)
+    if old.keys() != new.keys():
+        raise ValueError(f"baseline has a different canonical path set ({len(new.keys() - old.keys())} missing, "
+                         f"{len(old.keys() - new.keys())} extra), expected a full report")
+    files = file_changes(old_hashes, new_hashes)
+    edits = set(files.get("changed", ()))
+    totals = dict.fromkeys(("mappings_added mappings_removed upgraded downgraded "
+                            "implementations_added implementations_lost stable_scope_implementation_changes "
+                            "named_tests_added named_tests_lost first_named_link last_named_link_lost "
+                            "probes_added probes_lost").split(), 0)
+    rows = []
+    for path in sorted(new):
+        before, after = old[path], new[path]
+        if any(before[k] != after[k] for k in ("signature", "reference")):
+            raise ValueError("incompatible original reference for " + path)
+        a, b = before["scope"], after["scope"]
+        transition = "unchanged"
+        if a != b:
+            if a == "unmapped":
+                transition = "mappings_added"
+            elif b == "unmapped":
+                transition = "mappings_removed"
+            else:
+                transition = "upgraded" if b == "implemented" else "downgraded"
+            totals[transition] += 1
+
+        prev, now = declarations(before), declarations(after)
+        delta = {}
+        for field, refs in now.items():
+            added, lost = sorted(refs - prev[field]), sorted(prev[field] - refs)
+            if added or lost:
+                delta[field] = dict(added=added, lost=lost)
+                totals[field + "_added"] += len(added)
+                totals[field + "_lost"] += len(lost)
+        if a == b and "implementations" in delta:
+            totals["stable_scope_implementation_changes"] += 1
+        if bool(prev["named_tests"]) != bool(now["named_tests"]):
+            totals["first_named_link" if now["named_tests"] else "last_named_link_lost"] += 1
+
+        # A changed file may contain many untouched functions. Only show
+        # direct file associations, never infer a function edit or execution.
+        touched = sorted(edits.intersection(
+            linked_file(ref, field != "implementations")
+            for field in now for ref in now[field] | prev[field]
+        )) if edits else []
+        if touched and a == b and not delta:
+            files["stable_rows_with_file_edits"] += 1
+        if a != b or delta or touched:
+            rows.append(dict(path=path, before=a, after=b, transition=transition,
+                             changes=delta, changed_files=touched))
+    totals["reclassified"] = totals["upgraded"] + totals["downgraded"]
+    totals["scope_changed"] = totals["mappings_added"] + totals["mappings_removed"] + totals["reclassified"]
+    return dict(note="Fixed canonical inventory. Links count per operation. File edits alone do not establish progress.",
+                baseline_counts=baseline["counts"], counts=totals, files=files, rows=rows)
+
+
+def show_comparison(result, detailed):
+    c = result["counts"]
+    print("Original", REV)
+    print(result["note"])
+    print("Mapping status changes", c["scope_changed"], "including", c["mappings_added"], "added,",
+          c["mappings_removed"], "removed and", c["reclassified"], "reclassified",
+          f"({c['upgraded']} upgraded, {c['downgraded']} downgraded)")
+    print("Implementation declarations", c["implementations_added"], "added,", c["implementations_lost"],
+          "lost,", c["stable_scope_implementation_changes"], "rows changed at the same status")
+    print("Named test links", c["named_tests_added"], "added,", c["named_tests_lost"], "lost")
+    print("Operations gaining a first named test", c["first_named_link"],
+          "and losing their last", c["last_named_link_lost"])
+    print("Manual probes", c["probes_added"], "added,", c["probes_lost"], "lost")
+    files = result["files"]
+    if files["available"]:
+        print("Ink files", len(files["added"]), "added,", len(files["removed"]), "removed,",
+              len(files["changed"]), "edited,", files["stable_rows_with_file_edits"], "unchanged rows linked to edits")
+        if detailed:
+            for kind in ("added", "removed", "changed"):
+                for path in files[kind]:
+                    print("file", kind, path, sep="\t")
+    else:
+        print("File comparison unavailable.", files["reason"])
+    rows = result["rows"]
+    if not detailed:
+        # Show losses first so that a large batch of upgrades cannot hide them.
+        alerts = [r for kind in ("downgraded", "mappings_removed", "upgraded")
+                  for r in rows if r["transition"] == kind]
+        rows = alerts[:12]
+        if len(alerts) > len(rows):
+            print("Showing", len(rows), "of", len(alerts), "reclassifications and losses. Use --list for all changes.")
+    for row in rows:
+        details = [json.dumps(row["changes"], sort_keys=True), ",".join(row["changed_files"])] if detailed else []
+        print(row["path"], row["before"], "->", row["after"], *details, sep="\t")
 
 
 def main():
@@ -262,16 +508,25 @@ def main():
                         default=sibling if sibling.is_dir() else ROOT.parent.parent / "ink-studio",
                         help="local Git repository containing the pinned revision")
     parser.add_argument("--json", action="store_true", help="include every row and alias")
+    parser.add_argument("--baseline", metavar="PATH", help="compare a prior unfiltered --json report (- for stdin)")
     parser.add_argument("--prefix", default="", help="exact path or namespace, e.g. KIT.V")
     parser.add_argument("--gaps", action="store_true", help="list unmapped, partial and unevidenced paths")
-    parser.add_argument("--list", action="store_true", help="list selected functions and callable aliases")
+    parser.add_argument("--list", action="store_true", help="list functions and aliases or all comparison changes")
     args = parser.parse_args()
+    if args.baseline is not None and (args.prefix or args.gaps):
+        parser.error("--baseline requires an unfiltered audit, omit --prefix and --gaps")
     try:
         data = report(args.original, args.prefix, args.gaps)
+        if args.baseline is not None:
+            data["comparison"] = compare(read_baseline(args.baseline), data)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if args.json:
-        print(json.dumps(data, indent=2))
+        json.dump(data, sys.stdout, indent=2)
+        print()
+        return
+    if args.baseline is not None:
+        show_comparison(data["comparison"], args.list)
         return
     print("Original", REV, " / Source audit only. Evidence identifies definitions, not test outcomes.")
     print("Namespace aliases", len(data["namespace_aliases"]), " / Callable aliases", len(data["callable_aliases"]))
