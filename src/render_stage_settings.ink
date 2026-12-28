@@ -14,8 +14,8 @@ import "render_stage_ranks.ink" as noise;
 import "render_shadow_art.ink" as art;
 
 // Read the display RGB subset of color-stack.js and pixel-look.js
-// after resolving a look asset. Unsupported color spaces, palette
-// selectors and baked operations are rejected rather than discarded.
+// after resolving a look asset. Reject unsupported color spaces,
+// swatch permissions and baked operations explicitly.
 record Resources {paint:read.Palette,tiles:List<noise.Tile>,}
 pub fn resources()->Resources {return Resources{paint:read.Palette{colors:[],roles:[]},tiles:[]};}
 record Stack {steps:List<pixel.Step>,amount:f64,}
@@ -61,8 +61,10 @@ fn matrix(step:pixel.Step,m:List<json.Member>)->Result<pixel.Step,String> {
 }
 fn operation(name:String,m:List<json.Member>,paint:read.Palette)->Result<pixel.Step,String> {
     if name=="curves" {
-        let paths=stops.prepare(v.get(m,"curves"),paint)?;
-        return Ok(pixel.Step{..pixel.step(name,0f64),paths:paths});
+        let paths=stops.prepare(v.get(m,"curves"),paint);
+        return match paths {
+            Ok(rows)=>Ok(pixel.Step{..pixel.step(name,0f64),paths:rows}),Err(issue)=>Err(issue),
+        };
     }
     if name=="channelMix" || name=="oklabChroma" {return matrix(pixel.step(name,0f64),m);}
     if name=="swatchReplace" {
@@ -126,15 +128,25 @@ fn packed(raw:json.Json)->u32 {
     return c.byte(p.x)*65536+c.byte(p.y)*256+c.byte(p.z);
 }
 fn contains(words:List<u32>,n:u32)->Bool {return foldl(words,false,fn(word)=>fn(hit)=>hit || n==word);}
-fn swatchList(a:json.Json)->Result<List<u32>,String> {
+fn selected(raw:json.Json,paint:read.Palette)->List<u32> {
+    let color=packed(raw);
+    if color<=16777215 {return [color];}
+    let slots=read.selectSlots(paint,raw);
+    if length(slots)==0 {return [16777216];}
+    return slots.map(fn(slot)=>paint.colors.at_or(v.word(slot,4294967295),16777216));
+}
+fn swatchList(a:json.Json,paint:read.Palette)->Result<List<u32>,String> {
     let items=json.elements(a).map_err(fn(e)=>"Expected a display swatch list")?;
     if length(items)>48 {return Err("Too many swatches");}
     var out:List<u32>=[];
     for item in items {
-        let rgb=packed(item);
-        if !contains(out,rgb) {out=out.concat([rgb]);}
+        for rgb in selected(item,paint) {
+            if length(out)<=48 && !contains(out,rgb) {out=out.concat([rgb]);}
+        }
     }
-    if contains(out,16777216) {return Err("Expected hex or RGB swatches");}
+    if length(out)>48 || !foldl(out,true,fn(word)=>fn(ok)=>ok && word<=16777215) {
+        return Err("Expected hex, RGB, role or palette swatches");
+    }
     return Ok(out);
 }
 fn ranks(checker:Bool)->List<f32> {
@@ -163,11 +175,16 @@ fn tile(p:c.Palette,raw:json.Json,tiles:List<noise.Tile>)->Result<c.Palette,Stri
 pub fn palette(raw:json.Json)->Result<c.Palette,String> {return paletteFrom(raw,resources());}
 pub fn paletteFrom(raw:json.Json,assets:Resources)->Result<c.Palette,String> {
     let m=v.fields(raw);
-    if !v.only(m,["match","palette","reserved","dither"]) || option(m,"match","rgb")!="rgb" {
+    if !query.object(raw) || !v.only(m,["match","palette","reserved","dither"]) || option(m,"match","rgb")!="rgb" {
         return Err("Expected a stage RGB palette without source selection");
     }
-    let swatch=swatchList(v.get(m,"palette"))?;
-    let reserved=swatchList(json.lookup(m,"reserved").fold(fn(value)=>value,fn(unit)=>json.array([])))?;
+    let explicit=v.get(m,"palette");
+    if explicit==json.null() && length(assets.paint.colors)>48 {return Err("Too many scene swatches");}
+    let entries=if explicit==json.null() {
+        json.array(assets.paint.colors.map_indexed(fn(i)=>fn(word)=>read.slotNumber(i)))
+    } else {explicit};
+    let swatch=swatchList(entries,assets.paint)?;
+    let reserved=swatchList(json.lookup(m,"reserved").fold(fn(value)=>value,fn(unit)=>json.array([])),assets.paint)?;
     let enabled=swatch.filter(fn(rgb)=>!contains(reserved,rgb));
     let packedWords=enabled.concat(reserved);
     if length(enabled)==0 || length(packedWords)>48 {return Err("Expected 1 to 48 swatches with at least one candidate");}

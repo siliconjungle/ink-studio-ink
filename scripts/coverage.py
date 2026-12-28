@@ -3,6 +3,7 @@
 python3 scripts/coverage.py --original /path/to/ink-studio
 python3 scripts/coverage.py --prefix KIT.authoring --gaps
 python3 scripts/coverage.py --json
+python3 scripts/coverage.py --ink-revision FULL_40_CHARACTER_SHA --json
 python3 scripts/coverage.py --baseline previous-full-audit.json [--json | --list]
 
 Counts describe source mappings. This script neither runs tests nor infers parity.
@@ -11,6 +12,7 @@ of the same original API. Raw Ink file hashes track edits independently of
 reviewed declarations. File changes alone do not establish port progress.
 """
 import argparse
+import ast
 from collections import Counter, defaultdict
 import hashlib
 import importlib.util
@@ -169,32 +171,126 @@ def top_level(text, pattern):
                 yield match[1]
 
 
-def symbols(root, hashes=None):
-    def read(file):
-        raw = file.read_bytes()
-        if hashes is not None:
-            hashes[file.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
-        return raw.decode("utf8")
-
+def collect_symbols(files, hashes):
+    """Use the same declaration and raw byte rules for Git and disk inputs."""
     exports = defaultdict(list)
     evidence = set()
-    for file in sorted((root / "src").rglob("*.ink")):
-        body = read(file)
-        if file.name.endswith(".test.ink"):
-            continue
-        stem = file.relative_to(root / "src").with_suffix("").as_posix()
-        for name in top_level(body, PUBLIC):
-            exports[name].append(stem + "." + name)
-    for file in sorted((root / "tests").glob("*.ink")):
-        if not file.name.endswith(".test.ink"):
-            if hashes is not None:
-                read(file)  # Include non-suite fixtures in the file inventory only.
-            continue
-        stem = file.name[:-len(".test.ink")]
-        for name in top_level(read(file), BOOLEAN):
-            prefix = "" if name.startswith("test_") else "probe:"
-            evidence.add(prefix + stem + "." + name)
+    for file, raw in files:
+        if hashes is not None:
+            hashes[file.as_posix()] = hashlib.sha256(raw).hexdigest()
+        body = raw.decode("utf8")
+        if file.parts[0] == "src":
+            if file.name.endswith(".test.ink"):
+                continue
+            stem = file.relative_to("src").with_suffix("").as_posix()
+            for name in top_level(body, PUBLIC):
+                exports[name].append(stem + "." + name)
+        elif file.name.endswith(".test.ink"):
+            stem = file.name[:-len(".test.ink")]
+            for name in top_level(body, BOOLEAN):
+                prefix = "" if name.startswith("test_") else "probe:"
+                evidence.add(prefix + stem + "." + name)
     return exports, evidence
+
+
+def symbols(root, hashes=None):
+    def files():
+        for file in sorted((root / "src").rglob("*.ink")):
+            yield file.relative_to(root), file.read_bytes()
+        for file in sorted((root / "tests").glob("*.ink")):
+            if hashes is not None or file.name.endswith(".test.ink"):
+                yield file.relative_to(root), file.read_bytes()
+    return collect_symbols(files(), hashes)
+
+
+def committed_audit(raw):
+    # AUDIT is data in the selected version of this script. Never import
+    # or evaluate Python from the commit being inspected.
+    try:
+        module = ast.parse(raw, filename="scripts/coverage.py")
+    except SyntaxError as error:
+        raise ValueError("cannot parse committed scripts/coverage.py") from error
+    values = [stmt.value for stmt in module.body if isinstance(stmt, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "AUDIT" for t in stmt.targets)]
+    assignments = [node for node in ast.walk(module)
+                   if isinstance(node, ast.Name) and node.id == "AUDIT" and isinstance(node.ctx, ast.Store)]
+    if (len(assignments) != 1 or len(values) != 1 or not isinstance(values[0], ast.Constant)
+            or not isinstance(values[0].value, str)):
+        raise ValueError("expected one committed AUDIT string in scripts/coverage.py")
+    return values[0].value
+
+
+def selected_blobs(tree):
+    blobs = {}
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        header, name = entry.split(b"\t", 1)
+        mode, kind, oid = header.split()
+        path = Path(name.decode("utf8"))
+        if mode == b"040000" and kind == b"tree":
+            continue
+        if mode not in (b"100644", b"100755") or kind != b"blob":
+            raise ValueError(f"unexpected symlink or non-file in committed inputs: {path}")
+        if (path == Path("scripts/coverage.py") or
+                (path.parent == Path("scripts/coverage") and path.name.endswith(".txt")) or
+                ((path.parts[0] == "src" or path.parent == Path("tests")) and path.name.endswith(".ink"))):
+            if path in blobs or not re.fullmatch(rb"[0-9a-f]{40}", oid):
+                raise ValueError(f"invalid committed input: {path}")
+            blobs[path] = oid
+    if Path("scripts/coverage.py") not in blobs:
+        raise ValueError("missing committed scripts/coverage.py")
+    return sorted(blobs.items())
+
+
+def read_blob(stream, oid):
+    header = stream.readline().split()
+    if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+        raise ValueError("unexpected git cat-file response for " + oid.decode())
+    size = int(header[2])
+    raw = stream.read(size)
+    if len(raw) != size or stream.read(1) != b"\n":
+        raise ValueError("truncated git cat-file response for " + oid.decode())
+    return raw
+
+
+def committed_inputs(root, revision, hashes):
+    if not re.fullmatch("[0-9a-fA-F]{40}", revision):
+        raise ValueError("--ink-revision requires a full 40-character commit SHA")
+    git = ["git", "-C", str(root)]
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
+    revision = revision.lower()
+    identity = subprocess.check_output(git + ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                                       input=revision.encode() + b"\n", env=env)
+    if identity != revision.encode() + b" commit\n":
+        raise ValueError("--ink-revision must name an available Ink commit")
+    tree = subprocess.check_output(git + ["ls-tree", "-r", "-t", "-z", "--full-tree", revision,
+                                          "--", "src", "tests", "scripts/coverage.py", "scripts/coverage"], env=env)
+    entries = selected_blobs(tree)
+    sources = []
+
+    # Request and consume one object at a time. Filenames never enter the
+    # batch protocol and Git attributes cannot rewrite the bytes.
+    def files(batch):
+        for path, oid in entries:
+            batch.stdin.write(oid + b"\n")
+            batch.stdin.flush()
+            raw = read_blob(batch.stdout, oid)
+            if path == Path("scripts/coverage.py"):
+                sources.append(("AUDIT", committed_audit(raw)))
+            elif path.parts[0] == "scripts":
+                sources.append((path.name, raw.decode("utf8")))
+            else:
+                yield path, raw
+
+    with subprocess.Popen(git + ["cat-file", "--batch"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, env=env) as batch:
+        exports, evidence = collect_symbols(files(batch), hashes)
+        batch.stdin.close()
+        if batch.wait():
+            raise ValueError("git cat-file failed while reading Ink revision")
+    sources.sort(key=lambda row: (row[0] != "AUDIT", row[0]))
+    return exports, evidence, sources
 
 
 def mappings(directory):
@@ -255,7 +351,7 @@ def counts(rows):
                 mapped_without_evidence=sum(bool(r["implementations"]) and not r["evidence"] for r in rows))
 
 
-def report(repo, prefix="", gaps=False):
+def report(repo, prefix="", gaps=False, ink_revision=None):
     categories = {}
 
     def originals():
@@ -265,8 +361,12 @@ def report(repo, prefix="", gaps=False):
 
     functions, aliases, routes = inventory(originals())
     hashes = {}
-    exports, evidence = symbols(ROOT, hashes)
-    rows = list(audit(functions, exports, evidence, mappings(ROOT / "scripts" / "coverage")))
+    if ink_revision is None:
+        exports, evidence = symbols(ROOT, hashes)
+        sources = mappings(ROOT / "scripts" / "coverage")
+    else:
+        exports, evidence, sources = committed_inputs(ROOT, ink_revision, hashes)
+    rows = list(audit(functions, exports, evidence, sources))
     by_path = {r["path"]: r for r in rows}
 
     def wanted(path):
@@ -283,7 +383,8 @@ def report(repo, prefix="", gaps=False):
         categories[row["reference"].rsplit(":", 1)[0]].append(row)
     links = {p: target for p, target in sorted(routes.items())
              if wanted(p) and include(by_path[target])}
-    return dict(revision=REV, schema=2, filters=dict(prefix=prefix, gaps=gaps),
+    metadata = {} if ink_revision is None else {"ink_revision": ink_revision.lower()}
+    return dict(revision=REV, schema=2, filters=dict(prefix=prefix, gaps=gaps), **metadata,
                 ink_files=dict(count=len(hashes), sha256=hashes), counts=counts(rows),
                 subsystems={key: counts(group) for key, group in sorted(groups.items())},
                 documents={name: counts(group) for name, group in categories.items()},
@@ -508,6 +609,8 @@ def main():
                         default=sibling if sibling.is_dir() else ROOT.parent.parent / "ink-studio",
                         help="local Git repository containing the pinned revision")
     parser.add_argument("--json", action="store_true", help="include every row and alias")
+    parser.add_argument("--ink-revision", metavar="FULL_40_CHARACTER_SHA",
+                        help="read Ink sources, tests and mappings from a local commit instead of the worktree")
     parser.add_argument("--baseline", metavar="PATH", help="compare a prior unfiltered --json report (- for stdin)")
     parser.add_argument("--prefix", default="", help="exact path or namespace, e.g. KIT.V")
     parser.add_argument("--gaps", action="store_true", help="list unmapped, partial and unevidenced paths")
@@ -516,7 +619,7 @@ def main():
     if args.baseline is not None and (args.prefix or args.gaps):
         parser.error("--baseline requires an unfiltered audit, omit --prefix and --gaps")
     try:
-        data = report(args.original, args.prefix, args.gaps)
+        data = report(args.original, args.prefix, args.gaps, args.ink_revision)
         if args.baseline is not None:
             data["comparison"] = compare(read_baseline(args.baseline), data)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
@@ -525,6 +628,8 @@ def main():
         json.dump(data, sys.stdout, indent=2)
         print()
         return
+    if args.ink_revision is not None:
+        print("Ink commit", data["ink_revision"])
     if args.baseline is not None:
         show_comparison(data["comparison"], args.list)
         return

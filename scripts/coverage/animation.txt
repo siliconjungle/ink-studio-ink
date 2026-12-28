@@ -164,36 +164,36 @@ KIT.timeline.camera.railProgress.validate implemented studio_scalars.validRailPr
 
 # Camera atlas and composite-video. Scheduling, packing and per-line filtering
 # are separable from retained tiles and host render callbacks.
-KIT.cameraAtlas.create partial portlens_capture.rewind,portlens_capture.schedule -
-KIT.cameraAtlas.prepare partial portlens_atlas.place -
+KIT.cameraAtlas.create partial scene_camera_atlas.create,scene_camera_atlas.capture,scene_camera_atlas.reset,scene_camera_atlas.dispose scene_camera_atlas.test_budget_rewind
+KIT.cameraAtlas.prepare partial scene_camera_atlas.prepare,portlens_atlas.place scene_camera_atlas.test_atlas_tiles
 KIT.cameraAtlas.raster partial portlens_capture.rows,portlens_capture.rgba,portlens_atlas.line -
 KIT.cameraAtlas.video.carrier implemented portlens_signals.carrier -
 KIT.cameraAtlas.video.filter partial portlens_atlas.line,portlens_signals.carrier -
 KIT.cameraAtlas.video.prepare partial portlens_atlas.kernel,portlens_atlas.phase -
 
-KIT.cameraControl partial portlens_frames.mode,portlens_frames.advance,portlens_frames.velocity,portlens_frames.extrapolate,portlens_frames.damping,portlens_frames.edit -
-KIT.cameraImpulses.create partial animation_camera.seed_for,animation_camera.advance,animation_camera.keep,animation_camera.sample -
-KIT.cameraImpulses.frame partial animation_camera.sample -
-KIT.cameraImpulses.restore partial animation_camera.valid_compensation -
+KIT.cameraControl partial scene_camera_control.control,scene_camera_control.input,scene_camera_control.take,scene_camera_control.release,scene_camera_control.update,scene_camera_control.updateWith scene_camera_control.test_free_to_authored
+KIT.cameraImpulses.create partial scene_camera_impulses.create,scene_camera_impulses.sample,scene_camera_impulses.seek,scene_camera_impulses.advance,scene_camera_impulses.emit,scene_camera_impulses.prune scene_camera_impulses.test_live_frame,scene_camera_impulses.test_restore
+KIT.cameraImpulses.frame implemented scene_camera_impulses.frame,scene_camera_impulses.sample scene_camera_impulses.test_live_frame
+KIT.cameraImpulses.restore partial scene_camera_impulses.restore,scene_camera_impulses.reset scene_camera_impulses.test_restore
 KIT.cameraRig.bind partial scene_camera_track.sampleWith,scene_graph.run scene_world.test_scene_camera_track_to_world
-KIT.cameraRig.blend partial portlens_frames.blend,scene_camera_track.sampleWith scene_camera_track.test_transition
+KIT.cameraRig.blend implemented scene_camera_staging.blend,portlens_frames.blend scene_camera_control.test_orbit_and_projection,scene_camera_control.test_free_to_authored
 KIT.cameraRig.channel partial portlens_frames.channel -
 KIT.cameraRig.compile partial scene_camera_track.compile,scene_camera_track.rail,scene_camera_track.sampleWith scene_camera_track.test_rail,scene_camera_track.test_transition,scene_camera_track.test_invalid_transition,scene_camera_track.test_zoom
-KIT.cameraRig.control partial portlens_frames.mode,portlens_frames.advance,portlens_frames.velocity,portlens_frames.extrapolate,portlens_frames.damping,portlens_frames.edit -
+KIT.cameraRig.control partial scene_camera_control.control,scene_camera_control.input,scene_camera_control.take,scene_camera_control.release,scene_camera_control.update,scene_camera_control.updateWith scene_camera_control.test_free_to_authored
 KIT.cameraRig.fovOK implemented portlens_motion.validAngle -
-KIT.cameraRig.lens partial portscene_core.sceneLens,scene_graph.run,scene_camera_track.sampleWith scene_resources.test_camera_and_lights,scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraRig.lens implemented scene_camera_staging.lens,scene_camera_staging.apply scene_camera_control.test_lens_layers,scene_camera_track.test_channels_before_blend_and_constraints_after
 KIT.cameraRig.projectionOK implemented studio_linked.projectionValid -
 
-KIT.cameraStaging.composition partial studio_linked.compositionValid -
+KIT.cameraStaging.composition implemented scene_camera_staging.composition scene_camera_control.test_lens_layers
 # Orbit bounds apply within track sampling. There is no independent camera-in, camera-out operation.
-KIT.cameraStaging.constrain partial portlens_core.wrap,portlens_core.bound,scene_camera_track.sampleWith scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraStaging.constrain implemented scene_camera_staging.constrain,scene_camera_track.sampleWith scene_camera_control.test_orbit_and_projection,scene_camera_track.test_channels_before_blend_and_constraints_after
 KIT.cameraStaging.fieldOfView implemented portlens_scalar.angle,portscene_core.fieldOfView -
 KIT.cameraStaging.focalLength implemented portlens_scalar.millimeters,portscene_core.focalLength -
 KIT.cameraStaging.focus partial portlens_core.radius,portlens_scalar.tolerance,portlens_scalar.weight,portlens_core.accumulate,portlens_core.mean,portlens_core.error,portlens_core.rounded -
 KIT.cameraStaging.frameTarget implemented portlens_core.target -
 KIT.cameraStaging.guideCommands partial portlens_core.guide,portlens_core.center,portlens_core.third -
 KIT.cameraStaging.inspect partial portlens_core.safe,portlens_core.include -
-KIT.cameraStaging.lens partial portscene_core.sceneLens,scene_graph.run,scene_camera_track.sampleWith scene_resources.test_camera_and_lights,scene_camera_track.test_channels_before_blend_and_constraints_after
-KIT.cameraStaging.orbit partial portlens_core.interval -
+KIT.cameraStaging.lens implemented scene_camera_staging.lens,scene_camera_staging.apply scene_camera_control.test_lens_layers,scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraStaging.orbit implemented scene_camera_staging.orbit scene_camera_control.test_orbit_and_projection
 KIT.cameraStaging.prepare partial portlens_core.orderBands,portlens_core.interval,portlens_core.normalized -
-KIT.cameraStaging.view partial portlens_capture.ortho,scene_camera_track.sampleWith scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraStaging.view implemented scene_camera_staging.view scene_camera_control.test_lens_layers

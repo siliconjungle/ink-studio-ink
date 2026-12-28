@@ -9,6 +9,8 @@ import "render_stage_settings.ink" as settings;
 import "surface_look.ink" as read;
 import "pixel_values.ink" as v;
 import "rig.ink" as r;
+import "render_effect_context.ink" as bank;
+import "render_mask_mapping.ink" as mapping;
 
 // Resolved mask settings are validated once per rule, never at a
 // splat. Axis masks use rest space by default. Queries use world space.
@@ -75,12 +77,52 @@ fn queried(m:List<json.Member>,o:Options,grade:Option<spatial.Grade>)->Result<Bo
         invert:o.invert,range:v.has(m,"range"),interpolation:settings.option(m,"interpolation","smooth")};
     return Ok(Bound{surface:Some(mask),screen:Some(screen)});
 }
-pub fn prepare(raw:Option<json.Json>,grade:Option<spatial.Grade>)->Result<Bound,String> {
-    if raw==None || raw==Some(json.boolean(false)) {return Ok(Bound{surface:None,screen:None});}
+record Binding {mask:Bound,context:bank.Context,}
+record Named {name:String,channel:String,projection:masks.Projection,opts:Options,}
+enum Request {Local(Bound),Projected(Named),}
+// Validate shape, projection and interpolation before sampling a field.
+// A named source is acquired only after its whole request is well formed.
+fn mapped(source:masks.Source,o:Options)->Result<Bound,String> {
+    let item=mat.projected(source,o.world,o.lo,o.hi,o.mode,o.invert)?;
+    return Ok(Bound{surface:Some(item),screen:None});
+}
+fn requestFor(raw:Option<json.Json>,grade:Option<spatial.Grade>)->Result<Request,String> {
+    if raw==None || raw==Some(json.boolean(false)) {
+        return Ok(Request.Local(Bound{surface:None,screen:None}));
+    }
     let m=raw.fold(fn(doc)=>v.fields(doc),fn(unit)=>[]);
     let kind=settings.option(m,"type","");
     let o=options(m,kind=="query")?;
-    if kind=="axis" {return axisMask(m,o);}
-    if kind=="query" {return queried(m,o,grade);}
-    return Err("Expected an axis or query mask for this driven stage");
+    if kind=="axis" || kind=="query" {
+        let value=if kind=="axis" {axisMask(m,o)} else {queried(m,o,grade)};
+        let direct=value?;
+        return Ok(Request.Local(direct));
+    }
+    let projection=mapping.projection(json.lookup(m,"projection"))?;
+    if kind=="field" {
+        let name=v.text(v.get(m,"field"));
+        let channel=v.text(v.get(m,"channel"));
+        return Ok(Request.Projected(Named{name:name,channel:channel,projection:projection,opts:o}));
+    }
+    let image=mapping.prepare(kind,m,projection)?;
+    let imageMask=mapped(image,o)?;
+    return Ok(Request.Local(imageMask));
+}
+fn finish(bound:bank.Bound,spec:Named)->Result<Binding,String> {
+    let direct=mapped(masks.boundField(bound,spec.projection),spec.opts)?;
+    return Ok(Binding{mask:direct,context:bound.next});
+}
+pub fn prepareIn(raw:Option<json.Json>,context:bank.Context)->Result<Binding,String> {
+    let job=requestFor(raw,context.grade)?;
+    // Surface uploads sample undeformed centers at zero. Keep the
+    // snapshot in the returned context for other rules and cameras.
+    return match job {
+        Request.Local(value)=>Ok(Binding{mask:value,context:context}),
+        Request.Projected(spec)=>bank.bind(context,spec.name,spec.channel,0f64).fold(
+            fn(bound)=>finish(bound,spec),fn(e)=>Err(e)),
+    };
+}
+pub fn prepare(raw:Option<json.Json>,grade:Option<spatial.Grade>)->Result<Bound,String> {
+    let bound=prepareIn(raw,bank.Context{entries:[],grade:grade})?;
+    return Ok(bound.mask);
 }

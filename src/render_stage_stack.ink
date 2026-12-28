@@ -8,11 +8,11 @@ import "rig.ink" as r;
 // KIT.rendering.colorStages.create. Stable, zero-based stack IDs are
 // shared by material, lit, pool and frame rules. The colors here are the
 // display values used by render-stages.js, before RGBA8 or half rounding.
-record Book {stacks:List<List<pixel.Step>>,medium:List<c.Active>,}
+record Book {stacks:List<List<pixel.Step>>,medium:List<c.Active>,palettes:List<Option<c.Palette>>,}
 record Source {stages:c.Stages,book:Book,}
 record Display {post:frames.Look,lit:List<c.StagePage>,}
 pub fn book(stacks:List<List<pixel.Step>>)->Book {
-    return Book{stacks:stacks,medium:[]};
+    return Book{stacks:stacks,medium:[],palettes:[]};
 }
 fn stepsOk(steps:List<pixel.Step>)->Bool {
     return foldl(steps,true,fn(s)=>fn(ok)=>ok && s.kind!="paletteRemap" && pixel.validStep(s));
@@ -24,19 +24,30 @@ fn valid(rules:List<c.Active>,n:u32)->Bool {
     return foldl(rules,true,fn(a)=>fn(ok)=>ok && ruleOk(a,n));
 }
 fn validBook(b:Book)->Bool {
-    return valid(b.medium,length(b.stacks)) && foldl(b.stacks,true,fn(steps)=>fn(ok)=>ok && stepsOk(steps));
+    if length(b.palettes)>0 && length(b.palettes)!=length(b.stacks) {return false;}
+    let ok=foldl(b.palettes,true,fn(item)=>fn(good)=>good && item.fold(fn(p)=>c.validPalette(p),fn(unit)=>true));
+    return ok && valid(b.medium,length(b.stacks)) && foldl(b.stacks,true,fn(steps)=>fn(good)=>good && stepsOk(steps));
 }
 fn complete(s:c.Stages,n:u32)->Bool {
     let surface=foldl(s.surfaces.groups,true,fn(rules)=>fn(ok)=>ok && valid(rules,n));
     return surface && foldl(s.frame.rules,true,fn(rule)=>fn(ok)=>ok && ruleOk(rule.stack,n));
 }
 fn sample(b:Book,i:u32,v:c.RGB)->c.RGB {
+    if length(b.palettes)>0 {
+        let policy=b.palettes.at_or(i,None);
+        if policy!=None {return policy.fold(fn(p)=>c.quantizeStage(p,v,0,0,false),fn(unit)=>v);}
+    }
     return pixel.stackSample(b.stacks.at_or(i,[]),v,0,1f64);
 }
-fn change(b:Book,rule:c.Active,v:c.RGB)->c.RGB {
-    let t=rule.weight*rule.stackAmount;
+fn paint(b:Book,id:u32,t:f64,v:c.RGB)->c.RGB {
     if t<=0f64 {return v;}
-    return c.applyWeight(v,sample(b,rule.id,v),t);
+    if length(b.palettes)>0 && b.palettes.at_or(id,None)!=None {
+        return if t>=0.5f64 {sample(b,id,v)} else {v};
+    }
+    return c.applyWeight(v,sample(b,id,v),t);
+}
+fn change(b:Book,rule:c.Active,v:c.RGB)->c.RGB {
+    return paint(b,rule.id,rule.weight*rule.stackAmount,v);
 }
 fn apply(b:Book,rules:List<c.Active>,input:c.RGB)->c.RGB {
     return foldl(rules,input,fn(rule)=>fn(v)=>change(b,rule,v));
@@ -48,11 +59,24 @@ fn medium(b:Book,v:c.RGB)->c.RGB {
 fn combine(b:Book,u:c.Upload)->Result<c.Stages,String> {
     return c.upload(c.create(),u,fn(i,v)=>sample(b,i,v),fn(v)=>medium(b,v));
 }
+// Lit gates follow four-bit mask sampling and group assignment. In
+// particular a nonzero sub-half palette still has its own identity
+// table. Resolve once here rather than in every LUT texel callback.
+fn gate(b:Book,a:c.Active)->c.Active {
+    if b.palettes.at_or(a.id,None)==None {return a;}
+    let active=a.weight*a.stackAmount>=0.5f64;
+    return c.Active{id:a.id,weight:choose(active,1f64,0f64),stackAmount:1f64};
+}
+fn litGates(b:Book,s:c.Stages)->c.Stages {
+    if length(b.palettes)==0 {return s;}
+    let groups=s.surfaces.groups.map(fn(row)=>row.map(fn(a)=>gate(b,a)));
+    return c.Stages{..s,surfaces:c.Plan{..s.surfaces,groups:groups}};
+}
 pub fn prepare(b:Book,u:c.Upload,w:u32,h:u32)->Result<Source,String> {
     if !validBook(b) {return Err("Expected display RGB color stacks");}
     let s=combine(b,u)?;
     if !complete(s,length(b.stacks)) {return Err("Invalid stage stack reference or weight");}
-    return Ok(Source{stages:c.resize(s,w,h),book:b});
+    return Ok(Source{stages:c.resize(litGates(b,s),w,h),book:b});
 }
 // Trace the authored transfer without lookup quantization.
 pub fn trace(s:Source,p:r.Point,v:c.RGB)->c.Trace {

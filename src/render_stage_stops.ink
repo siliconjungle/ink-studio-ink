@@ -104,17 +104,19 @@ fn definitions(raw:json.Json)->Result<Channels,String> {
     return Ok(Channels{ramp:json.lookup(m,"ramp"),red:json.lookup(fields,"red"),
         green:json.lookup(fields,"green"),blue:json.lookup(fields,"blue")});
 }
-fn lanePath(raw:Option<json.Json>,lane:u32,paint:scene.Palette)->Result<List<curve.Path>,String> {
-    if raw==None {return Ok([]);}
-    let value=raw.fold(fn(x)=>x,fn(unit)=>json.null());
-    let ready=path(value,lane,paint)?;
-    return Ok([ready]);
-}
 pub fn prepare(raw:json.Json,paint:scene.Palette)->Result<List<curve.Path>,String> {
     let d=definitions(raw)?;
-    let ramp=lanePath(d.ramp,0,paint)?;
-    let red=lanePath(d.red,1,paint)?;
-    let green=lanePath(d.green,2,paint)?;
-    let blue=lanePath(d.blue,3,paint)?;
-    return Ok(ramp.concat(red).concat(green).concat(blue));
+    let sources=[d.ramp,d.red,d.green,d.blue];
+    var ready:Result<List<curve.Path>,String>=Ok([]);
+    for lane in 0..4 {
+        let spec=sources.at_or(lane,None);
+        if spec!=None {
+            let row=path(spec.fold(fn(x)=>x,fn(unit)=>json.null()),lane,paint);
+            ready=match ready {
+                Ok(paths)=>row.fold(fn(value)=>Ok(paths.concat([value])),fn(err)=>Err(err)),
+                Err(err)=>Err(err),
+            };
+        }
+    }
+    return ready;
 }

@@ -1,6 +1,7 @@
 """Run python3 -B scripts/test_coverage.py. The pinned check uses local Git objects."""
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -193,6 +194,84 @@ fn test_good() -> Bool {return true;}
                 ("KIT.pixelLayerStack.image", "rasterize_pixel_editor")):
             with self.subTest(path=path, action=action):
                 self.assertIn("pixel_document." + action, by_path[path]["implementations"])
+
+
+class CommittedInputs(unittest.TestCase):
+    sha = "ab" * 20
+
+    def test_invalid_revision_and_object_type(self):
+        for name in ("HEAD", self.sha[:12], self.sha + "^", "g" * 40, "1" * 39 + "\n"):
+            with self.subTest(name=name), patch.object(api.subprocess, "check_output") as git:
+                with self.assertRaisesRegex(ValueError, "40-character"):
+                    api.committed_inputs(api.ROOT, name, {})
+                git.assert_not_called()
+        for kind in ("blob", "tree", "tag", "missing"):
+            output = f"{self.sha} {kind}\n".encode()
+            with self.subTest(kind=kind), patch.object(api.subprocess, "check_output", return_value=output):
+                with self.assertRaisesRegex(ValueError, "available Ink commit"):
+                    api.committed_inputs(api.ROOT, self.sha, {})
+
+    def test_unsafe_tree_or_bad_batch(self):
+        for path in ("scripts/coverage.py", "scripts/coverage", "scripts/coverage/a.txt",
+                     "src", "src/nested", "src/a.ink", "tests/a.test.ink"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "symlink"):
+                api.selected_blobs(f"120000 blob {self.sha}\t{path}\0".encode())
+        with self.assertRaisesRegex(ValueError, "missing committed"):
+            api.selected_blobs(b"")
+        for reply in ("missing", "0" * 40 + " blob 0\n\n", self.sha + " blob 5\na\n"):
+            with self.assertRaisesRegex(ValueError, "cat-file"):
+                api.read_blob(io.BytesIO(reply.encode()), self.sha.encode())
+        for code in (b"AUDIT = load()", b"AUDIT = ''\nAUDIT += 'other'", b"x = 1"):
+            with self.assertRaisesRegex(ValueError, "AUDIT"):
+                api.committed_audit(code)
+
+    def test_revision_cli_reads_only_selected_blobs(self):
+        # Model a Git tree and the batch protocol in memory. The live script
+        # and files must never supply missing symbols or replace these bytes.
+        files = {
+            "scripts/coverage.py": b"raise RuntimeError()\nAUDIT = 'KIT.one.run implemented sub/a.run a.test_run'\n",
+            "scripts/coverage/z.txt": b"KIT.two.run partial sub/a.run probe:a.trace",
+            "src/sub/a.ink": b"pub fn run()->Bool {return true;}\r\n",
+            "src/hidden.test.ink": b"pub fn other()->Bool {return true;}",
+            "tests/a.test.ink": b"fn test_run()->Bool {return true;}\nfn trace()->Bool {return true;}",
+            "tests/fixture.ink": b"fn helper()->Bool {return false;}",
+        }
+        listing = b"040000 tree " + self.sha.encode() + b"\tsrc\0"
+        requests = replies = b""
+        for i, path in enumerate(sorted(files, key=Path), 1):
+            oid = f"{i:040x}".encode()
+            raw = files[path]
+            listing += b"100644 blob " + oid + b"\t" + path.encode() + b"\0"
+            requests += oid + b"\n"
+            replies += oid + b" blob %d\n" % len(raw) + raw + b"\n"
+        for name in ("scripts/coverage/sub/z.txt", "tests/more/z.ink", "src/data.dat"):
+            listing += b"100644 blob " + self.sha.encode() + b"\t" + name.encode() + b"\0"
+        stream = io.StringIO()
+        argv = ["coverage.py", "--ink-revision", self.sha.upper(), "--json"]
+        with patch.object(api.sys, "argv", argv), contextlib.redirect_stdout(stream), \
+                patch.object(api, "documents", return_value=[("api-test.md", ROWS)]), \
+                patch.object(api, "AUDIT", "invalid disk mapping"), \
+                patch.object(api, "symbols", side_effect=AssertionError("read worktree")), \
+                patch.object(api, "mappings", side_effect=AssertionError("read worktree")), \
+                patch.object(api.subprocess, "check_output", side_effect=[self.sha.encode() + b" commit\n", listing]), \
+                patch.object(api.subprocess, "Popen") as process:
+            batch = process.return_value.__enter__.return_value
+            batch.wait.return_value = 0
+            batch.stdout = io.BytesIO(replies)
+            api.main()
+            self.assertEqual(process.call_args.args[0][-2:], ["cat-file", "--batch"])
+            self.assertEqual(b"".join(c.args[0] for c in batch.stdin.write.call_args_list), requests)
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["ink_revision"], self.sha)
+        self.assertEqual(result["revision"], api.REV)
+        self.assertEqual([row["evidence"] for row in result["rows"]], [["a.test_run"], ["probe:a.trace"]])
+        self.assertEqual(result["ink_files"]["sha256"], {
+            path: hashlib.sha256(raw).hexdigest() for path, raw in files.items() if path.endswith(".ink")
+        })
+        baseline = copy.deepcopy(result)
+        del baseline["ink_revision"]
+        self.assertEqual(api.compare(baseline, result)["rows"], [])
+        self.assertEqual(api.compare(result, baseline)["rows"], [])
 
 
 class Comparison(unittest.TestCase):

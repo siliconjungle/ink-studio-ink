@@ -135,7 +135,7 @@ fn material(b:look.Book,rules:List<Rule>,s:c.Source,answers:List<Answer>)->c.RGB
     for a in rules {
         let strength=stages.amount(a.stack.weight,a.stack.stackAmount,weight(a,s,answers));
         if strength>0f64 {
-            changed=c.applyWeight(changed,look.sample(b,a.stack.id,changed),strength);
+            changed=look.paint(b,a.stack.id,strength,changed);
         }
     }
     if !referenced {return changed;}

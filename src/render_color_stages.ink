@@ -530,21 +530,25 @@ fn within(v:f64)->Bool {return v>= -0.5f64/255f64 && v<=0.5f64/255f64;}
 fn rankAt(p:Palette,x:u32,y:u32)->f64 {
     return f64_from_f32(p.ranks.at_or(rem_or(y,p.height,0)*p.width+rem_or(x,p.width,0),0.5));
 }
-// The trailing protected swatches participate only on a half-byte match.
+// The pixel-look.js material, lit and optical binders compare packed
+// RGB after clamping. The screen shader instead tests its half-byte
+// window in float and enables the rank test. Preserve both tie rules.
 pub fn quantizeStage(p:Palette,c:RGB,x:u32,y:u32,dither:Bool)->RGB {
     var a:f64=1e9f64;
     var b:f64=1e9f64;
     var first:RGB=black();
     var second:RGB=black();
     var locked:Bool=false;
+    let exact=if !dither && length(p.packed)>p.count {byte(c.r)*65536+byte(c.g)*256+byte(c.b)} else {0};
     var i:u32=0;
     for word in p.packed {
         let ink=policyRgb(word);
         let d=diff(ink,c);
         if i>=p.count {
-            if !locked && within(d.r) && within(d.g) && within(d.b) {first=ink;locked=true;}
+            let matches=if dither {within(d.r) && within(d.g) && within(d.b)} else {word==exact};
+            if !locked && matches {first=ink;locked=true;}
         } else {
-            let err=weighted(d,d);
+            let err=if dither {weighted(d,d)} else {0.30f64*(d.r*d.r)+0.55f64*(d.g*d.g)+0.15f64*(d.b*d.b)};
             if err<a {b=a;second=first;a=err;first=ink;}
             else {if err<b {b=err;second=ink;}}
         }

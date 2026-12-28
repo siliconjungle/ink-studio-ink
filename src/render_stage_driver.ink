@@ -12,6 +12,7 @@ import "render_spatial_grade.ink" as spatial;
 import "render_look_inputs.ink" as inputs;
 import "render_look_templates.ink" as templates;
 import "pixel_look.ink" as pixel;
+import "render_effect_context.ink" as fields;
 import "portsky_order.ink" as sorting;
 
 // render-stages.js prepare, plan and optics. Resolve an ordered set of
@@ -34,9 +35,8 @@ fn valid(e:Entry,count:u32)->Bool {
         e.selector.fold(fn(rule)=>art.targetRule(rule,true),fn(unit)=>true);
 }
 fn raw(value:Option<json.Json>)->json.Json {return value.fold(fn(v)=>v,fn(unit)=>json.null());}
-fn policy(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,assets:settings.Resources)->Result<Layer,String> {
-    if t.palette==None || t.stack!=None {return Err("Expected one palette policy");}
-    let palette=settings.paletteFrom(raw(t.palette),assets)?;
+fn policy(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,palette:c.Palette)->Result<Layer,String> {
+    if e.stage=="frame" || t.palette==None || t.stack!=None {return Err("Expected one palette policy");}
     // A strength driver gates a palette at half. A plain undriven
     // binding has already applied its authored palette weight.
     let gain=if t.inputs.controlled {t.inputs.strength} else {1f64};
@@ -51,45 +51,78 @@ fn resolve(e:Entry,s:inputs.Session)->Result<templates.Resolved,String> {
     let row=s.rows.at_or(e.binding,inputs.ResultRow{strength:0f64,params:[],controlled:false});
     return templates.resolve(e.layout,row);
 }
-fn layer(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,assets:settings.Resources,
-        prepared:Result<settings.Stack,String>)->Result<Layer,String> {
-    if e.stage=="palette" {return policy(e,id,t,m,assets);}
-    if t.stack==None || t.palette!=None {return Err("Expected one display color stack");}
-    let stack=prepared?;
+enum Operation {Transfer(settings.Stack),Indexed(c.Palette),Issue(String),}
+fn layer(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,op:Operation)->Result<Layer,String> {
+    return match op {
+        Operation.Issue(issue)=>Err(issue),
+        Operation.Indexed(palette)=>policy(e,id,t,m,palette),
+        Operation.Transfer(stack)=>transfer(e,id,t,m,stack),
+    };
+}
+fn transfer(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,stack:settings.Stack)->Result<Layer,String> {
+    if e.stage=="palette" || t.stack==None || t.palette!=None {return Err("Expected one display color stack");}
     let active=c.Active{id:id,weight:e.weight,stackAmount:stack.amount};
     let rule=mat.Rule{stage:e.stage,stack:active,order:e.order,mask:m.surface};
     return Ok(Layer{rule:rule,selector:e.selector,steps:stack.steps,palette:None,screen:m.screen,values:t.inputs});
 }
-fn append(items:List<Layer>,e:Entry,t:Result<templates.Resolved,String>,grade:Option<spatial.Grade>,
-        assets:settings.Resources,prepared:Result<settings.Stack,String>)->Result<List<Layer>,String> {
+fn append(items:List<Layer>,e:Entry,t:Result<templates.Resolved,String>,mask:Result<masks.Binding,String>,
+        op:Operation)->Result<List<Layer>,String> {
     let doc=t?;
-    let m=masks.prepare(doc.mask,grade)?;
-    let next=layer(e,length(items),doc,m,assets,prepared)?;
+    let bound=mask?;
+    let next=layer(e,length(items),doc,bound.mask,op)?;
     return Ok(items.concat([next]));
+}
+fn tablePolicy(row:Layer,opticalPass:Bool)->Option<c.Palette> {
+    if !opticalPass && row.rule.stage=="palette" {return None;}
+    return match row.palette {Some(p)=>Some(p.palette),None=>None,};
+}
+fn tables(rows:List<Layer>,opticalPass:Bool)->look.Book {
+    let b=look.book(rows.map(fn(a)=>a.steps));
+    let bound=foldl(rows,false,fn(a)=>fn(found)=>found || (a.palette!=None && (opticalPass || a.rule.stage!="palette")));
+    if !bound {return b;}
+    return look.Book{..b,palettes:rows.map(fn(a)=>tablePolicy(a,opticalPass))};
 }
 pub fn prepare(entries:List<Entry>,s:inputs.Session,grade:Option<spatial.Grade>)->Result<Plan,String> {
     return prepareWith(entries,s,grade,settings.resources());
 }
 pub fn prepareWith(entries:List<Entry>,s:inputs.Session,grade:Option<spatial.Grade>,assets:settings.Resources)->Result<Plan,String> {
+    let ready=prepareIn(entries,s,fields.Context{entries:[],grade:grade},assets);
+    return match ready {Ok(p)=>Ok(p.plan),Err(e)=>Err(e),};
+}
+record Prepared {plan:Plan,context:fields.Context,}
+// One immutable field snapshot serves all projected rows. Return the
+// warmed context for the following surface or next camera.
+pub fn prepareIn(entries:List<Entry>,s:inputs.Session,initial:fields.Context,assets:settings.Resources)->Result<Prepared,String> {
     if length(entries)>64 {return Err("Expected up to 64 driven stages");}
+    var context:fields.Context=initial;
     var layers:Result<List<Layer>,String>=Ok([]);
     for e in entries {
-        let resolved=resolve(e,s);
-        let stack:Result<settings.Stack,String>=match resolved {
-            Ok(doc)=>if doc.stack!=None {settings.stackFrom(raw(doc.stack),assets.paint)} else {Ok(settings.Stack{steps:[],amount:1f64})},
-            Err(issue)=>Err(issue),
-        };
-        layers=match layers {Ok(rows)=>append(rows,e,resolved,grade,assets,stack),Err(err)=>Err(err),};
+        if layers.fold(fn(rows)=>true,fn(err)=>false) {
+            let resolved=resolve(e,s);
+            let mask:Result<masks.Binding,String>=match resolved {
+                Ok(doc)=>masks.prepareIn(doc.mask,context),Err(issue)=>Err(issue),
+            };
+            let op=match resolved {
+                Err(issue)=>Operation.Issue(issue),
+                Ok(doc)=>if doc.palette!=None {
+                    settings.paletteFrom(raw(doc.palette),assets).fold(fn(value)=>Operation.Indexed(value),fn(err)=>Operation.Issue(err))
+                } else {
+                    settings.stackFrom(raw(doc.stack),assets.paint).fold(fn(value)=>Operation.Transfer(value),fn(err)=>Operation.Issue(err))
+                },
+            };
+            context=match mask {Ok(binding)=>binding.context,Err(issue)=>context,};
+            layers=match layers {Ok(rows)=>append(rows,e,resolved,mask,op),Err(err)=>Err(err),};
+        }
     }
     let ready=layers?;
-    return Ok(Plan{layers:ready,book:look.book(ready.map(fn(step)=>step.steps))});
+    return Ok(Prepared{plan:Plan{layers:ready,book:tables(ready,false)},context:context});
 }
 fn ordered(layers:List<Layer>)->List<u32> {
     return sorting.sortedIndices(layers.map(fn(a)=>a.rule.order),layers.map_indexed(fn(i)=>fn(a)=>i));
 }
 fn policies(p:Plan)->List<c.Policy> {
     var rows:Buffer<c.Policy>=Buffer.empty();
-    let selected=p.layers.filter(fn(a)=>a.palette!=None && a.selector==None);
+    let selected=p.layers.filter(fn(a)=>a.rule.stage=="palette" && a.palette!=None && a.selector==None);
     let available=selected.map(fn(a)=>a.palette);
     for i in ordered(selected) {
         rows=match available.at_or(i,None) {None=>rows,Some(policy)=>rows.push(policy),};
@@ -127,9 +160,15 @@ fn optical(a:Layer)->Bool {
 }
 pub fn optics(entries:List<Entry>,s:inputs.Session)->Result<Optics,String> {
     if length(entries)>32 {return Err("Expected up to 32 optical looks");}
-    let p=prepare(entries,s,None)?;
+    return opticalRows(entries,s,settings.resources());
+}
+// An optical entry carrying both stack and palette is two adjacent
+// ordered layers after expansion. The raw document has a 32-row cap.
+fn opticalRows(entries:List<Entry>,s:inputs.Session,assets:settings.Resources)->Result<Optics,String> {
+    let p=prepareWith(entries,s,None,assets)?;
     if !foldl(p.layers,true,fn(a)=>fn(ok)=>ok && optical(a)) {return Err("Expected selected uniform optical inputs");}
-    return Ok(Optics{plan:p,indices:ordered(p.layers)});
+    let plan=Plan{..p,book:tables(p.layers,true)};
+    return Ok(Optics{plan:plan,indices:ordered(p.layers)});
 }
 fn ruleAt(layers:List<Layer>,i:u32)->Option<Layer> {
     var found:Option<Layer>=None;
@@ -139,12 +178,6 @@ fn ruleAt(layers:List<Layer>,i:u32)->Option<Layer> {
 fn applies(a:Layer,scope:pick.Name)->Bool {
     return a.selector.fold(fn(rule)=>foldl(rule.fields,true,fn(clause)=>fn(ok)=>ok && pick.matches(scope,clause)),fn(unit)=>false);
 }
-fn tone(a:Layer,b:look.Book,input:c.RGB)->c.RGB {
-    return match a.palette {
-        None=>look.change(b,a.rule.stack,input),
-        Some(p)=>if p.weight>=0.5f64 {c.quantizeStage(p.palette,input,0,0,false)} else {input},
-    };
-}
 pub fn transform(o:Optics,scope:pick.Name,input:c.RGB)->c.RGB {
     var color:c.RGB=input;
     var matched:Bool=false;
@@ -152,7 +185,7 @@ pub fn transform(o:Optics,scope:pick.Name,input:c.RGB)->c.RGB {
         let row=ruleAt(o.plan.layers,id);
         let use=row.fold(fn(a)=>applies(a,scope),fn(unit)=>false);
         if use {
-            color=row.fold(fn(a)=>tone(a,o.plan.book,color),fn(unit)=>color);
+            color=row.fold(fn(a)=>look.change(o.plan.book,a.rule.stack,color),fn(unit)=>color);
             matched=true;
         }
     }

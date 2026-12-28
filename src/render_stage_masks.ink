@@ -117,11 +117,14 @@ pub fn query(grade:Option<spatial.Grade>,channel:String,fallback:Option<f64>)->R
     if channel=="" || !fallback.fold(fn(x)=>is_finite(x),fn(unit)=>true) {return Err("Invalid grade query");}
     return Ok(Source.Grade(Query{context:spatial.context(grade),channel:channel,fallback:fallback}));
 }
+pub fn boundField(bound:fields.Bound,projection:Projection)->Source {
+    return Source.Projected(Field{projection:projection,channel:bound.channel});
+}
 // Optional projected fields use a frame at the caller's effect time.
 // For colorStages.upload pass zero, matching the original rest sample.
 pub fn field(c:fields.Context,name:String,channel:String,time:f64,projection:Projection)->Result<Binding,String> {
     let bound=fields.bind(c,name,channel,time)?;
-    let s=Source.Projected(Field{projection:projection,channel:bound.channel});
+    let s=boundField(bound,projection);
     return Ok(Binding{next:bound.next,source:s,revision:bound.revision,reused:bound.reused});
 }
 

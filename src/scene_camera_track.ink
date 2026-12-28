@@ -1,6 +1,5 @@
 module Studio.SceneCameraTrack;
-import "js_math.ink" as math;
-import "portlens_motion.ink" as angles;
+import "scene_camera_staging.ink" as stage;
 import "rig.ink" as r;
 import "geometry_curve.ink" as curve;
 import "geometry_profile.ink" as p;
@@ -165,15 +164,10 @@ fn motion(s:Shot,t:f64,ch:Channels)->Result<frames.View,String> {
     return Ok(frames.View{..v,yaw:orElse(ch.yaw,yaw),pitch:orElse(ch.pitch,pitch),dist:dist,focusDistance:dist});
 }
 fn overrideLens(v:frames.View,ch:Channels)->Result<frames.View,String> {
-    let sensor=orElse(ch.sensor,v.sensorHeight);
-    let focal=orElse(ch.focal,v.sensorHeight/2f64/math.tan(v.fov/2f64));
-    if !(sensor>0f64&&focal>0f64&&v.focusDistance>0f64)||!is_finite(sensor+focal+v.focusDistance) {return Err("Invalid lens channels");}
-    let angle=director.focal(sensor,focal);
-    if ch.focal!=None&&g.abs(orElse(ch.fov,angle)-angle)>=1e-10f64 {return Err("Conflicting camera lens channels");}
-    let fov=if ch.focal!=None||(ch.sensor!=None&&ch.fov==None) {angle} else {orElse(ch.fov,v.fov)};
-    let aim=ch.composition.fold(fn(q)=>q,fn(u)=>r.point(v.cx,v.cy,0f64));
-    let ortho=ch.ortho.fold(fn(b)=>b,fn(u)=>v.incoming);
-    return Ok(frames.View{..v,fov:fov,sensorHeight:sensor,dist:orElse(ch.dist,v.dist),incoming:ortho,cx:aim.x,cy:aim.y});
+    let optics=stage.Optics{sensor:ch.sensor,focal:ch.focal,fov:ch.fov,focus:ch.focus};
+    let aim=ch.composition.map(fn(q)=>lens.Pair{x:q.x,y:q.y});
+    let view=stage.apply(v,optics,aim)?;
+    return Ok(frames.View{..view,dist:orElse(ch.dist,v.dist),incoming:ch.ortho.fold(fn(b)=>b,fn(u)=>v.incoming)});
 }
 fn pose(s:Shot,t:f64,ch:Channels)->Result<frames.View,String> {
     let v=motion(s,t,ch)?;
@@ -195,29 +189,18 @@ fn technique(s:Shot)->String {
     if length(s.eye)>1 {return "crane";}
     return if length(s.yaw)+length(s.pitch)+length(s.distance)>0 {"orbit"} else {""};
 }
-fn yawBound(yaw:f64,q:lens.Pair)->f64 {
-    if q.y-q.x>=r.tau() {return yaw;}
-    let middle=(q.x+q.y)/2f64;
-    return lens.wrap(yaw,middle+angles.angle(yaw-middle),q.x,q.y);
+fn constraints(ch:Channels)->stage.Orbit {
+    return stage.Orbit{yaw:ch.yawRange,pitch:ch.pitchRange,distance:ch.distanceRange};
 }
 fn checked(s:Sample,ch:Channels)->Result<Sample,String> {
     if !validPose(s.camera)||s.technique=="dollyZoom"&&s.camera.incoming {return Err("Invalid sampled camera or dolly projection");}
-    let v=s.camera;
-    let yaw=ch.yawRange.fold(fn(q)=>yawBound(v.yaw,q),fn(u)=>v.yaw);
-    let pitch=ch.pitchRange.fold(fn(q)=>lens.bound(v.pitch,q.x,q.y),fn(u)=>v.pitch);
-    let dist=ch.distanceRange.fold(fn(q)=>lens.bound(v.dist,q.x,q.y),fn(u)=>v.dist);
-    return Ok(Sample{..s,camera:frames.View{..v,yaw:yaw,pitch:pitch,dist:dist}});
-}
-fn limits(ch:Channels)->Bool {
-    if !ch.yawRange.fold(fn(q)=>lens.interval(q.x,q.y,-1e6f64,1e6f64)&&q.y-q.x<=r.tau(),fn(u)=>true) {return false;}
-    if !ch.pitchRange.fold(fn(q)=>lens.interval(q.x,q.y,-r.pi()/2f64,r.pi()/2f64),fn(u)=>true) {return false;}
-    return ch.distanceRange.fold(fn(q)=>q.x>=0.41f64&&q.x<=q.y&&is_finite(q.y),fn(u)=>true);
+    return Ok(Sample{..s,camera:stage.constrain(s.camera,constraints(ch))});
 }
 pub fn sample(d:Definition,time:f64,selected:String)->Result<Sample,String> {
     return sampleWith(d,time,selected,channels());
 }
 pub fn sampleWith(d:Definition,time:f64,selected:String,ch:Channels)->Result<Sample,String> {
-    if !limits(ch) {return Err("Invalid orbit constraints");}
+    if !stage.orbit(constraints(ch),0.41f64).fold(fn(v)=>true,fn(e)=>false) {return Err("Invalid orbit constraints");}
     if !(time>=0f64&&is_finite(time))||length(d.sequence)==0 {return Err("Expected a compiled camera and finite nonnegative time");}
     let stamps=d.sequence.map(fn(c)=>director.Shot{time:c.time,blend:c.blend,projectionAt:c.projectionAt,rail:0f64,motion:0f64,focus:0f64});
     let at=director.timing(stamps,time,selected!="");

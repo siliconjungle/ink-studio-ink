@@ -32,11 +32,12 @@ pub fn context(entries:List<Entry>,grade:Option<spatial.Grade>)->Result<Context,
     if !valid {return Err("Duplicate surface field");}
     return Ok(Context{entries:entries,grade:grade});
 }
-fn find(c:Context,name:String)->u32 {
-    var hit:u32=length(c.entries);
+record Address {index:u32,source:Option<Provider>,}
+fn locate(c:Context,name:String)->Address {
+    var hit:Address=Address{index:length(c.entries),source:None};
     var i:u32=0;
     for e in c.entries {
-        if e.name==name {hit=i;}
+        if e.name==name {hit=Address{index:i,source:Some(e.provider)};}
         i=i+1;
     }
     return hit;
@@ -48,7 +49,7 @@ fn install(c:Context,i:u32,e:Entry)->Context {
 // Replace only the named immutable provider after stamp, stroke, or
 // clear. Frames cached in every other provider remain available.
 pub fn replace(c:Context,e:Entry)->Result<Context,String> {
-    let i=find(c,e.name);
+    let i=locate(c,e.name).index;
     if i>=length(c.entries) {return Err("Unknown projected field");}
     return Ok(install(c,i,e));
 }
@@ -108,19 +109,15 @@ fn readDeposit(d:Deposits,a:Capture,slot:u32,reused:Bool)->Ready {
     let provider=Provider.Deposited(Deposits{..d,previous:Some(a)});
     return Ready{provider:provider,channel:Channel.Density(p),revision:d.revision,reused:reused};
 }
-fn capture(d:Deposits,i:u32,time:f64)->Result<Ready,String> {
-    let limit=f64_from_u32(d.budget);
-    let b=dep.capture(d.grid,d.events,time,length(d.names),limit);
-    if b.work>limit {return Err("Deposition frame work budget exceeded");}
-    return Ok(readDeposit(d,Capture{time:time,values:b.values},i,false));
-}
 fn density(d:Deposits,name:String,time:f64)->Result<Ready,String> {
     let i=field.slot(d.names,name);
     if i>=length(d.names) {return Err("Unknown field channel");}
-    return match d.previous {
-        Some(a)=>if a.time==time {Ok(readDeposit(d,a,i,true))} else {capture(d,i,time)},
-        None=>capture(d,i,time),
-    };
+    // Each validated grid and channel set occupies at least one cell.
+    let prior=d.previous.fold(fn(a)=>a,fn(unit)=>Capture{time:time,values:[]});
+    if prior.time==time && length(prior.values)>0 {return Ok(readDeposit(d,prior,i,true));}
+    let b=dep.capture(d.grid,d.events,time,length(d.names),f64_from_u32(d.budget));
+    if b.work>f64_from_u32(d.budget) {return Err("Deposition frame work budget exceeded");}
+    return Ok(readDeposit(d,Capture{time:time,values:b.values},i,false));
 }
 fn resolve(source:Provider,name:String,time:f64)->Result<Ready,String> {
     return match source {
@@ -128,23 +125,18 @@ fn resolve(source:Provider,name:String,time:f64)->Result<Ready,String> {
         Provider.Deposited(d)=>density(d,name,time),
     };
 }
-fn resolveAt(c:Context,index:u32,channel:String,time:f64)->Result<Ready,String> {
-    var ready:Result<Ready,String>=Err("Missing projected field");
-    var i:u32=0;
-    for e in c.entries {
-        if i==index {ready=resolve(e.provider,channel,time);}
-        i=i+1;
-    }
-    return ready;
-}
 // Bind once per frame and channel. Sampling the resulting reader does
 // not rebuild a grid, search a channel list or copy its data per point.
 pub fn bind(c:Context,name:String,channel:String,time:f64)->Result<Bound,String> {
-    let i=find(c,name);
-    if name=="" || i>=length(c.entries) {return Err("Unknown projected field");}
+    let site=locate(c,name);
+    if name=="" || site.index>=length(c.entries) {return Err("Unknown projected field");}
     if !field.bounded(time,-1e6f64,1e6f64) {return Err("Invalid field time");}
-    let ready=resolveAt(c,i,channel,time)?;
-    let next=install(c,i,Entry{name:name,provider:ready.provider});
+    let bound:Result<Ready,String>=match site.source {
+        Some(source)=>resolve(source,channel,time),
+        None=>Err("Missing projected field"),
+    };
+    let ready=bound?;
+    let next=install(c,site.index,Entry{name:name,provider:ready.provider});
     return Ok(Bound{next:next,channel:ready.channel,revision:ready.revision,reused:ready.reused});
 }
 fn inside(a:dep.Axis,value:f64)->Bool {return value>=a.min && value<=a.min+a.count*a.step;}

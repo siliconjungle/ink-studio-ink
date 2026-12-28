@@ -52,3 +52,15 @@ pub fn prepare(raw:json.Json,assets:settings.Resources,grade:Option<spatial.Grad
     let rows=entries(raw)?;
     return driver.prepareWith(rows,neutral(),grade,assets);
 }
+
+// Surface aliases resolve against the scene palette, including shadow,
+// midtone and highlight suffixes. Keep the surface's original owner slot
+// even when it declares no local stages.
+pub fn surface(raw:json.Json,assets:settings.Resources,grade:Option<spatial.Grade>)->Result<driver.Plan,String> {
+    let m=v.fields(raw);
+    let settingsDoc=json.lookup(m,"renderStages").fold(fn(value)=>value,fn(unit)=>json.boolean(false));
+    if settingsDoc==json.boolean(false) {return driver.prepareWith([],neutral(),grade,assets);}
+    let paint=read.bindRoles(raw,assets.paint.colors,json.object(assets.paint.roles))?;
+    let rows=entries(settingsDoc)?;
+    return driver.prepareWith(rows,neutral(),grade,settings.Resources{..assets,paint:paint});
+}
