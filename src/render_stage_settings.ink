@@ -9,10 +9,15 @@ import "surface_look.ink" as read;
 import "surface_palette.ink" as swatches;
 import "portcolor_palette.ink" as colors;
 import "rig.ink" as r;
+import "render_stage_stops.ink" as stops;
+import "render_stage_ranks.ink" as noise;
+import "render_shadow_art.ink" as art;
 
 // Read the display RGB subset of color-stack.js and pixel-look.js
 // after resolving a look asset. Unsupported color spaces, palette
 // selectors and baked operations are rejected rather than discarded.
+record Resources {paint:read.Palette,tiles:List<noise.Tile>,}
+pub fn resources()->Resources {return Resources{paint:read.Palette{colors:[],roles:[]},tiles:[]};}
 record Stack {steps:List<pixel.Step>,amount:f64,}
 fn unit(n:f64)->Bool {return n>=0f64 && n<=1f64;}
 fn option(m:List<json.Member>,k:String,otherwise:String)->String {
@@ -21,6 +26,7 @@ fn option(m:List<json.Member>,k:String,otherwise:String)->String {
 fn finite(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
 fn triple(p:r.Point)->c.RGB {return c.rgb(p.x,p.y,p.z);}
 fn allowed(name:String)->List<String> {
+    if name=="curves" {return ["curves"];}
     if name=="exposure" {return ["stops"];}
     if name=="contrast" {return ["factor","pivot"];}
     if name=="saturation" {return ["factor"];}
@@ -53,7 +59,11 @@ fn matrix(step:pixel.Step,m:List<json.Member>)->Result<pixel.Step,String> {
     let scale=read.value(m,"maxShift",0.14f64);
     return Ok(pixel.Step{..step,matrix:rows.map(fn(p)=>triple(p)),offset:triple(offset),factor:scale});
 }
-fn operation(name:String,m:List<json.Member>)->Result<pixel.Step,String> {
+fn operation(name:String,m:List<json.Member>,paint:read.Palette)->Result<pixel.Step,String> {
+    if name=="curves" {
+        let paths=stops.prepare(v.get(m,"curves"),paint)?;
+        return Ok(pixel.Step{..pixel.step(name,0f64),paths:paths});
+    }
     if name=="channelMix" || name=="oklabChroma" {return matrix(pixel.step(name,0f64),m);}
     if name=="swatchReplace" {
         let pairs=replacements(v.get(m,"replacements"))?;
@@ -63,7 +73,7 @@ fn operation(name:String,m:List<json.Member>)->Result<pixel.Step,String> {
     let step=pixel.step(name,v.number(v.get(m,key)));
     return Ok(pixel.Step{..step,pivot:read.value(m,"pivot",0.5f64)});
 }
-fn step(m:List<json.Member>)->Result<pixel.Step,String> {
+fn step(m:List<json.Member>,raw:pixel.Step)->Result<pixel.Step,String> {
     let name=option(m,"type","");
     let extras=allowed(name);
     if length(extras)==0 || !v.only(m,["id","type","amount","enabled"].concat(extras)) {
@@ -74,14 +84,13 @@ fn step(m:List<json.Member>)->Result<pixel.Step,String> {
     if !unit(amount) || (v.has(m,"enabled") && flag!=json.boolean(true) && flag!=json.boolean(false)) {
         return Err("A driven step needs a unit amount and a boolean enabled switch");
     }
-    let raw=operation(name,m)?;
     if !pixel.validStep(raw) {return Err("Invalid color-stack operation");}
     return Ok(pixel.Step{..raw,amount:if flag==json.boolean(false) {0f64} else {amount}});
 }
 record Steps {rows:List<pixel.Step>,ids:List<String>,}
-fn append(s:Steps,raw:json.Json)->Result<Steps,String> {
-    let m=v.fields(raw);
-    let item=step(m)?;
+fn append(s:Steps,m:List<json.Member>,ready:Result<pixel.Step,String>)->Result<Steps,String> {
+    let raw=ready?;
+    let item=step(m,raw)?;
     var ids:List<String>=s.ids;
     if v.has(m,"id") {
         let id=v.text(v.get(m,"id"));
@@ -90,7 +99,8 @@ fn append(s:Steps,raw:json.Json)->Result<Steps,String> {
     }
     return Ok(Steps{ids:ids,rows:if item.amount==0f64 {s.rows} else {s.rows.concat([item])}});
 }
-pub fn stack(raw:json.Json)->Result<Stack,String> {
+pub fn stack(raw:json.Json)->Result<Stack,String> {return stackFrom(raw,resources().paint);}
+pub fn stackFrom(raw:json.Json,paint:read.Palette)->Result<Stack,String> {
     let m=v.fields(raw);
     let amount=read.value(m,"amount",1f64);
     if !unit(amount) || !v.only(m,["name","steps","amount"]) || !query.named(option(m,"name","")) {
@@ -99,7 +109,11 @@ pub fn stack(raw:json.Json)->Result<Stack,String> {
     let items=json.elements(v.get(m,"steps")).map_err(fn(e)=>"Expected a step list")?;
     if length(items)>64 {return Err("A display stack has at most 64 steps");}
     var rows:Result<Steps,String>=Ok(Steps{rows:[],ids:[]});
-    for item in items {rows=rows.fold(fn(s)=>append(s,item),fn(e)=>Err(e));}
+    for item in items {
+        let fields=v.fields(item);
+        let rawStep=operation(option(fields,"type",""),fields,paint);
+        rows=match rows {Ok(s)=>append(s,fields,rawStep),Err(e)=>Err(e),};
+    }
     let all=rows?;
     return Ok(Stack{steps:all.rows,amount:amount});
 }
@@ -129,17 +143,25 @@ fn ranks(checker:Bool)->List<f32> {
     for y in 0..4 {for x in 0..4 {out=out.push(f32_from_f64(colors.bayer(x,y)));}}
     return out.freeze();
 }
-fn tile(p:c.Palette,raw:json.Json)->Result<c.Palette,String> {
+fn tile(p:c.Palette,raw:json.Json,tiles:List<noise.Tile>)->Result<c.Palette,String> {
     let m=v.fields(raw);
     let pattern=option(m,"pattern","bayer");
     let strength=read.value(m,"strength",0f64);
-    if !query.object(raw) || !v.only(m,["pattern","strength"]) || !unit(strength) ||
-        (pattern!="bayer" && pattern!="none" && pattern!="checker") {return Err("Unsupported dither settings");}
+    let seed=read.value(m,"seed",0f64);
+    if !query.object(raw) || !v.only(m,["pattern","strength","seed"]) || !unit(strength) || !art.safe(seed) ||
+        (pattern!="bayer" && pattern!="none" && pattern!="checker" && pattern!="blue-noise") {
+        return Err("Unsupported dither settings");
+    }
+    if pattern=="blue-noise" && strength>0f64 {
+        let patternTile=noise.acquire(tiles,seed)?;
+        return Ok(c.Palette{..p,width:32,height:32,ranks:patternTile.thresholds,amount:strength});
+    }
     let checker=pattern=="checker";
     let size:u32=choose(checker,2,4);
     return Ok(c.Palette{..p,width:size,height:size,ranks:ranks(checker),amount:if pattern=="none" {0f64} else {strength}});
 }
-pub fn palette(raw:json.Json)->Result<c.Palette,String> {
+pub fn palette(raw:json.Json)->Result<c.Palette,String> {return paletteFrom(raw,resources());}
+pub fn paletteFrom(raw:json.Json,assets:Resources)->Result<c.Palette,String> {
     let m=v.fields(raw);
     if !v.only(m,["match","palette","reserved","dither"]) || option(m,"match","rgb")!="rgb" {
         return Err("Expected a stage RGB palette without source selection");
@@ -150,5 +172,5 @@ pub fn palette(raw:json.Json)->Result<c.Palette,String> {
     let packedWords=enabled.concat(reserved);
     if length(enabled)==0 || length(packedWords)>48 {return Err("Expected 1 to 48 swatches with at least one candidate");}
     let base=c.Palette{count:length(enabled),packed:packedWords,width:0,height:0,ranks:[],amount:0f64};
-    return tile(base,json.lookup(m,"dither").fold(fn(d)=>d,fn(unit)=>json.object([])));
+    return tile(base,json.lookup(m,"dither").fold(fn(d)=>d,fn(unit)=>json.object([])),assets.tiles);
 }

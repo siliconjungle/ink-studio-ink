@@ -1,5 +1,6 @@
 module Studio.PixelLook;
 import "render_color_stages.ink" as c;
+import "render_stage_curves.ink" as authored;
 import "portcolor_noise.ink" as noise;
 import "portpixel_look.ink" as pixel;
 import "portpixel_grade.ink" as quant;
@@ -110,14 +111,14 @@ record Curves {ramp:List<c.Stop>,channels:List<c.Stop>,}
 // factor holds saturation, contrast, exposure stops, hue degrees, or
 // the chroma limit. Channel mixers and chroma corrections use matrix rows.
 record Replacement {from:u32,to:u32,}
-record Step {matrix:List<c.RGB>,offset:c.RGB,replacements:List<Replacement>,kind:String,amount:f64,factor:f64,pivot:f64,curves:Curves,lut:Cube,remap:Remap,}
+record Step {matrix:List<c.RGB>,offset:c.RGB,replacements:List<Replacement>,kind:String,amount:f64,factor:f64,pivot:f64,curves:Curves,paths:List<authored.Path>,lut:Cube,remap:Remap,}
 record Plan {transfer:Curves,lut:Cube,steps:List<Step>,strength:f64,remap:Remap,}
 fn empty()->Plan {
     return Plan{transfer:Curves{ramp:[],channels:[]},lut:noCube(),steps:[],strength:1f64,remap:Remap{rules:[],protect:[]}};
 }
 fn step(kind:String,factor:f64)->Step {
     let p=empty();
-    return Step{matrix:[],offset:swatch(0),replacements:[],kind:kind,factor:factor,pivot:0.5f64,amount:1f64,curves:p.transfer,lut:p.lut,remap:p.remap};
+    return Step{matrix:[],offset:swatch(0),replacements:[],kind:kind,factor:factor,pivot:0.5f64,amount:1f64,curves:p.transfer,paths:[],lut:p.lut,remap:p.remap};
 }
 fn clamp(v:c.RGB)->c.RGB {return c.rgb(c.clip(v.r),c.clip(v.g),c.clip(v.b));}
 fn rounded(v:c.RGB)->c.RGB {return c.rgb(m.fround(v.r),m.fround(v.g),m.fround(v.b));}
@@ -167,7 +168,10 @@ fn operation(s:Step,v:c.RGB,i:u32)->c.RGB {
     if s.kind=="channelMix" || s.kind=="oklabChroma" {return matrixStep(s,v);}
     if s.kind=="saturation" {return c.saturate(v,s.factor);}
     if s.kind=="contrast" {return c.stretch(v,s.pivot,s.factor);}
-    if s.kind=="curves" {return transfer(s.curves,v);}
+    if s.kind=="curves" {
+        if length(s.paths)>0 {return authored.transfer(s.paths,v);}
+        return transfer(s.curves,v);
+    }
     if s.kind=="lut" {return lookup(s.lut,v);}
     return remapped(s.remap,v,i);
 }
@@ -217,7 +221,7 @@ fn validStep(s:Step)->Bool {
     if s.kind=="swatchReplace" {return length(s.replacements)<=48;}
     if s.kind=="contrast" {return core.unit(s.pivot) && s.factor>=0f64;}
     if s.kind=="saturation" {return s.factor>=0f64;}
-    if s.kind=="curves" {return length(s.curves.ramp)+length(s.curves.channels)>0;}
+    if s.kind=="curves" {return length(s.curves.ramp)+length(s.curves.channels)+length(s.paths)>0;}
     if s.kind=="lut" {return s.lut.size>=2 && cubeValid(s.lut);}
     return s.kind=="paletteRemap" || s.kind=="hue";
 }

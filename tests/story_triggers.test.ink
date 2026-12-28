@@ -90,3 +90,64 @@ fn test_checkpoint_source_resolves_only_its_story_and_trigger()->Bool {
         !t.validReceipt(plan,"manual",Some(row),3) && t.validReceipt(plan,"clock",Some(gate),4) &&
         !t.validReceipt(plan,"clock",Some(gate),3) && !t.validReceipt(plan,"clock",Some(row),4);
 }
+
+fn doc(id:String)->t.Document {
+    let story=t.Story{id:"k",kind:"questlet",entry:"flight",rules:[t.on("k","start",source())]};
+    return t.Document{id:id,stories:[story]};
+}
+fn test_document_registration_and_local_trigger_ownership()->Bool {
+    let result=t.register([doc("z"),doc("book")],0.1f64,[],[]);
+    let reg=result.fold(fn(v)=>v,fn(issue)=>None).fold(fn(v)=>v,fn(unit)=>t.Registry{plan:t.empty(),bindings:[]});
+    let opened=t.advanceRegistered(reg,t.initial(reg.plan,[]),[event(1,1)],1,[]);
+    let next=t.advanceRegistered(reg,opened.state,[event(2,1)],2,[]);
+    return opened.starts.map(fn(s)=>s.info.key)==["book/k","z/k"] &&
+        opened.starts.map(fn(s)=>s.info.stage)==["flight","flight"] &&
+        opened.starts.map(fn(s)=>s.info.storyKind)==["questlet","questlet"] &&
+        next.starts==[] && t.validate(reg.plan,next.state,2);
+}
+fn test_registry_rejects_duplicates_invalid_sources_and_budget_overflow()->Bool {
+    let plain=t.Story{id:"k",kind:"questlet",entry:"flight",rules:[]};
+    let bad=t.Story{..plain,rules:[t.on("k","start",t.Source{..source(),system:"other"})]};
+    var many:List<t.Document>=[];
+    for i in 0..33 {many=many.concat([doc("book")]);}
+    return t.register(many,1f64,[],[])==Err("Expected up to 32 embedded story documents") &&
+        t.register([doc("book"),doc("book")],1f64,[],[])==Err("Duplicate story document ID book") &&
+        t.register([t.Document{id:"book",stories:[plain]}],1f64,[],[])==Ok(None) &&
+        t.register([t.Document{id:"book",stories:[bad]}],1f64,[],[]).fold(fn(v)=>false,fn(issue)=>true) &&
+        t.register([t.Document{id:"book",stories:[plain,plain]}],1f64,[],[])==Err("Invalid embedded story");
+}
+
+fn nested()->List<t.Test> {
+    let colors=t.oneOf("/color",[t.text("","blue"),t.text("","amber")]);
+    let high=[t.Test{op:"gte",expected:t.number("/count",3f64)}];
+    let hidden=[t.Test{op:"exists",expected:t.text("/hidden","")}];
+    return t.group("all",[t.group("any",[colors,high]),t.group("not",[hidden])]);
+}
+fn test_logical_conditions_membership_and_missing_field()->Bool {
+    let query=t.Source{..source(),tests:nested()};
+    let a=t.Event{..event(1,1),fields:[t.text("/color","amber")]};
+    let b=t.Event{..event(1,2),fields:[t.text("/color","red"),t.number("/count",3f64)]};
+    let c=t.Event{..event(1,3),fields:[t.Field{..t.text("/hidden",""),kind:"false"},t.number("/count",4f64)]};
+    let d=t.Event{..event(1,4),fields:[t.text("/color","red")]};
+    let plan=compile([t.on("book/k","start",query)]);
+    let turn=t.advance(plan,t.initial(plan,[]),[c,d,b,a],1,[]);
+    return t.validSource(query,[]) && [a,b,c,d].map(fn(e)=>t.matches(query,e))==[true,true,false,false] &&
+        turn.starts.map(fn(s)=>s.evidence.events)==[[b.id]] && !t.matches(t.Source{..query,tests:t.oneOf("/color",[])},a);
+}
+fn test_condition_nesting_bound_and_malformed_groups()->Bool {
+    var tests:List<t.Test>=source().tests;
+    for i in 0..15 {tests=t.group("not",[tests]);}
+    let tooDeep=t.group("not",[tests]);
+    return t.validSource(t.Source{..source(),tests:tests},[]) &&
+        !t.validSource(t.Source{..source(),tests:tooDeep},[]) &&
+        !t.validSource(t.Source{..source(),tests:t.group("any",[])},[]) &&
+        !t.validSource(t.Source{..source(),tests:t.group("not",[tests,tests])},[]);
+}
+
+fn test_scalar_equality_compares_the_active_value_only()->Bool {
+    let rule=t.Source{..source(),tests:[t.equal(t.number("/data/score",3f64))]};
+    let score=t.Field{..t.number("/data/score",3f64),text:"3.0"};
+    let same=t.Event{..event(1,1),fields:[score]};
+    let other=t.Event{..event(1,1),fields:[t.text("/data/score","3")]};
+    return t.matches(rule,same) && !t.matches(rule,other);
+}

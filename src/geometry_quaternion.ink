@@ -16,7 +16,15 @@ pub fn magnitude(q:Q)->f64 {
     let top=r.max(m.largest(point(q)),m.abs(q.w));
     if top==0f64 { return 0f64; }
     let small=divide(q,top);
-    return top*sqrt(dot(small,small));
+    // Four-term Math.hypot compensation, kept scalar for the animation
+    // path. A one-ulp shift can reverse shortest-arc alignment at pi.
+    let x=small.x*small.x;
+    let y=small.y*small.y;
+    let xy=x+y;
+    let z=small.z*small.z-((xy-x)-y);
+    let xyz=xy+z;
+    let w=small.w*small.w-((xyz-xy)-z);
+    return top*sqrt(xyz+w);
 }
 pub fn normalize(q:Q)->Q { return divide(q,magnitude(q)); }
 fn conjugate(q:Q)->Q { return quat(-q.x,-q.y,-q.z,q.w); }
@@ -170,4 +178,27 @@ pub fn sample(path:Spline,u:f64)->Q {
 pub fn checkedSample(path:Spline,u:f64)->Result<Q,String> {
     if !is_finite(u) { return Err("Quaternion: spline coordinate must be finite"); }
     return Ok(sample(path,u));
+}
+
+// KIT.Q.spline exposes the normalized input keys in their original
+// hemispheres. Aligned neighbours and interpolation controls are private
+// to evaluation and must not leak into the serialized path.
+record SplineOptions {closed:Bool,method:String,}
+record Snapshot {rotations:List<Q>,options:SplineOptions,}
+pub fn splineDefaults()->SplineOptions {return SplineOptions{closed:false,method:"squad"};}
+pub fn configuredSpline(rotations:List<Q>,options:SplineOptions)->Result<Spline,String> {
+    if options.method!="squad" && options.method!="slerp" {
+        return Err("Quaternion: invalid spline settings");
+    }
+    return checkedSpline(rotations,options.closed,options.method=="squad");
+}
+pub fn count(path:Spline)->u32 {return length(path.keys);}
+pub fn options(path:Spline)->SplineOptions {
+    return SplineOptions{closed:path.closed,method:if path.squad {"squad"} else {"slerp"}};
+}
+pub fn snapshot(path:Spline)->Snapshot {
+    return Snapshot{rotations:path.keys,options:options(path)};
+}
+pub fn matrix(path:Spline,u:f64)->Result<r.Matrix,String> {
+    return checkedSample(path,u).fold(fn(v)=>Ok(toMatrix(v)),fn(e)=>Err(e));
 }

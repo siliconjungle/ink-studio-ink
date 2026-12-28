@@ -198,3 +198,100 @@ fn test_resolver()->Bool {
     let bodies=c.posesWith(state(),"slate-crossing",a,fn(name)=>if name=="right-hand" {Some(socket().pose)} else {None});
     return bodies.fold(fn(rows)=>equipped(first(rows)),fn(e)=>false);
 }
+
+// Pinned Studio ee23e527e767bd90a47edc8a817c6774dbfd7a83, src/kit.
+// Evaluate k0-math's KIT closure, p00-procedural through A.data,
+// p07-convex-solids, pu0-world-data, clamp from pu3-world-fields,
+// pu40-world-colliders and pu9-world-carry. Call carry.create with one
+// loose war-hammer at zero and socket(actor, name) as below. The carrier's
+// rotation stays identity so changing the socket and root are separable.
+fn animated(a:c.Actor,name:String)->Option<r.Transform> {
+    if name=="right-hand" {return Some(c.translation(r.point(a.position.x+0.5f64,1f64,-0.5f64)));}
+    if name=="back" && a.position.x>0f64 {return Some(c.translation(r.point(-0.5f64,1f64,-0.5f64)));}
+    return None;
+}
+fn owner()->c.Actor {
+    return c.Actor{..hex(),sockets:[],velocity:r.point(0.75f64,-0.4f64,0.2f64)};
+}
+fn arrived()->c.Actor {return c.Actor{..owner(),position:r.point(2f64,3f64,4f64)};}
+fn handle()->r.Transform {return c.translation(r.point(0.125f64,0f64,0f64));}
+fn grab(reach:f64)->Result<c.Plan,String> {
+    let item=c.loose("war-hammer","slate-crossing",hammer().collider,c.translation(r.zero()));
+    let empty=c.create([item])?;
+    return c.pickupWith(empty,request(owner()),"right-hand",handle(),reach,
+        fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
+}
+fn doorFrame(width:f64)->c.Travel {
+    let aperture=c.Opening{origin:r.identity().y,right:r.identity().x,up:r.identity().y,normal:r.identity().z,
+        halfWidth:width,halfHeight:1f64,ellipse:false};
+    return c.Travel{..crossing(),actor:owner(),arrival:arrived(),opening:Some(aperture)};
+}
+fn cross(s:c.State,width:f64)->Result<c.Plan,String> {
+    return c.planTravelWith(s,doorFrame(width),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
+}
+fn animatedRoute()->Result<Bool,String> {
+    let short=grab(1f64)?;
+    let held=grab(2f64)?;
+    let s=held.next;
+    let moved=c.moveWith(s,"slate-crossing",owner(),arrived(),[],fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let narrow=cross(s,0.85f64)?;
+    let wide=cross(s,0.9f64)?;
+    let next=c.commit(s,wide)?;
+    let q=c.Request{..request(arrived()),place:"abbey"};
+    let thrown=c.tossWith(next,q,r.point(1f64,2f64,-3f64),r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let loose=c.rest(thrown.next.items.at_or(0,hammer()));
+    return Ok(short.reason=="out-of-reach" && held.status=="held" &&
+        first(held.cargo).pose.offset==r.point(0.625f64,1f64,-0.5f64) &&
+        narrow.reason=="aperture" && narrow.next==s && wide.status=="ready" &&
+        moved.status=="ready" && moved.cargo==wide.cargo && first(wide.cargo).pose.offset==r.point(4.625f64,4f64,3.5f64) &&
+        thrown.status=="thrown" && thrown.cargo==wide.cargo && near(loose.velocity,r.point(1.75f64,1.6f64,-2.8f64)));
+}
+fn test_animated_grip_follows_move_portal_and_throw()->Bool {return animatedRoute()==Ok(true);}
+fn fieldEntry(key:String,id:String)->c.Entry {
+    let solid=door();
+    return c.Entry{key:key,solid:c.Solid{..solid,body:c.Body{..solid.body,id:id}}};
+}
+fn probeField(key:String)->c.BodyField {
+    let rows=[fieldEntry("z","door"),fieldEntry("10","ten"),fieldEntry("02","leading"),
+        fieldEntry("4294967295","sentinel"),fieldEntry("2","two"),fieldEntry("4294967294","high"),fieldEntry("a","backstop")];
+    if key=="rig/bodies" {return c.BodyField{status:"ok",entries:Some(rows)};}
+    if key=="empty" {return c.BodyField{status:"ok",entries:Some([])};}
+    if key=="scalar" {return c.BodyField{status:"ok",entries:None};}
+    return c.BodyField{status:"missing",entries:Some(rows)};
+}
+fn test_query_body_order_and_invalid_fields()->Bool {
+    let rows=c.fromQuery(fn(key)=>probeField(key),"rig/bodies");
+    let error="Carry bodies field needs a body record";
+    return rows.map(fn(list)=>list.map(fn(row)=>row.body.id))==Ok(["two","ten","high","door","leading","sentinel","backstop"]) &&
+        c.fromQuery(fn(key)=>probeField(key),"empty")==Ok([]) &&
+        c.fromQuery(fn(key)=>probeField(key),"scalar")==Err(error) &&
+        c.fromQuery(fn(key)=>probeField(key),"missing")==Err(error);
+}
+fn dropAnimated()->Result<Bool,String> {
+    let held=grab(2f64)?;
+    let rows=[fieldEntry("z","door"),fieldEntry("a","backstop")];
+    let scene=c.fromQuery(fn(key)=>c.BodyField{status:"ok",entries:Some(rows)},"rig/bodies")?;
+    let q=c.Request{..request(owner()),world:scene};
+    let at=c.translation(r.zero());
+    let blocked=c.placeWith(held.next,q,at,r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let placed=c.placeWith(held.next,request(owner()),at,r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    return Ok(blocked.reason=="clearance" && blocked.solid=="door" && blocked.next==held.next &&
+        placed.status=="placed" && first(placed.cargo).pose==at);
+}
+fn test_query_clearance_keeps_the_grip_until_placement()->Bool {return dropAnimated()==Ok(true);}
+fn startingWall(t:c.Trace)->c.Contact {
+    let start=r.point(0.625f64,1f64,-0.5f64);
+    return c.Contact{fromGap:if t.from.pose.offset==start {-0.45f64} else {1f64},toGap:1f64,sweep:None};
+}
+fn earlyBlock()->Result<Bool,String> {
+    let main=c.held(hammer(),"hex","right-hand",handle());
+    let spare=c.held(c.Item{..main,id:"spare"},"hex","back",handle());
+    let s=c.create([main,spare])?;
+    let stone=door();
+    let wall=c.Solid{..stone,body:c.Body{..stone.body,pose:c.translation(r.point(0.625f64,1f64,-0.5f64))}};
+    let stopped=c.moveWith(s,"slate-crossing",owner(),arrived(),[wall],fn(a,name)=>animated(a,name),fn(t)=>startingWall(t))?;
+    let tight=cross(s,0.85f64)?;
+    return Ok(stopped.reason=="clearance" && stopped.id=="war-hammer" && stopped.solid=="door" &&
+        tight.reason=="aperture" && tight.id=="war-hammer" && cross(s,0.9f64)==Err("Missing carry socket back on hex"));
+}
+fn test_first_block_precedes_a_missing_later_socket()->Bool {return earlyBlock()==Ok(true);}

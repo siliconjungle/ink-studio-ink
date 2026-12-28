@@ -54,7 +54,7 @@ pub fn validKey(key:String)->Bool {
     return string_slice(key,0,slash).fold(fn(v)=>validName(v),fn(unit)=>false) &&
         string_slice(key,slash+1,n).fold(fn(v)=>validName(v),fn(unit)=>false);
 }
-fn validTests(tests:List<Test>)->Bool {
+fn validLeaves(tests:List<Test>)->Bool {
     var ok:Bool=length(tests)<=128;
     for test in tests {
         let v=test.expected;
@@ -66,21 +66,78 @@ fn validTests(tests:List<Test>)->Bool {
     }
     return ok;
 }
+// Combinators lower to postfix tests. Existing scalar lists remain
+// implicit conjunctions and do not allocate a stack during matching.
+pub fn group(op:String,parts:List<List<Test>>)->List<Test> {
+    var tests:List<Test>=[];
+    var ok:Bool=length(parts)>0 && length(parts)<=128 && (op=="all" || op=="any" || (op=="not" && length(parts)==1));
+    for part in parts {
+        ok=ok && length(part)>0;
+        tests=tests.concat(part);
+    }
+    let count=choose(ok,length(parts),0);
+    return tests.concat([Test{op:op,expected:Field{path:"",kind:"group",text:"",number:f64_from_u32(count)}}]);
+}
+pub fn oneOf(path:String,items:List<Field>)->List<Test> {
+    if length(items)==0 {return [Test{op:"never",expected:text(path,"")}];}
+    return group("any",items.map(fn(item)=>[equal(Field{..item,path:path})]));
+}
+fn arity(t:Test)->u32 {
+    return u32_from_f64(t.expected.number).fold(fn(v)=>v,fn(unit)=>0);
+}
+fn validTests(tests:List<Test>)->Bool {
+    if length(tests.filter(fn(t)=>t.expected.kind=="group" || t.op=="never"))==0 {return validLeaves(tests);}
+    var stack:List<u32>=[];
+    var ok:Bool=true;
+    for t in tests {
+        if t.expected.kind=="group" {
+            let n=arity(t);
+            ok=ok && n>0 && n<=128 && n<=length(stack) && f64_from_u32(n)==t.expected.number &&
+                (t.op=="all" || t.op=="any" || (t.op=="not" && n==1));
+            var depth:u32=1;
+            for child in stack.take(n) {if depth<=child {depth=child+1;}}
+            ok=ok && depth<=16;
+            stack=[depth].concat(stack.drop(n));
+        } else {
+            ok=ok && (t.op=="never" || validLeaves([t]));
+            stack=[1].concat(stack);
+        }
+    }
+    return ok && length(stack)==1;
+}
 pub fn validSource(s:Source,systems:List<String>)->Bool {
     return facts.identifier(s.kind) && s.kind!="story-started" && s.kind!="event-action-scheduled" &&
         (s.system=="" || s.system=="world" || (facts.identifier(s.system) && contains(systems,s.system))) &&
         validTests(s.tests);
 }
-fn condition(tests:List<Test>,values:List<Field>)->Bool {
+fn leaves(tests:List<Test>,values:List<Field>)->Bool {
     var ok:Bool=true;
     for test in tests {
         let expected=test.expected;
         var actual:Field=Field{path:"",kind:"",text:"",number:0f64};
         for value in values {if value.path==expected.path {actual=value;}}
         let numeric=actual.kind=="number" && expected.kind=="number";
-        ok=ok && story.predicate(test.op,numeric,actual.number,expected.number,actual==expected,actual.kind!="");
+        let same=actual.kind==expected.kind && (if numeric {actual.number==expected.number}
+            else {actual.kind!="string" || actual.text==expected.text});
+        ok=ok && story.predicate(test.op,numeric,actual.number,expected.number,same,actual.kind!="");
     }
     return ok;
+}
+pub fn condition(tests:List<Test>,values:List<Field>)->Bool {
+    if length(tests)==0 {return true;}
+    if tests.at_or(length(tests)-1,equal(text("",""))).expected.kind!="group" {
+        return tests.at_or(0,equal(text("",""))).op!="never" && leaves(tests,values);
+    }
+    var stack:List<Bool>=[];
+    for t in tests {
+        if t.expected.kind=="group" {
+            let n=arity(t);
+            let hits=length(stack.take(n).filter(fn(hit)=>hit));
+            let pass=if t.op=="not" {hits==0} else {choose(t.op=="all",hits==n,hits>0)};
+            stack=[pass].concat(stack.drop(n));
+        } else {stack=[t.op!="never" && leaves([t],values)].concat(stack);}
+    }
+    return stack==[true];
 }
 pub fn matches(source:Source,event:Event)->Bool {
     return story.eventMatch(source.kind==event.kind,source.system!="",source.system==event.system) &&
@@ -259,4 +316,66 @@ pub fn validate(plan:Plan,saved:State,tick:u32)->Bool {
         }
     }
     return valid && count==length(saved.progress);
+}
+
+// Embedded stories carry local IDs. Bind their gates once, before sorting,
+// and keep the document metadata with the start emitted by advance.
+record Story {id:String,kind:String,entry:String,rules:List<Rule>,}
+record Document {id:String,stories:List<Story>,}
+record Binding {key:String,document:String,story:String,storyKind:String,stage:String,}
+record Registry {plan:Plan,bindings:List<Binding>,}
+record RegisteredStart {info:Binding,start:Start,}
+record RegisteredTurn {state:State,starts:List<RegisteredStart>,}
+pub fn validObjectiveKey(key:String,name:String)->Bool {
+    let size=string_byte_len(key);
+    let slash=string_find(key,"/",0).fold(fn(i)=>i,fn(unit)=>size);
+    return slash<size && facts.identifier(name) &&
+        string_slice(key,0,slash).fold(fn(s)=>facts.identifier(s),fn(unit)=>false) &&
+        string_slice(key,slash+1,size).fold(fn(s)=>facts.identifier(s),fn(unit)=>false);
+}
+pub fn keyOf(document:String,id:String)->String {return string_concat(string_concat(document,"/"),id);}
+fn validStory(item:Story)->Bool {
+    return validName(item.id) && validName(item.entry) && contains(["incident","arc","questlet"],item.kind) &&
+        length(item.rules.filter(fn(r)=>r.story!="" && r.story!=item.id))==0;
+}
+fn assemble(bindings:List<Binding>,plan:Plan)->Option<Registry> {
+    if length(plan.gates)==0 {return None;}
+    return Some(Registry{plan:plan,bindings:bindings});
+}
+record Collection {bindings:List<Binding>,rules:List<Rule>,issue:String,}
+fn appendDocument(old:Collection,doc:Document)->Collection {
+    var entries:List<Binding>=old.bindings;
+    var rules:List<Rule>=old.rules;
+    var issue:String=old.issue;
+    for item in doc.stories {
+        let key=keyOf(doc.id,item.id);
+        if issue=="" && (!validStory(item) || length(entries.filter(fn(b)=>b.key==key))>0) {issue="Invalid embedded story";}
+        let info=Binding{key:key,document:doc.id,story:item.id,storyKind:item.kind,stage:item.entry};
+        entries=entries.concat([info]);
+        rules=rules.concat(item.rules.map(fn(r)=>Rule{..r,story:key}));
+    }
+    return Collection{bindings:entries,rules:rules,issue:issue};
+}
+pub fn register(documents:List<Document>,dt:f64,systems:List<String>,fields:List<String>)->Result<Option<Registry>,String> {
+    if length(documents)>32 {return Err("Expected up to 32 embedded story documents");}
+    var ids:List<String>=[];
+    var all:Collection=Collection{bindings:[],rules:[],issue:""};
+    for doc in documents {
+        if all.issue=="" && contains(ids,doc.id) {all=Collection{..all,issue:string_concat("Duplicate story document ID ",doc.id)};}
+        if all.issue=="" && (!validName(doc.id) || length(doc.stories)==0) {all=Collection{..all,issue:"Invalid story document"};}
+        ids=ids.concat([doc.id]);
+        if all.issue=="" {all=appendDocument(all,doc);}
+    }
+    if all.issue!="" {return Err(all.issue);}
+    return compile(all.rules,dt,systems,fields).fold(fn(plan)=>Ok(assemble(all.bindings,plan)),fn(e)=>Err(e));
+}
+pub fn advanceRegistered(reg:Registry,old:State,events:List<Event>,tick:u32,probes:List<Probe>)->RegisteredTurn {
+    let turn=advance(reg.plan,old,events,tick,probes);
+    var starts:List<RegisteredStart>=[];
+    for s in turn.starts {
+        for info in reg.bindings {
+            if info.key==s.activation.story {starts=starts.concat([RegisteredStart{info:info,start:s}]);}
+        }
+    }
+    return RegisteredTurn{state:turn.state,starts:starts};
 }

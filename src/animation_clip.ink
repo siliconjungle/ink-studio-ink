@@ -61,6 +61,56 @@ pub fn action(kind:String,o:Options)->Clip {
     let rot=Track{part:o.part,channel:"rot",keys:rows.map(fn(v)=>timing.key(v.at,vector(v.rot)))};
     return clip(kind,dur,false,[p,s,rot]);
 }
+// KIT.acts.clip adds authored tracks via Object.assign. Replacing a
+// generated channel retains its original position, including when the
+// replacement has no keys. New parts append in declaration order.
+fn assign(tracks:List<Track>,extra:Track)->List<Track> {
+    var found:Bool=false;
+    var out:Buffer<Track>=Buffer.empty();
+    for tr in tracks {
+        if tr.part==extra.part && tr.channel==extra.channel {
+            found=true;
+            out=out.push(extra);
+        } else {out=out.push(tr);}
+    }
+    if !found {out=out.push(extra);}
+    return out.freeze();
+}
+record Parent {part:u32,parent:u32,}
+record Tool {motion:Follow,inherit:Bool,}
+record Extras {
+    more:List<Track>,cues:List<Cue>,intervals:List<presentation.Interval>,
+    layers:List<Layer>,parents:List<Parent>,tools:List<Tool>,
+}
+pub fn extras()->Extras {return Extras{more:[],cues:[],intervals:[],layers:[],parents:[],tools:[]};}
+// A missing explicit source uses the part's parent. Index zero is a valid
+// source, and a missing parent must not accidentally bind to it.
+pub fn preset(part:u32,sourcePart:Option<u32>,name:String)->Tool {
+    let lag=choose(name=="subtle",2f64,choose(name=="loose",5f64,3f64));
+    let strength=choose(name=="subtle",0.35f64,choose(name=="loose",0.9f64,0.65f64));
+    let motion=Follow{part:part,source:sourcePart.fold(fn(id)=>id,fn(unit)=>0),
+        lagFrames:lag,strength:strength,limit:45f64,weight:1f64};
+    return Tool{motion:motion,inherit:sourcePart==None};
+}
+fn resolveTools(options:Extras)->List<Follow> {
+    var out:Buffer<Follow>=Buffer.empty();
+    for tool in options.tools {
+        let f=tool.motion;
+        if tool.inherit {
+            for p in options.parents {
+                if p.part==f.part {out=out.push(Follow{..f,source:p.parent});}
+            }
+        } else {out=out.push(f);}
+    }
+    return out.freeze();
+}
+pub fn actionWith(kind:String,o:Options,options:Extras)->Clip {
+    let body=action(kind,o);
+    var tracks:List<Track>=body.tracks;
+    for tr in options.more {tracks=assign(tracks,tr);}
+    let built=Clip{..body,tracks:tracks,cues:options.cues,layers:options.layers,follow:resolveTools(options)};
+    return retime(built,options.intervals);
+}
 pub fn spin(part:u32,duration:f64,bob:f64)->Clip {
     let dur=if duration==0f64 {8f64} else {duration};
     let idle=acts.spin(dur,bob);
@@ -121,11 +171,18 @@ fn follow(base:List<Value>,past:List<Value>,values:List<Value>,f:Follow)->List<V
     let v=pose.follow(rot,now,old,f.limit,f.weight,f.strength);
     return put(values,Value{part:f.part,channel:"rot",v:v});
 }
-pub fn sampleAt(c:Clip,t:f64,sourceTime:Bool,plainOnly:Bool)->List<Value> {
+// KIT.anim.clip.sample(time, pose) overwrites keyed channels only. The
+// destination can already contain other channels and follower rotations,
+// but the two source poses used to measure motion must be plain keys.
+pub fn sampleInto(c:Clip,t:f64,initial:List<Value>,sourceTime:Bool,plainOnly:Bool)->List<Value> {
     let at=if sourceTime || plainOnly {timing.wrap(t,c.duration,c.loop && !sourceTime)} else {time(c,t)};
     let base=read(c.tracks,at);
-    if plainOnly {return base;}
-    var values:List<Value>=layers(c,base,at,"base");
+    var merged:List<Value>=initial;
+    if length(initial)==0 {merged=base;} else {
+        for v in base {merged=put(merged,v);}
+    }
+    if plainOnly {return merged;}
+    var values:List<Value>=layers(c,merged,at,"base");
     for f in c.follow {
         if f.weight!=0f64 {
             let past=read(c.tracks,timing.wrap(at-f.lagFrames/c.fps,c.duration,c.loop));
@@ -133,6 +190,9 @@ pub fn sampleAt(c:Clip,t:f64,sourceTime:Bool,plainOnly:Bool)->List<Value> {
         }
     }
     return layers(c,values,at,"corrective");
+}
+pub fn sampleAt(c:Clip,t:f64,sourceTime:Bool,plainOnly:Bool)->List<Value> {
+    return sampleInto(c,t,[],sourceTime,plainOnly);
 }
 pub fn sample(c:Clip,t:f64)->List<Value> {return sampleAt(c,t,false,false);}
 pub fn passed(c:Clip,start:f64,end:f64)->List<String> {

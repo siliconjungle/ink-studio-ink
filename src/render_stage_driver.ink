@@ -34,9 +34,9 @@ fn valid(e:Entry,count:u32)->Bool {
         e.selector.fold(fn(rule)=>art.targetRule(rule,true),fn(unit)=>true);
 }
 fn raw(value:Option<json.Json>)->json.Json {return value.fold(fn(v)=>v,fn(unit)=>json.null());}
-fn policy(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound)->Result<Layer,String> {
+fn policy(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,assets:settings.Resources)->Result<Layer,String> {
     if t.palette==None || t.stack!=None {return Err("Expected one palette policy");}
-    let palette=settings.palette(raw(t.palette))?;
+    let palette=settings.paletteFrom(raw(t.palette),assets)?;
     // A strength driver gates a palette at half. A plain undriven
     // binding has already applied its authored palette weight.
     let gain=if t.inputs.controlled {t.inputs.strength} else {1f64};
@@ -46,29 +46,41 @@ fn policy(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound)->Result<Layer,Strin
     let p=c.Policy{palette:palette,weight:weight,masked:m.surface!=None};
     return Ok(Layer{rule:rule,selector:e.selector,steps:[],palette:Some(p),screen:m.screen,values:t.inputs});
 }
-fn transfer(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound)->Result<Layer,String> {
+fn resolve(e:Entry,s:inputs.Session)->Result<templates.Resolved,String> {
+    if !valid(e,length(s.rows)) {return Err("Invalid binding, stage, target, order or weight");}
+    let row=s.rows.at_or(e.binding,inputs.ResultRow{strength:0f64,params:[],controlled:false});
+    return templates.resolve(e.layout,row);
+}
+fn layer(e:Entry,id:u32,t:templates.Resolved,m:masks.Bound,assets:settings.Resources,
+        prepared:Result<settings.Stack,String>)->Result<Layer,String> {
+    if e.stage=="palette" {return policy(e,id,t,m,assets);}
     if t.stack==None || t.palette!=None {return Err("Expected one display color stack");}
-    let stack=settings.stack(raw(t.stack))?;
+    let stack=prepared?;
     let active=c.Active{id:id,weight:e.weight,stackAmount:stack.amount};
     let rule=mat.Rule{stage:e.stage,stack:active,order:e.order,mask:m.surface};
     return Ok(Layer{rule:rule,selector:e.selector,steps:stack.steps,palette:None,screen:m.screen,values:t.inputs});
 }
-fn layer(e:Entry,id:u32,s:inputs.Session,grade:Option<spatial.Grade>)->Result<Layer,String> {
-    if !valid(e,length(s.rows)) {return Err("Invalid binding, stage, target, order or weight");}
-    let row=s.rows.at_or(e.binding,inputs.ResultRow{strength:0f64,params:[],controlled:false});
-    let t=templates.resolve(e.layout,row)?;
-    let m=masks.prepare(t.mask,grade)?;
-    if e.stage=="palette" {return policy(e,id,t,m);}
-    return transfer(e,id,t,m);
-}
-fn append(items:List<Layer>,e:Entry,s:inputs.Session,grade:Option<spatial.Grade>)->Result<List<Layer>,String> {
-    let next=layer(e,length(items),s,grade)?;
+fn append(items:List<Layer>,e:Entry,t:Result<templates.Resolved,String>,grade:Option<spatial.Grade>,
+        assets:settings.Resources,prepared:Result<settings.Stack,String>)->Result<List<Layer>,String> {
+    let doc=t?;
+    let m=masks.prepare(doc.mask,grade)?;
+    let next=layer(e,length(items),doc,m,assets,prepared)?;
     return Ok(items.concat([next]));
 }
 pub fn prepare(entries:List<Entry>,s:inputs.Session,grade:Option<spatial.Grade>)->Result<Plan,String> {
+    return prepareWith(entries,s,grade,settings.resources());
+}
+pub fn prepareWith(entries:List<Entry>,s:inputs.Session,grade:Option<spatial.Grade>,assets:settings.Resources)->Result<Plan,String> {
     if length(entries)>64 {return Err("Expected up to 64 driven stages");}
     var layers:Result<List<Layer>,String>=Ok([]);
-    for e in entries {layers=layers.fold(fn(rows)=>append(rows,e,s,grade),fn(err)=>Err(err));}
+    for e in entries {
+        let resolved=resolve(e,s);
+        let stack:Result<settings.Stack,String>=match resolved {
+            Ok(doc)=>if doc.stack!=None {settings.stackFrom(raw(doc.stack),assets.paint)} else {Ok(settings.Stack{steps:[],amount:1f64})},
+            Err(issue)=>Err(issue),
+        };
+        layers=match layers {Ok(rows)=>append(rows,e,resolved,grade,assets,stack),Err(err)=>Err(err),};
+    }
     let ready=layers?;
     return Ok(Plan{layers:ready,book:look.book(ready.map(fn(step)=>step.steps))});
 }

@@ -122,8 +122,42 @@ pub fn hash(units:List<f64>,seed:f64)->f64 {
     for c in units {h=math.imul(number.bit_xor(h,c),16777619f64);}
     return number.unsigned_right(h,0f64);
 }
+// Studio hashes JS UTF-16 units but URI-encodes the UTF-8 bytes of each
+// component independently. Splitting a completed path would lose literal /.
+fn byteAt(text:String,i:u32)->u32 {
+    return string_byte_at(text,i).fold(fn(c)=>c,fn(unit)=>0);
+}
+fn hexDigit(n:u32)->String {
+    return string_slice("0123456789ABCDEF",n,n+1).fold(fn(s)=>s,fn(unit)=>"");
+}
+fn escaped(text:String,i:u32)->String {
+    let c=byteAt(text,i);
+    if (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) ||
+        c==33 || (c>=39 && c<=42) || c==45 || c==46 || c==95 || c==126 {
+        return string_slice(text,i,i+1).fold(fn(s)=>s,fn(unit)=>"");
+    }
+    return string_concat("%",string_concat(hexDigit(quot_or(c,16,0)),hexDigit(rem_or(c,16,0))));
+}
+fn component(text:String)->String {
+    return repeat_until(string_byte_len(text),"",fn(s)=>false,fn(i)=>fn(s)=>string_concat(s,escaped(text,i)));
+}
 pub fn derived(owner:String,rule:String,key:String)->String {
-    return string_concat("@/",string_concat(owner,string_concat("/",string_concat(rule,string_concat("/",key)))));
+    return string_concat("@/",string_concat(component(owner),string_concat("/",string_concat(component(rule),string_concat("/",component(key))))));
+}
+fn tail(text:String,i:u32)->u32 {return rem_or(byteAt(text,i),64,0);}
+fn hashLetter(text:String,i:u32,h:f64)->f64 {
+    let c=byteAt(text,i);
+    if c<128 {return hash([f64_from_u32(c)],h);}
+    if c<192 {return h;}
+    if c<224 {return hash([f64_from_u32((c-192)*64+tail(text,i+1))],h);}
+    let pair=tail(text,i+1)*64+tail(text,i+2);
+    if c<240 {return hash([f64_from_u32((c-224)*4096+pair)],h);}
+    let offset=(c-240)*262144+pair*64+tail(text,i+3)-65536;
+    return hash([f64_from_u32(55296+quot_or(offset,1024,0)),f64_from_u32(56320+rem_or(offset,1024,0))],h);
+}
+pub fn hashText(text:String,seed:Option<f64>)->f64 {
+    let start=hash([],seed.fold(fn(n)=>n,fn(unit)=>2166136261f64));
+    return repeat_until(string_byte_len(text),start,fn(h)=>false,fn(i)=>fn(h)=>hashLetter(text,i,h));
 }
 
 // Merge plans refer to the host's own entries. The same slots are used

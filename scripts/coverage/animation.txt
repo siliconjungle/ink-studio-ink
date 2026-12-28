@@ -4,29 +4,29 @@ KIT.acts.bird implemented animation_raised.bird -
 KIT.acts.breathe implemented animation_raised.breathing -
 # The visitor kernel emits at most 4096 rows per call. Larger flocks need a chunk loop.
 KIT.acts.butterflies partial animation_raised.butterflies_count,animation_raised.butterflies -
-KIT.acts.clip partial animation_clip.action,animation_clip.sample animation_clip.test_action_and_blend,animation_playback.test_playback
-KIT.acts.clock partial animation_reactions.clock,animation_reactions.phase,animation_reactions.tick -
+# Static follow tools and parent bindings resolve at creation. Animated
+# follow weights and time windows are still missing from the typed Clip.
+KIT.acts.clip partial animation_clip.action,animation_clip.actionWith,animation_clip.preset,animation_clip.sample,animation_clip.sampleInto animation_clip.test_action_and_blend,animation_playback.test_playback,animation_action_clip.test_player_clip,animation_action_clip.test_override_parent_and_time,animation_action_clip.test_existing_pose
+KIT.acts.clock implemented animation_acts.clock,animation_acts.phase,animation_acts.advance animation_acts.test_clock_catalog,animation_acts.test_clock_stop_and_resume,animation_action_clip.test_grouped_impact
 KIT.acts.cloud implemented animation_raised.cloud -
 KIT.acts.emotes partial animation_reactions.request,animation_reactions.advance,animation_raised.envelope -
 KIT.acts.envelope implemented animation_raised.envelope -
 KIT.acts.fell implemented animation_raised.fell -
 KIT.acts.frames implemented animation_acts.frames animation_clip.test_action_and_blend
-KIT.acts.gait implemented animation_raised.gait -
+KIT.acts.gait implemented animation_acts.gait animation_acts.test_tool_and_stride
 KIT.acts.harvestLift implemented studio_linked.harvestLift -
 KIT.acts.hit implemented animation_raised.hit -
 KIT.acts.hitFlash implemented animation_raised.hit_flash -
 KIT.acts.kick implemented studio_linked.impactKick -
 KIT.acts.leaf implemented animation_raised.leaf -
 KIT.acts.newLeaf partial animation_acts.leaf_init -
-# solo supplies the upper-bound count; pose selection still needs the initial fallback.
-KIT.acts.poseAt partial animation_pose.solo -
+KIT.acts.poseAt implemented animation_acts.sequence,animation_acts.poseAt animation_acts.test_pose_sequences,animation_action_clip.test_grouped_impact
 KIT.acts.reaction partial animation_reactions.reaction -
 KIT.acts.reactions partial animation_reactions.blocked,animation_reactions.combat,animation_raised.envelope -
 # The caller must invoke head at the sample times and pass both positions back.
 KIT.acts.smear partial animation_raised.smear_points,animation_raised.smear -
 KIT.acts.spin implemented animation_clip.spin,animation_acts.spin animation_clip.test_action_and_blend
-# The gain is a separate argument. The kernel does not select it by kind.
-KIT.acts.swingFollow partial animation_raised.swing_follow -
+KIT.acts.swingFollow implemented animation_acts.swingFollow animation_acts.test_tool_and_stride
 KIT.acts.tracks implemented animation_acts.tracks,animation_clip.action animation_clip.test_action_and_blend
 KIT.acts.treeFollow implemented animation_raised.tree_follow -
 

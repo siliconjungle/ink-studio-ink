@@ -140,9 +140,12 @@ fn liveDrops()->Result<Bool,String> {
     let batch=ps.emitMany(s,[water,stone,water,fixed,edge]);
     return observeHits(batch,stream);
 }
+fn hitFrame(s:ps.Stage,t:f64,stream:ps.ImpactStream)->Result<ps.ImpactFrame,String> {
+    return ps.updateImpacts(s,0.2f64,t,stream,fn(pt)=>fn(time)=>r.zero(),fn(x)=>fn(z)=>0f64);
+}
 fn observeHits(batch:ps.Stage,stream:ps.ImpactStream)->Result<Bool,String> {
-    let a=ps.updateImpacts(batch,0.2f64,0.2f64,stream,fn(pt)=>fn(t)=>r.zero(),fn(x)=>fn(z)=>0f64)?;
-    let again=ps.updateImpacts(a.stage,0.2f64,0.4f64,stream,fn(pt)=>fn(t)=>r.zero(),fn(x)=>fn(z)=>0f64)?;
+    let a=hitFrame(batch,0.2f64,stream)?;
+    let again=hitFrame(a.stage,0.4f64,stream)?;
     return Ok(checkContacts(a,again));
 }
 fn checkContacts(a:ps.ImpactFrame,again:ps.ImpactFrame)->Bool {
@@ -152,3 +155,27 @@ fn checkContacts(a:ps.ImpactFrame,again:ps.ImpactFrame)->Bool {
         a.stage.live==1&&again.stage.live==1&&length(again.contacts)==0;
 }
 fn test_last_step_material_hits_consume_once_and_skip_expiry()->Bool {return liveDrops()==Ok(true);}
+
+fn flagged(i:u32,p:b.Paint)->b.Paint {return b.Paint{..p,flags:choose(i==0,48,0),phase:f64_from_u32(i)};}
+fn reservation()->Result<ps.Stage,String> {
+    let b0=b.makeBuilder(73,palette());
+    let q=ps.poolWith(b0,2,fn(i)=>fn(p)=>flagged(i,p));
+    let world=b.finish(q.next);
+    return ps.attach(frames.world(world.data),q.pool,world.palette);
+}
+fn manual(s:ps.Stage)->Bool {
+    let one=ps.take(ps.allocator(s.pool));
+    let two=ps.take(one.next);
+    let fresh=ps.take(two.next);
+    let q=ps.poolPut(s,one.index,r.point(3f64,2f64,1f64),0.25f64,73.0,0.5f64,Some(r.point(0f64,2f64,0f64)),0.5f64);
+    let hidden=ps.poolHide(q,one.index);
+    let locked=ps.Stage{..q,physicsOwned:[true]};
+    return [one.index,two.index,fresh.index]==[0,1,0]&&one.next.live==[0.0,0.0]&&
+        q.scene.data.take(12)==[3.0,2.0,1.0,0.5,0.0625,0.0,0.0,73.0,0.8125,0.0,0.0625,48.0]&&
+        q.scene.data.drop(27).take(2)==[0.0,1.0]&&q.scene.base.at_or(7,0.0)==73.0&&
+        hidden.scene.data.at_or(1,0.0)== -99.0&&hidden.scene.base.at_or(3,1.0)==0.0&&
+        ps.poolHide(locked,0)==locked&&ps.poolPut(locked,0,r.zero(),1f64,1.0,1f64,None,0f64)==locked;
+}
+fn test_flags_take_write_hide_and_physics_ownership()->Bool {
+    return reservation().fold(fn(s)=>manual(s),fn(e)=>false);
+}

@@ -154,3 +154,43 @@ fn test_spline_validation()->Bool {
                 fn(v)=>same(v,xyzw(0.7071067811865475f64,0f64,0f64,0.7071067811865475f64)),fn(e)=>false),
             fn(e)=>false);
 }
+
+// p02-quaternion.js at ee23e527. Q.spline([[0,0,0,2],a(),b()])
+// takes a snapshot before any shortest-arc sign changes.
+fn authorKeys()->List<q.Q> {return [xyzw(0f64,0f64,0f64,2f64),a(),b()];}
+fn test_spline_snapshot()->Bool {
+    return q.configuredSpline(authorKeys(),q.splineDefaults()).fold(fn(path)=>
+        q.count(path)==3 && q.options(path)==q.SplineOptions{closed:false,method:"squad"} &&
+        q.snapshot(path).options==q.options(path) && length(q.snapshot(path).rotations)==3 &&
+        q.snapshot(path).rotations.at_or(0,a())==unit() &&
+        same(q.snapshot(path).rotations.at_or(1,unit()),normalizedA()) &&
+        same(q.snapshot(path).rotations.at_or(2,unit()),xyzw(0.6666666666666666f64,0.3333333333333333f64,0f64,0.6666666666666666f64)) &&
+        q.matrix(path,0.375f64).fold(fn(t)=>
+            point(t.x,0.35367239105357606f64,0.6390961143095447f64,0.6829875522151834f64) &&
+            point(t.y,-0.9022385939587226f64,0.42570373184056676f64,0.06886110853306099f64) &&
+            point(t.z,-0.24674148288813041f64,-0.6405720017074241f64,0.7271768362996103f64),fn(e)=>false),
+        fn(e)=>false);
+}
+fn test_spline_loop_matrix()->Bool {
+    let settings=q.SplineOptions{closed:true,method:"slerp"};
+    let path=q.spline(authorKeys(),true,false);
+    let snap=q.snapshot(path);
+    return snap.options==settings &&
+        q.configuredSpline(snap.rotations,snap.options).fold(fn(looped)=>
+            q.matrix(looped,-0.125f64).fold(fn(t)=>
+                point(t.x,0.9615110095148373f64,0.07697798097032552f64,0.26376309261814995f64) &&
+                point(t.y,0.07697798097032552f64,0.846044038059349f64,-0.5275261852362999f64) &&
+                point(t.z,-0.26376309261814995f64,0.5275261852362999f64,0.8075550475741862f64),fn(e)=>false),
+            fn(e)=>false) &&
+        q.matrix(path,f64_from_bits(9221120237041090560))==Err("Quaternion: spline coordinate must be finite") &&
+        q.configuredSpline([],q.SplineOptions{..settings,method:"linear"})==Err("Quaternion: invalid spline settings");
+}
+
+// The pinned four-component Math.hypot gives a dot of -2^-55 after
+// normalization in slerp. A naive sum gives zero and takes the other arc.
+fn test_spline_hemisphere()->Bool {
+    let keys=[xyzw(12f64,3f64,2f64,1f64),xyzw(2f64,-3f64,1f64,-17f64)];
+    let path=q.spline(keys,false,false);
+    return same(q.sample(path,0.5f64),xyzw(0.5938082941853756f64,0.2906298546942617f64,
+        0.07188656690748303f64,0.7468321891933305f64));
+}

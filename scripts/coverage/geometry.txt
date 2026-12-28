@@ -22,16 +22,16 @@ KIT.Q.nlerp implemented geometry_quaternion.nlerp reference_quats.test_nlerp
 KIT.Q.normalize implemented geometry_quaternion.normalize reference_quats.test_normalize
 KIT.Q.rotate implemented geometry_quaternion.rotate reference_quats.test_rotate
 KIT.Q.slerp implemented geometry_quaternion.slerp reference_quats.test_slerp
-# Checked entries return validation messages. Dynamic option errors and the frozen JS wrapper remain outside the typed interface.
-KIT.Q.spline partial geometry_quaternion.spline,geometry_quaternion.sample,geometry_quaternion.toMatrix,geometry_quaternion.checkedSpline,geometry_quaternion.checkedSample reference_quats.test_spline,reference_quats.test_spline_knots,reference_quats.test_spline_validation
+# Typed spline options exclude unknown fields. Checked settings and coordinates return the original messages.
+KIT.Q.spline implemented geometry_quaternion.spline,geometry_quaternion.sample,geometry_quaternion.checkedSpline,geometry_quaternion.checkedSample,geometry_quaternion.splineDefaults,geometry_quaternion.configuredSpline,geometry_quaternion.options,geometry_quaternion.count,geometry_quaternion.snapshot,geometry_quaternion.matrix reference_quats.test_spline,reference_quats.test_spline_knots,reference_quats.test_spline_validation,reference_quats.test_spline_snapshot,reference_quats.test_spline_loop_matrix,reference_quats.test_spline_hemisphere
 KIT.Q.toMatrix implemented geometry_quaternion.toMatrix reference_quats.test_toMatrix
 
-KIT.shape.all partial portmesh_solids.allDistance -
-KIT.shape.box partial portmesh_solids.box -
-KIT.shape.capsule partial portmesh_solids.capsule,portmesh_solids.center,portmesh_solids.reach -
-KIT.shape.cone partial portmesh_solids.cone,portmesh_solids.unit -
-KIT.shape.plane partial portmesh_solids.plane,portmesh_solids.unit -
-KIT.shape.sphere partial portmesh_solids.sphere -
+KIT.shape.all implemented geometry_shape.all,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_all
+KIT.shape.box implemented geometry_shape.box,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_box
+KIT.shape.capsule implemented geometry_shape.capsule,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_capsule,geometry_shape.test_moving_capsule
+KIT.shape.cone implemented geometry_shape.cone,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_cone
+KIT.shape.plane implemented geometry_shape.plane,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_plane,geometry_shape.test_mix
+KIT.shape.sphere implemented geometry_shape.sphere,geometry_shape.sd,geometry_shape.center,geometry_shape.reach geometry_shape.test_sphere,geometry_shape.test_mix
 
 KIT.sculpt partial sculpt_capture.makeSculpt,sculpt_capture.add,sculpt_capture.bake sculpt_capture.test_body_capture
 

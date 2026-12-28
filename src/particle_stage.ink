@@ -18,28 +18,43 @@ record Reservation {next:builder.Builder,pool:Pool,}
 record Emission {
     p:r.Point,v:r.Point,life:f64,size:f64,cols:List<u32>,grav:f64,drag:f64,
     streak:f64,fade:f64,ride:f64,grow:f64,bounce:f64,alpha:f64,
-    fixed:Bool,axis:Option<r.Point>,span:f64,
+    fixed:Bool,axis:Option<r.Point>,span:f64,materialImpact:Bool,
 }
 record Particle {e:Emission,left:f64,}
 record Stage {
     scene:frames.World,pool:Pool,colors:List<f32>,rows:List<u32>,physicsOwned:List<Bool>,
     slots:List<Particle>,cursor:u32,seed:u32,live:u32,pending:Bool,
-    origin:Option<f64>,time:f64,carry:f64,
+    origin:Option<f64>,time:f64,carry:f64,issued:u32,
 }
 record Rain {lo:r.Point,hi:r.Point,rate:f64,ramp:List<u32>,visible:Bool,}
 
 pub fn particle(p:r.Point)->Emission {
     return Emission{p:p,v:r.zero(),life:1f64,size:0.05f64,cols:[1],grav:0f64,drag:0f64,
         streak:0f64,fade:0.3f64,ride:0f64,grow:0f64,bounce:-1f64,alpha:3f64,
-        fixed:false,axis:None,span:0f64};
+        fixed:false,axis:None,span:0f64,materialImpact:true};
 }
 fn empty()->Particle {return Particle{e:particle(r.zero()),left:0f64};}
-pub fn pool(b:builder.Builder,n:u32)->Reservation {
+// Flag bits include the default outline exclusion bit. The callback can clear
+// that bit as well as assign phase, speed and custom metadata per slot.
+pub fn poolWith(b:builder.Builder,n:u32,flags:fn(u32,builder.Paint)->builder.Paint)->Reservation {
     let span=Pool{first:b.count,n:n};
     let paint=builder.Paint{..builder.swatch(b.settings,0,0f64),flags:16};
     let pos=r.point(0f64,-99f64,0f64);
-    let next=repeat_until(n,b,fn(q)=>false,fn(k)=>fn(q)=>builder.iso(q,pos,0.05f64,paint));
+    let next=repeat_until(n,b,fn(q)=>false,fn(k)=>fn(q)=>builder.iso(q,pos,0.05f64,flags(k,paint)));
     return Reservation{next:next,pool:span};
+}
+pub fn pool(b:builder.Builder,n:u32)->Reservation {
+    return poolWith(b,n,fn(k)=>fn(paint)=>paint);
+}
+// Independent of the particle emitter cursor, as in K.pool.take.
+record Allocator {span:Pool,cursor:u32,live:List<f32>,}
+record Taken {index:u32,next:Allocator,}
+pub fn allocator(p:Pool)->Allocator {
+    let zero:f32=0.0;
+    return Allocator{span:p,cursor:0,live:buffer_fill(p.n,zero).freeze()};
+}
+pub fn take(a:Allocator)->Taken {
+    return Taken{index:a.span.first+a.cursor,next:Allocator{..a,cursor:rem_or(a.cursor+1,a.span.n,0)}};
 }
 fn clear(n:u32)->List<u32> {
     let bit:u32=0;
@@ -54,7 +69,7 @@ pub fn attach(w:frames.World,p:Pool,palette:List<u32>)->Result<Stage,String> {
     let colors=palette.map_indexed(fn(i)=>fn(v)=>f32_from_f64(f64_from_u32(builder.swatch(settings,i,3f64).rgb)));
     return Ok(Stage{scene:scene,pool:p,colors:colors,rows:clear(wrapping_shr(n+511,9)),physicsOwned:[],
         slots:buffer_fill(p.n,empty()).freeze(),cursor:0,seed:math.seed(2654435769^n),live:0,pending:false,
-        origin:None,time:0f64,carry:0f64});
+        origin:None,time:0f64,carry:0f64,issued:0});
 }
 pub fn create(b:builder.Builder,n:u32)->Result<Stage,String> {
     let reservation=pool(b,n);
@@ -85,7 +100,7 @@ pub fn emitMany(s:Stage,events:List<Emission>)->Stage {
         slots=slots.set(i,born(e));
         i=rem_or(i+1,s.pool.n,0);
     }
-    return Stage{..s,slots:slots.freeze(),cursor:i,pending:true};
+    return Stage{..s,slots:slots.freeze(),cursor:i,pending:true,issued:s.issued+length(events)};
 }
 pub fn emit(s:Stage,e:Emission)->Stage {return emitMany(s,[e]);}
 
@@ -106,7 +121,7 @@ pub fn rain(s:Stage,lo:r.Point,hi:r.Point,count:u32,cols:List<u32>)->Stage {
     let start=Shower{seed:s.seed,cursor:s.cursor,slots:buffer(s.slots)};
     let n=s.pool.n;
     let q=repeat_until(count,start,fn(v)=>false,fn(i)=>fn(v)=>dropOne(v,lo,hi,cols,n));
-    return Stage{..s,seed:q.seed,cursor:q.cursor,slots:q.slots.freeze(),pending:true};
+    return Stage{..s,seed:q.seed,cursor:q.cursor,slots:q.slots.freeze(),pending:true,issued:s.issued+count};
 }
 
 // Stage writes keep painter input (base colour and opacity) in sync,
@@ -137,6 +152,19 @@ fn shape(e:Emission,m:physics.Mark)->marks.Covariance {
     let d=span*span-p;
     return marks.Covariance{first:r.point(p+d*a.x*a.x,d*a.x*a.y,d*a.x*a.z),
         rest:r.point(p+d*a.y*a.y,d*a.y*a.z,p+d*a.z*a.z)};
+}
+fn writable(s:Stage,i:u32)->Bool {
+    return i>=s.pool.first && i<s.pool.first+s.pool.n && !s.physicsOwned.at_or(i,false);
+}
+pub fn poolHide(s:Stage,i:u32)->Stage {
+    if !writable(s,i) {return s;}
+    return publish(s,hide(surface(s),i));
+}
+pub fn poolPut(s:Stage,i:u32,p:r.Point,size:f64,rgb:f32,alpha:f64,axis:Option<r.Point>,span:f64)->Stage {
+    if !writable(s,i) {return s;}
+    let e=Emission{..particle(p),alpha:alpha,axis:axis,span:span};
+    let mark=physics.mark(0f64,size,0f64,0f64,1,r.zero(),0f64);
+    return publish(s,put(surface(s),i,e,shape(e,mark),rgb));
 }
 fn paint(w:Surface,i:u32,q:Particle,colors:List<f32>)->Surface {
     let e=q.e;
@@ -190,9 +218,9 @@ fn render(s:Stage,next:List<Particle>,dt:f64)->Stage {
     }
     return publish(Stage{..s,slots:next,live:live,pending:false},w);
 }
-fn simulate(s:Stage,f:clock.Frame,flow:fn(r.Point,f64)->r.Point,ground:fn(f64,f64)->f64)->Stage {
+fn simulate(s:Stage,f:clock.Frame,flow:fn(r.Point,f64)->Option<r.Point>,ground:fn(f64,f64)->f64)->Stage {
     if sleeping(s) {return s;}
-    let air=s.slots.map(fn(q)=>drift(q,f.dt,if moving(q,f.dt) && q.e.ride!=0f64 {Some(flow(q.e.p,f.time))} else {None}));
+    let air=s.slots.map(fn(q)=>drift(q,f.dt,if moving(q,f.dt) && q.e.ride!=0f64 {flow(q.e.p,f.time)} else {None}));
     let moved=air.map(fn(q)=>if moving(q,0f64) {landing(q.e,q.left,ground(q.e.p.x,q.e.p.z))} else {q});
     return render(s,moved,f.dt);
 }
@@ -205,7 +233,12 @@ fn timed(s:Stage,time:f64,f:clock.Frame)->Stage {
 pub fn update(s:Stage,dt:f64,time:f64,flow:fn(r.Point,f64)->r.Point,ground:fn(f64,f64)->f64)->Stage {
     if length(s.slots)==0 {return s;}
     let f=tick(s,dt,time);
-    return simulate(timed(s,time,f),f,flow,ground);
+    return simulate(timed(s,time,f),f,fn(p,t)=>Some(flow(p,t)),ground);
+}
+// Direct k7 update. None leaves a rising puff in still air. A zero
+// flow vector instead couples it to a stationary fluid.
+pub fn step(s:Stage,dt:f64,t:f64,flow:fn(r.Point,f64)->Option<r.Point>,ground:fn(f64,f64)->f64)->Stage {
+    return simulate(Stage{..s,time:t},clock.Frame{dt:dt,time:t},flow,ground);
 }
 
 // kc-data.js registers its rain emitter before the particle system.
@@ -285,7 +318,7 @@ fn collectHits(s:Stage,steps:List<Result<Pass,String>>)->Result<ImpactFrame,Stri
     if issue!="" {return Err(issue);}
     return Ok(ImpactFrame{stage:Stage{..s,slots:rows.freeze(),live:live},contacts:hits.freeze()});
 }
-pub fn updateImpacts(s:Stage,dt:f64,time:f64,stream:ImpactStream,flow:fn(r.Point,f64)->r.Point,
+pub fn stepImpacts(s:Stage,dt:f64,time:f64,stream:ImpactStream,flow:fn(r.Point,f64)->Option<r.Point>,
     ground:fn(f64,f64)->f64)->Result<ImpactFrame,String> {
     // The public particle callback receives local time directly. The
     // stage scheduler, when present, already clamped its own update.
@@ -293,9 +326,16 @@ pub fn updateImpacts(s:Stage,dt:f64,time:f64,stream:ImpactStream,flow:fn(r.Point
     let next=Stage{..s,time:time};
     if sleeping(s) {return Ok(ImpactFrame{stage:next,contacts:[]});}
     let steps=s.slots.map_indexed(fn(i)=>fn(q)=>sweepStep(q,f,stream,stream.ids.at_or(i,""),
-        if moving(q,0f64)&&q.e.ride!=0f64 {Some(flow(q.e.p,f.time))} else {None}));
+        if moving(q,0f64)&&q.e.ride!=0f64 {flow(q.e.p,f.time)} else {None}));
     let air=collectHits(next,steps)?;
     let moved=air.stage.slots.map(fn(q)=>if moving(q,0f64) {landing(q.e,q.left,ground(q.e.p.x,q.e.p.z))} else {q});
+    return Ok(paintImpacts(next,moved,dt,air));
+}
+fn paintImpacts(next:Stage,moved:List<Particle>,dt:f64,air:ImpactFrame)->ImpactFrame {
     let shown=render(next,moved,dt);
-    return Ok(ImpactFrame{..air,stage:Stage{..shown,live:air.stage.live}});
+    return ImpactFrame{..air,stage:Stage{..shown,live:air.stage.live}};
+}
+pub fn updateImpacts(s:Stage,dt:f64,time:f64,stream:ImpactStream,flow:fn(r.Point,f64)->r.Point,
+    ground:fn(f64,f64)->f64)->Result<ImpactFrame,String> {
+    return stepImpacts(s,dt,time,stream,fn(p,t)=>Some(flow(p,t)),ground);
 }
