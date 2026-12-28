@@ -124,3 +124,21 @@ pub fn playback(p:Panel,c:review.Clip,time:f64,v:curve.Surface)->Result<Presenta
     let x=review.sample(c,time)?;
     return drawPose(p,x,v);
 }
+
+// ks-xpbd.update advances the solver before testing art-direction cadence.
+// On a shared solver the host advances once and passes the same motion
+// to every panel. Even an empty host owns that clock.
+record Playback {panel:Panel,surface:curve.Surface,sim:solver.Simulation,presented:Option<f64>,}
+pub fn begin(p:Panel,v:curve.Surface,s:solver.Simulation)->Playback {
+    return Playback{panel:p,surface:v,sim:s,presented:None};
+}
+pub fn publish(q:Playback,s:solver.Simulation,time:f64,rate:f64)->Result<Playback,String> {
+    let sample=if rate>0f64 {floor(time*rate+1e-8f64)/rate} else {time};
+    if rate>0f64 && q.presented==Some(sample) {return Ok(Playback{..q,sim:s});}
+    let shown=draw(q.panel,s.motion,q.surface)?;
+    return Ok(Playback{panel:shown.panel,surface:shown.surface,sim:s,presented:Some(sample)});
+}
+pub fn update(q:Playback,seconds:f64,time:f64,rate:f64,drive:fn(solver.Motion,f64)->solver.Drive)->Result<Playback,String> {
+    if q.panel.sheet.shared || seconds<=0f64 {return publish(q,q.sim,time,rate);}
+    return publish(q,solver.advanceN(q.sim,seconds,time,q.sim.options.substeps,drive,fn(b)=>b.positions),time,rate);
+}

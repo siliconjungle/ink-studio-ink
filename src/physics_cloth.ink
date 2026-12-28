@@ -17,7 +17,7 @@ record Grid {
     points:List<r.Point>, links:List<Seam>, faces:List<Triangle>,
     horizontal:List<u32>, vertical:List<u32>,
 }
-record Sheet {spec:Spec, grid:Grid, net:solver.Net, cell:f64, mass:f64, base:u32, edge:u32,}
+record Sheet {shared:Bool,spec:Spec, grid:Grid, net:solver.Net, cell:f64, mass:f64, base:u32, edge:u32,}
 pub fn defaults()->Spec {
     return Spec{nu:22,nv:14,at:r.point(0f64,2f64,0f64),u:r.point(2f64,0f64,0f64),v:r.point(0f64,-1.3f64,0f64),
         stretch:0.000001f64,shear:0.00001f64,bend:0.002f64,tear:0f64,air:1.2f64,density:0.25f64,mass:0f64};
@@ -96,10 +96,10 @@ pub fn cloth(o:Spec,anchors:List<u32>,tears:List<f64>)->Sheet {
     let cell=r.max(u/f64_from_u32(o.nu-1),v/f64_from_u32(o.nv-1));
     let mass=if o.mass==0f64 {o.density*u*v/f64_from_u32(o.nu*o.nv)} else {o.mass};
     let grid=clothGrid(o,tears);
-    return Sheet{spec:o,grid:grid,net:bind(grid,anchors,mass,cell,o.air),cell:cell,mass:mass,base:0,edge:0};
+    return Sheet{shared:false,spec:o,grid:grid,net:bind(grid,anchors,mass,cell,o.air),cell:cell,mass:mass,base:0,edge:0};
 }
 pub fn shared(prefix:solver.Net,s:Sheet)->Sheet {
-    return Sheet{..s,net:solver.append(prefix,s.net),base:s.base+length(prefix.points),edge:s.edge+length(prefix.links)};
+    return Sheet{..s,shared:true,net:solver.append(prefix,s.net),base:s.base+length(prefix.points),edge:s.edge+length(prefix.links)};
 }
 pub fn proxy(s:Sheet,anchors:List<u32>)->Sheet {
     return cloth(Spec{..s.spec,tear:0f64},anchors,[]);
@@ -218,4 +218,14 @@ pub fn splatBinding(s:Sheet,b:Binding)->Result<FixedBinding,String> {
         return Err("A fixed cloth splat binding needs a panel without tearing");
     }
     return Ok(FixedBinding{nu:s.spec.nu,nv:s.spec.nv,paint:b});
+}
+
+// ks-xpbd.linkGrid can register into an already running solver. Rebase
+// both seam IDs and point IDs, without reinitializing the host's pose.
+record MountedSheet {sheet:Sheet,sim:solver.Simulation,}
+pub fn mount(host:solver.Simulation,o:Spec,anchors:List<u32>,tears:List<f64>)->MountedSheet {
+    let panel=cloth(o,anchors,tears);
+    let sim=solver.extend(host,panel.net);
+    let live=Sheet{..panel,shared:true,net:sim.net,base:length(host.net.points),edge:length(host.net.links)};
+    return MountedSheet{sheet:live,sim:sim};
 }

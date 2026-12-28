@@ -100,7 +100,11 @@ pub fn after(body:v.Body,id:u32,res:f64,seed:u32)->u32 {
     let count=foldl(rows,zero,fn(f)=>fn(n)=>n+f.nu*f.nv);
     return repeat_until(count,seed,fn(s)=>false,fn(i)=>fn(s)=>advance(advance(s)));
 }
+record Draw {points:List<r.Point>,seed:u32,}
 pub fn points(body:v.Body,id:u32,res:f64,seed:u32)->List<r.Point> {
+    return draw(body,id,res,seed).points;
+}
+pub fn draw(body:v.Body,id:u32,res:f64,seed:u32)->Draw {
     let rows=faces(body,id,res,0,length(body.grid));
     var output:Buffer<r.Point>=Buffer.empty();
     var cursor:Cursor=Cursor{face:0,i:0,j:0,seed:seed};
@@ -110,5 +114,5 @@ pub fn points(body:v.Body,id:u32,res:f64,seed:u32)->List<r.Point> {
         let part=samples(rows,cursor,body.model.hard);
         for row in part {output=output.push(row.point);cursor=row.next;}
     }
-    return output.freeze();
+    return Draw{points:output.freeze(),seed:cursor.seed};
 }

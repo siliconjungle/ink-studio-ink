@@ -181,3 +181,13 @@ pub fn carried(binding:Carrier,s:solver.Motion)->List<cloth.Splat> {
     let basis=r.transpose(f.rows);
     return binding.local.map(fn(q)=>staged(rotated(q,f.at,basis)));
 }
+
+// A late rope shares the host clock. Its update only draws the current
+// segment positions, even on the frame on which the strand is added.
+record MountedStrand {strand:Strand,sim:solver.Simulation,}
+pub fn mount(host:solver.Simulation,o:Spec)->Result<MountedStrand,String> {
+    let item=rope(o)?;
+    let sim=solver.extend(host,item.net);
+    let live=Strand{..item,shared:true,base:length(host.net.points),net:sim.net};
+    return Ok(MountedStrand{strand:live,sim:sim});
+}

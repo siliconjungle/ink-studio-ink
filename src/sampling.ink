@@ -297,6 +297,12 @@ fn tube_points(segments: List<sculpt.Segment>, spacing: f64) -> List<math.Point>
 
 pub fn model_candidates(model: sculpt.Model, spacing: f64) -> List<math.Point> {
     if !(spacing > 0.0f64 && is_finite(spacing)) { return []; }
+    return match model.mapping {
+        None => candidates(model,spacing),
+        Some(t) => candidates(sculpt.original(model,t),spacing/t.envelope).map(fn(q)=>math.place(t.forward,q)),
+    };
+}
+fn candidates(model:sculpt.Model,spacing:f64)->List<math.Point> {
     return match model.form {
         sculpt.Form.Voxels(v) => to_world(vox.points(v.body,v.key,spacing,v.seed),model.center,model.frame),
         sculpt.Form.Boxed(box) => to_world(boxed_points(box, spacing), model.center, model.frame),
@@ -309,4 +315,16 @@ pub fn model_candidates(model: sculpt.Model, spacing: f64) -> List<math.Point> {
         sculpt.Form.Tube(segments) => tube_points(segments, spacing),
         sculpt.Form.Ring(ring) => to_world(torus_points(ring, spacing), model.center, model.frame),
     };
+}
+
+// A direct stamp preview keeps its own authored spacing even when a bake
+// takes a finer pass for a bumped surface. Return the consumed seed as well
+// as the samples, so callers never have to re-walk the faces to advance it.
+pub fn voxelPreview(model:sculpt.Model,v:sculpt.Voxel,spacing:f64,seed:u32)->vox.Draw {
+    let step=model.mapping.fold(fn(t)=>spacing/t.envelope,fn(u)=>spacing);
+    let center=model.mapping.fold(fn(t)=>t.center,fn(u)=>model.center);
+    let drawn=vox.draw(v.body,v.key,step,seed);
+    let rows=to_world(drawn.points,center,model.frame);
+    let world=model.mapping.fold(fn(t)=>rows.map(fn(q)=>math.place(t.forward,q)),fn(u)=>rows);
+    return vox.Draw{points:world,seed:drawn.seed};
 }

@@ -22,16 +22,26 @@ pub fn lathe(base:r.Point,frame:Option<r.Matrix>,height:f64,bottom:f64,top:f64,r
     let bound=m.len(r.point(radius,height/2f64,0f64));
     return sculpt.turned(center,frame,bound,height,bottom,top-bottom);
 }
+pub fn sourceSpacing(model:sculpt.Model,spacing:f64)->f64 {
+    return model.mapping.fold(fn(t)=>spacing/t.envelope,fn(u)=>spacing);
+}
+fn mapped(model:sculpt.Model,points:List<r.Point>)->List<r.Point> {
+    return model.mapping.fold(fn(t)=>points.map(fn(q)=>r.place(t.forward,q)),fn(u)=>points);
+}
 pub fn profileTimes(height:f64,spacing:f64)->List<f64> {
     let n=sample.lathe_rows(height,spacing);
     return sample.indexed(n).map(fn(i)=>(f64_from_u32(i)+0.5f64)/f64_from_u32(n));
 }
 pub fn profile(model:sculpt.Model,height:f64,side:List<f64>,bottom:f64,top:f64,spacing:f64)->List<r.Point> {
-    return sample.profile_candidates(model.center,model.frame,height,side,bottom,top,spacing);
+    let center=model.mapping.fold(fn(t)=>t.center,fn(u)=>model.center);
+    return mapped(model,sample.profile_candidates(center,model.frame,height,side,bottom,top,sourceSpacing(model,spacing)));
 }
 pub fn profileDistance(p:r.Point,h:f64,radius:f64)->f64 { return sculpt.lathe_distance(h,radius,p); }
 pub fn profilePosition(p:r.Point,h:f64)->f64 { return r.sat(p.y/h+0.5f64); }
-pub fn local(model:sculpt.Model,p:r.Point)->r.Point { return sculpt.local_point(model,p); }
+pub fn local(model:sculpt.Model,p:r.Point)->r.Point {
+    return model.mapping.fold(fn(t)=>sculpt.local_point(sculpt.original(model,t),r.place(t.back,p)),
+        fn(u)=>sculpt.local_point(model,p));
+}
 pub fn distance(model:sculpt.Model,p:r.Point)->f64 { return sculpt.solid_distance(model,p); }
 pub fn samples(model:sculpt.Model,spacing:f64)->List<r.Point> { return sample.model_candidates(model,spacing); }
 
@@ -42,7 +52,8 @@ fn extent(row:r.Point,half:r.Point,ellipsoid:Bool)->f64 {
 pub fn geometryBounds(model:sculpt.Model,half:r.Point,ellipsoid:Bool)->space.Box {
     let frame=model.frame.fold(fn(matrix)=>r.transpose(matrix),fn(unit)=>r.identity());
     let size=r.point(extent(frame.x,half,ellipsoid),extent(frame.y,half,ellipsoid),extent(frame.z,half,ellipsoid));
-    return space.box(r.sub(model.center,size),r.add(model.center,size));
+    return model.mapping.fold(fn(t)=>space.bounds(t.forward,space.box(r.sub(t.center,size),r.add(t.center,size))),
+        fn(u)=>space.box(r.sub(model.center,size),r.add(model.center,size)));
 }
 
 record Path { center:r.Point,bound:f64,total:f64,cumulative:List<f64>,segments:List<sculpt.Segment>, }
@@ -92,11 +103,12 @@ fn parts(model:sculpt.Model)->List<sculpt.Segment> {
     };
 }
 pub fn tubeSamples(model:sculpt.Model,first:sample.Endpoint,last:sample.Endpoint,spacing:f64)->List<r.Point> {
-    return sample.tube_candidates(parts(model),first,last,spacing);
+    return mapped(model,sample.tube_candidates(parts(model),first,last,sourceSpacing(model,spacing)));
 }
 pub fn tubeBounds(model:sculpt.Model)->space.Box {
     let boxes=parts(model).map(fn(s)=>segmentBounds(s));
-    return space.enclose(boxes);
+    let bounds=space.enclose(boxes);
+    return model.mapping.fold(fn(t)=>space.bounds(t.forward,bounds),fn(u)=>bounds);
 }
 fn segmentBounds(s:sculpt.Segment)->space.Box {
     let end=r.add(s.start,s.delta);

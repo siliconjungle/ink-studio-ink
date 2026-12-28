@@ -2,93 +2,77 @@ module Studio.SculptTransform;
 import "sculpt_capture.ink" as s;
 import "sculpt.ink" as m;
 import "geometry_metadata.ink" as meta;
-import "geometry_voxels.ink" as v;
+import "geometry_math.ink" as math;
 import "rig_bake.ink" as rig;
 import "geometry_spatial.ink" as spatial;
 import "rig.ink" as r;
 
-// Positive uniform scale followed by a rigid transform. Retain the original
-// sampler, since rebuilding an oriented tube would choose a new seam.
-fn point(t:r.Transform,k:f64,p:r.Point)->r.Point {return r.place(t,r.scale(p,k));}
-fn line(t:r.Transform,k:f64,a:m.Segment)->m.Segment {
-    return m.Segment{start:point(t,k,a.start),delta:r.scale(r.apply(t.axes,a.delta),k),
-        length_squared:a.length_squared*k*k,base:a.base*k,tip:a.tip*k};
+// The field advances at a conservative distance scale. The sampler and
+// bounds use the larger envelope, including for shears and reflections.
+record Space {forward:r.Transform,back:r.Transform,scale:f64,envelope:f64,affine:Bool,}
+fn inverse(t:r.Transform)->r.Transform {
+    let axes=math.inv(t.axes);
+    return r.Transform{axes:axes,offset:r.scale(r.apply(axes,t.offset),-1f64)};
 }
-fn cells(a:m.Voxel,k:f64)->m.Voxel {
-    let b=a.body.model;
-    let scaled=v.Model{..b,cell:r.scale(b.cell,k),half:r.scale(b.half,k),small:b.small*k,rounding:b.rounding*k};
-    return m.Voxel{..a,body:v.Body{..a.body,model:scaled}};
+pub fn affine(t:r.Transform)->Result<Space,String> {
+    let d=math.det(t.axes);
+    if !is_finite(d)||d==0f64 {return Err("Distance scaling needs an invertible matrix");}
+    let back=inverse(t);
+    let scale=spatial.distanceScale(t.axes);
+    let envelope=1f64/spatial.distanceScale(back.axes);
+    if !is_finite(scale)||!is_finite(envelope)||scale<1e-4f64||envelope>1024f64 {
+        return Err("A sculpt affine needs usable distance and sampling scales");
+    }
+    if !is_finite(t.offset.x)||!is_finite(t.offset.y)||!is_finite(t.offset.z) {return Err("Invalid affine translation");}
+    return Ok(Space{forward:t,back:back,scale:scale,envelope:envelope,affine:true});
 }
-fn turned(a:m.Lathe,k:f64)->m.Lathe {
-    return m.Lathe{height:a.height*k,base:a.base*k,slope:a.slope*k};
+fn uniform(t:r.Transform,k:f64)->Space {
+    let axes=r.multiply(t.axes,r.diagonal(k,k,k));
+    let forward=r.Transform{..t,axes:axes};
+    return Space{forward:forward,back:inverse(forward),scale:k,envelope:k,affine:false};
 }
-fn scalePower(a:m.PowerLathe,k:f64)->m.Form {
-    return m.Form.TurnedPower(m.PowerLathe{..a,height:a.height*k,base:a.base*k,slope:a.slope*k});
+fn carry(n:m.FrozenNoise,t:Space)->m.FrozenNoise {
+    return m.FrozenNoise{..n,back:spatial.combine(n.back,t.back),scale:n.scale*t.scale};
 }
-fn scaleRipple(a:m.RippleLathe,k:f64)->m.Form {
-    return m.Form.TurnedRipple(m.RippleLathe{..a,height:a.height*k,base:a.base*k});
+fn compose(src:m.Mapping,t:Space)->m.Mapping {
+    return m.Mapping{center:src.center,forward:spatial.combine(t.forward,src.forward),back:spatial.combine(src.back,t.back),
+        scale:src.scale*t.scale,envelope:src.envelope*t.envelope,
+        frozen:src.frozen.fold(fn(n)=>Some(carry(n,t)),fn(u)=>None)};
 }
-fn scalePowerRipple(a:m.PowerRippleLathe,k:f64)->m.Form {
-    return m.Form.TurnedPowerRipple(m.PowerRippleLathe{..a,height:a.height*k,radius:a.radius*k,tip:a.tip*k});
-}
-fn scaleBoxed(a:m.Box,k:f64)->m.Form {
-    return m.Form.Boxed(m.Box{half:r.scale(a.half,k),rounding:a.rounding*k});
-}
-fn scaleEllipsoid(a:r.Point,k:f64)->m.Form {
-    return m.Form.Ellipsoid(r.scale(a,k));
-}
-fn scaleTube(rows:List<m.Segment>,t:r.Transform,k:f64)->m.Form {
-    return m.Form.Tube(rows.map(fn(a)=>line(t,k,a)));
-}
-fn scaleRing(a:m.Torus,k:f64)->m.Form {
-    return m.Form.Ring(m.Torus{major:a.major*k,minor:a.minor*k});
-}
-fn scaleTurned(a:m.Lathe,k:f64)->m.Form {
-    return m.Form.Turned(turned(a,k));
-}
-fn scaleTurnedFromTip(a:m.Lathe,k:f64)->m.Form {
-    return m.Form.TurnedFromTip(turned(a,k));
-}
-fn scaleVoxels(a:m.Voxel,k:f64)->m.Form {
-    return m.Form.Voxels(cells(a,k));
-}
-fn transformedForm(f:m.Form,t:r.Transform,k:f64)->m.Form {
-    return match f {
-        m.Form.Boxed(a)=>scaleBoxed(a,k),
-        m.Form.Ellipsoid(a)=>scaleEllipsoid(a,k),
-        m.Form.Ring(a)=>scaleRing(a,k),
-        m.Form.Tube(rows)=>scaleTube(rows,t,k),
-        m.Form.Voxels(a)=>scaleVoxels(a,k),
-        m.Form.Turned(a)=>scaleTurned(a,k),
-        m.Form.TurnedFromTip(a)=>scaleTurnedFromTip(a,k),
-        m.Form.TurnedPower(a)=>scalePower(a,k),
-        m.Form.TurnedRipple(a)=>scaleRipple(a,k),
-        m.Form.TurnedPowerRipple(a)=>scalePowerRipple(a,k),
-    };
-}
-fn compose(src:s.Source,t:r.Transform,k:f64)->s.Source {
-    let pose=r.Transform{axes:r.multiply(t.axes,src.pose.axes),offset:point(t,k,src.pose.offset)};
-    return s.Source{shape:src.shape,pose:pose,scale:src.scale*k};
-}
-fn stamp(p:s.Stamp,t:r.Transform,k:f64)->s.Stamp {
+fn mapping(p:s.Stamp,t:Space)->m.Mapping {
     let a=p.part.geometry;
-    let size=meta.rescale(meta.Dimensions{radius:a.bound,reach:p.reach,amplitude:p.bump},k,k);
-    let shape=geometry(a,t,k,size.radius);
-    let src=p.source.fold(fn(x)=>compose(x,t,k),fn(u)=>s.Source{shape:a,pose:t,scale:k});
-    return s.Stamp{..p,source:Some(src),part:rig.Part{..p.part,geometry:shape},reach:size.reach,bump:size.amplitude};
+    let initial=m.Mapping{center:a.center,forward:t.forward,back:t.back,scale:t.scale,envelope:t.envelope,frozen:None};
+    let combined=a.mapping.fold(fn(src)=>compose(src,t),fn(u)=>initial);
+    if !t.affine||p.bump==0f64 {return combined;}
+    let n=m.FrozenNoise{back:t.back,scale:t.scale,amplitude:p.bump,frequency:p.frequency};
+    return m.Mapping{..combined,frozen:Some(n)};
 }
-fn geometry(a:m.Model,t:r.Transform,k:f64,radius:f64)->m.Model {
-    let basis=a.frame.fold(fn(x)=>x,fn(u)=>r.identity());
-    let pose=r.multiply(basis,r.transpose(t.axes));
-    return m.Model{center:point(t,k,a.center),bound:radius,frame:Some(pose),form:transformedForm(a.form,t,k)};
+pub fn transformStamp(p:s.Stamp,t:Space)->s.Stamp {
+    let a=p.part.geometry;
+    let size=meta.rescale(meta.Dimensions{radius:a.bound,reach:p.reach,amplitude:p.bump},t.scale,t.envelope);
+    let shape=m.Model{..a,center:r.place(t.forward,a.center),bound:size.radius,mapping:Some(mapping(p,t))};
+    return s.Stamp{..p,part:rig.Part{..p.part,geometry:shape},reach:size.reach,bump:if t.affine {0f64} else {size.amplitude}};
 }
-// The retained recipe represents exactly the solids built inside the block.
+// Save offsets before the build block. Prior solids and previously baked
+// openings remain in world space, while all three newly emitted lists move.
+record Start {positive:u32,negative:u32,ghost:u32,}
+pub fn start(a:s.Recipe)->Start {
+    return Start{positive:length(a.solids),negative:length(a.cuts),ghost:length(a.ghosts)};
+}
+fn move(rows:List<s.Stamp>,first:u32,t:Space)->List<s.Stamp> {
+    return rows.take(first).concat(rows.drop(first).map(fn(p)=>transformStamp(p,t)));
+}
+pub fn apply(a:s.Recipe,from:Start,t:Space)->s.Recipe {
+    return s.sequence(s.Recipe{..a,solids:move(a.solids,from.positive,t),cuts:move(a.cuts,from.negative,t),ghosts:move(a.ghosts,from.ghost,t)});
+}
 pub fn transformSolids(a:s.Recipe,t:r.Transform,k:f64)->s.Recipe {
-    return s.Recipe{..a,solids:a.solids.map(fn(p)=>stamp(p,t,k)),cuts:a.cuts.map(fn(p)=>stamp(p,t,k)),
-        ghosts:a.ghosts.map(fn(p)=>stamp(p,t,k))};
+    return apply(a,Start{positive:0,negative:0,ghost:0},uniform(t,k));
 }
 pub fn bounds(a:s.Recipe)->Option<spatial.Box> {
-    let rows=a.solids.concat(a.cuts).concat(a.ghosts);
+    return boundsSince(a,Start{positive:0,negative:0,ghost:0});
+}
+pub fn boundsSince(a:s.Recipe,from:Start)->Option<spatial.Box> {
+    let rows=a.solids.drop(from.positive).concat(a.cuts.drop(from.negative)).concat(a.ghosts.drop(from.ghost));
     if length(rows)==0 {return None;}
     return Some(meta.recipeBounds(rows.map(fn(p)=>meta.Sphere{center:p.part.geometry.center,radius:p.part.geometry.bound,blend:0f64})));
 }

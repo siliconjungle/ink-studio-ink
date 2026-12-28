@@ -22,12 +22,34 @@ record Segment {
     tip: f64,
 }
 
-record Voxel { body:vox.Body, key:u32, seed:u32, }
+record Voxel { body:vox.Body, key:u32, seed:u32, batch:u32, last:Bool, }
+pub fn voxel(form:Form)->Option<Voxel> {
+    return match form {
+        Form.Voxels(v)=>Some(v),
+        Form.Boxed(x)=>None,
+        Form.Ellipsoid(x)=>None,
+        Form.Turned(x)=>None,
+        Form.Tube(x)=>None,
+        Form.Ring(x)=>None,
+        Form.TurnedFromTip(x)=>None,
+        Form.TurnedPower(x)=>None,
+        Form.TurnedRipple(x)=>None,
+        Form.TurnedPowerRipple(x)=>None,
+    };
+}
 
 enum Form { Boxed(Box), Ellipsoid(math.Point), Turned(Lathe), Tube(List<Segment>), Ring(Torus), TurnedFromTip(Lathe),
     TurnedPower(PowerLathe), TurnedRipple(RippleLathe), TurnedPowerRipple(PowerRippleLathe), Voxels(Voxel), }
 
+// Keep transforms on the model so distance, source-local paint and the
+// sampler all use the original form. Tubes store world-space segments.
+record FrozenNoise { back:math.Transform,scale:f64,amplitude:f64,frequency:f64, }
+record Mapping {
+    center:math.Point, forward:math.Transform, back:math.Transform,
+    scale:f64, envelope:f64, frozen:Option<FrozenNoise>,
+}
 record Model {
+    mapping:Option<Mapping>,
     center: math.Point,
     frame: Option<math.Matrix>,
     bound: f64,
@@ -35,20 +57,20 @@ record Model {
 }
 
 pub fn boxed(center: math.Point, frame: Option<math.Matrix>, bound: f64, half: math.Point, rounding: f64) -> Model {
-    return Model { center: center, frame: frame, bound: bound, form: Form.Boxed(Box { half: half, rounding: rounding }) };
+    return Model { mapping:None, center: center, frame: frame, bound: bound, form: Form.Boxed(Box { half: half, rounding: rounding }) };
 }
 
 pub fn ellipsoid(center: math.Point, frame: Option<math.Matrix>, bound: f64, radii: math.Point) -> Model {
-    return Model { center: center, frame: frame, bound: bound, form: Form.Ellipsoid(radii) };
+    return Model { mapping:None, center: center, frame: frame, bound: bound, form: Form.Ellipsoid(radii) };
 }
 
 pub fn turned(center: math.Point, frame: Option<math.Matrix>, bound: f64, height: f64, base: f64, slope: f64) -> Model {
-    return Model { center: center, frame: frame, bound: bound,
+    return Model { mapping:None, center: center, frame: frame, bound: bound,
         form: Form.Turned(Lathe { height: height, base: base, slope: slope }) };
 }
 
 pub fn turned_from_tip(center: math.Point, frame: Option<math.Matrix>, bound: f64, height: f64, tip: f64, slope: f64) -> Model {
-    return Model { center: center, frame: frame, bound: bound,
+    return Model { mapping:None, center: center, frame: frame, bound: bound,
         form: Form.TurnedFromTip(Lathe { height: height, base: tip, slope: slope }) };
 }
 
@@ -56,27 +78,27 @@ pub fn turned_from_tip(center: math.Point, frame: Option<math.Matrix>, bound: f6
 pub fn turned_power(center: math.Point, frame: Option<math.Matrix>, height: f64, base: f64, tip: f64, exponent: f64) -> Model {
     let half = height * 0.5f64;
     let radius = math.max(base, tip);
-    return Model { center: center, frame: frame, bound: sqrt(radius * radius + half * half),
+    return Model { mapping:None, center: center, frame: frame, bound: sqrt(radius * radius + half * half),
         form: Form.TurnedPower(PowerLathe { height: height, base: base, slope: tip - base, exponent: exponent }) };
 }
 
 pub fn turned_ripple(center: math.Point, frame: Option<math.Matrix>, bound: f64, profile: RippleLathe) -> Model {
-    return Model { center: center, frame: frame, bound: bound, form: Form.TurnedRipple(profile) };
+    return Model { mapping:None, center: center, frame: frame, bound: bound, form: Form.TurnedRipple(profile) };
 }
 
 pub fn turned_power_ripple(center: math.Point, frame: Option<math.Matrix>, profile: PowerRippleLathe) -> Model {
     let radius = profile.tip + profile.radius * (1.0f64 + abs(profile.amplitude));
     let half = profile.height * 0.5f64;
-    return Model { center: center, frame: frame, bound: sqrt(radius * radius + half * half),
+    return Model { mapping:None, center: center, frame: frame, bound: sqrt(radius * radius + half * half),
         form: Form.TurnedPowerRipple(profile) };
 }
 
 pub fn tube(center: math.Point, bound: f64, segments: List<Segment>) -> Model {
-    return Model { center: center, frame: None, bound: bound, form: Form.Tube(segments) };
+    return Model { mapping:None, center: center, frame: None, bound: bound, form: Form.Tube(segments) };
 }
 
 pub fn ring(center: math.Point, frame: Option<math.Matrix>, bound: f64, major: f64, minor: f64) -> Model {
-    return Model { center: center, frame: frame, bound: bound, form: Form.Ring(Torus { major: major, minor: minor }) };
+    return Model { mapping:None, center: center, frame: frame, bound: bound, form: Form.Ring(Torus { major: major, minor: minor }) };
 }
 
 record Member {
@@ -210,7 +232,16 @@ fn local_point(model: Model, p: math.Point) -> math.Point {
     return model.frame.fold(fn(frame) => math.apply(frame, offset), fn(unit) => offset);
 }
 
+fn original(a:Model,t:Mapping)->Model {
+    return Model{..a,center:t.center,mapping:None};
+}
 pub fn solid_distance(model: Model, p: math.Point) -> f64 {
+    return match model.mapping {
+        None => raw(model,p),
+        Some(t) => t.scale*raw(original(model,t),math.place(t.back,p)),
+    };
+}
+fn raw(model:Model,p:math.Point)->f64 {
     return match model.form {
         Form.Voxels(v) => vox.distance(vox.ask(v.body,local_point(model,p)),v.key),
         Form.Boxed(box) => box_distance(box, local_point(model, p)),
@@ -227,11 +258,18 @@ pub fn solid_distance(model: Model, p: math.Point) -> f64 {
 
 fn bumped_distance(model: Model, member: Member, tables: noise.Noise, p: math.Point) -> f64 {
     let distance = solid_distance(model, p);
-    if member.bump <= 0.0f64 { return distance; }
-    if distance > member.bump + 0.25f64 { return distance - member.bump; }
-    let n = member.frequency;
-    let texture = noise.noise3(tables, p.x * n + f64_from_u32(member.group) * 3.7f64, p.y * n, p.z * n);
-    return distance - member.bump * (texture * 1.5f64 - 0.75f64);
+    if member.bump <= 0.0f64 {
+        return match model.mapping {
+            None=>distance,
+            Some(t)=>t.frozen.fold(fn(n)=>n.scale*rough(distance/n.scale,n.amplitude,n.frequency,member.group,tables,math.place(n.back,p)),fn(u)=>distance),
+        };
+    }
+    return rough(distance,member.bump,member.frequency,member.group,tables,p);
+}
+fn rough(distance:f64,bump:f64,n:f64,group:u32,tables:noise.Noise,p:math.Point)->f64 {
+    if distance > bump + 0.25f64 { return distance - bump; }
+    let texture = noise.noise3(tables, p.x * n + f64_from_u32(group) * 3.7f64, p.y * n, p.z * n);
+    return distance - bump * (texture * 1.5f64 - 0.75f64);
 }
 
 record Placed { geometry: Model, member: Member, id: u32, }
@@ -260,7 +298,7 @@ record Column {
 }
 
 fn no_model() -> Model {
-    return Model { center: math.zero(), frame: None, bound: 0.0f64, form: Form.Tube([]) };
+    return Model { mapping:None, center: math.zero(), frame: None, bound: 0.0f64, form: Form.Tube([]) };
 }
 fn empty_placed() -> Placed {
     return Placed { geometry: no_model(), id: 0, member: Member { model: 0, group: 0, blend: 0.0f64, bump: 0.0f64, frequency: 0.0f64 } };

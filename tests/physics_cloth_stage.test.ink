@@ -88,3 +88,45 @@ fn rootCut()->Result<Bool,String> {
 fn test_shared_sheet_checks_own_edges_and_restores_every_stitch_row()->Bool {
     return rootCut().fold(fn(v)=>v,fn(e)=>false);
 }
+
+// Original ArtDirection.time at 10 Hz, with two 12.5 ms substeps per
+// update. A sphere breaks a seam during a held presentation interval.
+fn pinned(t:f64)->solver.Drive {
+    let ball=solver.Sphere{center:r.point(0.9f64,0.1f64,0.2f64),radius:0.35f64};
+    return solver.Drive{..solver.idle(),pins:[r.point(t,1f64,0f64),r.point(t,0f64,0f64)],spheres:[ball]};
+}
+fn next(q:panel.Playback,time:f64)->Result<panel.Playback,String> {
+    return panel.update(q,0.025f64,time,10f64,fn(m,t)=>pinned(t));
+}
+fn cadence()->Result<Bool,String> {
+    let s=sheet();
+    let p=attached(s)?;
+    let stage=surface()?;
+    let opts=solver.Options{..solver.defaults(),fixed:true,substepPins:true,damp:0.2f64,substeps:2};
+    let q=panel.begin(p,stage,solver.sim(s.net,opts));
+    let first=next(q,0.025f64)?;
+    let held=next(first,0.05f64)?;
+    let again=next(held,0.075f64)?;
+    let end=next(again,0.1f64)?;
+    return Ok(first.sim.torn==0 && held.sim.torn==1 && first.surface.state.world.data==again.surface.state.world.data &&
+        held.sim.motion.positions.at_or(1,r.zero()).z== -0.06213625892996788f64 &&
+        f64_from_f32(first.surface.state.world.data.at_or(2,0.0))== -0.11331760883331299f64 &&
+        f64_from_f32(end.surface.state.world.data.at_or(2,0.0))== -0.1974438726902008f64);
+}
+fn test_moving_collared_sheet_keeps_solving_while_render_cadence_holds_a_frame()->Bool {
+    return cadence().fold(fn(v)=>v,fn(e)=>false);
+}
+fn sharedClock()->Result<Bool,String> {
+    let o=sheet().spec;
+    let mounted=cloth.mount(solver.sim(solver.empty(),solver.defaults()),o,cloth.leftEdge(o),[]);
+    let p=attached(mounted.sheet)?;
+    let stage=surface()?;
+    let first=next(panel.begin(p,stage,mounted.sim),0.05f64)?;
+    let host=solver.step(first.sim,0.025f64,0.1f64,pinned(0.1f64));
+    let end=panel.publish(first,host,0.1f64,10f64)?;
+    return Ok(first.sim.motion==mounted.sim.motion && end.sim.motion==host.motion &&
+        first.surface.state.world.data!=end.surface.state.world.data);
+}
+fn test_first_sheet_on_shared_clock_draws_only_the_host_motion()->Bool {
+    return sharedClock().fold(fn(v)=>v,fn(e)=>false);
+}

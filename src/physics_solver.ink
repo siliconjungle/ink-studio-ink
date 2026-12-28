@@ -411,22 +411,26 @@ pub fn finish(s:Simulation,positions:List<r.Point>,h:f64)->Simulation {
     }
     return Simulation{..s,motion:Motion{..s.motion,positions:x.freeze(),velocities:v.freeze()}};
 }
+fn fieldSites(s:Simulation)->List<WindSite> {
+    if !s.options.field || s.age<6 {return [];}
+    return s.net.points.map_indexed(fn(i)=>fn(node)=>WindSite{at:s.motion.positions.at_or(i,node.rest),active:node.weight>0f64});
+}
 pub fn begin(s:Simulation,pins:List<r.Point>,h:f64,sdf:fn(r.Point)->f64)->Simulation {
-    let values=if s.options.field && s.age>=6 {s.motion.positions.map(sdf)} else {[]};
+    let values=fieldSites(s).map(fn(a)=>if a.active {sdf(a.at)} else {1f64});
     return cached(s,pins,h,values);
 }
 fn cached(s:Simulation,pins:List<r.Point>,h:f64,values:List<f64>)->Simulation {
     let checked=nearby(Simulation{..s,tears:[]},values);
     return if s.options.substepPins {checked} else {anchors(checked,pins,h)};
 }
-fn solve(s:Simulation,h:xp.Step,t:f64,d:Drive)->Simulation {
+pub fn solve(s:Simulation,h:xp.Step,t:f64,d:Drive)->Simulation {
     let q=driven(s,d,h.h);
     let w=d.wind.at_or(0,steady(r.zero()));
     let air=sample(q,t,length(d.wind)>0,fn(point,time)=>breeze(w,point,time));
     return predict(q,h,d,air);
 }
 fn start(s:Simulation,d:Drive,h:f64)->Simulation {
-    return begin(s,d.pins,h,fn(p)=>1f64);
+    return cached(s,d.pins,h,[]);
 }
 // Each positive interval has an explicit end time. Non-fixed playback
 // shortens it from the start, so the last pin sample is always at 'time'.
@@ -474,17 +478,17 @@ pub fn stepFieldWith(s:Simulation,seconds:f64,time:f64,steps:u32,drive:fn(Motion
     if seconds<=0f64 {return Ok(s);}
     if steps==0 {return Err("XPBD substeps must be a positive integer");}
     let h=xp.timestep(seconds,steps,s.options.fixed,s.options.damp);
-    let first=begin(s,drive(s.motion,time).pins,h.h,sdf);
+    let pins=if s.options.substepPins || length(s.net.pins)==0 {idle().pins} else {drive(s.motion,time).pins};
+    let first=begin(s,pins,h.h,sdf);
     return Ok(foldl(moments(h,time,steps),first,fn(t)=>fn(q)=>
         through(collide(solve(q,h,t.time,drive(q.motion,t.time)),t.index,sdf),h.h,t.time,project)));
 }
 pub fn stepField(s:Simulation,seconds:f64,time:f64,d:Drive,sdf:fn(r.Point)->f64)->Simulation {
+    if seconds<=0f64 {return s;}
     let n=s.options.substeps;
     let h=xp.timestep(seconds,n,s.options.fixed,s.options.damp);
     let first=begin(s,d.pins,h.h,sdf);
-    return if seconds<=0f64 {s} else {
-        foldl(moments(h,time,n),first,fn(t)=>fn(q)=>resolved(collide(solve(q,h,t.time,d),t.index,sdf),h.h))
-    };
+    return foldl(moments(h,time,n),first,fn(t)=>fn(q)=>resolved(collide(solve(q,h,t.time,d),t.index,sdf),h.h));
 }
 fn resolved(moved:Simulation,h:f64)->Simulation {return finish(moved,moved.motion.positions,h);}
 
@@ -499,10 +503,6 @@ fn windSites(s:Simulation)->WindSites {
     let points=s.net.points.map_indexed(fn(i)=>fn(p)=>WindSite{at:x.at_or(i,p.rest),active:p.weight!=0f64 && p.drag!=0f64});
     return WindSites{probes:faces.concat(points),faces:length(faces)};
 }
-fn completeWind(s:Simulation,h:xp.Step,d:Drive,sites:WindSites,values:List<r.Point>)->Simulation {
-    let air=Air{faces:values.take(sites.faces),points:values.drop(sites.faces)};
-    return resolved(predict(s,h,d,air),h.h);
-}
 pub fn stepWind(s:Simulation,seconds:f64,time:f64,d:Drive,wind:fn(r.Point,f64)->r.Point)->Simulation {
     if seconds<=0f64 {return s;}
     let h=xp.timestep(seconds,s.options.substeps,s.options.fixed,s.options.damp);
@@ -511,7 +511,7 @@ pub fn stepWind(s:Simulation,seconds:f64,time:f64,d:Drive,wind:fn(r.Point,f64)->
         let a=driven(q,d,h.h);
         let sites=windSites(a);
         let values=sites.probes.map(fn(p)=>if p.active {wind(p.at,t)} else {r.zero()});
-        q=completeWind(a,h,d,sites,values);
+        q=resolved(windy(a,h,d,sites,values),h.h);
     }
     return q;
 }
@@ -520,4 +520,95 @@ pub fn stepWind(s:Simulation,seconds:f64,time:f64,d:Drive,wind:fn(r.Point,f64)->
 // return that vector by value, including when they fill only one component.
 pub fn fromFlow(p:r.Point,time:f64,flow:fn(f64,f64,f64,f64,r.Point)->r.Point)->r.Point {
     return flow(p.x,p.y,p.z,time,r.zero());
+}
+
+// A live solver can acquire another panel or strand after its first tick.
+// Append in registration order, keeping existing point IDs, cuts, cached
+// near-field membership and velocity history. The next normal refresh
+// includes the new points, just as when growing the JS typed arrays.
+pub fn extend(s:Simulation,extra:Net)->Simulation {
+    let tail=sim(extra,s.options);
+    let a=s.motion;
+    let b=tail.motion;
+    let motion=Motion{positions:a.positions.concat(b.positions),velocities:a.velocities.concat(b.velocities),
+        broken:a.broken.concat(b.broken)};
+    return Simulation{..s,net:append(s.net,tail.net),motion:motion,previous:s.previous.concat(tail.previous)};
+}
+// A late link takes its default rest length from the *current* pose.
+pub fn connect(s:Simulation,a:u32,b:u32,compliance:f64,tear:f64,guards:List<u32>,rest:Option<f64>)->Result<Simulation,String> {
+    let x=s.motion.positions;
+    if a>=length(x) || b>=length(x) {return Err("Unknown attachment point");}
+    if !foldl(guards,true,fn(i)=>fn(ok)=>ok && i<length(s.net.links)) {return Err("Unknown attachment guard");}
+    let size=rest.fold(fn(q)=>q,fn(u)=>xp.distance(x.at_or(a,r.zero()),x.at_or(b,r.zero())));
+    let edge=Link{..link(a,b,size,compliance,tear),guards:guards};
+    let net=Net{..s.net,links:s.net.links.concat([edge])};
+    return Ok(Simulation{..s,net:net,motion:Motion{..s.motion,broken:s.motion.broken.concat([false])}});
+}
+
+// The batch runs once after sphere and field collisions. It can move pins
+// and the previous positions as well as the predicted pose. Point contacts
+// then run only on mobile nodes and see those Float32 writes immediately.
+record ContactSite {index:u32,position:r.Point,previous:r.Point,radius:f64,time:f64,}
+record Projection {positions:List<r.Point>,previous:List<r.Point>,}
+pub fn unchanged(b:Batch)->Projection {return Projection{positions:b.positions,previous:b.previous};}
+fn site(b:Batch,i:u32)->ContactSite {
+    return ContactSite{index:i,position:b.positions.at_or(i,r.zero()),previous:b.previous.at_or(i,r.zero()),
+        radius:b.points.at_or(i,none()).radius,time:b.time};
+}
+fn commitBatch(q:Simulation,edit:Projection)->Simulation {
+    let n=length(q.net.points);
+    let x=edit.positions.take(n).concat(q.motion.positions.drop(length(edit.positions)));
+    let p=edit.previous.take(n).concat(q.previous.drop(length(edit.previous)));
+    return Simulation{..q,motion:Motion{..q.motion,positions:x.map(fn(v)=>xp.stored(v))},previous:p.map(fn(v)=>xp.stored(v))};
+}
+fn freeSites(q:Simulation,t:f64)->List<ContactSite> {
+    let b=batch(q,t);
+    return b.positions.map_indexed(fn(i)=>fn(p)=>site(b,i)).filter(fn(a)=>b.points.at_or(a.index,none()).weight!=0f64);
+}
+fn storeContacts(q:Simulation,h:f64,sites:List<ContactSite>,updates:List<Option<r.Point>>)->Simulation {
+    var x:Buffer<r.Point>=buffer(q.motion.positions);
+    var i:u32=0;
+    for a in sites {
+        let v=updates.at_or(i,None).fold(fn(p)=>p,fn(u)=>a.position);
+        x=x.set(a.index,v);
+        i=i+1;
+    }
+    return finish(q,x.freeze(),h);
+}
+fn contacts(q:Simulation,t:f64,h:f64,project:fn(ContactSite)->Option<r.Point>)->Simulation {
+    let sites=freeSites(q,t);
+    return storeContacts(q,h,sites,sites.map(project));
+}
+fn windy(s:Simulation,h:xp.Step,d:Drive,sites:WindSites,values:List<r.Point>)->Simulation {
+    let air=Air{faces:values.take(sites.faces),points:values.drop(sites.faces)};
+    return predict(s,h,d,air);
+}
+pub fn windMove(q:Simulation,d:Drive,h:xp.Step,t:f64,wind:fn(r.Point,f64)->r.Point)->Simulation {
+    let held=driven(q,d,h.h);
+    let sites=windSites(held);
+    let values=sites.probes.map(fn(p)=>if p.active {wind(p.at,t)} else {r.zero()});
+    return windy(held,h,d,sites,values);
+}
+fn editedContact(hit:Simulation,last:u32,t:f64,h:f64,projectBatch:fn(Batch,List<Tear>)->Projection,
+    project:fn(ContactSite)->Option<r.Point>)->Simulation {
+    let edited=projectBatch(batch(hit,t),hit.tears.drop(last));
+    return contacts(commitBatch(hit,edited),t,h,project);
+}
+// A named callback composes the stages without re-integrating the
+// interval. The time belongs to the end of this particular substep.
+record Tick {step:xp.Step,time:f64,index:u32,priorTears:u32,}
+fn tick(h:xp.Step,t:Instant,q:Simulation)->Tick {
+    return Tick{step:h,time:t.time,index:t.index,priorTears:length(q.tears)};
+}
+pub fn stepPipeline(s:Simulation,seconds:f64,time:f64,steps:u32,pins:List<r.Point>,
+    sdf:fn(r.Point)->f64,substep:fn(Simulation,Tick)->Simulation)->Result<Simulation,String> {
+    if seconds<=0f64 {return Ok(s);}
+    if steps==0 {return Err("XPBD substeps must be a positive integer");}
+    let h=xp.timestep(seconds,steps,s.options.fixed,s.options.damp);
+    let initial=begin(s,pins,h.h,sdf);
+    return Ok(foldl(moments(h,time,steps),initial,fn(t)=>fn(q)=>substep(q,tick(h,t,q))));
+}
+pub fn projectWith(moved:Simulation,t:Tick,sdf:fn(r.Point)->f64,
+    projectBatch:fn(Batch,List<Tear>)->Projection,project:fn(ContactSite)->Option<r.Point>)->Simulation {
+    return editedContact(collide(moved,t.index,sdf),t.priorTears,t.time,t.step.h,projectBatch,project);
 }

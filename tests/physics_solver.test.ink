@@ -199,3 +199,61 @@ fn test_flow_adapter_clears_unwritten_components()->Bool {
     let wind=p.fromFlow(r.point(1f64,2f64,3f64),4f64,fn(a,b,c,t,out)=>r.point(out.x,out.y,a+b+c+t));
     return wind==r.point(0f64,0f64,10f64);
 }
+
+// ks-xpbd.js @ ee23e527. A guarded triangle under wind, a moving
+// anchor, a compliant tie, a sphere and a floor. Both projections edit
+// the same node. A batch edit to a pin must survive point projection.
+fn drivenTriangle()->p.Simulation {
+    let a=p.point(r.point(0f64,0.25f64,0f64),1f64,0.03f64);
+    let b=p.Point{..p.point(r.point(0.5f64,0.14f64,0f64),2f64,0.05f64),drag:0.8f64};
+    let c=p.point(r.zero(),1f64,0.02f64);
+    let guard=p.Link{..p.join([a,b,c],1,2,0.002f64,0f64),guards:[0]};
+    let net=p.Net{points:[a,b,c],pins:[p.pin(0,a.rest)],faces:[p.face(0,1,2,0.8f64)],
+        links:[p.link(0,1,0.2f64,0.003f64,1.2f64),guard],ties:[p.tie(2,c.rest,0.001f64)]};
+    return p.sim(net,p.Options{..p.defaults(),fixed:true,substepPins:true,field:true,damp:0.25f64,
+        substeps:2,gravity:r.point(0f64,-1f64,0f64),friction:0.25f64,thick:0.01f64});
+}
+fn triangleDrive(t:f64)->p.Drive {
+    let sphere=p.Sphere{center:r.point(0.5f64,0.12f64,0f64),radius:0.1f64};
+    return p.Drive{..p.idle(),spheres:[sphere],pins:[r.point(t,0.25f64,0f64)],lengths:[0.2f64+t],
+        ties:[r.point(0.05f64*t,0.01f64,0f64)],forces:[r.zero(),r.point(0f64,0f64,t),r.point(0f64,0f64,2f64*t)]};
+}
+fn shift(rows:List<r.Point>,i:u32,dx:f64)->List<r.Point> {
+    return buffer(rows).set(i,r.add(rows.at_or(i,r.zero()),r.point(dx,0f64,0f64))).freeze();
+}
+fn batchEdit(b:p.Batch,events:List<p.Tear>)->p.Projection {
+    let expected:u32=if b.time==0.05f64 {1} else {0};
+    if length(events)!=expected {return p.unchanged(b);}
+    return p.Projection{positions:shift(shift(b.positions,1,0.02f64),0,0.001f64),previous:shift(b.previous,1,-0.01f64)};
+}
+fn pointEdit(q:p.ContactSite)->Option<r.Point> {
+    if q.index==2 {return None;}
+    return Some(r.add(q.position,r.point(q.radius*q.time,0f64,0f64)));
+}
+fn triangleTick(s:p.Simulation,t:p.Tick)->p.Simulation {
+    let hit=p.windMove(s,triangleDrive(t.time),t.step,t.time,fn(v,u)=>r.point(u+v.x,1f64,2f64+v.y));
+    return p.projectWith(hit,t,fn(v)=>v.y,fn(b,events)=>batchEdit(b,events),fn(q)=>pointEdit(q));
+}
+fn triangleStep(s:p.Simulation,t:f64)->p.Simulation {
+    let next=p.stepPipeline(s,0.1f64,t,2,[],fn(v)=>v.y,fn(q,tick)=>triangleTick(q,tick));
+    return next.fold(fn(q)=>q,fn(e)=>s);
+}
+fn test_spatial_wind_sphere_field_batch_and_mobile_projection_share_one_recovery()->Bool {
+    let q=triangleStep(drivenTriangle(),0.1f64);
+    let x=q.motion.positions;
+    let v=q.motion.velocities;
+    return q.motion.broken==[true,false] && length(q.tears)==1 && x.at_or(0,r.zero()).x==0.10100000351667404f64 &&
+        x.at_or(1,r.zero())==r.point(0.5933424830436707f64,0.353738009929657f64,0.06427585333585739f64) &&
+        x.at_or(2,r.zero()).y==0.029999999329447746f64 && v.at_or(1,r.zero()).x==1.4751338958740234f64;
+}
+fn test_pipeline_resume_keeps_the_tear_without_a_second_callback()->Bool {
+    let start=drivenTriangle();
+    let first=triangleStep(start,0.1f64);
+    let resumed=p.restoreMotion(start,first.motion).fold(fn(q)=>q,fn(e)=>start);
+    let q=triangleStep(resumed,0.2f64);
+    let event=first.tears.at_or(0,p.Tear{index:0,ratio:0f64});
+    return event.index==0 && g.abs(event.ratio-1.8577645528992095f64)<1e-12f64 &&
+        q.torn==1 && length(q.tears)==0 && q.motion==triangleStep(first,0.2f64).motion &&
+        q.motion.positions.at_or(1,r.zero())==r.point(0.8271237015724182f64,0.5440244078636169f64,0.1423657089471817f64) &&
+        q.motion.velocities.at_or(2,r.zero()).z==0.0016517291078343987f64;
+}

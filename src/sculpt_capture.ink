@@ -7,6 +7,7 @@ import "geometry_metadata.ink" as meta;
 import "geometry_spatial.ink" as space;
 import "geometry_voxels.ink" as voxels;
 import "geometry_voxel_samples.ink" as scatter;
+import "sampling.ink" as sampling;
 import "sculpt.ink" as model;
 import "geometry_sdf.ink" as sdf;
 import "rig_bake.ink" as rig;
@@ -16,11 +17,10 @@ import "splat_builder.ink" as builder;
 
 // makeSculpt's retained geometry with the character capture sink. Spacing
 // belongs to the part at authoring time, occlusion belongs to the bake.
-record Source {shape:model.Model,pose:r.Transform,scale:f64,}
-record Stamp {part:rig.Part,source:Option<Source>,bump:f64,frequency:f64,reach:f64,whole:Bool,}
+record Stamp {part:rig.Part,bump:f64,frequency:f64,reach:f64,whole:Bool,}
 record Brush {options:Options,bump:f64,frequency:f64,reach:f64,whole:Bool,}
 record Sculpt {
-    res:f64, aoR:f64, aoK:f64, nextGroup:u32,
+    res:f64, aoR:f64, aoK:f64, nextGroup:u32,streams:List<u32>,
     history:List<Stamp>,solids:Buffer<Stamp>, cuts:Buffer<Stamp>, ghosts:Buffer<Stamp>,
 }
 record Options { group:u32, blend:f64, spacing:f64, negative:Bool, ghost:Bool, }
@@ -28,7 +28,7 @@ record Group { next:Sculpt, options:Options, }
 record Capture { next:Sculpt, scene:builder.Builder, points:List<gaussian.SkinPoint>, }
 
 pub fn makeSculpt()->Sculpt {
-    return Sculpt{res:0.09f64,aoR:0.14f64,aoK:1.5f64,nextGroup:1,
+    return Sculpt{res:0.09f64,aoR:0.14f64,aoK:1.5f64,nextGroup:1,streams:[],
         history:[],solids:Buffer.empty(),cuts:Buffer.empty(),ghosts:Buffer.empty()};
 }
 pub fn defaults()->Options {
@@ -52,7 +52,7 @@ pub fn hold(s:Sculpt,shape:model.Model,binding:Option<rig.Binding>,b:Brush)->Hel
     let res=if o.spacing==0f64 {s.res} else {o.spacing};
     let geometry=model.Model{..shape,bound:shape.bound+b.bump};
     let part=rig.Part{geometry:geometry,group:id,blend:o.blend,spacing:res,binding:binding};
-    let p=Stamp{source:None,part:part,bump:b.bump,frequency:b.frequency,reach:b.reach,whole:b.whole};
+    let p=Stamp{part:part,bump:b.bump,frequency:b.frequency,reach:b.reach,whole:b.whole};
     return Held{next:Sculpt{..s,nextGroup:counter},stamp:p};
 }
 pub fn stamp(s:Sculpt,shape:model.Model,binding:Option<rig.Binding>,b:Brush)->Sculpt {
@@ -123,28 +123,27 @@ pub fn vox(s:Sculpt,grid:voxels.Grid,materials:List<Option<rig.Binding>>,o:Voxel
     let res=if b.options.spacing==0f64 {place.res} else {b.options.spacing};
     let reach=if o.hard||b.reach!=0f64 {b.reach} else {place.reach};
     let detail=Brush{..b,reach:reach,options:Options{..b.options,spacing:res}};
-    var seed:u32=12345;
-    var out:Sculpt=s;
+    let batch=length(s.streams);
+    var out:Sculpt=Sculpt{..s,streams:s.streams.concat([12345])};
     let keys=voxels.ids(grid.values);
     if length(keys)==0 {return out;}
     let last=keys.at_or(length(keys)-1,0);
     for key in keys {
-        let voxel=model.Voxel{body:body,key:key,seed:seed};
-        let shape=model.Model{center:place.center,bound:place.radius,frame:Some(place.axes),form:model.Form.Voxels(voxel)};
+        let voxel=model.Voxel{body:body,key:key,seed:12345,batch:batch,last:key==last};
+        let shape=model.Model{mapping:None,center:place.center,bound:place.radius,frame:Some(place.axes),form:model.Form.Voxels(voxel)};
         out=stamp(out,shape,materials.at_or(key-1,None),detail);
-        if key!=last {seed=scatter.after(body,key,if b.bump>0f64 {res*0.8f64} else {res},seed);}
     }
     return out;
 }
 
-record Recipe {res:f64,aoR:f64,aoK:f64,nextGroup:u32,history:List<Stamp>,solids:List<Stamp>,cuts:List<Stamp>,ghosts:List<Stamp>,}
+record Recipe {res:f64,aoR:f64,aoK:f64,nextGroup:u32,streams:List<u32>,history:List<Stamp>,solids:List<Stamp>,cuts:List<Stamp>,ghosts:List<Stamp>,}
 record Prepared {recipe:Recipe,field:projection.Field,}
 pub fn retain(s:Sculpt)->Recipe {
-    return Recipe{res:s.res,aoR:s.aoR,aoK:s.aoK,nextGroup:s.nextGroup,history:s.history,solids:s.solids.freeze(),
-        cuts:s.cuts.freeze(),ghosts:s.ghosts.freeze()};
+    return sequence(Recipe{streams:s.streams,res:s.res,aoR:s.aoR,aoK:s.aoK,nextGroup:s.nextGroup,history:s.history,solids:s.solids.freeze(),
+        cuts:s.cuts.freeze(),ghosts:s.ghosts.freeze()});
 }
 pub fn resume(a:Recipe)->Sculpt {
-    return Sculpt{res:a.res,aoR:a.aoR,aoK:a.aoK,nextGroup:a.nextGroup,history:a.history,solids:buffer(a.solids),cuts:buffer(a.cuts),ghosts:buffer(a.ghosts)};
+    return Sculpt{streams:a.streams,res:a.res,aoR:a.aoR,aoK:a.aoK,nextGroup:a.nextGroup,history:a.history,solids:buffer(a.solids),cuts:buffer(a.cuts),ghosts:buffer(a.ghosts)};
 }
 fn member(p:Stamp,i:u32)->model.Member {
     return model.Member{model:i,group:p.part.group,blend:p.part.blend,bump:p.bump,frequency:p.frequency};
@@ -152,7 +151,7 @@ fn member(p:Stamp,i:u32)->model.Member {
 fn ordered(rows:List<Stamp>)->List<Stamp> {
     if length(rows)<2 {return rows;}
     let keys=rows.map_indexed(fn(i)=>fn(row)=>word_widen_u32_to_u64(row.part.group)*4294967296+word_widen_u32_to_u64(i)).sort();
-    let fallback=Stamp{source:None,part:rig.Part{geometry:model.no_model(),group:0,blend:0f64,spacing:0f64,binding:None},
+    let fallback=Stamp{part:rig.Part{geometry:model.no_model(),group:0,blend:0f64,spacing:0f64,binding:None},
         bump:0f64,frequency:0f64,reach:0f64,whole:false};
     return keys.map(fn(key)=>rows.at_or(word_narrow_u64_to_u32(key),fallback));
 }
@@ -234,12 +233,10 @@ fn whole(a:Prepared,p:Stamp,position:r.Point)->Step {
 }
 pub fn samples(p:Stamp)->List<r.Point> {
     let spacing=p.part.spacing*(if p.bump>0f64 {0.8f64} else {1f64});
-    return p.source.fold(fn(src)=>sdf.samples(src.shape,meta.spacing(spacing,src.scale))
-        .map(fn(q)=>r.place(src.pose,r.scale(q,src.scale))),fn(u)=>sdf.samples(p.part.geometry,spacing));
+    return sdf.samples(p.part.geometry,spacing);
 }
 pub fn sourceLocal(p:Stamp,point:r.Point)->r.Point {
-    let q=model.local_point(p.part.geometry,point);
-    return p.source.fold(fn(src)=>math.divide(q,src.scale),fn(u)=>q);
+    return sdf.local(p.part.geometry,point);
 }
 pub fn surfaces(a:Prepared,p:Stamp,ghost:Bool)->List<projection.Surface> {
     let shape=p.part.geometry;
@@ -276,4 +273,99 @@ pub fn bakePrepared(a:Prepared,b:builder.Builder)->Capture {
     let settings=builder.Settings{..b.settings,random:stream,born:None,wet:None};
     let next=Sculpt{..makeSculpt(),res:a.recipe.res,aoR:a.recipe.aoR,aoK:a.recipe.aoK,nextGroup:a.recipe.nextGroup,history:a.recipe.history.concat(a.recipe.cuts)};
     return Capture{next:next,scene:builder.Builder{..b,settings:settings},points:points};
+}
+
+// One kl-vox closure owns the jitter stream for all letters, independent
+// of other calls, even if their brushes share a blend group. A checkpoint
+// stores the next seed, never a list of generated samples.
+fn withVoxel(p:Stamp,v:model.Voxel)->Stamp {
+    let shape=model.Model{..p.part.geometry,form:model.Form.Voxels(v)};
+    return Stamp{..p,part:rig.Part{..p.part,geometry:shape}};
+}
+fn sourceSpacing(p:Stamp)->f64 {
+    let res=p.part.spacing*(if p.bump>0f64 {0.8f64} else {1f64});
+    return sdf.sourceSpacing(p.part.geometry,res);
+}
+record Pass {rows:Buffer<Stamp>,streams:Buffer<u32>,}
+fn append(pass:Pass,p:Stamp)->Pass {
+    return match model.voxel(p.part.geometry.form) {
+        None=>Pass{..pass,rows:pass.rows.push(p)},
+        Some(v)=>schedule(pass,p,v),
+    };
+}
+fn schedule(pass:Pass,p:Stamp,v:model.Voxel)->Pass {
+    let seed=pass.streams.at_or(v.batch,12345);
+    let end=if v.last {seed} else {scatter.after(v.body,v.key,sourceSpacing(p),seed)};
+    let updated=withVoxel(p,model.Voxel{..v,seed:seed});
+    return Pass{streams:pass.streams.set(v.batch,end),rows:pass.rows.push(updated)};
+}
+fn scheduleRows(rows:List<Stamp>,streams:List<u32>)->List<Stamp> {
+    var pass:Pass=Pass{rows:Buffer.empty(),streams:buffer(streams)};
+    for p in rows {pass=append(pass,p);}
+    return pass.rows.freeze();
+}
+// All letters of an invocation share its target list. A transform, edit,
+// or restored checkpoint may change each letter's draw count.
+pub fn sequence(a:Recipe)->Recipe {
+    if length(a.streams)==0 {return a;}
+    return Recipe{..a,solids:scheduleRows(a.solids,a.streams),cuts:scheduleRows(a.cuts,a.streams),ghosts:scheduleRows(a.ghosts,a.streams)};
+}
+record Preview {next:Recipe,points:List<List<r.Point>>,}
+record Visit {rows:Buffer<List<r.Point>>,streams:Buffer<u32>,}
+fn visitVoxel(pass:Visit,p:Stamp,v:model.Voxel)->Visit {
+    let drawn=sampling.voxelPreview(p.part.geometry,v,p.part.spacing,pass.streams.at_or(v.batch,12345));
+    return Visit{rows:pass.rows.push(drawn.points),streams:pass.streams.set(v.batch,drawn.seed)};
+}
+fn visit(pass:Visit,p:Stamp)->Visit {
+    return match model.voxel(p.part.geometry.form) {
+        None=>Visit{..pass,rows:pass.rows.push(sdf.samples(p.part.geometry,p.part.spacing))},
+        Some(v)=>visitVoxel(pass,p,v),
+    };
+}
+pub fn previewRange(a:Recipe,first:u32,count:u32)->Preview {
+    let selected=a.solids.concat(a.cuts).concat(a.ghosts).drop(first).take(count);
+    var pass:Visit=Visit{rows:Buffer.empty(),streams:buffer(a.streams)};
+    for p in selected {pass=visit(pass,p);}
+    let rows=pass.rows.freeze();
+    let next=sequence(Recipe{..a,streams:pass.streams.freeze()});
+    return Preview{next:next,points:rows};
+}
+pub fn preview(a:Recipe)->Preview {
+    return previewRange(a,0,solidCount(a)+length(a.ghosts));
+}
+
+// A parsed JS voxel grid is shared by the letters created by one vox call.
+// Replace its bytes once per edit while retaining old snapshots and seeds.
+// Painting a previously unused key does not invent an additional stamp.
+record VoxelBatch {next:Recipe,id:u32,}
+pub fn stampVoxels(a:Recipe,grid:voxels.Grid,materials:List<Option<rig.Binding>>,o:VoxelOptions,b:Brush)->Result<VoxelBatch,u32> {
+    if grid.error!=0 {return Err(grid.error);}
+    let id=length(a.streams);
+    let next=retain(vox(resume(a),grid,materials,o,b));
+    return Ok(VoxelBatch{next:next,id:id});
+}
+fn batchBody(rows:List<Stamp>,id:u32)->Option<voxels.Body> {
+    var body:Option<voxels.Body>=None;
+    for p in rows {
+        let v=model.voxel(p.part.geometry.form);
+        body=v.fold(fn(x)=>if x.batch==id {Some(x.body)} else {body},fn(u)=>body);
+    }
+    return body;
+}
+fn replaceGrid(p:Stamp,id:u32,values:List<u32>)->Stamp {
+    return model.voxel(p.part.geometry.form).fold(fn(v)=>if v.batch==id {
+        withVoxel(p,model.Voxel{..v,body:voxels.Body{..v.body,grid:values}})
+    } else {p},fn(u)=>p);
+}
+pub fn setVoxel(a:Recipe,id:u32,x:u32,y:u32,z:u32,key:u32)->Result<Recipe,String> {
+    let body=batchBody(a.solids.concat(a.cuts).concat(a.ghosts),id);
+    return body.fold(fn(b)=>edit(a,id,b,x,y,z,key),fn(u)=>Err("Unknown voxel batch"));
+}
+fn edit(a:Recipe,id:u32,b:voxels.Body,x:u32,y:u32,z:u32,key:u32)->Result<Recipe,String> {
+    let size=b.model.size;
+    if x>=size.nx||y>=size.ny||z>=size.nz {return Err("Voxel outside grid");}
+    let index=voxels.index(size,x,y,z);
+    let values=buffer(b.grid).set(index,key&255).freeze();
+    return Ok(sequence(Recipe{..a,solids:a.solids.map(fn(p)=>replaceGrid(p,id,values)),
+        cuts:a.cuts.map(fn(p)=>replaceGrid(p,id,values)),ghosts:a.ghosts.map(fn(p)=>replaceGrid(p,id,values))}));
 }
