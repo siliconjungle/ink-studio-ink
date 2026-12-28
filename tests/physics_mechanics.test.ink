@@ -222,3 +222,75 @@ fn test_material_sampler_reads_restored_wet_face_without_bleeding_to_other_faces
     return wet.fold(fn(q)=>q.finish.surfaceId=="post/+y" && close(q.finish.roughness,0.25f64) && close(q.finish.albedo.x,0.64f64),fn(e)=>false) &&
         dry.fold(fn(q)=>q.finish.surfaceId=="post/-y" && q.finish.roughness==0.8f64 && q.finish.albedo==white,fn(e)=>false);
 }
+
+fn archRig()->m.Rig {
+    let box=b.box("rail",r.point(0f64,2f64,0f64),r.point(2f64,0.5f64,0.5f64));
+    let offsets=[r.zero(),r.point(0f64,1f64,0f64),r.zero()];
+    let rail=b.bent(box,0,offsets).fold(fn(v)=>v,fn(e)=>b.blank());
+    let moving=b.Body{..rail,material:"oak",entity:"bridge",velocity:r.point(2f64,0f64,0f64)};
+    let brush=coat.rectangle(coat.rect(coat.uv(0f64,0f64),coat.uv(0.3f64,1f64)));
+    let edit=boxpaint.Edit{body:"rail",side:"+y",stamp:coat.scalar("heat",120f64,brush)};
+    return rig(m.Config{..m.settings([moving]),gravity:r.zero(),drag:0f64,paints:[edit]});
+}
+fn archSample(s:m.State,x:f64,height:f64)->Bool {
+    let rail=m.body(s,"rail");
+    let hit=m.column(rail,x,0f64,-4f64,8f64);
+    let field=m.clearance(s,r.point(x,height+0.5f64,0f64),[]);
+    let at=m.surfaceState(s,"bridge",true,"",None,Some(hit.point));
+    return hit.hit && hit.index==0 && close(hit.point.y,height) && close(hit.normal.x,-0.4472135954999579f64) &&
+        close(field.clearance,0.44721359549995787f64) && close(m.distance(rail,r.point(x,height+0.5f64,0f64)),field.clearance) &&
+        at.fold(fn(q)=>q.face=="+y" && q.uv==coat.uv(0.25f64,0.5f64) && coat.get(q.sample,"heat").scalar==120f64,fn(e)=>false);
+}
+fn savedArch()->Result<Bool,String> {
+    let scene=archRig();
+    let start=m.initial(scene);
+    let moved=m.step(scene,start,m.idle(),0.1f64)?;
+    let wide=m.reshape(moved,"rail",r.point(4f64,0.5f64,0.5f64))?;
+    let archive=m.retain(scene,wide)?;
+    let restored=m.open(scene,archive)?;
+    let at=m.surfaceState(restored,"rail",false,"+y",Some(coat.uv(0.75f64,0.5f64)),Some(r.zero()));
+    return Ok(archSample(start,-1f64,3f64) && archSample(moved,-0.8f64,3f64) && archSample(restored,-1.8f64,3.5f64) &&
+        length(archive.surfaces.charts)==6 && at.fold(fn(q)=>coat.get(q.sample,"heat").scalar==20f64,fn(e)=>false));
+}
+fn test_moving_bent_columns_reshape_and_reopen_at_the_same_painted_rest_uv()->Bool {
+    return savedArch().fold(fn(q)=>q,fn(e)=>false);
+}
+fn liftedSpeed(f:m.Force,v:m.Reading)->f64 {
+    let hull=b.Body{..limb("raft",2f64),position:r.point(0f64,2f64,0f64)};
+    let scene=rig(m.Config{..m.settings([hull]),gravity:r.point(0f64,-10f64,0f64),drag:0f64,forces:[f]});
+    let q=state(m.step(scene,m.initial(scene),m.Input{..m.idle(),forces:[v]},0.1f64));
+    return m.body(q,"raft").velocity.y;
+}
+fn test_surface_height_follows_the_mount_and_density_is_only_used_for_displacement()->Bool {
+    let float=m.Force{..m.force("float","buoyancy","raft"),at:r.point(0f64,-0.5f64,0f64),radius:0.5f64,magnitude:60f64};
+    let displacement=m.Force{..float,displacement:2f64};
+    let half=m.water("float",None,Some(1.75f64),Some(-1f64));
+    let full=m.water("float",Some(0.75f64),Some(0f64),Some(3f64));
+    return close(liftedSpeed(float,half),0.5f64) && close(liftedSpeed(displacement,half),-1f64) &&
+        close(liftedSpeed(displacement,full),2f64) && close(liftedSpeed(m.Force{..displacement,density:2f64},half),0f64) &&
+        close(liftedSpeed(float,m.water("float",None,None,None)),-1f64);
+}
+
+// pu41-world-contact-motion, a downward 10 m/s hit on the first span.
+fn test_swept_crate_hits_sloping_span_and_slides_with_the_measured_impulse()->Bool {
+    let source=archRig();
+    let rail=b.Body{..b.find(source.config.bodies,"rail"),fixed:true,velocity:r.zero()};
+    let cube=b.Body{..limb("cube",1f64),position:r.point(-1f64,4f64,0f64),velocity:r.point(0f64,-10f64,0f64)};
+    let scene=rig(m.Config{..m.settings([rail,cube]),gravity:r.zero(),drag:0f64,measure:true});
+    let q=state(m.step(scene,m.initial(scene),m.idle(),0.1f64));
+    let end=m.body(q,"cube");
+    return q.impacts.map(fn(v)=>v.a=="cube" && v.b=="rail" && v.partB==0 && close(v.at,0.85f64) &&
+        close(v.speed,8.94427190999916f64) && close(v.impulse.x,4f64) && close(v.impulse.y,-8f64))==[true] &&
+        g.dist(end.position,r.point(-1.06f64,3.12f64,0f64))<1e-8f64 &&
+        g.dist(end.velocity,r.point(-4f64,-2f64,0f64))<1e-8f64;
+}
+fn test_restore_rejects_bends_with_axial_displacement_and_missing_surface_payloads()->Bool {
+    let scene=archRig();
+    let start=m.initial(scene);
+    let bad=b.Bend{axis:0,offsets:[r.zero(),r.point(1f64,0f64,0f64),r.zero()]};
+    let body=b.Body{..m.body(start,"rail"),bend:Some(bad)};
+    let changed=m.State{..start,bodies:[body]};
+    let damaged=m.Saved{state:m.State{..start,atlas:[]},surfaces:boxpaint.Archive{faces:start.atlas.map(fn(q)=>boxpaint.mapping(q)),charts:[]}};
+    return length(start.atlas)==6 && m.restore(scene,changed).fold(fn(v)=>false,fn(e)=>true) &&
+        m.open(scene,damaged).fold(fn(v)=>false,fn(e)=>true);
+}

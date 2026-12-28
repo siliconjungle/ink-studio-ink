@@ -36,12 +36,12 @@ fn carry(n:m.FrozenNoise,t:Space)->m.FrozenNoise {
 }
 fn compose(src:m.Mapping,t:Space)->m.Mapping {
     return m.Mapping{center:src.center,forward:spatial.combine(t.forward,src.forward),back:spatial.combine(src.back,t.back),
-        scale:src.scale*t.scale,envelope:src.envelope*t.envelope,
+        scale:src.scale*t.scale,envelope:src.envelope*t.envelope,affine:src.affine||t.affine,
         frozen:src.frozen.fold(fn(n)=>Some(carry(n,t)),fn(u)=>None)};
 }
 fn mapping(p:s.Stamp,t:Space)->m.Mapping {
     let a=p.part.geometry;
-    let initial=m.Mapping{center:a.center,forward:t.forward,back:t.back,scale:t.scale,envelope:t.envelope,frozen:None};
+    let initial=m.Mapping{center:a.center,forward:t.forward,back:t.back,scale:t.scale,envelope:t.envelope,affine:t.affine,frozen:None};
     let combined=a.mapping.fold(fn(src)=>compose(src,t),fn(u)=>initial);
     if !t.affine||p.bump==0f64 {return combined;}
     let n=m.FrozenNoise{back:t.back,scale:t.scale,amplitude:p.bump,frequency:p.frequency};

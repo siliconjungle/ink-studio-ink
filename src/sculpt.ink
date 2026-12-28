@@ -4,6 +4,7 @@ import "rig.ink" as math;
 import "noise.ink" as noise;
 import "terrain.ink" as terrain;
 import "geometry_voxels.ink" as vox;
+import "sculpt_forms.ink" as forms;
 
 record Box { half: math.Point, rounding: f64, }
 record Lathe { height: f64, base: f64, slope: f64, }
@@ -25,6 +26,7 @@ record Segment {
 record Voxel { body:vox.Body, key:u32, seed:u32, batch:u32, last:Bool, }
 pub fn voxel(form:Form)->Option<Voxel> {
     return match form {
+        Form.Authored(x)=>None,
         Form.Voxels(v)=>Some(v),
         Form.Boxed(x)=>None,
         Form.Ellipsoid(x)=>None,
@@ -38,7 +40,22 @@ pub fn voxel(form:Form)->Option<Voxel> {
     };
 }
 
-enum Form { Boxed(Box), Ellipsoid(math.Point), Turned(Lathe), Tube(List<Segment>), Ring(Torus), TurnedFromTip(Lathe),
+fn authored(form:Form)->Option<forms.Form> {
+    return match form {
+        Form.Authored(x)=>Some(x),
+        Form.Voxels(v)=>None,
+        Form.Boxed(x)=>None,
+        Form.Ellipsoid(x)=>None,
+        Form.Turned(x)=>None,
+        Form.Tube(x)=>None,
+        Form.Ring(x)=>None,
+        Form.TurnedFromTip(x)=>None,
+        Form.TurnedPower(x)=>None,
+        Form.TurnedRipple(x)=>None,
+        Form.TurnedPowerRipple(x)=>None,
+    };
+}
+enum Form { Authored(forms.Form), Boxed(Box), Ellipsoid(math.Point), Turned(Lathe), Tube(List<Segment>), Ring(Torus), TurnedFromTip(Lathe),
     TurnedPower(PowerLathe), TurnedRipple(RippleLathe), TurnedPowerRipple(PowerRippleLathe), Voxels(Voxel), }
 
 // Keep transforms on the model so distance, source-local paint and the
@@ -46,7 +63,7 @@ enum Form { Boxed(Box), Ellipsoid(math.Point), Turned(Lathe), Tube(List<Segment>
 record FrozenNoise { back:math.Transform,scale:f64,amplitude:f64,frequency:f64, }
 record Mapping {
     center:math.Point, forward:math.Transform, back:math.Transform,
-    scale:f64, envelope:f64, frozen:Option<FrozenNoise>,
+    scale:f64, envelope:f64, affine:Bool, frozen:Option<FrozenNoise>,
 }
 record Model {
     mapping:Option<Mapping>,
@@ -243,6 +260,7 @@ pub fn solid_distance(model: Model, p: math.Point) -> f64 {
 }
 fn raw(model:Model,p:math.Point)->f64 {
     return match model.form {
+        Form.Authored(a) => forms.distance(a,model.center,model.frame,p),
         Form.Voxels(v) => vox.distance(vox.ask(v.body,local_point(model,p)),v.key),
         Form.Boxed(box) => box_distance(box, local_point(model, p)),
         Form.Ellipsoid(radii) => ellipsoid_distance(radii, local_point(model, p)),

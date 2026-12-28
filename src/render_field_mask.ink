@@ -29,12 +29,9 @@ fn valid(d:Definition)->Bool {
     return d.name!="" && d.channel!="" && d.hi>d.lo && is_finite(d.hi-d.lo) && d.mode<=2;
 }
 fn named(names:List<String>,channel:String)->Bool {return field.slot(names,channel)<length(names);}
-fn names(p:bank.Provider)->List<String> {
-    return match p {bank.Provider.Paint(f)=>f.layer.names,bank.Provider.Deposited(volume)=>volume.names,};
-}
 fn accepted(d:Definition,provider:Option<bank.Provider>,validateOnly:Bool)->Result<Reader,String> {
     if !valid(d) {return Err("Invalid projected field settings");}
-    if !provider.fold(fn(p)=>named(names(p),d.channel),fn(unit)=>validateOnly) {return Err("Unknown projected field or channel");}
+    if !provider.fold(fn(p)=>named(bank.channels(p),d.channel),fn(unit)=>validateOnly) {return Err("Unknown projected field or channel");}
     return Ok(Reader{settings:d,provider:provider,previous:None});
 }
 pub fn prepare(d:Definition,c:bank.Context,validateOnly:Bool)->Result<Reader,String> {

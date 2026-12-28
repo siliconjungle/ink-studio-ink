@@ -364,12 +364,14 @@ fn partDistance(part:Part,point:r.Point,fast:Bool)->f64 {
 // KIT.world.colliders.distance
 // Rest distance avoids internal segment caps. Outside, the precise query
 // still measures the closest point of the deformed surface.
-pub fn unbend(b:Bend,p:r.Point)->r.Point {
+fn offsetAt(b:Bend,p:r.Point)->r.Point {
     let u=r.sat(0.5f64+0.5f64*c.dim(p,b.axis)/c.dim(b.half,b.axis))*f64_from_u32(length(b.offsets)-1);
     let i=u32_from_f64(floor(u)).fold(fn(k)=>k,fn(e)=>0);
     let a=at(b.offsets,i);
-    return r.sub(p,g.mad(a,r.sub(at(b.offsets,i+1),a),u-floor(u)));
+    return g.mad(a,r.sub(at(b.offsets,i+1),a),u-floor(u));
 }
+pub fn bendPoint(b:Bend,p:r.Point)->r.Point {return r.add(p,offsetAt(b,p));}
+pub fn unbend(b:Bend,p:r.Point)->r.Point {return r.sub(p,offsetAt(b,p));}
 fn restGap(b:Bend,p:r.Point)->f64 {
     return c.box_distance(unbend(b,r.apply(r.transpose(b.rotation),r.sub(p,b.position))),b.half);
 }
@@ -426,12 +428,15 @@ fn section(b:Bend,base:Primitive,i:u32)->Primitive {
     let points=base.points.map(fn(p)=>bentPoint(b,p,i));
     return Primitive{..base,points:points,faces:base.faces.map(fn(f)=>bentFace(points,f))};
 }
+fn sections(b:Bend)->List<Primitive> {
+    let base=box(b.half);
+    return b.offsets.take(length(b.offsets)-1).map_indexed(fn(i)=>fn(p)=>section(b,base,i));
+}
 pub fn beam(id:String,material:String,b:Bend)->Result<Geometry,String> {
     if b.axis>2 || length(b.offsets)<2 || !(b.half.x>0f64 && b.half.y>0f64 && b.half.z>0f64) {
         return Err("Invalid bent box sections");
     }
-    let base=box(b.half);
-    let parts=b.offsets.take(length(b.offsets)-1).map_indexed(fn(i)=>fn(p)=>section(b,base,i));
+    let parts=sections(b);
     return Ok(Geometry{..identified(id,material,parts,b.position,b.rotation),bend:Some(b)});
 }
 

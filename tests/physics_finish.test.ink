@@ -48,3 +48,17 @@ fn test_material_schema_rejects_invalid_vectors_masks_and_additive_opacity()->Bo
         !accepts(s.paint("emission",r.point(65f64,0f64,0f64),b)) &&
         s.materialChannels(["rim","rim"]).fold(fn(a)=>false,fn(e)=>true);
 }
+
+fn checkRest()->Result<Bool,String> {
+    let p=s.plane("repair",r.zero(),r.point(0f64,1f64,0f64),r.point(0f64,0f64,1f64));
+    let rest=s.restProjection([s.Plane{..p,stamps:layers()}],["rim"],true)?;
+    let at=r.point(0.5f64,0.2f64,0.3f64);
+    let n=r.point(-1f64,0f64,0f64);
+    let hit=s.inspectChart(rest,"repair",at,n,false);
+    let read=s.inspectChart(rest,"repair",at,n,true);
+    return Ok(rest.hasOpacity && rest.hasNormal && rest.hasInkControls && rest.maskNames==["rim"] &&
+        hit.uv==s.uv(0.2f64,0.3f64) && hit.distance==0.5f64 && hit.facing== -1f64 && read.chart=="");
+}
+fn test_coordinate_only_inspection_retains_flags_and_bypasses_surface_eligibility()->Bool {
+    return checkRest().fold(fn(v)=>v,fn(e)=>false);
+}

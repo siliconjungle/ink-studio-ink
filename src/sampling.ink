@@ -2,6 +2,7 @@ module StudioSampling;
 
 import "rig.ink" as math;
 import "sculpt.ink" as sculpt;
+import "sculpt_forms.ink" as forms;
 import "geometry_voxel_samples.ink" as vox;
 
 record Circle { cosine: f64, sine: f64, }
@@ -304,6 +305,7 @@ pub fn model_candidates(model: sculpt.Model, spacing: f64) -> List<math.Point> {
 }
 fn candidates(model:sculpt.Model,spacing:f64)->List<math.Point> {
     return match model.form {
+        sculpt.Form.Authored(a) => forms.samples(a,model.center,model.frame,spacing),
         sculpt.Form.Voxels(v) => to_world(vox.points(v.body,v.key,spacing,v.seed),model.center,model.frame),
         sculpt.Form.Boxed(box) => to_world(boxed_points(box, spacing), model.center, model.frame),
         sculpt.Form.Ellipsoid(radii) => to_world(ellipsoid_points(radii, spacing), model.center, model.frame),

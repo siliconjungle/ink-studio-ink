@@ -45,9 +45,18 @@ pub fn empty()->State {
     return State{bodies:[],joints:[],impacts:[],limited:false,loads:[],tracks:[],events:[],queued:[],atlas:[]};
 }
 record Routed {entity:String,point:r.Point,force:r.Point,}
-record Reading {id:String,override:Bool,input:f64,sampled:Bool,wind:r.Point,depth:f64,density:f64,}
+record Reading {surface:Option<f64>,id:String,override:Bool,input:f64,sampled:Bool,wind:r.Point,depth:f64,density:f64,}
 pub fn reading(id:String)->Reading {
-    return Reading{id:id,override:false,input:0f64,sampled:false,wind:r.zero(),depth:0f64,density:1f64};
+    return Reading{surface:None,id:id,override:false,input:0f64,sampled:false,wind:r.zero(),depth:0f64,density:1f64};
+}
+// A numeric depth or depthAtPoint takes precedence over a sampled water
+// level. Resolve the latter only once the joint and bent mount are posed.
+pub fn water(id:String,depthAtPoint:Option<f64>,surface:Option<f64>,density:Option<f64>)->Reading {
+    let level:Option<f64>=if depthAtPoint==None {surface} else {None};
+    let depth=depthAtPoint.fold(fn(d)=>d,fn(u)=>0f64);
+    let valid=level.fold(fn(y)=>is_finite(y),fn(u)=>depthAtPoint!=None && is_finite(depth));
+    let rho=density.fold(fn(d)=>d,fn(u)=>1f64);
+    return Reading{..reading(id),sampled:valid,depth:if valid {depth} else {0f64},surface:level,density:rho};
 }
 record Input {drives:List<gear.Signal>,forces:List<Reading>,fields:List<group.Sheet>,routed:List<Routed>,}
 pub fn idle()->Input {return Input{drives:[],forces:[],fields:[],routed:[]};}
@@ -111,7 +120,7 @@ pub fn create(q:Config)->Result<Rig,String> {
     let plan=gear.compile(q.joints,q.bodies)?;
     let defs=coat.channels(q.channels)?;
     let atlas=paintInitial(q,defs)?;
-    let richer=local(q) || length(q.deformables)>0 || foldl(q.bodies,false,fn(b)=>fn(v)=>v || !b.simple);
+    let richer=local(q) || length(q.deformables)>0 || foldl(q.bodies,false,fn(b)=>fn(v)=>v || !b.simple || b.bend!=None);
     let continuous=q.mode=="continuous" || (q.mode=="auto" && (richer || q.measure || q.impacts));
     return Ok(Rig{config:q,plan:plan,defs:defs,atlas:atlas,continuous:continuous,advanced:continuous || richer});
 }
@@ -125,6 +134,7 @@ pub fn poses(s:State)->List<cloth.Pose> {
     return s.bodies.map(fn(b)=>cloth.Pose{entity:b.entity,socket:"",point:b.position,rotation:b.rotation});
 }
 fn obstruction(b:group.Body)->cloth.Obstacle {
+    if b.bend!=None {return cloth.solid(b.id,group.geometry(b));}
     if b.simple {return cloth.box(b.id,b.position,hull.half(b.parts),b.rotation);}
     let shape=b.parts.at_or(0,hull.empty());
     if length(b.parts)==1 && shape.radius>0f64 {
@@ -153,7 +163,7 @@ fn seat(b:group.Body,ray:c.Ray,part:u32)->c.Hit {
     return c.Hit{..c.absent(),hit:true,shape:b.id,entity:b.entity,material:b.material,index:part,normal:ray.normal,point:ray.point};
 }
 fn supportsBody(rows:List<c.Hit>,b:group.Body,p:r.Point,lo:f64,hi:f64,slope:f64)->List<c.Hit> {
-    if b.simple {
+    if b.simple && b.bend==None {
         let hit=column(b,p.x,p.z,lo,hi);
         return if hit.hit && hit.normal.y>slope {c.insert(rows,hit)} else {rows};
     }
@@ -195,11 +205,16 @@ pub fn stamp(rig:Rig,s:State,edit:boxpaint.Edit)->Result<State,String> {
     let note=Event{..event("surface-stamped",edit.body),face:edit.side,channel:edit.stamp.channel,chart:chart.id};
     return Ok(State{..s,atlas:atlas,queued:s.queued.concat([note])});
 }
+fn rescale(b:group.Body,q:group.Bend,half:r.Point)->group.Bend {
+    let ratio=c.dim(half,q.axis)/c.dim(hull.half(b.parts),q.axis);
+    return group.Bend{..q,offsets:q.offsets.map(fn(p)=>r.scale(p,ratio))};
+}
 pub fn reshape(s:State,key:String,half:r.Point)->Result<State,String> {
     let b=body(s,key);
     if !b.simple || !group.finite(half) || c.min3(half.x,half.y,half.z)<0.005f64 ||
         c.max3(half.x,half.y,half.z)>10000f64 {return Err("Invalid box dimensions");}
-    let next=group.Body{..b,parts:[hull.box(half)]};
+    let bend:Option<group.Bend>=b.bend.fold(fn(q)=>Some(rescale(b,q,half)),fn(u)=>None);
+    let next=group.Body{..b,parts:[hull.box(half)],bend:bend};
     let bodies=buffer(s.bodies).set(group.index(s.bodies,key),next).freeze();
     return Ok(State{..s,bodies:bodies,queued:s.queued.concat([event("body-reshaped",key)])});
 }
@@ -249,7 +264,10 @@ fn wheelSeat(rig:Rig,s:State,fields:List<group.Sheet>,point:r.Point,radius:f64,r
     }
     return result;
 }
-fn place(body:group.Body,local:r.Point)->r.Point {return r.add(body.position,r.apply(body.rotation,local));}
+fn place(body:group.Body,local:r.Point)->r.Point {
+    let p=group.bendOf(body).fold(fn(q)=>hull.bendPoint(q,local),fn(u)=>local);
+    return r.add(body.position,r.apply(body.rotation,p));
+}
 fn trackWheel(rig:Rig,s:State,previous:State,fields:List<group.Sheet>,field:c.Field,f:Force,rows:Buffer<Track>)->Buffer<Track> {
     if f.kind!="wheel" {return rows;}
     let b=body(s,f.body);
@@ -293,12 +311,14 @@ fn traction(rig:Rig,s:State,fields:List<group.Sheet>,f:Force,vector:r.Point,thro
     let amount=if mu>=0f64 {g.clamp(force,-limit,limit)} else {force};
     return applied(prev,body(s,b.root),p,r.scale(direction,amount),true,mu>=0f64,frame.up);
 }
-fn buoyancy(frame:c.Gravity,f:Force,q:Reading)->r.Point {
+fn buoyancy(frame:c.Gravity,f:Force,q:Reading,point:r.Point)->r.Point {
     if !q.sampled {return r.zero();}
     let rho=if f.density>=0f64 {f.density} else {q.density};
-    if rho<0f64 || !is_finite(rho) {return r.zero();}
+    if f.displacement>0f64 && (rho<0f64 || !is_finite(rho)) {return r.zero();}
+    let depth=q.surface.fold(fn(y)=>y-point.y,fn(u)=>q.depth);
+    if !is_finite(depth) {return r.zero();}
     let lift=if f.displacement>0f64 {rho*f.displacement*r.max(0f64,-r.dot(frame.acceleration,frame.up))} else {f.magnitude};
-    return r.scale(frame.up,lift*frame.buoyancy*r.sat(q.depth/f.radius));
+    return r.scale(frame.up,lift*frame.buoyancy*r.sat(depth/f.radius));
 }
 fn sail(b:group.Body,point:r.Point,axis:r.Point,q:Reading,amount:f64)->r.Point {
     if !q.sampled {return r.zero();}
@@ -314,7 +334,7 @@ fn drive(rig:Rig,s:State,input:Input,f:Force,b:group.Body,prev:Effort,frame:c.Gr
     let p=place(b,f.at);
     let amount=f.magnitude*throttle;
     let load=if f.kind=="sail" {sail(b,p,axis,q,amount)}
-        else {if f.kind=="buoyancy" {buoyancy(frame,f,q)} else {r.scale(axis,amount)}};
+        else {if f.kind=="buoyancy" {buoyancy(frame,f,q,p)} else {r.scale(axis,amount)}};
     return applied(prev,body(s,b.root),p,load,false,false,up());
 }
 fn entity(s:State,id:String)->group.Body {
@@ -504,6 +524,7 @@ pub fn step(rig:Rig,s:State,input:Input,dt:f64)->Result<State,String> {
 
 fn intactBody(original:group.Body,b:group.Body)->Bool {
     if !group.valid(b) || original.id!=b.id || original.simple!=b.simple || original.entity!=b.entity {return false;}
+    if b.bend!=None && original.bend==None {return false;}
     if !b.simple {return b.parts==original.parts;}
     let half=hull.half(b.parts);
     return c.min3(half.x,half.y,half.z)>0f64 && b.parts==[hull.box(half)];
@@ -544,7 +565,7 @@ pub fn distance(b:group.Body,p:r.Point)->f64 {
     return cloth.gap(obstruction(b),p);
 }
 pub fn column(b:group.Body,x:f64,z:f64,lo:f64,hi:f64)->c.Hit {
-    if b.simple {
+    if b.simple && b.bend==None {
         let ray=c.box_column(b.rotation,b.position,hull.half(b.parts),r.point(x,hi,z),lo);
         return if ray.hit {seat(b,ray,0)} else {c.absent()};
     }
@@ -571,9 +592,9 @@ pub fn raycast(s:State,origin:r.Point,direction:r.Point,span:f64,exclude:List<St
 
 fn magnitude(p:r.Point)->f64 {return r.max(g.abs(p.x),r.max(g.abs(p.y),g.abs(p.z)));}
 fn region(b:group.Body)->Option<hull.Bounds> {
-    let bounds=hull.envelope(b.parts,b.position,b.rotation).bounds;
+    let bounds=group.envelope(b).bounds;
     if !is_finite(magnitude(bounds.low)) || !is_finite(magnitude(bounds.high)) {return None;}
-    if !b.simple {return Some(bounds);}
+    if !b.simple || b.bend!=None {return Some(bounds);}
     let matrix=r.multiply(b.rotation,r.transpose(b.rotation));
     let id=r.identity();
     let xy=r.max(magnitude(r.sub(matrix.x,id.x)),magnitude(r.sub(matrix.y,id.y)));
@@ -586,7 +607,7 @@ fn region(b:group.Body)->Option<hull.Bounds> {
 }
 fn sameShape(a:group.Body,b:group.Body)->Bool {
     return a.id==b.id && a.entity==b.entity && a.position==b.position && a.rotation==b.rotation &&
-        a.simple==b.simple && a.parts==b.parts;
+        a.simple==b.simple && a.parts==b.parts && a.bend==b.bend;
 }
 pub fn changedBounds(before:State,after:State)->Option<List<hull.Bounds>> {
     let keys=before.bodies.map(fn(b)=>b.id);
@@ -616,4 +637,31 @@ pub fn materialAt(s:State,id:String,p:r.Point,n:r.Point,base:boxpaint.Material,p
     if b.id=="" {return Err("Unknown mechanical body");}
     if boxpaint.find(s.atlas,id,"+x").body=="" {return Ok(base);}
     return boxpaint.materialSampler(s.atlas,id,boxpaint.frameNormal(b,p,n),base,palette);
+}
+
+// The retained form carries one payload per storage key. Rest addresses
+// stay on the face, including faces whose original body has been pruned.
+record Saved {state:State,surfaces:boxpaint.Archive,}
+pub fn retain(rig:Rig,s:State)->Result<Saved,String> {
+    let surfaces=boxpaint.retain(s.atlas,s.bodies,rig.defs)?;
+    return Ok(Saved{state:State{..s,atlas:[]},surfaces:surfaces});
+}
+pub fn open(rig:Rig,q:Saved)->Result<State,String> {
+    if length(q.state.atlas)!=0 {return Err("Duplicate saved surface atlas");}
+    let atlas=boxpaint.open(q.surfaces,q.state.bodies,rig.defs)?;
+    return restore(rig,State{..q.state,atlas:atlas});
+}
+// pu4 readSurface supports an explicit body or a target entity. An
+// authored UV overrides the world point and requires an explicit face.
+pub fn surfaceState(s:State,key:String,byEntity:Bool,face:String,uv:Option<coat.UV>,point:Option<r.Point>)->Result<boxpaint.Reading,String> {
+    let b=if byEntity {entity(s,key)} else {body(s,key)};
+    if b.id=="" || !b.simple {return Err("Body has no box surface");}
+    if face!="" && !boxpaint.isFace(face) {return Err("Unknown body surface face");}
+    if uv!=None {
+        let p=boxpaint.Location{face:face,uv:uv.fold(fn(q)=>q,fn(u)=>coat.uv(0f64,0f64))};
+        return boxpaint.sample(s.atlas,b.id,p);
+    }
+    if point==None {return Err("Expected a face and UV or a world point");}
+    let at=point.fold(fn(q)=>q,fn(u)=>r.zero());
+    return boxpaint.sample(s.atlas,b.id,boxpaint.frame(b,at,face));
 }

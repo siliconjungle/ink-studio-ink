@@ -54,7 +54,7 @@ fn codeUnits(b:u32)->u32 {
     return if b>=240 {2} else {1};
 }
 fn units(s:String)->u32 {
-    return repeat_until(string_byte_len(s),0,fn(n)=>n>200,fn(i)=>fn(n)=>n+codeUnits(byte(s,i)));
+    return repeat_until(string_byte_len(s),0,fn(n)=>n>256,fn(i)=>fn(n)=>n+codeUnits(byte(s,i)));
 }
 fn validName(name:String)->Bool {
     return name!="" && name!="__proto__" && name!="constructor" && name!="prototype" && units(name)<=200;
@@ -124,7 +124,10 @@ pub fn materialChannels(names:List<String>)->Result<List<Channel>,String> {
 // Retained tips hold the already rotated, scaled and tinted raster. A
 // separate adapter accepts the Studio pixel brush and supplies this data.
 record Tip {ids:List<String>,left:i32,top:i32,width:u32,height:u32,cost:u32,slots:List<i32>,palette:List<r.Point>,}
+record Placement {at:r.Point,direction:Option<r.Point>,}
+record RasterAxes {x:r.Point,y:r.Point,}
 record Brush {
+    rest:Option<Placement>,
     kind:String,bounds:Rect,rows:List<String>,points:List<UV>,width:f64,softness:f64,
     tip:Tip,center:UV,pixel:UV,
 }
@@ -134,7 +137,7 @@ record Stamp {
 }
 pub fn emptyTip()->Tip {return Tip{ids:[],left:0,top:0,width:0,height:0,cost:0,slots:[],palette:[]};}
 pub fn rectangle(b:Rect)->Brush {
-    return Brush{kind:"rect",bounds:b,rows:[],points:[],width:0f64,softness:0f64,
+    return Brush{rest:None,kind:"rect",bounds:b,rows:[],points:[],width:0f64,softness:0f64,
         tip:emptyTip(),center:uv(0f64,0f64),pixel:uv(1f64,1f64)};
 }
 pub fn bitmap(b:Rect,rows:List<String>)->Brush {return Brush{..rectangle(b),kind:"bitmap",rows:rows};}
@@ -143,6 +146,9 @@ pub fn stroke(points:List<UV>,width:f64,softness:f64)->Brush {
 }
 pub fn retained(tip:Tip,at:UV,pixel:UV)->Brush {
     return Brush{..rectangle(full()),kind:"retained",tip:tip,center:at,pixel:pixel};
+}
+pub fn restBrush(tip:Tip,at:r.Point,direction:Option<r.Point>,pixel:UV)->Brush {
+    return Brush{..retained(tip,uv(0f64,0f64),pixel),rest:Some(Placement{at:at,direction:direction})};
 }
 pub fn scalar(channel:String,amount:f64,brush:Brush)->Stamp {
     return Stamp{swatch:"",channel:channel,mode:"set",strength:1f64,scalar:amount,color:r.zero(),colored:false,fromTip:false,
@@ -177,7 +183,11 @@ fn validTip(t:Tip)->Bool {
     return valid && ink && foldl(t.palette,true,fn(p)=>fn(ok)=>ok && validRgb(p));
 }
 fn validBrush(b:Brush)->Bool {
-    if b.kind=="retained" {return isUv(b.center) && isUv(b.pixel) && b.pixel.u>=1e-8f64 && b.pixel.v>=1e-8f64 && validTip(b.tip);}
+    if b.kind=="retained" {
+        let limitSize=if b.rest==None {1f64} else {1000f64};
+        return isUv(b.center) && b.pixel.u<=limitSize && b.pixel.v<=limitSize && b.pixel.u>=1e-8f64 && b.pixel.v>=1e-8f64 && validTip(b.tip);
+    }
+    if b.rest!=None {return false;}
     if b.kind=="stroke" {
         return length(b.points)>0 && length(b.points)<=8192 && b.width>0f64 && b.width<=128f64 &&
             b.softness>=0f64 && b.softness<=32f64 && foldl(b.points,true,fn(p)=>fn(ok)=>ok && isUv(p));
@@ -233,14 +243,15 @@ pub fn chart(id:String,size:UV,defs:List<Channel>,stamps:List<Stamp>)->Chart {
     return Chart{id:id,size:size,defs:defs,stamps:stamps};
 }
 pub fn blank()->Chart {return chart("",uv(0f64,0f64),[],[]);}
-fn ready(c:Chart)->Bool {
-    if c.id=="" || string_byte_len(c.id)>256 || c.size.u<=0f64 || c.size.v<=0f64 ||
+fn ready(c:Chart)->Bool {return readyFor(c,false);}
+fn readyFor(c:Chart,rest:Bool)->Bool {
+    if c.id=="" || units(c.id)>256 || c.size.u<=0f64 || c.size.v<=0f64 ||
         !(c.size.u<=5e5f64 && c.size.v<=5e5f64) || length(c.stamps)>256 {return false;}
     var points:u32=0;
     var pixels:u32=0;
     var valid:Bool=true;
     for s in c.stamps {
-        if !validStamp(named(c.defs,s.channel),s) {valid=false;}
+        if (!rest && s.brush.rest!=None) || !validStamp(named(c.defs,s.channel),s) {valid=false;}
         if length(s.brush.points)>8192 || s.brush.tip.cost>262144 {valid=false;}
         else {
             points=points+length(s.brush.points);
@@ -255,7 +266,7 @@ pub fn append(c:Chart,s:Stamp)->Result<Chart,String> {
     return Ok(next);
 }
 
-record Layer {stamp:Stamp,bounds:UV,brush:List<masks.Brush>,slot:u32,}
+record Layer {axes:Option<RasterAxes>,stamp:Stamp,bounds:UV,brush:List<masks.Brush>,slot:u32,}
 record Sampler {id:String,defs:List<Channel>,layers:List<Layer>,}
 fn slot(defs:List<Channel>,id:String)->u32 {
     return repeat_until(length(defs),0,fn(i)=>defs.at_or(i,color("")).id==id,fn(k)=>fn(i)=>i+1);
@@ -264,11 +275,11 @@ fn layer(c:Chart,raw:Stamp)->Layer {
     let s=valueOf(named(c.defs,raw.channel),raw).fold(fn(q)=>q,fn(err)=>raw);
     let span=size(s.window,c.size);
     let i=slot(c.defs,s.channel);
-    if s.brush.kind!="stroke" {return Layer{stamp:s,bounds:span,brush:[],slot:i};}
+    if s.brush.kind!="stroke" {return Layer{axes:None,stamp:s,bounds:span,brush:[],slot:i};}
     let b=s.brush;
     let discs=b.points.map(fn(p)=>masks.Disc{x:p.u*span.u,y:p.v*span.v,radius:b.width*0.5f64});
     let path=masks.brush(discs,b.softness,0f64,true);
-    return Layer{stamp:s,bounds:span,brush:[path],slot:i};
+    return Layer{axes:None,stamp:s,bounds:span,brush:[path],slot:i};
 }
 // KIT.procedural.surfaceState.prepare
 pub fn prepare(c:Chart)->Result<Sampler,String> {
@@ -289,10 +300,16 @@ fn mask(layer:Layer,p:UV)->f64 {
     let row=b.rows.at_or(atPixel(q.v,length(b.rows),true),"");
     return if byte(row,atPixel(q.u,string_byte_len(row),false))==35 {1f64} else {0f64};
 }
-fn slotAt(b:Brush,p:UV)->i32 {
+fn offset(axes:RasterAxes,p:UV)->UV {
+    let x=axes.x;
+    let y=axes.y;
+    return uv(x.x*p.u+x.y*p.v-x.z,y.z-y.x*p.u-y.y*p.v);
+}
+fn slotAt(b:Brush,p:UV,axes:Option<RasterAxes>)->i32 {
+    let delta=axes.fold(fn(a)=>offset(a,p),fn(u)=>uv(p.u-b.center.u,b.center.v-p.v));
     let t=b.tip;
-    let u=floor((p.u-b.center.u)/b.pixel.u+0.5f64)-f64_from_i32(t.left);
-    let v=floor((b.center.v-p.v)/b.pixel.v+0.5f64)-f64_from_i32(t.top);
+    let u=floor(delta.u/b.pixel.u+0.5f64)-f64_from_i32(t.left);
+    let v=floor(delta.v/b.pixel.v+0.5f64)-f64_from_i32(t.top);
     if u<0f64 || v<0f64 || u>=f64_from_u32(t.width) || v>=f64_from_u32(t.height) {return -1;}
     return t.slots.at_or(g.unsigned(v)*t.width+g.unsigned(u),-1);
 }
@@ -323,7 +340,7 @@ fn overlay(prev:Value,d:Channel,l:Layer,p:UV,distance:f64,facing:f64)->Value {
     if !inside(p,s.window) || !inside(p,s.clip) || (s.frontOnly && facing<=0f64) {return prev;}
     if s.maxDepth>0f64 && distance>s.maxDepth+1e-8f64 {return prev;}
     if s.brush.kind=="retained" {
-        let cell=slotAt(s.brush,p);
+        let cell=slotAt(s.brush,p,l.axes);
         if cell<0 {return prev;}
         let ink=if s.fromTip {s.brush.tip.palette.at_or(g.unsigned(f64_from_i32(cell)),r.zero())} else {s.color};
         let id=if s.fromTip {s.brush.tip.ids.at_or(g.unsigned(f64_from_i32(cell)),"")} else {s.swatch};
@@ -443,8 +460,38 @@ pub fn plane(id:String,origin:r.Point,u:r.Point,v:r.Point)->Plane {
     return Plane{id:id,origin:origin,u:u,v:v,depth:0.035f64,minFacing:0.5f64,twoSided:false,padding:None,stamps:[]};
 }
 fn finiteVector(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
+fn rowAxis(p:Plane,delta:r.Point,axis:r.Point)->r.Point {
+    return r.point(r.dot(p.u,axis),r.dot(p.v,axis),r.dot(delta,axis));
+}
+fn onPlane(p:Plane,delta:r.Point,n:r.Point,area:f64)->Bool {
+    let u=r.dot(r.cross(delta,p.v),n)/area;
+    let v=r.dot(r.cross(p.u,delta),n)/area;
+    return g.abs(r.dot(delta,n))<=p.depth && u>= -1e-8f64 && u<=1.00000001f64 && v>= -1e-8f64 && v<=1.00000001f64;
+}
+// Convert a physical tip into two affine rows once. UV offsets alone
+// cannot represent a rotated tip on a skewed rest plane.
+fn rasterAxes(p:Plane,placement:Placement)->Option<RasterAxes> {
+    let cross=r.cross(p.u,p.v);
+    let n=g.norm(cross,r.zero());
+    let delta=r.sub(placement.at,p.origin);
+    let axis=placement.direction.fold(fn(v)=>v,fn(u)=>p.u);
+    let planar=g.mad(axis,n,-r.dot(axis,n));
+    if !onPlane(p,delta,n,g.len(cross)) || !finiteVector(planar) || !(g.len(planar)>1e-8f64) {return None;}
+    let right=g.norm(planar,r.zero());
+    return Some(RasterAxes{x:rowAxis(p,delta,right),y:rowAxis(p,delta,r.cross(n,right))});
+}
+fn restLayer(c:Chart,p:Plane,s:Stamp)->Layer {
+    let axes:Option<RasterAxes>=s.brush.rest.fold(fn(v)=>rasterAxes(p,v),fn(u)=>None);
+    return Layer{..layer(c,s),axes:axes};
+}
 pub fn restSampler(p:Plane,defs:List<Channel>)->Result<Sampler,String> {
-    return prepare(chart(p.id,uv(g.len(p.u),g.len(p.v)),defs,p.stamps));
+    let c=chart(p.id,uv(g.len(p.u),g.len(p.v)),defs,p.stamps);
+    if !readyFor(c,true) {return Err("Invalid rest surface chart");}
+    let layers=c.stamps.map(fn(s)=>restLayer(c,p,s));
+    if !foldl(layers,true,fn(l)=>fn(v)=>v && (l.stamp.brush.rest==None || l.axes!=None)) {
+        return Err("A rest brush needs an anchor on the chart and a tangential direction");
+    }
+    return Ok(Sampler{id:c.id,defs:c.defs,layers:layers});
 }
 fn projector(p:Plane,defs:List<Channel>,coordinatesOnly:Bool)->Result<Projector,String> {
     if !validName(p.id) || !finiteVector(p.origin) || !finiteVector(p.u) || !finiteVector(p.v) ||
@@ -546,4 +593,24 @@ pub fn appearance(base:Finish,original:Model,palette:List<r.Point>,rows:List<Pro
 pub fn bind(base:Finish,original:Model,palette:List<r.Point>,rows:List<Projector>,point:r.Point)->Appearance {
     let s=projected(rows,point,original.normal);
     return appearance(base,original,palette,rows,s);
+}
+
+// pa9.projection exposes authored chart metadata even when baking only
+// coordinate correspondence. Inspection ignores depth and facing. The
+// chart reader and the normal sampler both enforce them.
+record Rest {
+    rows:List<Projector>,maskNames:List<String>,hasOpacity:Bool,hasNormal:Bool,hasInkControls:Bool,
+}
+fn containsChannel(planes:List<Plane>,name:String)->Bool {
+    return foldl(planes,false,fn(p)=>fn(found)=>found || foldl(p.stamps,false,fn(s)=>fn(v)=>v || s.channel==name));
+}
+pub fn restProjection(planes:List<Plane>,names:List<String>,coordinatesOnly:Bool)->Result<Rest,String> {
+    let defs=materialChannels(names)?;
+    let rows=projection(planes,defs,coordinatesOnly)?;
+    let ink=foldl(["shadow-band","hatch","outline","light-spill"],false,fn(id)=>fn(v)=>v || containsChannel(planes,id));
+    return Ok(Rest{rows:rows,maskNames:names,hasOpacity:containsChannel(planes,"opacity"),
+        hasNormal:containsChannel(planes,"normal"),hasInkControls:ink});
+}
+pub fn inspectChart(rest:Rest,id:String,p:r.Point,n:r.Point,eligible:Bool)->Match {
+    return foldl(rest.rows,unmatched(),fn(q)=>fn(old)=>if q.plane.id==id {inspect(q,p,n,eligible)} else {old});
 }

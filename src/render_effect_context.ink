@@ -24,6 +24,9 @@ enum Channel {Stamped(Plane),Density(Volume),}
 record Bound {next:Context,channel:Channel,revision:u32,reused:Bool,}
 record Ready {provider:Provider,channel:Channel,revision:u32,reused:Bool,}
 
+pub fn channels(p:Provider)->List<String> {
+    return match p {Provider.Paint(f)=>f.layer.names,Provider.Deposited(volume)=>volume.names,};
+}
 pub fn paint(name:String,f:field.Field)->Entry {return Entry{name:name,provider:Provider.Paint(f)};}
 pub fn context(entries:List<Entry>,grade:Option<spatial.Grade>)->Result<Context,String> {
     if length(entries)>24 {return Err("Expected at most 24 surface fields");}

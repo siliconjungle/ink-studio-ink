@@ -74,9 +74,68 @@ fn test_capture_preserves_split_chart_but_applies_authored_material_in_asset_spa
     return patch.fold(fn(v)=>!v.captured && v.id=="bark" && v.appearance.swatch=="sky",fn(e)=>false) &&
         bare.fold(fn(v)=>v.captured && v.fresh && v.id=="pine" && v.appearance.finish.indices==[2,9],fn(e)=>false);
 }
-fn test_capture_rejects_reserved_saved_chart_names()->Bool {
+fn test_capture_validates_world_names_separately_from_channel_names()->Bool {
     let a=half("a",-0.5f64);
     let atlas=paint.init(a,s.defaults(),paint.plain(),[]).fold(fn(v)=>v,fn(e)=>[]);
-    let bad=atlas.map(fn(f)=>paint.Face{..f,chart:s.Chart{..f.chart,id:"__proto__"}});
+    let bad=atlas.map(fn(f)=>paint.Face{..f,chart:s.Chart{..f.chart,id:" 　"}});
+    let named=atlas.map(fn(f)=>paint.Face{..f,chart:s.Chart{..f.chart,id:"__proto__"}});
+    if !paint.valid(named,[a],s.defaults()) || s.validName("__proto__") {return false;}
     return length(atlas)==6 && !paint.valid(bad,[a],s.defaults()) && paint.captured(a,bad,[]).fold(fn(v)=>false,fn(e)=>true);
+}
+
+fn nestedArchive()->Result<paint.Archive,String> {
+    let a=half("a",-0.5f64);
+    let b=half("b",0.5f64);
+    let c=half("c",-0.75f64);
+    let atlas=split(a,b)?;
+    let saved=paint.retain(atlas,[a,b],s.defaults())?;
+    if length(saved.charts)!=9 {return Err("Expected six rest charts, two fresh and one private");}
+    let opened=paint.open(saved,[a,b],s.defaults())?;
+    let more=paint.fragment(opened,"a",c,0,0,2)?;
+    let changed=paint.apply(more,a,s.defaults(),rain("a",0.5f64))?;
+    return paint.retain(changed,[a,b,c],s.defaults());
+}
+fn reopen(saved:paint.Archive)->Result<List<paint.Face>,String> {
+    return paint.open(saved,[half("a",-0.5f64),half("b",0.5f64),half("c",-0.75f64)],s.defaults());
+}
+fn restored()->Result<Bool,String> {
+    let saved=nestedArchive()?;
+    let atlas=reopen(saved)?;
+    let first=paint.find(atlas,"a","+y");
+    let splitAgain=paint.find(atlas,"c","+y");
+    return Ok(length(saved.charts)==11 && first.stateChart=="a/+y~1" && splitAgain.stateChart=="a/+y" &&
+        first.chart.id=="plank/+y" && splitAgain.chart.id==first.chart.id &&
+        roof(atlas,"a",0.25f64,0.5f64) && roof(atlas,"c",0.125f64,0f64) && roof(atlas,"b",0.75f64,1f64));
+}
+fn test_nested_edit_forks_shared_storage_preserving_rest_ids_and_windows()->Bool {
+    return restored().fold(fn(v)=>v,fn(e)=>false);
+}
+fn rejects(saved:paint.Archive)->Bool {return reopen(saved).fold(fn(v)=>false,fn(e)=>true);}
+fn corrupt()->Result<Bool,String> {
+    let saved=nestedArchive()?;
+    let rows=saved.charts;
+    let lost=rows.filter(fn(q)=>q.id!="a/+y");
+    let bad=rows.map(fn(q)=>if q.id=="a/+y" {paint.Stored{..q,size:s.uv(1f64,0f64)}} else {q});
+    let faces=saved.faces.map(fn(q)=>if q.body=="a" {paint.Mapping{..q,side:"+y"}} else {q});
+    return Ok(rejects(paint.Archive{..saved,charts:lost}) && rejects(paint.Archive{..saved,charts:bad}) &&
+        rejects(paint.Archive{..saved,charts:rows.concat(rows.take(1))}) && rejects(paint.Archive{..saved,faces:faces}));
+}
+fn test_open_rejects_dangling_state_chart_zero_size_duplicate_and_missing_face()->Bool {
+    return corrupt().fold(fn(v)=>v,fn(e)=>false);
+}
+
+fn captureAgain()->Result<Bool,String> {
+    let saved=nestedArchive()?;
+    let atlas=reopen(saved)?;
+    let child=half("c",-0.75f64);
+    let retained=paint.retain(paint.prune(atlas,[child]),[child],s.defaults())?;
+    let asset=half("rail",2f64);
+    let capture=paint.openCaptured(asset,retained,[])?;
+    let at=paint.frameNormal(capture.body,r.point(2f64,2.5f64,0f64),r.point(0f64,1f64,0f64));
+    let roof=paint.sample(capture.atlas,"rail",at)?;
+    return Ok(roof.sample.chart=="plank/+y" && roof.sample.uv==s.uv(0.125f64,0.5f64) &&
+        s.get(roof.sample,"wetness").scalar==0f64 && paint.stateId(paint.find(capture.atlas,"rail","+y"))=="a/+y");
+}
+fn test_reopen_capture_in_asset_space_preserves_private_chart_and_parent_address()->Bool {
+    return captureAgain().fold(fn(v)=>v,fn(e)=>false);
 }

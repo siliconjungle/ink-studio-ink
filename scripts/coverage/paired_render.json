@@ -163,6 +163,33 @@
       "excerpt": "hit.rgb==Some(r.point(170f64/255f64,187f64/255f64,238f64/255f64))",
       "overlap": "Both use the rim material, grazing threshold 0.5, minimum luminance 0.45, eye [0,0,4] and seed 13 and compare all projected RGB components.",
       "residual": "The Ink fixture retains all 1977 candidate bindings and the one selected position, normal and visibility from the original ball. It does not rebake the full sculpt or compare other sphere samples."
+    },
+    {
+      "id": "tests/projected-effects.test.js:50:1",
+      "title": "projected raster frames and registered shaders compose with alpha, ink and local colors",
+      "assertion": "assert.deepEqual(next.slice(0, 5), [0, 1, 34 / 255, 0.5, 1])",
+      "candidate": "tests/render_effect_live.test.ink:test_the_next_frame_changes_rgb_and_coverage_without_losing_the_ink",
+      "excerpt": "values(0.6f64)==[0f64,1f64,34f64/255f64,0.5f64,1f64]",
+      "overlap": "Both shade position [0.4,0,0.4] at t=0.6 after the two-frame 2 fps raster. The registered fade sees the preceding RGB and writes zero color amount and half coverage. Both compare RGB, opacity and ink together.",
+      "residual": "This assertion does not check the first frame, the local output palette or unknown shader rejection."
+    },
+    {
+      "id": "tests/projected-effects.test.js:240:1",
+      "title": "indexed rasters step independent groups, preserve fixed slots and seek in either direction",
+      "assertion": "assert.deepEqual(sample(.5, 1).slice(0, 3), [0, 1, 0])",
+      "candidate": "tests/render_effect_palette_path.test.ink:test_indexed_field_steps_from_red_to_green_and_keeps_fixed_red_distinct",
+      "excerpt": "rgb(0.5f64,1f64)==r.point(0f64,1f64,0f64)",
+      "overlap": "The projected indexed raster uses identical slots, primary palette role, forward and reverse cycle definitions, gray base and RGB palette. Both compare the first forward transition at x=0.5 and t=1.",
+      "residual": "This assertion covers one group at the first transition. It does not verify reverse, negative or decimal timing, palette wrapping or cycle error paths."
+    },
+    {
+      "id": "tests/field-bands.test.js:11:1",
+      "title": "projected field bands share exact stops and declare a bright inside edge",
+      "assertion": "assert.deepEqual(read(.2)[5],[[1,0,0],[0,1,0],[0,0,1],[1,1,1]])",
+      "candidate": "tests/render_effect_palette_path.test.ink:test_field_palette_includes_the_inside_edge_after_the_color_bands",
+      "excerpt": "palette==[r.point(1f64,0f64,0f64),r.point(0f64,1f64,0f64),r.point(0f64,0f64,1f64),r.point(1f64,1f64,1f64)]",
+      "overlap": "Both probe dye=x+t at x=0.2, t=0 on the same projected field and compare the ordered palette of red, green, blue and the white inside edge.",
+      "residual": "The declaration order and colors are compared here. Separate checks exercise thresholds and authoring errors."
     }
   ]
 }

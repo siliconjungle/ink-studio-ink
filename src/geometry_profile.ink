@@ -407,3 +407,86 @@ pub fn polySamples(polyhedron:Poly,res:f64)->List<r.Point> {
     }
     return out.freeze();
 }
+
+// kv-form convex clips an oversized square on each plane. Unlike poly,
+// these faces use their clipped lower corner as the sampling origin.
+record Patch {n:r.Point,u:r.Point,v:r.Point,o:r.Point,vertices:List<r.Point>,}
+record Hull {planes:List<Plane>,patches:List<Patch>,radius:f64,}
+fn direction(n:r.Point)->r.Point {
+    let size=m.len(n);
+    return if size>0f64 {m.divide(n,size)} else {n};
+}
+fn sliceFace(vertices:List<r.Point>,plane:Plane)->List<r.Point> {
+    let n=direction(plane.n);
+    var out:Buffer<r.Point>=Buffer.empty();
+    var i:u32=0;
+    for a in vertices {
+        i=i+1;
+        let b=vertices.at_or(i,vertices.at_or(0,r.zero()));
+        let sa=r.dot(n,a)-plane.d;
+        let sb=r.dot(n,b)-plane.d;
+        if sa<=0f64 {out=out.push(a);}
+        if (sa<=0f64)!=(sb<=0f64) {out=out.push(m.lerp(a,b,sa/(sa-sb)));}
+    }
+    return out.freeze();
+}
+fn patch(f:Plane,i:u32,planes:List<Plane>,big:f64)->Patch {
+    let n=direction(f.n);
+    let up=if m.abs(n.y)<0.9f64 {r.point(0f64,1f64,0f64)} else {r.point(1f64,0f64,0f64)};
+    let u=direction(r.cross(up,n));
+    let v=r.cross(n,u);
+    let o=r.scale(n,f.d);
+    let a=m.mad(o,u,-big);
+    let b=m.mad(o,u,big);
+    var poly:List<r.Point>=[m.mad(a,v,-big),m.mad(b,v,-big),m.mad(b,v,big),m.mad(a,v,big)];
+    var j:u32=0;
+    for plane in planes {
+        if i!=j && length(poly)>0 {poly=sliceFace(poly,plane);}
+        j=j+1;
+    }
+    return Patch{n:n,u:u,v:v,o:o,vertices:poly};
+}
+pub fn hull(input:List<Plane>)->Hull {
+    let planes=input.map(fn(p)=>Plane{..p,n:direction(p.n)});
+    let big=foldl(planes,0f64,fn(p)=>fn(far)=>r.max(far,m.abs(p.d)))*4f64+1f64;
+    let patches=planes.map_indexed(fn(i)=>fn(p)=>patch(p,i,planes,big)).filter(fn(f)=>length(f.vertices)>=3);
+    var radius:f64=0f64;
+    for f in patches {
+        for q in f.vertices {radius=r.max(radius,m.len(q));}
+    }
+    return Hull{planes:planes,patches:patches,radius:radius+0.02f64};
+}
+fn limits(face:Patch)->Span {
+    var lo:UV=uv(1e9f64,1e9f64);
+    var hi:UV=uv(-1e9f64,-1e9f64);
+    for q in face.vertices {
+        let x=r.dot(face.u,q);
+        let y=r.dot(face.v,q);
+        lo=uv(r.min(lo.x,x),r.min(lo.y,y));
+        hi=uv(r.max(hi.x,x),r.max(hi.y,y));
+    }
+    return Span{lo:lo,hi:hi};
+}
+fn patchSamples(face:Patch,planes:List<Plane>,res:f64)->List<r.Point> {
+    let span=limits(face);
+    let o=r.scale(face.n,r.dot(face.n,face.o));
+    var row:u32=0;
+    var out:Buffer<r.Point>=Buffer.empty();
+    for y in lattice(span.lo.y,span.hi.y+res*0.5f64,res*0.87f64) {
+        let start=span.lo.x+f64_from_u32(row&1)*res*0.5f64;
+        for x in lattice(start,span.hi.x+res*0.5f64,res) {
+            let q=m.mad(m.mad(o,face.u,x),face.v,y);
+            if convex(planes,q,r.zero(),0f64)<=res*0.35f64 {out=out.push(q);}
+        }
+        row=row+1;
+    }
+    return out.freeze();
+}
+pub fn hullSamples(body:Hull,res:f64)->List<r.Point> {
+    if res<=0f64 {return [];}
+    var out:Buffer<r.Point>=Buffer.empty();
+    for f in body.patches {
+        for point in patchSamples(f,body.planes,res) {out=out.push(point);}
+    }
+    return out.freeze();
+}

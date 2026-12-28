@@ -95,40 +95,59 @@ fn kind(m:List<j.Member>,p:look.Palette,steps:f64)->Result<Kind,String> {
     if name=="diffuse" {return diffuse(m,p,steps);}
     return Err("Expected a projected, tint or diffuse surface layer or a supplied shader");
 }
-fn append(prior:List<Layer>,raw:j.Json,p:look.Palette,steps:f64)->Result<List<Layer>,String> {
+// Surface order, local color roles, visibility and material/lit separation
+// are shared by the static path and by registered projected programs.
+record Job {fields:List<j.Member>,strength:f64,material:Bool,}
+record Recipe {surface:Material,palette:look.Palette,steps:f64,jobs:List<Job>,}
+fn append(prior:List<Job>,raw:j.Json)->Result<List<Job>,String> {
     if raw==j.null() || raw==j.boolean(false) || look.isDirectionalLayer(raw) {return Ok(prior);}
     let fields=v.fields(raw);
     let strength=look.value(fields,"strength",1f64);
     if strength==0f64 {return Ok(prior);}
     let stage=j.lookup(fields,"stage").fold(fn(a)=>v.text(a),fn(unit)=>"lit");
     if !is_finite(strength) || (stage!="material" && stage!="lit") {return Err("Invalid surface strength or paint stage");}
-    let rule=kind(fields,p,steps)?;
-    return Ok(prior.concat([Layer{kind:rule,strength:display.clamp(strength),material:stage=="material"}]));
+    return Ok(prior.concat([Job{fields:fields,strength:display.clamp(strength),material:stage=="material"}]));
 }
-fn layers(fields:List<j.Member>,p:look.Palette)->Result<List<Layer>,String> {
+fn layers(fields:List<j.Member>,steps:f64)->Result<List<Job>,String> {
     if !look.disabled(fields,"normal") || !look.disabled(fields,"rainRipple") {
         return Err("Normal perturbations require a supplied surface shader");
     }
-    let steps=look.value(fields,"steps",0f64);
     let raw=v.get(fields,"layers");
     if !is_finite(steps) || (v.has(fields,"layers") && !j.members(raw).fold(fn(a)=>true,fn(e)=>false)) {
         return Err("Expected named surface layers and finite lighting steps");
     }
-    var pending:Result<List<Layer>,String>=Ok([]);
+    var pending:Result<List<Job>,String>=Ok([]);
     for row in v.fields(raw) {
-        pending=match pending {Ok(prior)=>append(prior,row.value,p,steps),Err(msg)=>Err(msg),};
+        pending=match pending {Ok(prior)=>append(prior,row.value),Err(msg)=>Err(msg),};
     }
     return pending;
 }
-fn material(s:Binding,sceneInfo:Scene)->Result<Material,String> {
+fn recipe(s:Binding,sceneInfo:Scene)->Result<Recipe,String> {
     let settings=s.surface.settings;
     let fields=v.fields(settings);
     let p=look.bindRoles(settings,sceneInfo.palette,sceneInfo.roles)?;
     let profile=look.profile(s.surface,sceneInfo.palette,sceneInfo.roles)?;
     let alpha=opacity(v.get(fields,"opacity"))?;
-    let rows=layers(fields,p)?;
-    return Ok(Material{sun:unit(s.sun,sky()),profile:profile,opacity:alpha,
-        base:rows.filter(fn(row)=>row.material),lit:rows.filter(fn(row)=>!row.material)});
+    let steps=look.value(fields,"steps",0f64);
+    let jobs=layers(fields,steps)?;
+    let bare=Material{sun:unit(s.sun,sky()),profile:profile,opacity:alpha,base:[],lit:[]};
+    return Ok(Recipe{surface:bare,palette:p,steps:steps,jobs:jobs});
+}
+fn staticLayer(row:Job,plan:Recipe)->Result<Layer,String> {
+    let rule=kind(row.fields,plan.palette,plan.steps)?;
+    return Ok(Layer{kind:rule,strength:row.strength,material:row.material});
+}
+fn material(s:Binding,sceneInfo:Scene)->Result<Material,String> {
+    let plan=recipe(s,sceneInfo)?;
+    var state:Result<List<Layer>,String>=Ok([]);
+    for job in plan.jobs {
+        state=match state {
+            Err(msg)=>Err(msg),
+            Ok(prior)=>match staticLayer(job,plan) {Ok(item)=>Ok(prior.concat([item])),Err(msg)=>Err(msg),},
+        };
+    }
+    let rows=state?;
+    return Ok(Material{..plan.surface,base:rows.filter(fn(row)=>row.material),lit:rows.filter(fn(row)=>!row.material)});
 }
 fn materials(config:Scene)->Result<List<Material>,String> {
     var state:Result<List<Material>,String>=Ok([]);
@@ -140,13 +159,18 @@ fn materials(config:Scene)->Result<List<Material>,String> {
     }
     return state;
 }
-pub fn prepare(w:world.World,config:Scene,o:source.Options)->Result<Prepared,String> {
+fn sourcePlan(w:world.World,config:Scene,o:source.Options)->Result<Prepared,String> {
     let names=config.surfaces.map(fn(s)=>v.text(v.get(v.fields(s.surface.settings),"name")));
     let selector=source.surfaceSource(w,names,o)?;
     if !o.lit {return Ok(Prepared{selector:selector,materials:[],albedo:[],keys:[]});}
-    let compiled=materials(config)?;
     let keys=track(config.surfaceLight)?;
-    return Ok(Prepared{selector:selector,materials:compiled,albedo:config.materialAlbedo,keys:keys});
+    return Ok(Prepared{selector:selector,materials:[],albedo:config.materialAlbedo,keys:keys});
+}
+pub fn prepare(w:world.World,config:Scene,o:source.Options)->Result<Prepared,String> {
+    let p=sourcePlan(w,config,o)?;
+    if !o.lit {return Ok(p);}
+    let compiled=materials(config)?;
+    return Ok(Prepared{..p,materials:compiled});
 }
 
 fn transmission(a:Opacity,q:Geometry)->f64 {
@@ -165,33 +189,45 @@ fn lighting(before:r.Point,d:Diffuse,t:f64,s:Geometry)->r.Point {
     let amount=if d.steps>1f64 {number.round(weight*d.steps)/d.steps} else {weight};
     return geometry.lerp(before,lit.rgb,amount);
 }
+fn layer(before:r.Point,row:Layer,s:Geometry)->r.Point {
+    return match row.kind {Kind.Ink(p)=>tone(before,p,row.strength),Kind.Light(d)=>lighting(before,d,row.strength,s),};
+}
 fn applyLayers(input:r.Point,rows:List<Layer>,s:Geometry)->r.Point {
     var out:r.Point=input;
-    for row in rows {
-        out=match row.kind {Kind.Ink(p)=>tone(out,p,row.strength),Kind.Light(d)=>lighting(out,d,row.strength,s),};
-    }
+    for row in rows {out=layer(out,row,s);}
     return out;
+}
+fn original(base:r.Point,slot:u32)->r.Point {
+    return if slot==0 {base} else {display.unpack(f64_from_u32(slot-1))};
 }
 fn painted(base:r.Point,slot:u32,m:Material,q:Geometry)->r.Point {
     if length(m.base)==0 {return base;}
-    let original=if slot==0 {base} else {display.unpack(f64_from_u32(slot-1))};
-    let ink=applyLayers(original,m.base,q);
-    return display.repaint(base,original,ink);
+    let pigment=original(base,slot);
+    let ink=applyLayers(pigment,m.base,q);
+    return display.repaint(base,pigment,ink);
 }
-fn shade(s:Prepared,h:source.Incident,m:Material)->source.Shade {
+fn orientation(s:Prepared,h:source.Incident,m:Material)->Geometry {
     let n=unit(h.normal,sky());
     let sun=if length(s.keys)>0 {unit(triple(light.track(s.keys,h.time)),sky())} else {m.sun};
-    let q=Geometry{normal:n,view:unit(h.sample.view,n),sun:sun,visibility:display.clamp(h.visibility)};
+    return Geometry{normal:n,view:unit(h.sample.view,n),sun:sun,visibility:display.clamp(h.visibility)};
+}
+fn facing(m:Material,rgb:r.Point,q:Geometry,view:r.Point)->r.Point {
+    let front=views.shade(m.profile.facing,rgb,q.normal,q.view);
+    return views.shadeDirection(m.profile.direction,front,view);
+}
+fn shade(s:Prepared,h:source.Incident,m:Material)->source.Shade {
+    let q=orientation(s,h,m);
     let base=painted(h.sample.rgb,s.albedo.at_or(h.index,0),m,q);
     let rgb=applyLayers(base,m.lit,q);
-    let front=views.shade(m.profile.facing,rgb,n,q.view);
-    let result=views.shadeDirection(m.profile.direction,front,h.sample.view);
+    let result=facing(m,rgb,q,h.sample.view);
     return source.Shade{rgb:result,alpha:transmission(m.opacity,q)};
+}
+fn neutral()->Material {
+    return Material{sun:sky(),profile:views.none(),opacity:Opacity{facing:1f64,grazing:1f64,power:3f64},base:[],lit:[]};
 }
 pub fn sample(s:Prepared,h:source.Incident)->Result<source.Shade,String> {
     if h.slot==0 || h.slot>length(s.materials) {return Err("No live material at the selected surface");}
-    let neutral=Material{sun:sky(),profile:views.none(),opacity:Opacity{facing:1f64,grazing:1f64,power:3f64},base:[],lit:[]};
-    return Ok(shade(s,h,s.materials.at_or(h.slot-1,neutral)));
+    return Ok(shade(s,h,s.materials.at_or(h.slot-1,neutral())));
 }
 pub fn select(s:Prepared,q:emitter.Request)->Result<emitter.Sample,String> {
     return source.select(s.selector,q,fn(h)=>sample(s,h),fn(h)=>None);

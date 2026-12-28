@@ -61,6 +61,10 @@ fn image(raw:json.Json)->Result<forms.Texture,String> {
     return Ok(forms.Texture{image:spec,frames:frames,channel:4,scale:forms.uv(1f64,1f64),
         offset:forms.uv(0f64,0f64),projection:forms.xz()});
 }
+pub fn colorFrames(raw:json.Json)->Result<forms.Texture,String> {
+    let decoded=image(raw)?;
+    return forms.checkedTexture(decoded);
+}
 pub fn texture(m:List<json.Member>,p:forms.Projection)->Result<forms.Source,String> {
     let raw=image(v.get(m,"raster"))?;
     let lane=channel(option(m,"channel","alpha"));
@@ -141,10 +145,14 @@ fn art(raw:json.Json,m:List<json.Member>)->Result<cels.Art,String> {
     return Ok(cels.Art{..cels.art(d.grid.width,d.grid.height,frames),paletteSize:size,
         fps:read.value(m,"fps",12f64),phase:read.value(m,"phase",0f64),once:mode=="once"});
 }
-pub fn indexed(raw:json.Json,p:forms.Projection)->Result<forms.Source,String> {
+pub fn sequence(raw:json.Json,p:forms.Projection)->Result<forms.Sequence,String> {
     let m=v.fields(raw);
     let origin=option(m,"origin","top-left");
     if !booleanFlag(m,"wrap") || (origin!="top-left" && origin!="bottom-left") {return Err("Invalid mask layout");}
     let a=art(raw,m)?;
-    return forms.animated(a,pair(m,"size",1f64),v.flag(m,"wrap",false),origin=="top-left",p);
+    return forms.sequence(a,pair(m,"size",1f64),v.flag(m,"wrap",false),origin=="top-left",p);
+}
+pub fn indexed(raw:json.Json,p:forms.Projection)->Result<forms.Source,String> {
+    let seq=sequence(raw,p)?;
+    return Ok(forms.Source.Animated(seq));
 }

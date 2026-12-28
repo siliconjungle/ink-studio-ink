@@ -115,3 +115,29 @@ fn test_retained_pigment_keeps_source_ids_and_holes()->Bool {
     let hole=ink.get(sample(ink.sample(chart,ink.uv(0.5f64,0.3f64))),"pigment");
     return blue.swatch=="blue" && red.swatch=="red" && red.color==ink.rgb(16724736) && hole.coverage==0f64;
 }
+
+fn skewBrush(at:r.Point,direction:r.Point)->ink.Plane {
+    let base=ink.plane("trim",r.point(0f64,0f64,2f64),r.point(4f64,0f64,0f64),r.point(1f64,2f64,0f64));
+    let brush=ink.restBrush(raster(),at,Some(direction),ink.uv(0.25f64,0.5f64));
+    let mark=ink.Stamp{..ink.paint("pigment",r.zero(),brush),fromTip:true};
+    return ink.Plane{..base,stamps:[mark]};
+}
+fn paletteAt(s:ink.Sampler,u:f64,v:f64)->String {
+    return ink.get(sample(ink.read(s,ink.uv(u,v),0f64,1f64)),"pigment").swatch;
+}
+fn test_skew_chart_samples_projected_tangent_and_physical_pixel_size()->Bool {
+    let p=skewBrush(r.point(2.5f64,1f64,2.01f64),r.point(0f64,1f64,2f64));
+    let defs=ink.materialChannels([]).fold(fn(v)=>v,fn(e)=>[]);
+    let sampler=ink.restSampler(p,defs).fold(fn(v)=>v,fn(e)=>ink.Sampler{id:"",layers:[],defs:[]});
+    return paletteAt(sampler,0.5f64,0.5f64)=="blue" && paletteAt(sampler,0.5f64,0.375f64)=="red" &&
+        paletteAt(sampler,0.75f64,0.5f64)=="" && paletteAt(sampler,0.78125f64,0.375f64)=="red";
+}
+fn rejectedBrush(at:r.Point,direction:r.Point)->Bool {
+    let defs=ink.materialChannels([]).fold(fn(v)=>v,fn(e)=>[]);
+    return ink.restSampler(skewBrush(at,direction),defs).fold(fn(v)=>false,fn(e)=>true);
+}
+fn test_rest_tip_requires_in_bounds_anchor_and_nonzero_planar_direction()->Bool {
+    let right=r.point(1f64,0f64,0f64);
+    return rejectedBrush(r.point(2.5f64,1f64,2.04f64),right) && rejectedBrush(r.point(5f64,1f64,2f64),right) &&
+        rejectedBrush(r.point(2.5f64,1f64,2f64),r.point(0f64,0f64,1f64));
+}

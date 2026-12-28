@@ -78,7 +78,7 @@ fn validImage(a:fx.Image,n:u32)->Bool {
 }
 // Channels are red 0, green 1, blue 2, luminance 3 and alpha 4.
 // Color contributions include the texel's opacity before interpolation.
-pub fn texture(t:Texture)->Result<Source,String> {
+pub fn checkedTexture(t:Texture)->Result<Texture,String> {
     if t.channel>4 || !positive(t.scale) || !validUV(t.offset) {
         return Err("Invalid mask channel or UV transform");
     }
@@ -86,7 +86,11 @@ pub fn texture(t:Texture)->Result<Source,String> {
     if !validImage(a,length(t.frames)) {return Err("Expected bounded RGB or RGBA frames");}
     let size=geometry.unsigned(a.width*a.height*a.channels);
     if !foldl(t.frames,true,fn(row)=>fn(ok)=>ok && bytes(row,size)) {return Err("Invalid mask frame bytes");}
-    return Ok(Source.Color(t));
+    return Ok(t);
+}
+pub fn texture(t:Texture)->Result<Source,String> {
+    let ready=checkedTexture(t)?;
+    return Ok(Source.Color(ready));
 }
 pub fn cel(width:u32,height:u32,slots:List<i32>,alpha:List<u32>)->Indexed {
     return Indexed{width:width,height:height,slots:slots,alpha:alpha,size:uv(1f64,1f64),wrap:false,top:true,projection:xz()};
@@ -101,10 +105,14 @@ pub fn indexed(t:Indexed)->Result<Source,String> {
     }
     return Ok(Source.Cut(t));
 }
-pub fn animated(a:cels.Art,size:fx.UV,wrap:Bool,top:Bool,projection:Projection)->Result<Source,String> {
+pub fn sequence(a:cels.Art,size:fx.UV,wrap:Bool,top:Bool,projection:Projection)->Result<Sequence,String> {
     if !positive(size) {return Err("Invalid indexed mask size");}
     let strip=cels.prepare(a)?;
-    return Ok(Source.Animated(Sequence{strip:strip,size:size,wrap:wrap,top:top,projection:projection}));
+    return Ok(Sequence{strip:strip,size:size,wrap:wrap,top:top,projection:projection});
+}
+pub fn animated(a:cels.Art,size:fx.UV,wrap:Bool,top:Bool,projection:Projection)->Result<Source,String> {
+    let seq=sequence(a,size,wrap,top,projection)?;
+    return Ok(Source.Animated(seq));
 }
 fn image(seq:Sequence,time:f64)->Indexed {
     let frame=cels.frame(seq.strip,time);

@@ -8,12 +8,14 @@ import "physics_world.ink" as w;
 
 // pu41-world-contact-motion.js. The root name is the translation owner.
 // An empty name denotes a mount fixed to the world, with no dynamic root.
+record Bend {axis:u32,offsets:List<r.Point>,}
 record Body {
+    bend:Option<Bend>,
     id:String,entity:String,material:String,root:String,fixed:Bool,mass:f64,friction:f64,
     position:r.Point,rotation:r.Matrix,velocity:r.Point,angular:r.Point,parts:List<hull.Primitive>,simple:Bool,
 }
 pub fn rigid(id:String,at:r.Point,parts:List<hull.Primitive>)->Body {
-    return Body{id:id,entity:id,material:"stone",root:id,fixed:false,mass:1f64,friction:-1f64,
+    return Body{bend:None,id:id,entity:id,material:"stone",root:id,fixed:false,mass:1f64,friction:-1f64,
         position:at,rotation:r.identity(),velocity:r.zero(),angular:r.zero(),parts:parts,simple:false};
 }
 pub fn box(id:String,at:r.Point,half:r.Point)->Body {return Body{..rigid(id,at,[hull.box(half)]),simple:true};}
@@ -51,7 +53,26 @@ fn validPart(p:hull.Primitive)->Bool {
     return p.radius==0f64 && length(p.faces)>=4 && length(p.points)>=4 &&
         foldl(p.faces,true,fn(f)=>fn(ok)=>ok && length(f.nodes)>=3 && g.len(f.normal)>eps() && hull.boundary(p.points,f));
 }
+// The permanent bend stores local offsets only. Recompose its geometry
+// from the current half sizes, translation and rotation on every query.
+fn validBend(q:Bend)->Bool {
+    if q.axis>2 || length(q.offsets)<3 || length(q.offsets)>13 {return false;}
+    return foldl(q.offsets,true,fn(v)=>fn(ok)=>ok && finite(v) && c.dim(v,q.axis)==0f64);
+}
+pub fn bent(body:Body,axis:u32,offsets:List<r.Point>)->Result<Body,String> {
+    let q=Bend{axis:axis,offsets:offsets};
+    if !body.simple || !validBend(q) {return Err("Invalid saved permanent bend");}
+    return Ok(Body{..body,bend:Some(q)});
+}
+pub fn bendOf(b:Body)->Option<hull.Bend> {
+    return b.bend.fold(fn(q)=>Some(hull.Bend{axis:q.axis,offsets:q.offsets,position:b.position,
+        rotation:b.rotation,half:hull.half(b.parts)}),fn(u)=>None);
+}
+fn physical(b:Body)->List<hull.Primitive> {
+    return bendOf(b).fold(fn(q)=>hull.sections(q),fn(u)=>b.parts);
+}
 fn valid(body:Body)->Bool {
+    if !body.bend.fold(fn(q)=>body.simple && validBend(q),fn(u)=>true) {return false;}
     return core.identifier(body.id) && core.identifier(body.entity) && body.mass>0f64 && is_finite(body.mass) &&
         finite(body.position) && finite(body.velocity) && finite(body.angular) && finite(body.rotation.x) &&
         finite(body.rotation.y) && finite(body.rotation.z) && length(body.parts)>=1 && length(body.parts)<=12 &&
@@ -94,9 +115,11 @@ fn bodyAt(s:Prepared,i:u32)->Body {return s.bodies.at_or(i,blank());}
 fn velocity(s:Prepared,a:Group)->r.Point {return if a.inverse>0f64 {bodyAt(s,a.root).velocity} else {r.zero()};}
 fn drift(s:Prepared,i:u32,dt:f64)->r.Point {return r.scale(velocity(s,binding(s,i)),dt);}
 pub fn geometry(body:Body)->hull.Geometry {
-    return hull.identified(body.id,body.material,body.parts,body.position,body.rotation);
+    if body.bend==None {return hull.identified(body.id,body.material,body.parts,body.position,body.rotation);}
+    let out=hull.identified(body.id,body.material,physical(body),body.position,body.rotation);
+    return hull.Geometry{..out,bend:bendOf(body)};
 }
-fn envelope(body:Body)->hull.Envelope {return hull.envelope(body.parts,body.position,body.rotation);}
+fn envelope(body:Body)->hull.Envelope {return hull.envelope(physical(body),body.position,body.rotation);}
 pub fn move(s:Prepared,duration:f64)->Prepared {
     if duration<=0f64 {return s;}
     let rows=s.bodies.map_indexed(fn(i)=>fn(b)=>Body{..b,position:r.add(b.position,drift(s,i,duration))});
@@ -112,7 +135,7 @@ fn speedAt(s:Prepared,a:Group,p:r.Point)->r.Point {
 }
 fn boundsOf(s:Prepared,i:u32,part:u32)->hull.Bounds {
     let member=bodyAt(s,i);
-    return hull.extent(member.parts.at_or(part,hull.empty()),member.position,member.rotation);
+    return hull.extent(physical(member).at_or(part,hull.empty()),member.position,member.rotation);
 }
 fn pointAt(s:Prepared,e:Event)->r.Point {
     if e.seat.hit {return e.seat.point;}
