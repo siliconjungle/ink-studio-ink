@@ -274,7 +274,7 @@ pub fn correspondence(points:List<UV>,weights:List<f64>)->Result<UV,String> {
     let y=service.correspondence(points.map(fn(p)=>p.v),weights,total);
     return Ok(uv(x,y));
 }
-// KIT.procedural.surfaceState.shade
+// Internal shading stage shared by pa9's appearance and ramp paths.
 pub fn shade(rgb:r.Point,s:Sample,light:f64)->r.Point {
     let ink=get(s,"paint");
     let wear=get(s,"wear").scalar;

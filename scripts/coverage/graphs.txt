@@ -1,0 +1,317 @@
+# p24-live-scene-graph. The arithmetic omits the normalized determinant
+# check on composed frames and finite determinant/result guards on inverses.
+# The hierarchy traversal does not implement live mutation or dirty propagation.
+KIT.sceneGraph.point implemented portscene_services.point -
+KIT.sceneGraph.compose partial portscene_services.compose -
+KIT.sceneGraph.inverse partial portscene_services.inverse -
+KIT.sceneGraph.transform partial portscene_services.rotationLength,portscene_services.rotationAxes,portscene_services.invertible -
+KIT.sceneGraph.create partial portscene_services.hierarchy,portscene_services.descendants -
+
+# paq-node-graph and par-graph-assets. Scene dispatch provides a concrete DAG,
+# not the arbitrary operation registry. Zones have validation and seed kernels.
+KIT.procedural.graph.create partial portgraph_runtime.graph_layout,portgraph_runtime.graph_invalidate,scene_graph.run scene_graph.test_forward_ports_and_shared_measurement,scene_graph.test_graph_rejects_cycles_bad_ids_and_wrong_port_types
+KIT.procedural.graph.repeat partial portgraph_groups.graph_zone,portgraph_groups.graph_hash -
+KIT.procedural.graph.each partial portgraph_groups.graph_zone,portgraph_groups.graph_hash -
+KIT.procedural.graph.simulation partial portgraph_groups.graph_frame,portgraph_groups.graph_checkpoint,portgraph_groups.graph_sampleInfo -
+KIT.procedural.graph.material partial portgraph_assets.graph_probes,portgraph_assets.graph_material -
+KIT.procedural.graph.raster partial portgraph_assets.graph_clipFrame,portgraph_assets.graph_composite,portgraph_assets.graph_exposureAt -
+KIT.procedural.graph.tiles partial portgraph_assets.graph_bounds,portgraph_assets.graph_tile,portgraph_assets.graph_accepted -
+# par-graph-arrays. Key ordering and group port checks do not invoke a worker.
+KIT.procedural.graph.arrays.stableSort partial portgraph_groups.graph_sort,portgraph_groups.graph_order -
+KIT.procedural.graph.arrays.operations["array.filter"].specialize partial portgraph_groups.graph_groupPorts,portgraph_groups.graph_groupError -
+KIT.procedural.graph.arrays.operations["array.map"].specialize partial portgraph_groups.graph_groupPorts,portgraph_groups.graph_groupError -
+KIT.procedural.graph.arrays.operations["array.mapById"].specialize partial portgraph_groups.graph_groupPorts,portgraph_groups.graph_groupError -
+KIT.procedural.graph.arrays.operations["array.reduce"].specialize partial portgraph_groups.graph_groupPorts,portgraph_groups.graph_groupError -
+KIT.procedural.graph.arrays.operations["array.sort"].specialize partial portgraph_groups.graph_groupPorts,portgraph_groups.graph_sort -
+
+# paq-graph-functions. Value kernels below lack the JS port specializers.
+KIT.procedural.graphFunctions.validType implemented portgraph_groups.graph_validType -
+KIT.procedural.graphFunctions.validInputType implemented portgraph_groups.graph_validInputType -
+KIT.procedural.graphFunctions.validResultType implemented portgraph_groups.graph_validResultType -
+KIT.procedural.graphFunctions.compatible implemented portgraph_groups.graph_fnCompatible -
+KIT.procedural.graphFunctions.operations["fn.math"].specialize partial portgraph_core.graph_add,portgraph_core.graph_divide,portgraph_core.graph_integerPower,portgraph_core.graph_smoothstep -
+KIT.procedural.graphFunctions.operations["fn.toInteger"].run partial portgraph_core.graph_exact,portgraph_core.graph_floor,portgraph_core.graph_ceil,portgraph_core.graph_round,portgraph_core.graph_trunc -
+KIT.procedural.graphFunctions.operations["fn.cast"].specialize partial portgraph_core.graph_trunc,portgraph_core.graph_asNumber,portgraph_core.graph_truth -
+KIT.procedural.graphFunctions.operations["fn.compare"].specialize partial portgraph_core.graph_eq,portgraph_core.graph_ne,portgraph_core.graph_lt,portgraph_core.graph_lte,portgraph_core.graph_gt,portgraph_core.graph_gte -
+KIT.procedural.graphFunctions.operations["fn.logic"].specialize partial portgraph_core.graph_and,portgraph_core.graph_or,portgraph_core.graph_xor,portgraph_core.graph_not -
+KIT.procedural.graphFunctions.operations["fn.select"].specialize partial portgraph_core.graph_select -
+KIT.procedural.graphFunctions.operations["fn.vector"].specialize partial portgraph_core.graph_norm,portgraph_core.graph_dot,portgraph_core.graph_cross,portgraph_core.graph_scale -
+KIT.procedural.graphFunctions.operations["fn.color"].specialize partial portgraph_core.graph_luminance,portgraph_core.graph_encode,portgraph_core.graph_decode -
+KIT.procedural.graphFunctions.operations["fn.text"].specialize partial portgraph_core.graph_concat,portgraph_core.graph_length,portgraph_core.graph_contains -
+
+# paq-graph-control. Binding lookup, branch choice and bounds only.
+KIT.procedural.graphControl.validScope partial portgraph_groups.graph_identifier,portgraph_groups.graph_reserved,portgraph_groups.graph_validType -
+KIT.procedural.graphControl.operations["fn.get"].specialize partial portgraph_groups.graph_lookup -
+KIT.procedural.graphControl.operations["fn.system"].specialize partial portgraph_groups.graph_systemType -
+KIT.procedural.graphControl.operations["fn.branch"].specialize partial portgraph_groups.graph_branch,portgraph_groups.graph_groupOutput -
+KIT.procedural.graphControl.operations["fn.loop"].specialize partial portgraph_groups.graph_bound,portgraph_groups.graph_canIterate -
+
+# par-geometry. Measurement requires indexed triangles in Ink. The pin
+# measures polygon faces and reports face and triangle totals separately.
+# Scrambling accepts explicit seeds, but dispatch lacks the context seed fallback.
+KIT.procedural.sceneGraph.mesh implemented scene_mesh.indexed scene_mesh.test_channel_and_index_errors
+KIT.procedural.sceneGraph.box implemented scene_mesh.box scene_mesh.test_pieces_winding
+KIT.procedural.sceneGraph.tube implemented scene_mesh.tube scene_mesh.test_pieces_winding
+KIT.procedural.sceneGraph.triangulate implemented scene_mesh.triangulate scene_mesh.test_closed_ring_and_hole
+KIT.procedural.sceneGraph.transform implemented scene_mesh.transform scene_mesh.test_mirror_merge_smooth_and_unshaded
+KIT.procedural.sceneGraph.measure partial scene_mesh.measure scene_mesh.test_mirror_merge_smooth_and_unshaded
+KIT.procedural.sceneGraph.merge implemented scene_mesh.merge scene_mesh.test_mirror_merge_smooth_and_unshaded
+KIT.procedural.sceneGraph.clip implemented scene_mesh.clip scene_mesh.test_section_with_and_without_cap,scene_mesh.test_interpolated_uv_and_normals
+KIT.procedural.sceneGraph.scrambleIndices implemented scene_mesh.scrambleIndices scene_mesh.test_random_and_explicit_index_edits
+KIT.procedural.sceneGraph.extrudeImage implemented scene_raster.extrudeImage scene_raster.test_diagonal_and_front_materials
+KIT.procedural.sceneGraph.sliceStack implemented scene_raster.sliceStack scene_raster.test_field_layers_roundtrip
+KIT.procedural.sceneGraph.operations["geo.mesh"].run implemented scene_graph.dispatch,scene_mesh.indexed scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.sceneGraph.operations["geo.box"].run implemented scene_graph.dispatch,scene_mesh.box scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.sceneGraph.operations["geo.tube"].run implemented scene_graph.dispatch,scene_mesh.tube scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.sceneGraph.operations["geo.triangulate"].run implemented scene_graph.dispatch,scene_mesh.triangulate scene_graph.test_proc_path_to_polygon
+KIT.procedural.sceneGraph.operations["geo.transform"].run implemented scene_graph.dispatch,scene_mesh.transform scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["geo.measure"].run partial scene_graph.dispatch,scene_mesh.measure scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["geo.merge"].run implemented scene_graph.dispatch,scene_mesh.merge scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["geo.clip"].run implemented scene_graph.dispatch,scene_mesh.clip scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.sceneGraph.operations["geo.scrambleIndices"].run partial scene_graph.dispatch,scene_mesh.scrambleIndices scene_graph.test_seeded_scramble_in_graph
+KIT.procedural.sceneGraph.operations["geo.extrudeImage"].run implemented scene_graph.dispatch,scene_raster.extrudeImage scene_graph.test_extrusion_front_socket
+KIT.procedural.sceneGraph.operations["geo.sliceStack"].run implemented scene_graph.dispatch,scene_raster.sliceStack scene_graph.test_sdf_slices_to_stack
+
+# Shape constructors support the five analytic primitives. Consumers take
+# bounded analytic plans. Sampled lattices have separate query/render paths
+# and cannot feed ordinary field composition or bounds nodes. The pin also
+# accepts callbacks and time-varying sources and charges a sampling budget.
+# Facet color callbacks exist, but custom grouping functions are missing.
+KIT.procedural.sceneGraph.shape implemented scene_shapes.shape scene_shapes.test_cylinder,scene_shapes.test_held_torus
+KIT.procedural.sceneGraph.boundSDF partial scene_shapes.boundSDF scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.transformSDF partial scene_shapes.transformSDF scene_shapes.test_disjoint_intersection_and_limits
+KIT.procedural.sceneGraph.combineSDF partial scene_shapes.combineSDF scene_shapes.test_capsule_difference,scene_shapes.test_disjoint_intersection_and_limits
+KIT.procedural.sceneGraph.symmetrySDF partial scene_shapes.symmetrySDF scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.repeatSDF partial scene_shapes.repeatSDF scene_shapes.test_rotated_repeated_labels
+KIT.procedural.sceneGraph.tagSDF partial scene_shapes.tagSDF scene_shapes.test_cut_material_retains_body_identity
+KIT.procedural.sceneGraph.sdfTagCatalog partial portscene_sdf.catalog -
+KIT.procedural.sceneGraph.sdfTags partial scene_shapes.sample scene_graph.test_field_distance_and_pigment_links
+KIT.procedural.sceneGraph.sdfExtent partial scene_graph.dispatch scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.sdfSampler partial scene_shapes.sample,scene_sampled.sample scene_resources.test_sampled_source
+KIT.procedural.sceneGraph.sdfSlices partial scene_raster.sdfSlices scene_raster.test_field_layers_roundtrip
+KIT.procedural.sceneGraph.sdfMesh partial scene_shapes.sdfMesh scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.facetedSDF partial scene_facets.facets,scene_facets.toMesh scene_resources.test_voxel_and_facet_callbacks
+KIT.procedural.sceneGraph.renderSDF partial scene_trace.render,scene_trace.renderSampled scene_trace.test_perspective,scene_trace.test_ortho,scene_resources.test_sampled_source
+KIT.procedural.sceneGraph.operations["sdf.shape"].run implemented scene_graph.dispatch,scene_shapes.shape scene_graph.test_shape_defaults_repeat_and_pigment
+KIT.procedural.sceneGraph.operations["sdf.primitive"].run implemented scene_graph.dispatch,scene_shapes.shape scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["sdf.bound"].run partial scene_graph.dispatch,scene_shapes.boundSDF scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.operations["sdf.bounds"].run partial scene_graph.dispatch scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.operations["sdf.transform"].run partial scene_graph.dispatch,scene_shapes.transformSDF scene_graph.test_shape_defaults_repeat_and_pigment
+KIT.procedural.sceneGraph.operations["sdf.combine"].run partial scene_graph.dispatch,scene_shapes.combineSDF scene_graph.test_shape_defaults_repeat_and_pigment
+KIT.procedural.sceneGraph.operations["sdf.boolean"].run partial scene_graph.dispatch,scene_shapes.combineSDF scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["sdf.repeat"].run partial scene_graph.dispatch,scene_shapes.repeatSDF scene_graph.test_shape_defaults_repeat_and_pigment
+KIT.procedural.sceneGraph.operations["sdf.symmetry"].run partial scene_graph.dispatch,scene_shapes.symmetrySDF scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.operations["sdf.attributes"].run partial scene_graph.dispatch,scene_shapes.tagSDF scene_graph.test_field_distance_and_pigment_links
+KIT.procedural.sceneGraph.operations["sdf.sample"].run partial scene_graph.dispatch,scene_shapes.sample scene_graph.test_field_distance_and_pigment_links,scene_resources.test_sampled_source
+KIT.procedural.sceneGraph.operations["sdf.mesh"].run partial scene_graph.dispatch,scene_shapes.sdfMesh scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["sdf.voxels"].run partial scene_graph.dispatch,scene_facets.voxels scene_graph.test_voxels_and_facets_as_geometry,scene_graph.test_voxel_sample_preflight
+KIT.procedural.sceneGraph.operations["voxels.mesh"].run implemented scene_graph.runWithMaterials,scene_facets.voxelBatch scene_resources.test_voxel_and_facet_callbacks
+KIT.procedural.sceneGraph.operations["sdf.facets"].run partial scene_graph.runWithMaterials,scene_facets.facetBatch scene_resources.test_voxel_and_facet_callbacks
+KIT.procedural.sceneGraph.operations["sdf.slices"].run partial scene_graph.dispatch,scene_raster.sdfSlices scene_graph.test_sdf_slices_to_stack
+KIT.procedural.sceneGraph.operations["sdf.render"].run partial scene_graph.dispatch,scene_trace.render,scene_trace.renderSampled scene_graph.test_render_to_extrusion,scene_resources.test_camera_and_lights
+
+# Settings and linked ports resolve at evaluation, without returning typed schemas.
+KIT.procedural.sceneGraph.operations["geo.box"].specialize partial scene_graph.dispatch scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.sceneGraph.operations["geo.tube"].specialize partial scene_graph.dispatch scene_graph.test_field_distance_and_pigment_links
+KIT.procedural.sceneGraph.operations["geo.transform"].specialize partial scene_graph.dispatch scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["sdf.primitive"].specialize partial scene_graph.dispatch scene_graph.test_mixed_mesh_field_nodes
+KIT.procedural.sceneGraph.operations["sdf.bound"].specialize partial scene_graph.dispatch scene_graph.test_specialized_bounds_and_explicit_sampling_domain
+KIT.procedural.sceneGraph.operations["sdf.transform"].specialize partial scene_graph.dispatch scene_graph.test_shape_defaults_repeat_and_pigment
+KIT.procedural.sceneGraph.operations["sdf.attributes"].specialize partial scene_graph.dispatch scene_graph.test_field_distance_and_pigment_links
+
+# Camera targets are restricted to +/-1e6 per component instead of finite XYZ.
+# Track sampling lacks the caller's base camera. Object facets are a Boolean
+# where the pin also accepts a settings record.
+# Scene resources. Area-light settings are checked but not all emitter
+# metadata survives conversion to trace.Light. World output stops before GPU work.
+KIT.procedural.sceneGraph.camera partial scene_graph.dispatch scene_resources.test_camera_and_lights
+KIT.procedural.sceneGraph.cameraTrack partial scene_camera_track.compile,scene_camera_track.sampleWith scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.procedural.sceneGraph.light partial scene_graph.dispatch,portscene_core.lightDefaults scene_resources.test_camera_and_lights
+KIT.procedural.sceneGraph.lightOptions partial scene_graph.dispatch scene_resources.test_conflicting_lights
+KIT.procedural.sceneGraph.object partial scene_world.object scene_world.test_baked_scene_world
+KIT.procedural.sceneGraph.world partial scene_world.world,scene_world.assemble scene_world.test_baked_scene_world,scene_world.test_scene_world_mesh_only
+KIT.procedural.sceneGraph.operations["scene.camera"].run partial scene_graph.dispatch scene_resources.test_camera_and_lights
+KIT.procedural.sceneGraph.operations["scene.cameraTrack"].run partial scene_graph.dispatch,scene_camera_track.sampleWith scene_world.test_scene_camera_track_to_world
+KIT.procedural.sceneGraph.operations["scene.light"].run partial scene_graph.dispatch,portscene_core.lightDefaults scene_resources.test_camera_and_lights
+KIT.procedural.sceneGraph.operations["scene.object"].run partial scene_graph.dispatch,scene_world.object scene_resources.test_facet_world
+KIT.procedural.sceneGraph.operations["scene.world"].run partial scene_graph.dispatch,scene_world.assemble scene_resources.test_facet_world,scene_resources.test_world_duplicate_ids
+
+# Sprite binding/animation calculations, without the JS texture, tracks or raster API.
+KIT.procedural.sceneGraph.bindSprite partial portscene_core.bindPoints,portscene_core.weights -
+KIT.procedural.sceneGraph.compileSpritePose partial portscene_core.poseKeys,portscene_core.poseValid -
+KIT.procedural.sceneGraph.spritePose partial portscene_core.poseAt -
+KIT.procedural.sceneGraph.skinSprite partial portscene_core.placeJoints,portscene_core.skinSites,portscene_core.spriteUV -
+KIT.procedural.sceneGraph.operations["rig.bindSprite"].run partial portscene_core.bindPoints -
+KIT.procedural.sceneGraph.operations["rig.pose"].run partial portscene_core.poseAt -
+KIT.procedural.sceneGraph.operations["rig.skinSprite"].run partial portscene_core.placeJoints,portscene_core.skinSites -
+
+# Media clocks, data bounds and signal kernels. A node needs more than its kernel.
+KIT.procedural.mediaGraph.clock partial portmedia_core.clock,portmedia_core.valid_clock -
+KIT.procedural.mediaGraph.audio partial portmedia_core.valid_audio,portmedia_core.normalized -
+KIT.procedural.mediaGraph.audioWindow partial portmedia_core.boundary,portmedia_core.span,portmedia_core.extract -
+KIT.procedural.mediaGraph.analyze partial portmedia_core.accumulate,portmedia_core.stats,portmedia_core.level -
+KIT.procedural.mediaGraph.fft partial portmedia_core.plan,portmedia_core.spectrum,portmedia_core.dominant,portmedia_core.band -
+KIT.procedural.mediaGraph.series partial portmedia_core.frames,portmedia_core.boundary,portmedia_core.span -
+KIT.procedural.mediaGraph.pcmReader partial portmedia_core.read_range,portmedia_core.playback,portmedia_core.filter -
+KIT.procedural.mediaGraph.yinPitchLag partial portmedia_core.differences,portmedia_core.pitch -
+KIT.procedural.mediaGraph.detectTransients partial portmedia_samples.attacks,portmedia_core.flux,portmedia_core.onset -
+KIT.procedural.mediaGraph.stemControls partial portmedia_core.stem_energy,portmedia_core.envelope,portmedia_core.follow,portmedia_core.release -
+KIT.procedural.mediaGraph.operations["audio.buffer"].run partial portmedia_core.valid_audio,portmedia_core.normalized -
+KIT.procedural.mediaGraph.operations["audio.window"].run partial portmedia_core.boundary,portmedia_core.span,portmedia_core.extract -
+KIT.procedural.mediaGraph.operations["audio.analyze"].run partial portmedia_core.accumulate,portmedia_core.stats,portmedia_core.level -
+KIT.procedural.mediaGraph.operations["audio.fft"].run partial portmedia_core.plan,portmedia_core.spectrum,portmedia_core.dominant,portmedia_core.band -
+KIT.procedural.mediaGraph.operations["audio.series"].run partial portmedia_core.frames,portmedia_core.boundary,portmedia_core.span -
+KIT.procedural.mediaGraph.operations["audio.detectTransients"].run partial portmedia_samples.attacks,portmedia_core.flux,portmedia_core.onset -
+KIT.procedural.mediaGraph.operations["audio.stemControls"].instantiate partial portmedia_core.stem_energy,portmedia_core.envelope,portmedia_core.follow,portmedia_core.release -
+
+# Input and event validation, edits and cursor comparisons, not graph event delivery.
+KIT.procedural.mediaGraph.actions partial portmedia_core.action,portmedia_core.binding -
+KIT.procedural.mediaGraph.recording partial portmedia_core.valid_event,portmedia_core.within -
+KIT.procedural.mediaGraph.recorder partial portmedia_core.within,portmedia_core.valid_event -
+KIT.procedural.mediaGraph.editRecording partial portmedia_core.edit -
+KIT.procedural.mediaGraph.inputReplay partial portmedia_core.before -
+KIT.procedural.mediaGraph.makeMusicalEvents partial portmedia_core.valid_cue,portmedia_core.detected -
+KIT.procedural.mediaGraph.editMusicalEvents partial portmedia_core.edit -
+KIT.procedural.mediaGraph.musicalEventTrack partial portmedia_core.before -
+KIT.procedural.mediaGraph.cueTrackCompiler partial portmedia_core.cue_budget,portmedia_core.step -
+KIT.procedural.mediaGraph.operations["input.actions"].run partial portmedia_core.action,portmedia_core.binding -
+KIT.procedural.mediaGraph.operations["input.recording"].run partial portmedia_core.valid_event,portmedia_core.within -
+KIT.procedural.mediaGraph.operations["input.editRecording"].run partial portmedia_core.edit -
+KIT.procedural.mediaGraph.operations["input.replay"].instantiate partial portmedia_core.before -
+KIT.procedural.mediaGraph.operations["audio.editEvents"].run partial portmedia_core.edit -
+
+# Sample regions, joins and catalogue work on typed recordings.
+KIT.procedural.mediaGraph.sampleEdit.create partial portmedia_samples.attacks -
+KIT.procedural.mediaGraph.sampleEdit.validate partial portmedia_samples.validate -
+KIT.procedural.mediaGraph.sampleEdit.edit partial portmedia_samples.execute -
+KIT.procedural.mediaGraph.sampleEdit.render partial portmedia_samples.render -
+KIT.procedural.mediaGraph.sampleEdit.audition partial portmedia_samples.audition -
+KIT.procedural.mediaGraph.sampleCatalog.capture partial portmedia_samples.crop,portmedia_samples.local_marks -
+KIT.procedural.mediaGraph.sampleCatalog.describe partial portmedia_core.slice_levels,portmedia_core.descriptor -
+KIT.procedural.mediaGraph.sampleCatalog.create partial portmedia_samples.search -
+KIT.procedural.mediaGraph.gestureBank.describe partial portmedia_core.describe_take -
+KIT.procedural.mediaGraph.gestureBank.search partial portmedia_core.search_bank -
+KIT.procedural.mediaGraph.gestureBank.audition partial portmedia_core.reel,portmedia_core.audition_levels -
+KIT.procedural.mediaGraph.operations["audio.proposeSampleSlices"].run partial portmedia_samples.attacks -
+KIT.procedural.mediaGraph.operations["audio.editSample"].run partial portmedia_samples.execute -
+KIT.procedural.mediaGraph.operations["audio.renderSampleEdit"].run partial portmedia_samples.render -
+KIT.procedural.mediaGraph.operations["audio.auditionSampleEdit"].run partial portmedia_samples.audition -
+KIT.procedural.mediaGraph.operations["audio.captureSample"].run partial portmedia_samples.crop,portmedia_samples.local_marks -
+KIT.procedural.mediaGraph.operations["audio.searchSamples"].run partial portmedia_samples.search -
+KIT.procedural.mediaGraph.operations["audio.describeGesture"].run partial portmedia_core.describe_take -
+KIT.procedural.mediaGraph.operations["audio.searchGestures"].run partial portmedia_core.search_bank -
+KIT.procedural.mediaGraph.operations["audio.auditionGestures"].run partial portmedia_core.reel,portmedia_core.audition_levels -
+
+# Spectral operations and sound design.
+KIT.procedural.mediaGraph.harmonicPercussive.split partial portmedia_spectral.separate -
+KIT.procedural.mediaGraph.harmonicPercussive.session partial portmedia_spectral.session -
+KIT.procedural.mediaGraph.warpAudio partial portmedia_spectral.pin_map,portmedia_spectral.warp -
+KIT.procedural.mediaGraph.warpTones partial portmedia_spectral.tones -
+KIT.procedural.mediaGraph.synthesizeGesture partial portmedia_gesture.synth -
+KIT.procedural.mediaGraph.shapeInstrumentSample partial portmedia_spectral.shape_plan,portmedia_spectral.shape -
+KIT.procedural.mediaGraph.soundRecipe.normalize partial portmedia_recipe.header,portmedia_recipe.fits -
+KIT.procedural.mediaGraph.soundRecipe.render partial portmedia_recipe.render -
+KIT.procedural.mediaGraph.soundRecipe.mutate partial portmedia_recipe.mutate -
+KIT.procedural.mediaGraph.operations["audio.separateHarmonicPercussive"].run partial portmedia_spectral.separate -
+KIT.procedural.mediaGraph.operations["audio.separateEditorial"].run partial portmedia_spectral.session -
+KIT.procedural.mediaGraph.operations["audio.warp"].run partial portmedia_spectral.pin_map,portmedia_spectral.warp -
+KIT.procedural.mediaGraph.operations["audio.synthesizeGesture"].run partial portmedia_gesture.synth -
+KIT.procedural.mediaGraph.operations["audio.shapeInstrumentSample"].run partial portmedia_spectral.shape_plan,portmedia_spectral.shape -
+KIT.procedural.mediaGraph.operations["audio.renderSoundRecipe"].run partial portmedia_recipe.render -
+KIT.procedural.mediaGraph.operations["audio.mutateSoundRecipe"].run partial portmedia_recipe.mutate -
+
+# Instrument construction and monitoring. The session preview addresses takes and mics.
+KIT.procedural.mediaGraph.sampleInstrument.analyze partial portmedia_core.analyze_take,portmedia_core.instrument_take -
+KIT.procedural.mediaGraph.sampleInstrument.build partial portmedia_builder.bake,portmedia_builder.loop_fade,portmedia_builder.edges -
+KIT.procedural.mediaGraph.instrumentSession.align partial portmedia_session.align -
+KIT.procedural.mediaGraph.instrumentSession.analyze partial portmedia_session.analyze -
+KIT.procedural.mediaGraph.instrumentSession.build partial portmedia_session.coverage -
+KIT.procedural.mediaGraph.instrumentSession.auditionTakes partial portmedia_session.audition -
+KIT.procedural.mediaGraph.instrumentFit.fit partial portmedia_fit.isolate,portmedia_fit.scans,portmedia_fit.harmonic,portmedia_mix.fit_plan -
+KIT.procedural.mediaGraph.prepareImpulseResponse partial portmedia_session.prepare -
+KIT.procedural.mediaGraph.mixer.render partial portmedia_mix.peak,portmedia_mix.headroom,portmedia_mix.scale -
+KIT.procedural.mediaGraph.mixerMonitor.meter partial portmedia_core.powers,portmedia_core.stereo,portmedia_core.loudness -
+KIT.procedural.mediaGraph.mixerMonitor.peaks partial portmedia_core.sample_peak,portmedia_core.reconstructed -
+KIT.procedural.mediaGraph.mixerMonitor.match partial portmedia_core.match_floor,portmedia_core.gain_db -
+KIT.procedural.mediaGraph.postProduction.verify partial portmedia_post.verify -
+KIT.procedural.mediaGraph.operations["audio.analyzeInstrumentSamples"].run partial portmedia_core.analyze_take,portmedia_core.instrument_take -
+KIT.procedural.mediaGraph.operations["audio.buildSampleInstrument"].run partial portmedia_builder.bake,portmedia_builder.loop_fade,portmedia_builder.edges -
+KIT.procedural.mediaGraph.operations["audio.alignInstrumentSession"].run partial portmedia_session.align -
+KIT.procedural.mediaGraph.operations["audio.analyzeInstrumentSession"].run partial portmedia_session.analyze -
+KIT.procedural.mediaGraph.operations["audio.buildInstrumentSession"].run partial portmedia_session.coverage -
+KIT.procedural.mediaGraph.operations["audio.auditionInstrumentSessionTakes"].run partial portmedia_session.audition -
+KIT.procedural.mediaGraph.operations["audio.fitInstrument"].run partial portmedia_fit.isolate,portmedia_fit.scans,portmedia_fit.harmonic,portmedia_mix.fit_plan -
+KIT.procedural.mediaGraph.operations["audio.renderMixer"].run partial portmedia_mix.peak,portmedia_mix.headroom,portmedia_mix.scale -
+KIT.procedural.mediaGraph.operations["audio.meterMix"].run partial portmedia_core.powers,portmedia_core.stereo,portmedia_core.loudness -
+
+# Pad sequencing, alignment, spotting and timbre features.
+KIT.procedural.mediaGraph.sampleKit.route partial portmedia_rhythm.route -
+KIT.procedural.mediaGraph.padPattern.perform partial portmedia_rhythm.program -
+KIT.procedural.mediaGraph.padPattern.capture partial portmedia_rhythm.capture -
+KIT.procedural.mediaGraph.padPattern.edit partial portmedia_rhythm.edit -
+KIT.procedural.mediaGraph.extractGroove partial portmedia_rhythm.observe -
+KIT.procedural.mediaGraph.timbreComposition.extract partial portmedia_core.measured_envelope,portmedia_core.features -
+KIT.procedural.mediaGraph.timbreComposition.project partial portmedia_projection.project -
+KIT.procedural.mediaGraph.timbreComposition.compare partial portmedia_core.match_gestures -
+KIT.procedural.mediaGraph.timbreEvolution.analyze partial portmedia_evolution.markers,portmedia_evolution.model -
+KIT.procedural.mediaGraph.timbreEvolution.plan partial portmedia_evolution.layout,portmedia_evolution.automate -
+KIT.procedural.mediaGraph.operations["music.routeSampleKit"].run partial portmedia_rhythm.route -
+KIT.procedural.mediaGraph.operations["music.programPads"].run partial portmedia_rhythm.program -
+KIT.procedural.mediaGraph.operations["music.capturePadPerformance"].run partial portmedia_rhythm.capture -
+KIT.procedural.mediaGraph.operations["music.editPadPerformance"].run partial portmedia_rhythm.edit -
+KIT.procedural.mediaGraph.operations["music.fitGroove"].run partial portmedia_rhythm.fit -
+KIT.procedural.mediaGraph.operations["audio.extractGroove"].run partial portmedia_rhythm.observe -
+KIT.procedural.mediaGraph.operations["music.extractTimbreGesture"].run partial portmedia_core.measured_envelope,portmedia_core.features -
+KIT.procedural.mediaGraph.operations["music.projectTimbreGesture"].run partial portmedia_projection.project -
+KIT.procedural.mediaGraph.operations["music.matchTimbreGesture"].run partial portmedia_core.match_gestures -
+KIT.procedural.mediaGraph.operations["music.measureTimbreEvolution"].run partial portmedia_evolution.markers,portmedia_evolution.model -
+KIT.procedural.mediaGraph.operations["music.planTimbreEvolution"].run partial portmedia_evolution.layout,portmedia_evolution.automate -
+
+# Typed musical transformations, resampling constraints and audition metadata.
+KIT.procedural.mediaGraph.operations["music.clock"].instantiate partial portmusic_clock.meter,portmusic_clock.address,portmusic_clock.advance -
+KIT.procedural.mediaGraph.operations["music.motif"].run partial portmusic_motif.edit,portmusic_motif.inspect -
+KIT.procedural.mediaGraph.operations["music.makeMotif"].run partial portmusic_motif.generate,portmusic_motif.inspect -
+KIT.procedural.mediaGraph.operations["music.makePhrase"].run partial portmusic_motif.phrase,portmusic_motif.inspect -
+KIT.procedural.mediaGraph.operations["music.noteClip"].run partial portmusic_clips.valid_clip -
+KIT.procedural.mediaGraph.operations["music.fifths"].run partial portmedia_music.fifths -
+KIT.procedural.mediaGraph.operations["music.scale"].run partial portmedia_music.scale,portmedia_music.valid_mode -
+KIT.procedural.mediaGraph.operations["music.scaleChord"].run partial portmedia_music.chord -
+KIT.procedural.mediaGraph.operations["music.scaleMap"].run partial portmedia_music.map_scale -
+KIT.procedural.mediaGraph.operations["music.quantizePitch"].run partial portmedia_music.quantize -
+KIT.procedural.mediaGraph.operations["music.interval"].run partial portmedia_music.interval -
+KIT.procedural.mediaGraph.operations["music.roughness"].run partial portmedia_music.roughness -
+KIT.procedural.mediaGraph.resamplingJam.validate partial portmedia_jam.permitted -
+KIT.procedural.mediaGraph.resamplingJam.branch partial portmedia_jam.inherit,portmedia_jam.sweep -
+KIT.procedural.mediaGraph.resamplingJam.render partial portmedia_jam.valid_duration,portmedia_jam.transpose,portmedia_jam.wet -
+KIT.procedural.mediaGraph.resamplingJam.audition partial portmedia_jam.valid_audition,portmedia_jam.crop -
+KIT.procedural.mediaGraph.operations["music.branchResamplingJam"].run partial portmedia_jam.inherit,portmedia_jam.sweep -
+KIT.procedural.mediaGraph.operations["music.renderResamplingJam"].run partial portmedia_jam.valid_duration,portmedia_jam.transpose,portmedia_jam.wet -
+KIT.procedural.mediaGraph.operations["music.auditionResamplingJam"].run partial portmedia_jam.valid_audition,portmedia_jam.crop -
+KIT.procedural.mediaGraph.operations["music.renderLockedArrangement"].run partial portmedia_locked.plan,portmedia_locked.block,portmedia_locked.blend -
+KIT.procedural.mediaGraph.performanceBallot.archive partial portmedia_ballot.labels,portmedia_ballot.choice,portmedia_ballot.excerpt -
+KIT.procedural.mediaGraph.operations["music.recordPerformanceBallot"].run partial portmedia_ballot.labels,portmedia_ballot.choice,portmedia_ballot.excerpt -
+
+# Packing is internal to field rendering. These paper and diorama helpers do
+# not by themselves build the world or publish the operation ports.
+KIT.procedural.sceneGraph.rasterFrame partial scene_trace.render scene_trace.test_perspective,scene_trace.test_ortho
+KIT.procedural.sceneGraph.operations["paper.stack"].run partial portcurve_paper.area,portcurve_paper.vertices -
+KIT.procedural.sceneGraph.operations["paper.relief"].run partial portscene_core.reliefCount,portscene_core.reliefLevel -
+KIT.procedural.sceneGraph.operations["paper.world"].run partial portcurve_paper.background,portcurve_paper.paintRow -
+KIT.procedural.sceneGraph.operations["scene.diorama"].run partial portsky_diorama.valid,portsky_diorama.authored,portsky_diorama.compose -
+
+# Editorial change detection, rhythm projection and listening review.
+KIT.procedural.mediaGraph.audioEditorial.reconform partial portmedia_editorial.compare -
+KIT.procedural.mediaGraph.audioEditorial.revise partial portmedia_editorial.command -
+KIT.procedural.mediaGraph.audioEditorial.render partial portmedia_editorial.peak,portmedia_editorial.headroom,portmedia_editorial.normalize -
+KIT.procedural.mediaGraph.operations["audio.reconformEditorial"].run partial portmedia_editorial.compare -
+KIT.procedural.mediaGraph.operations["audio.reviseEditorial"].run partial portmedia_editorial.command -
+KIT.procedural.mediaGraph.operations["audio.renderEditorial"].run partial portmedia_editorial.peak,portmedia_editorial.headroom,portmedia_editorial.normalize -
+KIT.procedural.mediaGraph.postProduction.reviewPicture partial portmedia_post.change,portmedia_post.attention -
+KIT.procedural.mediaGraph.postProduction.matchRoom partial portmedia_post.bands,portmedia_post.shape,portmedia_post.template,portmedia_post.join,portmedia_post.levels -
+KIT.procedural.mediaGraph.rhythmProjection.project partial portmedia_rhythm.voice,portmedia_rhythm.kit,portmedia_rhythm.foley -
+KIT.procedural.mediaGraph.operations["music.projectRhythm"].run partial portmedia_rhythm.voice,portmedia_rhythm.kit,portmedia_rhythm.foley -
+KIT.procedural.mediaGraph.sliceComposition.compose partial portmedia_rhythm.repeat_plan,portmedia_rhythm.cut_indices,portmedia_rhythm.assemble -
+KIT.procedural.mediaGraph.operations["music.composeSlices"].run partial portmedia_rhythm.repeat_plan,portmedia_rhythm.cut_indices,portmedia_rhythm.assemble -
+KIT.procedural.mediaGraph.listeningRound.archive partial portmedia_ballot.labels,portmedia_ballot.choice,portmedia_ballot.excerpt -
+KIT.procedural.mediaGraph.listeningRound.calibrationVotes partial portmedia_ballot.votes -
+KIT.procedural.mediaGraph.operations["music.recordListeningRound"].run partial portmedia_ballot.labels,portmedia_ballot.choice,portmedia_ballot.excerpt -

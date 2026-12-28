@@ -23,6 +23,30 @@ every Ink source digest, including modules outside the unit test graph. Add
 `--json` to list the modules outside that graph and any compiler failures.
 An import alone says nothing about how much of a module the tests exercise.
 
+## Measure the migration
+
+Use the [Studio revision used by Rebirth](https://github.com/siliconjungle/shapeshift-labs-ink-studio/commit/ee23e527e767bd90a47edc8a817c6774dbfd7a83) for comparisons. Set the path to a Studio Git checkout containing that commit. The audit reads the pinned files from Git and leaves the checkout untouched. The original check inventory also needs Node for syntax checking.
+
+```sh
+python3 -B scripts/coverage.py --original ../ink-studio
+python3 -B scripts/coverage.py --original ../ink-studio --prefix KIT.world --gaps
+python3 -B scripts/api_reach.py --original ../ink-studio --gaps
+python3 -B scripts/test_reach.py
+python3 -B scripts/original_checks.py --original ../ink-studio
+```
+
+Each command accepts `--json` for the full checklist. Use the same revision and selection on both runs. Compare individual rows so new tests, newly mapped code and newly implemented behavior can be distinguished.
+
+| Checklist | What counts | What to do with gaps |
+|---|---|---|
+| Documented API | One row per canonical function. Callable aliases and namespace aliases are separate. | Use `--list` to see each path. Review the original implementation and add matching public Ink symbols in [the mappings](scripts/coverage). |
+| Implementation status | Implemented means the operation exists under Ink types. Partial means only a subset or component is present. Unmapped means the source review has no confirmed match. | Compare arguments, defaults, errors, state changes and outputs. Leave known differences in the partial group. |
+| Named tests | The API reach check follows direct calls and helper functions from a named Ink test to each listed implementation. | Verify the assertions and run the tests. A static call path can include a branch the test never takes. |
+| Source reach | Each source counts once per group of test imports, including transitive imports and separate shader fixtures. | Inspect sources the tests never import and check the compiled shader output. |
+| Original behavior | The original check inventory lists Node registrations, expanded tables, conditional skips and separate CLI self-check sites. | Run equivalent inputs against the original and Ink. Compare observable results before marking a behavior verified. |
+
+An API row can have many tests and one test can cover several operations. Keep the pass rate for the Ink tests separate from API coverage, game usage and visual comparisons. Store only code and required fixtures in Git. Discard local generated reports after comparing the runs.
+
 The [shadow comparison](tests/quad_shadows.ink) checks the two depth layers
 on an odd-sized grid. The script compiles this frame. Rendering it in wgpu
 produces green for matching texels and red for differences. Use

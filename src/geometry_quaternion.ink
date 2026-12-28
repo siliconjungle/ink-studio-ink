@@ -126,10 +126,39 @@ pub fn spline(rotations:List<Q>,closed:Bool,squad:Bool)->Spline {
     let controls=keys.map_indexed(fn(i)=>fn(q)=>control(keys,q,i,closed));
     return Spline{keys:keys,controls:controls,closed:closed,squad:squad};
 }
+// Keep the raw typed operations available for validated animation data.
+// Resolve length errors before checking keys, as KIT.Q.spline does.
+pub fn checkedSpline(rotations:List<Q>,closed:Bool,squad:Bool)->Result<Spline,String> {
+    let n=length(rotations);
+    if n<2 || (closed && n<3) || n>4096 {
+        return Err("Quaternion: spline needs 2–4096 rotations (three for a loop)");
+    }
+    var problem:String="";
+    for key in rotations {
+        if problem=="" {
+            if !is_finite(key.x) || !is_finite(key.y) || !is_finite(key.z) || !is_finite(key.w) {
+                problem="Quaternion: expected four finite components";
+            } else {
+                let norm=magnitude(key);
+                if norm<=1e-12f64 || !is_finite(norm) {
+                    problem="Quaternion: rotation must have nonzero finite norm";
+                }
+            }
+        }
+    }
+    if problem!="" { return Err(problem); }
+    return Ok(spline(rotations,closed,squad));
+}
+// Preserve both rounding steps in ((u % 1) + 1) % 1. The signed
+// remainder selects the side of a knot, hence the quaternion sign.
+fn loopPosition(u:f64)->f64 {
+    let part=m.frac(m.abs(u));
+    return m.frac(if u<0f64 { 1f64-part } else { 1f64+part });
+}
 pub fn sample(path:Spline,u:f64)->Q {
     let n=length(path.keys);
     let spans=if path.closed { n } else { n-1 };
-    let position=(if path.closed { m.frac(u) } else { r.sat(u) })*f64_from_u32(spans);
+    let position=(if path.closed { loopPosition(u) } else { r.sat(u) })*f64_from_u32(spans);
     let i=m.unsigned(r.min(f64_from_u32(spans-1),floor(position)));
     let j=if i+1==n { 0 } else { i+1 };
     let t=position-f64_from_u32(i);
@@ -137,4 +166,8 @@ pub fn sample(path:Spline,u:f64)->Q {
     if !path.squad { return orientation; }
     let curve=slerp(path.controls.at_or(i,id()),path.controls.at_or(j,id()),t);
     return slerp(orientation,curve,2f64*t*(1f64-t));
+}
+pub fn checkedSample(path:Spline,u:f64)->Result<Q,String> {
+    if !is_finite(u) { return Err("Quaternion: spline coordinate must be finite"); }
+    return Ok(sample(path,u));
 }

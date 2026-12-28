@@ -9,6 +9,8 @@ import "physics_solver.ink" as solver;
 import "physics_xpbd.ink" as xp;
 import "physics_cloth.ink" as cloth;
 import "portworld_core.ink" as core;
+import "physics_stamps.ink" as coat;
+import "physics_colliders.ink" as hull;
 
 // Random-access draws keep the procedural stream independent of chunk order.
 pub fn draw(seed:u32,index:u32)->f64 {return noise.fraction(noise.random_word(seed,index));}
@@ -127,10 +129,11 @@ pub fn swatch(n:r.Point,sun:r.Point,size:u32)->u32 {
 record Config {
     system:String,ground:f64,gravity:r.Point,damping:f64,friction:f64,
     substeps:u32,trafficDuration:f64,wind:Bool,clearance:Bool,
+    surfaceChannels:List<coat.Channel>,
 }
 pub fn settings()->Config {
     return Config{system:"fabric",ground:0f64,gravity:r.point(0f64,-9.81f64,0f64),damping:0.9f64,
-        friction:0.2f64,substeps:8,trafficDuration:0.15f64,wind:false,clearance:false};
+        friction:0.2f64,substeps:8,trafficDuration:0.15f64,wind:false,clearance:false,surfaceChannels:[]};
 }
 record Anchor {name:String,node:u32,entity:String,socket:String,point:r.Point,}
 record Pose {entity:String,socket:String,point:r.Point,rotation:r.Matrix,}
@@ -147,10 +150,11 @@ pub fn collector(capacity:f64)->Collector {
 record Shape {
     id:String,entity:String,material:String,kind:String,style:String,support:Bool,radius:f64,mass:f64,
     grid:cloth.Spec,points:List<r.Point>,attachments:List<Anchor>,water:Collector,look:List<u32>,
+    chart:String,stamps:List<coat.Stamp>,
 }
 pub fn sheet(id:String,grid:cloth.Spec)->Shape {
     return Shape{id:id,entity:id,material:"cloth",kind:"cloth",style:"",support:true,radius:0.04f64,
-        mass:1f64,grid:grid,points:[],attachments:[],water:Collector{..collector(0f64),enabled:false},look:[]};
+        mass:1f64,grid:grid,points:[],attachments:[],water:Collector{..collector(0f64),enabled:false},look:[],chart:"",stamps:[]};
 }
 pub fn fabricGrid(at:r.Point,u:r.Point,v:r.Point)->cloth.Spec {
     return cloth.Spec{..cloth.defaults(),nu:13,nv:9,air:1f64,at:at,u:u,v:v};
@@ -159,7 +163,7 @@ pub fn rope(id:String,points:List<r.Point>)->Shape {
     let spec=cloth.Spec{..cloth.defaults(),stretch:0f64,bend:0f64,air:1f64};
     return Shape{..sheet(id,spec),kind:"rope",material:"rope",points:points};
 }
-record Mesh {spec:Shape,net:solver.Net,stretch:List<u32>,}
+record Mesh {spec:Shape,net:solver.Net,stretch:List<u32>,chart:coat.Chart,uvs:List<coat.UV>,}
 record World {config:Config,meshes:List<Mesh>,}
 record Impulse {node:u32,impulse:r.Point,}
 record Load {impulse:r.Point,traffic:u32,}
@@ -168,11 +172,11 @@ record Balance {captured:f64,drained:f64,spilled:f64,}
 record Runoff {face:u32,kind:String,volume:f64,point:r.Point,}
 record Body {
     id:String,motion:solver.Motion,attachments:List<Anchor>,pending:List<Impulse>,contacts:List<Touch>,
-    water:List<f64>,balance:Balance,runoff:List<Runoff>,load:Load,
+    water:List<f64>,balance:Balance,runoff:List<Runoff>,load:Load,stamps:List<coat.Stamp>,
 }
 record Event {
     kind:String,shape:String,entity:String,attachment:String,contact:String,reason:String,
-    node:u32,link:u32,ratio:f64,point:r.Point,
+    node:u32,link:u32,ratio:f64,point:r.Point,chart:String,channel:String,
 }
 record State {shapes:List<Body>,events:List<Event>,queued:List<Event>,}
 fn finite(x:f64,lo:f64,hi:f64)->Bool {return is_finite(x) && x>=lo && x<=hi;}
@@ -249,7 +253,17 @@ fn protectedFace(f:cloth.Triangle,links:List<solver.Link>,air:f64)->solver.Face 
     let diagonal=links.at_or(f.diagonal,solver.link(0,0,0f64,0f64,0f64));
     return solver.Face{..solver.face(f.a,f.b,f.c,air),guards:diagonal.guards.concat([f.diagonal])};
 }
-fn topology(s:Shape)->Mesh {
+fn restChart(s:Shape,system:String,defs:List<coat.Channel>)->coat.Chart {
+    if s.kind=="rope" {return coat.blank();}
+    let id=if s.chart=="" {string_concat(string_concat(system,"/"),string_concat(s.id,"/sheet"))} else {s.chart};
+    let size=coat.uv(g.len(s.grid.u),g.len(s.grid.v));
+    return coat.chart(id,size,defs,s.stamps);
+}
+fn validChart(s:Shape,chart:coat.Chart)->Bool {
+    if s.kind=="rope" {return s.chart=="" && length(chart.stamps)==0 && length(s.stamps)==0;}
+    return coat.ready(chart);
+}
+fn topology(s:Shape,chart:coat.Chart)->Mesh {
     let o=s.grid;
     let line=s.kind=="rope";
     let grid=if line {cloth.Grid{points:s.points,links:[],faces:[],horizontal:[],vertical:[]}} else {cloth.clothGrid(o,[])};
@@ -275,24 +289,27 @@ fn topology(s:Shape)->Mesh {
     }
     let edges=links.freeze();
     let faces=grid.faces.map(fn(f)=>protectedFace(f,edges,o.air));
-    return Mesh{spec:s,net:solver.Net{..solver.empty(),points:nodes,links:edges,faces:faces},stretch:stretch.freeze()};
+    let uvs:List<coat.UV>=if line {[]} else {grid.points.map_indexed(fn(k)=>fn(p)=>coat.gridPoint(o.nu,o.nv,k))};
+    return Mesh{spec:s,net:solver.Net{..solver.empty(),points:nodes,links:edges,faces:faces},
+        stretch:stretch.freeze(),chart:chart,uvs:uvs};
 }
 // The typed runtime for the registered "deformables" system.
 // pu43-world-deformables.js
 pub fn deformables(config:Config,shapes:List<Shape>)->Result<World,String> {
     if !validSettings(config) || length(shapes)==0 || length(shapes)>24 {return Err("Invalid deformable world settings");}
+    let defs=coat.channels(config.surfaceChannels)?;
     var valid:Bool=true;
     var count:u32=0;
     var names:List<String>=[];
     for s in shapes {
-        if !validShape(s) {valid=false;}
+        if !validShape(s) || !validChart(s,restChart(s,config.system,defs)) {valid=false;}
         for id in names {if id==s.id {valid=false;}}
         names=names.concat([s.id]);
         count=count+(if s.kind=="rope" {length(s.points)} else {s.grid.nu*s.grid.nv});
     }
     if !valid {return Err("Invalid deformable shape or attachment");}
     if count>2048 {return Err("Deformable point budget exceeded");}
-    return Ok(World{config:config,meshes:shapes.map(fn(s)=>topology(s))});
+    return Ok(World{config:config,meshes:shapes.map(fn(s)=>topology(s,restChart(s,config.system,defs)))});
 }
 
 fn worldPoint(a:Anchor,poses:List<Pose>)->Option<r.Point> {
@@ -308,7 +325,7 @@ fn worldPoint(a:Anchor,poses:List<Pose>)->Option<r.Point> {
 fn balance()->Balance {return Balance{captured:0f64,drained:0f64,spilled:0f64};}
 pub fn blank()->Body {
     return Body{id:"",motion:solver.Motion{positions:[],velocities:[],broken:[]},attachments:[],
-        pending:[],water:[],contacts:[],balance:balance(),runoff:[],load:Load{impulse:r.zero(),traffic:0}};
+        pending:[],water:[],contacts:[],balance:balance(),runoff:[],load:Load{impulse:r.zero(),traffic:0},stamps:[]};
 }
 fn start(mesh:Mesh,poses:List<Pose>)->Body {
     var x:Buffer<r.Point>=buffer(mesh.net.points.map(fn(p)=>p.rest));
@@ -320,7 +337,7 @@ fn start(mesh:Mesh,poses:List<Pose>)->Body {
     let v=buffer_fill(length(mesh.net.points),r.zero()).freeze();
     let flags=buffer_fill(length(mesh.net.links),false).freeze();
     let motion=solver.Motion{positions:x.freeze(),velocities:v,broken:flags};
-    return Body{..blank(),id:mesh.spec.id,motion:motion,attachments:mesh.spec.attachments,
+    return Body{..blank(),id:mesh.spec.id,motion:motion,attachments:mesh.spec.attachments,stamps:mesh.chart.stamps,
         water:buffer_fill(length(mesh.net.faces),0f64).freeze()};
 }
 pub fn initial(world:World,poses:List<Pose>)->State {
@@ -334,6 +351,7 @@ pub fn motion(state:State,id:String)->Body {
 fn vector(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
 fn volume(x:f64)->Bool {return is_finite(x) && x>=0f64;}
 fn validBody(mesh:Mesh,row:Body)->Bool {
+    if !validChart(mesh.spec,coat.Chart{..mesh.chart,stamps:row.stamps}) {return false;}
     let n=length(mesh.net.points);
     let q=row.motion;
     if row.id!=mesh.spec.id || length(q.positions)!=n || length(q.velocities)!=n {return false;}
@@ -381,7 +399,8 @@ fn surface(mesh:Mesh,row:Body)->contact.Fabric {
         }
     }
     return contact.Fabric{id:s.id,entity:s.entity,material:s.material,kind:s.kind,radius:s.radius,support:s.support,
-        points:q.positions,faces:faces,strands:strands.freeze(),water:row.water,style:s.style,look:s.look};
+        points:q.positions,faces:faces,strands:strands.freeze(),water:row.water,style:s.style,look:s.look,
+        chart:coat.Chart{..mesh.chart,stamps:row.stamps},uvs:mesh.uvs};
 }
 pub fn surfaces(world:World,state:State)->List<contact.Fabric> {
     let rows=state.shapes;
@@ -397,7 +416,7 @@ pub fn water(row:Body)->Water {
 
 fn event(mesh:Mesh,kind:String)->Event {
     return Event{kind:kind,shape:mesh.spec.id,entity:mesh.spec.entity,attachment:"",contact:"",
-        reason:"",node:0,link:0,ratio:0f64,point:r.zero()};
+        reason:"",node:0,link:0,ratio:0f64,point:r.zero(),chart:"",channel:""};
 }
 fn anchorEvent(mesh:Mesh,a:Anchor,at:r.Point,reason:String)->Event {
     let kind=if reason=="" {"deformable-attach"} else {"deformable-detach"};
@@ -492,9 +511,12 @@ pub fn openAir()->Sample {
     let missing=f64_from_bits(9218868437227405312);
     return Sample{bed:missing,clearance:missing,source:"",rain:0f64,wind:r.zero()};
 }
-record Obstacle {id:String,point:r.Point,rotation:r.Matrix,half:r.Point,radius:f64,end:r.Point,}
+record Obstacle {id:String,point:r.Point,rotation:r.Matrix,half:r.Point,radius:f64,end:r.Point,parts:hull.Geometry,}
 pub fn box(id:String,point:r.Point,half:r.Point,rotation:r.Matrix)->Obstacle {
-    return Obstacle{id:id,point:point,rotation:rotation,half:half,radius:0f64,end:point};
+    return Obstacle{id:id,point:point,rotation:rotation,half:half,radius:0f64,end:point,parts:hull.nothing()};
+}
+pub fn solid(id:String,parts:hull.Geometry)->Obstacle {
+    return Obstacle{..box(id,r.zero(),r.zero(),r.identity()),parts:parts};
 }
 pub fn capsule(id:String,a:r.Point,b:r.Point,radius:f64)->Obstacle {
     return Obstacle{..box(id,a,r.zero(),r.identity()),radius:radius,end:b};
@@ -532,11 +554,15 @@ fn lattice(f:Fields,p:r.Point)->Sample {
     return Sample{..f.base,bed:if is_finite(bed) {bed} else {f.base.bed},rain:rain,wind:r.point(wx,wy,wz),
         clearance:if is_finite(d) {d} else {f.base.clearance}};
 }
+fn gap(obstacle:Obstacle,p:r.Point)->f64 {
+    if length(obstacle.parts.parts)>0 {return hull.distance(obstacle.parts,p,false);}
+    if obstacle.radius>0f64 {return contact.capsule_distance(p,obstacle.point,obstacle.end,obstacle.radius);}
+    return contact.box_distance(r.apply(r.transpose(obstacle.rotation),r.sub(p,obstacle.point)),obstacle.half);
+}
 pub fn probe(f:Fields,p:r.Point)->Sample {
     var hit:Sample=lattice(f,p);
     for obstacle in f.obstacles {
-        let d=if obstacle.radius>0f64 {contact.capsule_distance(p,obstacle.point,obstacle.end,obstacle.radius)}
-            else {contact.box_distance(r.apply(r.transpose(obstacle.rotation),r.sub(p,obstacle.point)),obstacle.half)};
+        let d=gap(obstacle,p);
         if !is_finite(hit.clearance) || d<hit.clearance {hit=Sample{..hit,clearance:d,source:obstacle.id};}
     }
     return hit;
@@ -549,9 +575,7 @@ pub fn support(world:World,s:State,p:r.Point,low:f64,high:f64,exclude:String,bed
     if useGround {
         let y=floorAt(world.config,bed);
         if y>=low && y<=high {
-            let ground=contact.Hit{..contact.absent(),hit:true,shape:"ground",material:"ground",
-                point:r.point(p.x,y,p.z),normal:r.point(0f64,1f64,0f64)};
-            hits=contact.insert(hits,ground);
+            hits=contact.insert(hits,contact.floorHit(p,y));
         }
     } else {
         for h in others {hits=contact.insert(hits,h);}
@@ -560,17 +584,18 @@ pub fn support(world:World,s:State,p:r.Point,low:f64,high:f64,exclude:String,bed
 }
 record Reaction {
     system:String,shape:String,face:Bool,index:u32,weights:r.Point,impulse:r.Point,body:String,point:r.Point,
+    nodes:List<u32>,entity:String,
 }
 record Traffic {support:String,point:r.Point,weight:f64,}
 record Input {poses:List<Pose>,loads:List<Reaction>,traffic:List<Traffic>,}
 pub fn idle()->Input {return Input{poses:[],loads:[],traffic:[]};}
 pub fn reaction(hit:contact.Hit,body:String,impulse:r.Point)->Reaction {
     let w=hit.weights;
-    return Reaction{system:"",shape:hit.shape,face:hit.face,index:hit.index,impulse:impulse,body:body,
+    return Reaction{system:"",shape:hit.shape,face:hit.face,index:hit.index,impulse:impulse,body:body,nodes:hit.nodes,entity:body,
         weights:r.point(w.at_or(0,0f64),w.at_or(1,0f64),w.at_or(2,0f64)),point:hit.point};
 }
 pub fn direct(id:String,node:u32,impulse:r.Point)->Reaction {
-    return Reaction{system:"",shape:id,face:false,index:node,weights:r.zero(),
+    return Reaction{system:"",shape:id,face:false,index:node,weights:r.zero(),nodes:[node],entity:"",
         impulse:impulse,body:"",point:r.zero()};
 }
 fn validReaction(h:Reaction,mesh:Mesh)->Bool {
@@ -934,4 +959,39 @@ pub fn reactions(world:World,path:contact.Passage)->List<Reaction> {
         out=addReaction(out,Reaction{..item,system:world.config.system});
     }
     return out;
+}
+
+// A removed panel no longer supplies a barycentric correspondence. Its
+// original chart remains available for direct UV reads and subsequent edits.
+fn clothAt(world:World,id:String)->Result<Mesh,String> {
+    var found:Result<Mesh,String>=Err("Unknown cloth shape");
+    for mesh in world.meshes {
+        if mesh.spec.id==id && mesh.spec.kind=="cloth" {found=Ok(mesh);}
+    }
+    return found;
+}
+pub fn surfaceState(world:World,state:State,id:String,p:coat.UV)->Result<coat.Sample,String> {
+    let item=clothAt(world,id)?;
+    let row=motion(state,id);
+    return coat.sample(coat.Chart{..item.chart,stamps:row.stamps},p);
+}
+pub fn surfaceFace(world:World,state:State,id:String,index:u32,weights:List<f64>)->Result<coat.Sample,String> {
+    let item=clothAt(world,id)?;
+    let row=motion(state,id);
+    let f=item.net.faces.at_or(index,solver.face(0,0,0,0f64));
+    if index>=length(item.net.faces) || !intact(f.guards,row.motion.broken) {return Err("Removed or unknown cloth face");}
+    let nodes=[f.a,f.b,f.c];
+    let corners=nodes.map(fn(i)=>item.uvs.at_or(i,coat.uv(-1f64,-1f64)));
+    let p=coat.correspondence(corners,weights)?;
+    return coat.sample(coat.Chart{..item.chart,stamps:row.stamps},p);
+}
+pub fn stamp(world:World,s:State,id:String,edit:coat.Stamp)->Result<State,String> {
+    let item=clothAt(world,id)?;
+    if edit.window!=coat.full() {return Err("Cloth stamps need a local UV brush");}
+    let row=motion(s,id);
+    let chart=coat.append(coat.Chart{..item.chart,stamps:row.stamps},edit)?;
+    let note=Event{..event(item,"surface-stamped"),chart:chart.id,channel:edit.channel};
+    let i:u32=repeat_until(length(s.shapes),0,fn(k)=>s.shapes.at_or(k,blank()).id==id,fn(k)=>fn(j)=>j+1);
+    if i>=length(s.shapes) {return Err("Missing deformable state");}
+    return Ok(changed(s,i,Body{..row,stamps:chart.stamps},[note]));
 }

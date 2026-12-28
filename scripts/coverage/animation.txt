@@ -1,0 +1,199 @@
+# kj-acts. Typed channel rows retain both stretch and scale, action selects one.
+KIT.acts.accent implemented animation_reactions.accent -
+KIT.acts.bird implemented animation_raised.bird -
+KIT.acts.breathe implemented animation_raised.breathing -
+# The visitor kernel emits at most 4096 rows per call. Larger flocks need a chunk loop.
+KIT.acts.butterflies partial animation_raised.butterflies_count,animation_raised.butterflies -
+KIT.acts.clip partial animation_clip.action,animation_clip.sample animation_clip.test_action_and_blend,animation_playback.test_playback
+KIT.acts.clock partial animation_reactions.clock,animation_reactions.phase,animation_reactions.tick -
+KIT.acts.cloud implemented animation_raised.cloud -
+KIT.acts.emotes partial animation_reactions.request,animation_reactions.advance,animation_raised.envelope -
+KIT.acts.envelope implemented animation_raised.envelope -
+KIT.acts.fell implemented animation_raised.fell -
+KIT.acts.frames implemented animation_acts.frames animation_clip.test_action_and_blend
+KIT.acts.gait implemented animation_raised.gait -
+KIT.acts.harvestLift implemented studio_linked.harvestLift -
+KIT.acts.hit implemented animation_raised.hit -
+KIT.acts.hitFlash implemented animation_raised.hit_flash -
+KIT.acts.kick implemented studio_linked.impactKick -
+KIT.acts.leaf implemented animation_raised.leaf -
+KIT.acts.newLeaf partial animation_acts.leaf_init -
+# solo supplies the upper-bound count; pose selection still needs the initial fallback.
+KIT.acts.poseAt partial animation_pose.solo -
+KIT.acts.reaction partial animation_reactions.reaction -
+KIT.acts.reactions partial animation_reactions.blocked,animation_reactions.combat,animation_raised.envelope -
+# The caller must invoke head at the sample times and pass both positions back.
+KIT.acts.smear partial animation_raised.smear_points,animation_raised.smear -
+KIT.acts.spin implemented animation_clip.spin,animation_acts.spin animation_clip.test_action_and_blend
+# The gain is a separate argument. The kernel does not select it by kind.
+KIT.acts.swingFollow partial animation_raised.swing_follow -
+KIT.acts.tracks implemented animation_acts.tracks,animation_clip.action animation_clip.test_action_and_blend
+KIT.acts.treeFollow implemented animation_raised.tree_follow -
+
+# k1-stage, k2-motion, kk-character. Builder callbacks and mutable world
+# installation are separate from the typed state, palette and row updates.
+# Missing meshBindings, curveBindings and correctPose callbacks on update.
+KIT.bones.bind partial animation_skin_pose.bind,animation_skin_pose.update,animation_skin_pose.poke,animation_skin_pose.warp animation_skin.test_live_pose,animation_skin.test_cpu_rest,animation_skin.test_poke_warp_and_resume
+KIT.bones.posed implemented animation_skin_pose.posed animation_skin.test_live_pose,animation_skin.test_live_motion_takes_back_tag
+KIT.bones.tag implemented animation_skin_pose.tag animation_skin.test_live_pose
+KIT.rig partial animation_skeleton.bind,animation_skeleton.assign,animation_skeleton.setMany,animation_skeleton.apply animation_skeleton.test_parent_space_is_rounded_before_child_attachment,animation_skeleton.test_range_reassignment_skips_free_and_external_owners
+# Group ownership is built without installing or checking an existing stage rig.
+KIT.rig.fromGroups partial animation_skeleton.bind,animation_skeleton.assignGroup animation_skin.test_named_group,animation_skeleton.test_range_reassignment_skips_free_and_external_owners
+KIT.spine partial animation_spine.spine,animation_spine.dense,animation_spine.line,animation_spine.at,animation_spine_pose.wish,animation_spine.orient,animation_spine.frameAt,animation_spine.lenAt,animation_spine_pose.lay,animation_spine_pose.drive,animation_spine_pose.settle,animation_spine_pose.rings deform_paths.test_idle_crest_spacing_and_endpoint,animation_spine_pose.test_reverse_and_resume,animation_spine_pose.test_rig_palette,animation_spine_pose.test_owner_lists,animation_spine_pose.test_stagger_and_keep
+KIT.character partial animation_control.settings,animation_control.step,animation_control.striking,animation_control.hurt,animation_control.respawn -
+KIT.puppet partial animation_playback.part,animation_playback.create,animation_playback.solve,animation_playback.updateShot,animation_puppet.reach,animation_puppet.look,animation_skin_groups.pose animation_playback.test_playback,animation_skin.test_child_rides_parent,animation_retarget_clip.test_baked_puppet_skin
+
+# ki-deform. Map options are typed and carried by the caller.
+KIT.deform.angles implemented animation_deform.angles animation_retarget_clip.test_baked_continuity
+KIT.deform.apply implemented deform_splats.apply,deform_splats.applyWith deform_splats.test_brush_and_covariance_match_binary32_output_without_accumulation,deform_splats.test_shape_false_writes_only_the_translated_center_and_dirty_bit,deform_splats.test_supplied_jacobian_redirects_a_brush_without_moving_the_destination_paint
+KIT.deform.body implemented animation_deform.bodyRest,animation_deform.body,animation_deform.bodyPose deform_paths.test_chest
+KIT.deform.boil implemented animation_deform.boil -
+KIT.deform.burst implemented animation_deform.burstMap,animation_deform.burstFrame,animation_deform.piece,animation_deform.checkedBurstPoint rig_deform.test_default_burst_uses_centroid_and_random_access_tracks,rig_deform.test_piece_failures_preroll_and_nearest_tie
+KIT.deform.emote partial animation_deform.emote,animation_deform.emote_field -
+KIT.deform.emoteField implemented animation_deform.emote_field -
+KIT.deform.euler implemented animation_deform.euler animation_motion_layers.test_composed_turn
+KIT.deform.fold implemented animation_deform.fold -
+KIT.deform.foliage implemented animation_deform.foliage -
+KIT.deform.hybridCage partial animation_cage.lattice,animation_cage.handles,animation_cage.attach,animation_cage.residual,animation_cage.normal -
+KIT.deform.inspectPoses partial animation_playback.solve,animation_retarget_clip.landmarks animation_retarget_clip.test_puppet_landmarks
+# Finite differences only. A supplied map.jacobian takes precedence in Studio.
+KIT.deform.jac partial deform_splats.jac deform_splats.test_jacobian_samples_the_live_hammer_pressure_band
+KIT.deform.lattice partial animation_surface.lattice_cell,animation_surface.lattice -
+KIT.deform.morph implemented animation_deform.morph -
+KIT.deform.motion implemented animation_landmarks.controls,animation_landmarks.plane,animation_landmarks.map3d,animation_landmarks.jacobian3d -
+KIT.deform.noodle implemented animation_noodle.noodle,animation_noodle.point,animation_noodle.pose,animation_noodle_keys.create,animation_noodle_keys.set deform_paths.test_hawser_beyond_end,animation_noodle_keys.test_partial_controls
+# Playback requires complete aligned poses. Sparse keys need rest-value resolution.
+KIT.deform.noodleAt partial animation_noodle_keys.noodleAt animation_noodle_keys.test_spring,animation_noodle_keys.test_reverse_wrap_and_step
+KIT.deform.rest implemented deform_splats.rest deform_splats.test_capture_compacts_covariance_and_retains_sparse_brush_slots
+KIT.deform.skin implemented animation_skin.skin,animation_skin.weightsAt,animation_skin.fill,animation_skin.fillWith animation_skin.test_grid,animation_skin.test_fill,animation_skin.test_grouped
+KIT.deform.smear implemented animation_deform.smearMap,animation_deform.smearFrom,animation_deform.smearPoint rig_deform.test_player_velocity_smear_remembers_the_front_and_direction_at_rest,rig_deform.test_fieldhand_drag_has_anchored_tip_and_limited_tail
+KIT.deform.spinePoint implemented animation_noodle.spine_point -
+KIT.deform.squash implemented animation_deform.squash rig_deform.test_squash_normalizes_arbitrary_and_stationary_axes
+
+# kh-animate. Clip channels use integer part IDs and numeric values.
+KIT.anim.add implemented animation_clip.add,animation_pose.add animation_clip.test_follow_retiming_and_events
+KIT.anim.animTime implemented animation_clip.retime,animation_presentation.elapsed animation_clip.test_follow_retiming_and_events
+KIT.anim.bezier implemented animation_timing.bezier animation_tracks.test_missing_track_singleton_and_outgoing_curve
+KIT.anim.blend partial animation_clip.blend animation_clip.test_action_and_blend
+KIT.anim.blink implemented animation_character.blink -
+KIT.anim.blinkPulse implemented animation_character.pulse -
+KIT.anim.camera partial animation_presentation.impulse,animation_presentation.decay,animation_presentation.noise,animation_presentation.offset -
+KIT.anim.clip partial animation_clip.clip,animation_clip.sampleAt,animation_clip.play,animation_motion_layers.sample animation_clip.test_action_and_blend,animation_clip.test_cues,animation_clip.test_follow_retiming_and_events,animation_motion_layers.test_fitted_program_and_rotation
+KIT.anim.copy partial animation_pose.copy -
+KIT.anim.driver partial animation_pose.driver,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
+KIT.anim.dynamic partial animation_timing.timed,animation_timing.wave,animation_timing.channel -
+KIT.anim.ease implemented animation_timing.ease animation_tracks.test_missing_track_singleton_and_outgoing_curve
+KIT.anim.expr partial animation_expression.op,animation_expression.variable,animation_expression.constant,animation_expression.run animation_expression.test_numeric_graph,animation_expression.test_lazy
+KIT.anim.face partial animation_character.defaults,animation_character.face -
+KIT.anim.faceControl partial animation_character.hold -
+KIT.anim.faceDefaults implemented animation_character.defaults -
+# Fields have no enabled switch. Both force and response require prefiltered inputs.
+KIT.anim.force partial animation_character.force -
+KIT.anim.get implemented animation_clip.get animation_clip.test_action_and_blend
+KIT.anim.influence partial animation_pose.influence,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
+KIT.anim.joystick partial animation_pose.control,animation_clip.sampleAt,animation_clip.add -
+KIT.anim.keys implemented animation_timing.keys animation_tracks.test_vector_boundary_cut_and_no_implicit_loop,animation_tracks.test_missing_track_singleton_and_outgoing_curve
+KIT.anim.layers partial animation_pose.pass,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
+KIT.anim.machine partial animation_machine.initial,animation_machine.step,animation_machine.sample_time,animation_machine.weights,animation_machine.combine -
+KIT.anim.multiplies implemented animation_timing.multiplies animation_clip.test_follow_retiming_and_events
+KIT.anim.param partial animation_timing.keys -
+KIT.anim.path partial animation_timing.cardinal,animation_timing.distance,animation_timing.wrap,animation_timing.sample -
+KIT.anim.poseAt partial animation_timing.pose -
+KIT.anim.present partial animation_presentation.present,animation_presentation.elapsed -
+KIT.anim.preset partial animation_presentation.preset -
+KIT.anim.put implemented animation_clip.put -
+KIT.anim.response partial animation_character.response -
+KIT.anim.route partial animation_route.grid,animation_route.axes,animation_route.bank,animation_route.vehicle,animation_route.clock,animation_route.site,animation_route.hits -
+# The expression evaluator supports numbers and booleans. Studio also returns other literal values.
+KIT.anim.run partial animation_expression.run animation_expression.test_numeric_graph,animation_expression.test_invalid_graph,animation_expression.test_lazy
+KIT.anim.shortAngle implemented animation_raised.short_angle -
+KIT.anim.show partial animation_presentation.kick,animation_presentation.palette,animation_presentation.grade -
+KIT.anim.solo partial animation_pose.solo -
+KIT.anim.soloPose partial animation_pose.solo,animation_pose.visibility -
+KIT.anim.spring implemented animation_timing.spring animation_tracks.test_farmer_lag_and_sway_use_closed_form_anim_spring
+KIT.anim.steer implemented animation_character.steer -
+KIT.anim.support implemented animation_character.support -
+# An explicit zero rate uses 5.5 in Studio. Ink passes zero into the oscillator.
+KIT.anim.talk partial animation_character.talk -
+KIT.anim.track implemented animation_character.track -
+KIT.anim.wallTime implemented animation_presentation.wall -
+KIT.anim.wave implemented animation_timing.wave -
+
+# Event payloads remain in the caller's table, addressed by emission index.
+KIT.anim.animationEvents.between partial animation_events.between,animation_clip.eventsBetween animation_clip.test_follow_retiming_and_events
+KIT.anim.animationEvents.bind partial animation_events.cursor,animation_events.active,animation_events.between -
+KIT.anim.animationEvents.due implemented animation_events.due -
+KIT.anim.animationEvents.nameOK partial animation_events.valid_name -
+KIT.anim.animationEvents.prepare partial animation_events.legal,animation_events.valid_name,animation_events.order -
+KIT.anim.animationEvents.responses partial animation_events.response_size,animation_events.accepts_effect,animation_events.gain,animation_events.channel -
+KIT.anim.animationEvents.track partial animation_events.track,animation_events.sample animation_clip.test_follow_retiming_and_events
+KIT.anim.animationGraph.create partial animation_machine.initial,animation_machine.step,animation_events.track -
+KIT.anim.stateGraph.create partial animation_states.initial,animation_states.entry,animation_states.advance,animation_states.frame,animation_states.blend -
+KIT.anim.keyframeTrack.create partial portgraph_timeline.graph_interval,portgraph_timeline.graph_unwrap,portgraph_timeline.graph_cubic,portgraph_timeline.graph_slerp,portgraph_timeline.graph_pose -
+KIT.anim.keyframeTrack.orientation partial portgraph_timeline.graph_orientation -
+
+# Authored contacts. Host-owned ray casts and effector solves are separate.
+KIT.anim.contactSurfaces.assist partial animation_contact_surfaces.pressure,animation_contact_surfaces.support -
+KIT.anim.contactSurfaces.direction implemented animation_contact_surfaces.direction -
+KIT.anim.contactSurfaces.normalAt partial animation_contact_surfaces.normal,animation_contact_surfaces.product -
+KIT.anim.contactSurfaces.project partial animation_contact_surfaces.normalize,animation_contact_surfaces.hit_valid,animation_contact_surfaces.outward -
+KIT.anim.contactSurfaces.seat partial animation_contact_surfaces.tilt,animation_contact_surfaces.wrist,animation_contact_surfaces.twist -
+KIT.anim.contacts.create partial animation_contacts.socket_frame,animation_contacts.schedule,animation_contacts.reach,animation_contacts.attachment,animation_contacts.evidence,animation_contacts.focus -
+KIT.anim.contacts.project partial animation_contact_surfaces.normalize,animation_contact_surfaces.hit_valid,animation_contact_surfaces.outward -
+
+# Typed authoring, sampling, editing and playback.
+KIT.anim.motionFx.create partial animation_fx.at,animation_fx.plan,animation_fx.geometry,animation_fx.moving,animation_fx.warp -
+# The stack lacks labels and the allowed-part catalog. Edits replace whole layer records.
+KIT.anim.motionLayers.create partial animation_motion_layers.create,animation_motion_layers.edit,animation_motion_layers.arrange,animation_motion_layers.at,animation_motion_layers.apply,animation_clock.fit animation_motion_layers.test_controls,animation_motion_layers.test_invalid_keys_and_mirror,animation_curve_proxy.test_custom_clock_to_renderer
+# Mixing consumes sampled values. Source timing and sampling live inside stack application.
+KIT.anim.motionLayers.mix partial animation_motion_layers.mix,animation_motion_layers.apply animation_motion_layers.test_composed_turn,animation_motion_layers.test_fitted_program_and_rotation
+KIT.anim.motionReview.create partial animation_review.schedule,animation_review.inspect,animation_review.focus,animation_review.position_fix,animation_review.loop_fix -
+KIT.anim.poseBlocking.create partial animation_blocking.plan,animation_blocking.track,animation_blocking.between -
+KIT.anim.poseBlocking.heldClip partial animation_blocking.times,animation_blocking.held -
+KIT.anim.poseShelf.create partial animation_blocking.valid,animation_blocking.mirror,animation_blocking.between -
+# Baking omits the editable definition and name/ID overrides. Reports expose only typed plan data.
+KIT.anim.retarget.create partial animation_retarget_profile.profile,animation_retarget_profile.readRig,animation_retarget_clip.create,animation_retarget_clip.sample,animation_retarget_clip.landmarks,animation_retarget_clip.bake animation_retarget_clip.test_scaled,animation_retarget_clip.test_in_place,animation_retarget_clip.test_unscaled,animation_retarget_clip.test_puppet_landmarks,animation_retarget_clip.test_baked_continuity,animation_retarget_clip.test_baked_puppet_skin,animation_retarget_clip.test_report_and_invalid_inputs
+KIT.anim.sequence.create partial animation_sequence.map_times,animation_sequence.alignment,animation_sequence.handoff,animation_sequence.playback,animation_sequence.events,animation_sequence.choice -
+KIT.anim.timeline.create partial animation_timeline.initial,animation_timeline.evaluate,animation_timeline.focus,animation_timeline.handoff,animation_timeline.lane,animation_timeline.draw -
+
+# p88-scene-timeline validators operate after the channel schema.
+KIT.timeline.camera.composition.validate implemented studio_linked.compositionValid -
+KIT.timeline.camera.fov.validate implemented studio_scalars.validFov -
+KIT.timeline.camera.projection.validate implemented studio_linked.projectionValid -
+KIT.timeline.camera.railProgress.validate implemented studio_scalars.validRailProgress -
+
+# Camera atlas and composite-video. Scheduling, packing and per-line filtering
+# are separable from retained tiles and host render callbacks.
+KIT.cameraAtlas.create partial portlens_capture.rewind,portlens_capture.schedule -
+KIT.cameraAtlas.prepare partial portlens_atlas.place -
+KIT.cameraAtlas.raster partial portlens_capture.rows,portlens_capture.rgba,portlens_atlas.line -
+KIT.cameraAtlas.video.carrier implemented portlens_signals.carrier -
+KIT.cameraAtlas.video.filter partial portlens_atlas.line,portlens_signals.carrier -
+KIT.cameraAtlas.video.prepare partial portlens_atlas.kernel,portlens_atlas.phase -
+
+KIT.cameraControl partial portlens_frames.mode,portlens_frames.advance,portlens_frames.velocity,portlens_frames.extrapolate,portlens_frames.damping,portlens_frames.edit -
+KIT.cameraImpulses.create partial animation_camera.seed_for,animation_camera.advance,animation_camera.keep,animation_camera.sample -
+KIT.cameraImpulses.frame partial animation_camera.sample -
+KIT.cameraImpulses.restore partial animation_camera.valid_compensation -
+KIT.cameraRig.bind partial scene_camera_track.sampleWith,scene_graph.run scene_world.test_scene_camera_track_to_world
+KIT.cameraRig.blend partial portlens_frames.blend,scene_camera_track.sampleWith scene_camera_track.test_transition
+KIT.cameraRig.channel partial portlens_frames.channel -
+KIT.cameraRig.compile partial scene_camera_track.compile,scene_camera_track.rail,scene_camera_track.sampleWith scene_camera_track.test_rail,scene_camera_track.test_transition,scene_camera_track.test_invalid_transition,scene_camera_track.test_zoom
+KIT.cameraRig.control partial portlens_frames.mode,portlens_frames.advance,portlens_frames.velocity,portlens_frames.extrapolate,portlens_frames.damping,portlens_frames.edit -
+KIT.cameraRig.fovOK implemented portlens_motion.validAngle -
+KIT.cameraRig.lens partial portscene_core.sceneLens,scene_graph.run,scene_camera_track.sampleWith scene_resources.test_camera_and_lights,scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraRig.projectionOK implemented studio_linked.projectionValid -
+
+KIT.cameraStaging.composition partial studio_linked.compositionValid -
+# Orbit bounds apply within track sampling. There is no independent camera-in, camera-out operation.
+KIT.cameraStaging.constrain partial portlens_core.wrap,portlens_core.bound,scene_camera_track.sampleWith scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraStaging.fieldOfView implemented portlens_scalar.angle,portscene_core.fieldOfView -
+KIT.cameraStaging.focalLength implemented portlens_scalar.millimeters,portscene_core.focalLength -
+KIT.cameraStaging.focus partial portlens_core.radius,portlens_scalar.tolerance,portlens_scalar.weight,portlens_core.accumulate,portlens_core.mean,portlens_core.error,portlens_core.rounded -
+KIT.cameraStaging.frameTarget implemented portlens_core.target -
+KIT.cameraStaging.guideCommands partial portlens_core.guide,portlens_core.center,portlens_core.third -
+KIT.cameraStaging.inspect partial portlens_core.safe,portlens_core.include -
+KIT.cameraStaging.lens partial portscene_core.sceneLens,scene_graph.run,scene_camera_track.sampleWith scene_resources.test_camera_and_lights,scene_camera_track.test_channels_before_blend_and_constraints_after
+KIT.cameraStaging.orbit partial portlens_core.interval -
+KIT.cameraStaging.prepare partial portlens_core.orderBands,portlens_core.interval,portlens_core.normalized -
+KIT.cameraStaging.view partial portlens_capture.ortho,scene_camera_track.sampleWith scene_camera_track.test_channels_before_blend_and_constraints_after

@@ -47,11 +47,63 @@ pub fn offsetBox(half:r.Point,at:r.Point,turn:f64)->Primitive {
 }
 fn at(points:List<r.Point>,i:u32)->r.Point {return points.at_or(i,r.zero());}
 fn vertex(points:List<r.Point>,ids:List<u32>,i:u32)->r.Point {return at(points,ids.at_or(i,0));}
+fn bounded(v:r.Point)->Bool {
+    return g.abs(v.x)<=10000f64 && g.abs(v.y)<=10000f64 && g.abs(v.z)<=10000f64;
+}
+fn direction(side:r.Point,forward:r.Point,i:u32)->r.Point {
+    let theta=r.pi()*f64_from_u32(i)*0.125f64;
+    return r.add(r.scale(side,g.cos(theta)),r.scale(forward,g.sin(theta)));
+}
+fn ring(directions:List<r.Point>,center:r.Point,radius:f64)->List<r.Point> {
+    return directions.map(fn(v)=>g.mad(center,v,radius));
+}
+fn dome(a:r.Point,b:r.Point,radius:f64)->List<r.Point> {
+    let axis=g.norm(r.sub(b,a),up());
+    let side=g.perp(axis);
+    let forward=r.cross(axis,side);
+    let directions=buffer_fill(16,0).freeze().map_indexed(fn(i)=>fn(q)=>direction(side,forward,i));
+    var points:List<r.Point>=ring(directions,a,radius);
+    for i in 0..4 {
+        let angle=r.pi()*f64_from_u32(i)*0.125f64;
+        let center=g.mad(b,axis,radius*g.sin(angle));
+        points=points.concat(ring(directions,center,radius*g.cos(angle)));
+    }
+    return points.concat([g.mad(b,axis,radius)]);
+}
+fn facet(points:List<r.Point>,nodes:List<u32>)->Face {
+    let a=vertex(points,nodes,0);
+    let x=r.sub(vertex(points,nodes,1),a);
+    let y=r.sub(vertex(points,nodes,2),a);
+    return face(nodes,g.norm(r.cross(x,y),up()));
+}
+// The original flat foot is a closed 16-sided prism and four dome bands.
+// Keeping the faces (including their order) preserves rim misses and exact
+// facet normals. A shortened rounded segment changes the supporting plane.
+pub fn flatCapsule(a:r.Point,b:r.Point,radius:f64)->Result<Primitive,String> {
+    if !bounded(a) || !bounded(b) || g.dist(a,b)<eps() || !is_finite(radius) || radius<0.005f64 || radius>10000f64 {
+        return Err("Invalid flat-bottom capsule");
+    }
+    let points=dome(a,b,radius);
+    let bottom=buffer_fill(16,0).freeze().map_indexed(fn(i)=>fn(q)=>15-i);
+    var faces:Buffer<Face>=buffer([facet(points,bottom)]);
+    for row in 0..4 {
+        for i in 0..16 {
+            let j:u32=if i==15 {0} else {i+1};
+            let k=row*16;
+            faces=faces.push(facet(points,[k+i,k+j,k+j+16,k+i+16]));
+        }
+    }
+    for i in 0..16 {
+        let j:u32=if i==15 {0} else {i+1};
+        faces=faces.push(facet(points,[64+i,64+j,80]));
+    }
+    return shell(points,faces.freeze());
+}
 fn distinct(points:List<r.Point>)->Bool {
     var seen:List<r.Point>=[];
     var ok:Bool=true;
     for p in points {
-        if !is_finite(p.x) || !is_finite(p.y) || !is_finite(p.z) {ok=false;}
+        if !bounded(p) {ok=false;}
         for q in seen {if c.square(r.sub(p,q))==0f64 {ok=false;}}
         seen=seen.concat([p]);
     }
@@ -164,6 +216,22 @@ fn piece(shape:Primitive,i:u32)->Part {
 fn zeroBounds()->Bounds {return Bounds{low:r.zero(),high:r.zero()};}
 fn vacant()->Part {return Part{index:0,shape:empty(),vectors:[],bounds:zeroBounds()};}
 pub fn nothing()->Geometry {return Geometry{parts:[],bounds:zeroBounds(),foot:0};}
+// Ground, cloth and impulse measurements only need the extrema of a
+// transformed member. Do not build the separating axes for those queries.
+record Envelope {bounds:Bounds,foot:u32,}
+pub fn extent(p:Primitive,position:r.Point,rotation:r.Matrix)->Bounds {
+    let vertices=p.points.map(fn(v)=>r.add(position,r.apply(rotation,v)));
+    return bounds(Primitive{..p,points:vertices});
+}
+pub fn envelope(shapes:List<Primitive>,position:r.Point,rotation:r.Matrix)->Envelope {
+    let bounds=shapes.map(fn(p)=>extent(p,position,rotation));
+    let start=Envelope{bounds:bounds.at_or(0,zeroBounds()),foot:0};
+    return repeat_until(length(bounds),start,fn(q)=>false,
+        fn(i)=>fn(q)=>include(q,bounds.at_or(i,zeroBounds()),i));
+}
+fn include(prev:Envelope,b:Bounds,i:u32)->Envelope {
+    return Envelope{bounds:merge(prev.bounds,b),foot:if b.low.y<prev.bounds.low.y {i} else {prev.foot}};
+}
 // KIT.world.colliders.geometry
 pub fn geometry(shapes:List<Primitive>,position:r.Point,rotation:r.Matrix)->Geometry {
     let parts=shapes.map_indexed(fn(i)=>fn(p)=>piece(transform(p,position,rotation),i));
@@ -183,37 +251,46 @@ pub fn midpoint(a:Bounds,b:Bounds)->r.Point {
     return r.scale(r.add(larger(a.low,b.low),smaller(a.high,b.high)),0.5f64);
 }
 fn greatest(a:c.Gap,b:c.Gap)->c.Gap {return if b.gap>a.gap {b} else {a};}
+fn compareAxis(a:Primitive,b:Primitive,axis:r.Point,offset:r.Point,best:c.Gap)->c.Gap {
+    return greatest(best,c.separation(a.points,b.points,a.radius,b.radius,axis,offset));
+}
+fn crossAxis(a:Primitive,b:Primitive,cross:r.Point,offset:r.Point,best:c.Gap)->c.Gap {
+    if g.len(cross)<=eps() {return best;}
+    return compareAxis(a,b,g.norm(cross,r.zero()),offset,best);
+}
 fn sat(a:Part,b:Part,offset:r.Point)->c.Gap {
-    let l=a.shape;
-    let h=b.shape;
-    var best:c.Gap=c.Gap{gap:-1e280f64,normal:r.zero()};
-    for f in l.faces.concat(h.faces) {best=greatest(best,c.separation(l.points,h.points,l.radius,h.radius,f.normal,offset));}
-    for u in a.vectors {
-        for v in b.vectors {
-            let cross=r.cross(u,v);
-            if g.len(cross)>eps() {
-                best=greatest(best,c.separation(l.points,h.points,l.radius,h.radius,g.norm(cross,r.zero()),offset));
-            }
-        }
-    }
-    return best;
+    let seed=c.Gap{gap:-1e280f64,normal:r.zero()};
+    let faces=foldl(a.shape.faces.concat(b.shape.faces),seed,fn(f)=>fn(best)=>compareAxis(a.shape,b.shape,f.normal,offset,best));
+    return foldl(a.vectors,faces,fn(u)=>fn(row)=>foldl(b.vectors,row,fn(v)=>fn(best)=>
+        crossAxis(a.shape,b.shape,r.cross(u,v),offset,best)));
 }
 fn planes(p:Primitive)->List<c.Plane> {
     return p.faces.map(fn(f)=>c.Plane{p:vertex(p.points,f.nodes,0),n:f.normal});
 }
 fn nearest(a:c.Pair,b:c.Pair)->c.Pair {return if b.d2<a.d2 {b} else {a};}
 fn boundaryPair(p:r.Point,q:r.Point,other:Primitive)->c.Pair {
-    var best:c.Pair=c.Pair{a:p,b:q,d2:1e280f64};
+    let seed=c.Pair{a:p,b:q,d2:1e280f64};
     let vertices=other.points;
-    for f in other.faces {
-        let rim=f.nodes.map(fn(i)=>at(vertices,i));
-        best=nearest(best,c.near_face(p,rim,f.normal));
-        best=nearest(best,c.near_face(q,rim,f.normal));
-    }
-    for e in other.edges {
-        best=nearest(best,c.segments(p,q,at(vertices,e.a),at(vertices,e.b)));
-    }
-    return best;
+    let faces=foldl(other.faces,seed,fn(f)=>fn(best)=>closestEnds(p,q,f,vertices,best));
+    return foldl(other.edges,faces,fn(e)=>fn(best)=>nearest(best,c.segments(p,q,at(vertices,e.a),at(vertices,e.b))));
+}
+fn closestEnds(p:r.Point,q:r.Point,f:Face,vertices:List<r.Point>,best:c.Pair)->c.Pair {
+    let first=projectEnd(best,p,f,vertices);
+    return projectEnd(first,q,f,vertices);
+}
+fn inside(p:r.Point,f:Face,vertices:List<r.Point>,i:u32)->Bool {
+    let a=vertex(vertices,f.nodes,i);
+    let b=at(vertices,next(f.nodes,i));
+    return r.dot(r.cross(r.sub(b,a),r.sub(p,a)),f.normal)>= -eps();
+}
+// An endpoint outside the face projects onto an edge. The segment pass
+// below tests every edge against the whole axis, including both endpoints.
+fn projectEnd(best:c.Pair,p:r.Point,f:Face,vertices:List<r.Point>)->c.Pair {
+    let offset=r.dot(f.normal,r.sub(p,vertex(vertices,f.nodes,0)));
+    if offset*offset>=best.d2 {return best;}
+    let q=g.mad(p,f.normal,-offset);
+    if !repeat_until(length(f.nodes),true,fn(valid)=>!valid,fn(i)=>fn(valid)=>inside(q,f,vertices,i)) {return best;}
+    return nearest(best,c.pair(p,q));
 }
 fn rounded(a:Part,b:Part,offset:r.Point)->c.Gap {
     let p=r.add(at(a.shape.points,0),offset);
@@ -236,16 +313,13 @@ record Contact {hit:Bool,a:u32,b:u32,time:f64,gap:f64,normal:r.Point,limited:Boo
 pub fn missing()->Contact {return Contact{hit:false,a:0,b:0,time:0f64,gap:0f64,normal:r.zero(),limited:false};}
 // KIT.world.colliders.contact
 pub fn contact(a:Geometry,b:Geometry)->Contact {
-    var best:Contact=missing();
-    for l in a.parts {
-        for h in b.parts {
-            if intersects(l.bounds,h.bounds) {
-                let d=separation(l,h,r.zero());
-                if d.gap<=eps() && (!best.hit || d.gap<best.gap) {
-                    best=Contact{hit:true,a:l.index,b:h.index,time:0f64,gap:d.gap,normal:d.normal,limited:false};
-                }
-            }
-        }
+    return foldl(a.parts,missing(),fn(l)=>fn(row)=>foldl(b.parts,row,fn(h)=>fn(best)=>contactPair(l,h,best)));
+}
+fn contactPair(l:Part,h:Part,best:Contact)->Contact {
+    if !intersects(l.bounds,h.bounds) {return best;}
+    let d=separation(l,h,r.zero());
+    if d.gap<=eps() && (!best.hit || d.gap<best.gap) {
+        return Contact{hit:true,a:l.index,b:h.index,time:0f64,gap:d.gap,normal:d.normal,limited:false};
     }
     return best;
 }
@@ -268,9 +342,53 @@ fn sweepPair(l:Part,h:Part,d:r.Point,best:Contact,slide:Bool)->Contact {
 }
 // KIT.world.colliders.sweep
 pub fn sweep(a:Geometry,b:Geometry,d:r.Point,slide:Bool)->Contact {
-    var best:Contact=missing();
-    for l in a.parts {
-        for h in b.parts {best=sweepPair(l,h,d,best,slide);}
+    if c.square(d)<=eps()*eps() {return missing();}
+    return foldl(a.parts,missing(),fn(l)=>fn(row)=>foldl(b.parts,row,fn(h)=>fn(best)=>sweepPair(l,h,d,best,slide)));
+}
+
+fn partDistance(part:Part,point:r.Point,fast:Bool)->f64 {
+    let shape=part.shape;
+    let points=shape.points;
+    if length(shape.faces)==0 {return c.capsule_distance(point,at(points,0),at(points,1),shape.radius);}
+    let plane=c.plane_distance(planes(shape),point);
+    if fast || plane<=0f64 {return plane;}
+    var best:f64=1e280f64;
+    for f in shape.faces {
+        let rim=f.nodes.map(fn(i)=>at(points,i));
+        let q=c.near_face(point,rim,f.normal);
+        best=r.min(best,q.d2);
     }
-    return best;
+    return sqrt(best);
+}
+// KIT.world.colliders.distance
+pub fn distance(shape:Geometry,p:r.Point,fast:Bool)->f64 {
+    return foldl(shape.parts,1e280f64,fn(part)=>fn(best)=>r.min(best,partDistance(part,p,fast)));
+}
+record Entry {part:u32,ray:c.Ray,}
+fn ordered(hits:List<Entry>,q:Entry)->List<Entry> {
+    let i:u32=repeat_until(length(hits),0,fn(k)=>hits.at_or(k,q).ray.t>q.ray.t,fn(k)=>fn(v)=>v+1);
+    return hits.take(i).concat([q]).concat(hits.drop(i));
+}
+fn cast(part:Part,from:r.Point,axis:r.Point,span:f64)->c.Ray {
+    let shape=part.shape;
+    if length(shape.faces)>0 {return c.clip_ray(planes(shape),from,axis,span);}
+    return c.ray_capsule(at(shape.points,0),at(shape.points,1),shape.radius,from,axis,span);
+}
+fn buried(shape:Geometry,index:u32,point:r.Point)->Bool {
+    return foldl(shape.parts,false,fn(p)=>fn(hit)=>hit || (p.index!=index && partDistance(p,point,true)< -eps()));
+}
+// KIT.world.colliders.ray
+pub fn ray(shape:Geometry,from:r.Point,axis:r.Point,span:f64)->List<Entry> {
+    var result:List<Entry>=[];
+    for part in shape.parts {
+        let hit=cast(part,from,axis,span);
+        if hit.hit && r.dot(hit.normal,axis)< -eps() && !buried(shape,part.index,hit.point) {
+            result=ordered(result,Entry{part:part.index,ray:hit});
+        }
+    }
+    return result;
+}
+// KIT.world.colliders.columns
+pub fn columns(shape:Geometry,x:f64,z:f64,low:f64,high:f64)->List<Entry> {
+    return ray(shape,r.point(x,high,z),negative(up()),high-low);
 }

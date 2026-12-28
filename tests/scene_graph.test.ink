@@ -2,6 +2,7 @@ module Studio.SceneGraphTests;
 import "../src/geometry_profile.ink" as p;
 import "../src/scene_sections.ink" as sections;
 import "../src/portscene_services.ink" as services;
+import "../src/geometry_math.ink" as math;
 import "../src/scene_graph.ink" as g;
 import "../src/geometry_planes.ink" as planes;
 import "../src/rig.ink" as r;

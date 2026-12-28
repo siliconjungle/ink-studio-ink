@@ -3768,6 +3768,262 @@
     {
       "path": "tests/scene_trace.test.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/api_reach.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/animation.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/audio.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/authors.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/fields.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/geometry.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/graphs.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/node.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/physics.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/pixels.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/procedural.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/render.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/toolkit.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/world.txt",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/original_checks.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_api_reach.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_coverage.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_original_checks.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_reach.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_test_reach.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_clip.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_clock.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_curve_binding.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_curve_draw.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_curve_lod.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_curve_proxy.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_expression.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_motion_layers.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_playback.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_retarget_clip.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/animation_retarget_profile.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_boxpaint.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_joints.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_mechanics.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_runtime.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_tips.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_camera_track.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_layers.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_revisions.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_solids.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_world.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_clip.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_clock.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_curve_binding.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_curve_lod.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_curve_proxy.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_expression.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_motion_layers.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_playback.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/animation_retarget_clip.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_mechanics.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_runtime.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_stamps.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/reference_matrix.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/reference_quats.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/reference_vectors.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_camera_track.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_resources.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_retained_graph.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_revisions.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_sampled.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_solids.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_world.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []

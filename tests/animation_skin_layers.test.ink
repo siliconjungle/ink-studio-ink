@@ -48,3 +48,15 @@ fn reject()->Result<Bool,String> {
         layers.set(s,[l],[true]).fold(fn(v)=>false,fn(e)=>true));
 }
 fn test_duplicate_and_external_owner()->Bool {return reject().fold(fn(v)=>v,fn(e)=>false);}
+
+fn mesh()->Result<Bool,String> {
+    let s=bind()?;
+    let o=skin.Options{..skin.slices(2),from:Some(0f64),to:Some(1.2f64)};
+    let v=skin.skin(s.world,[0],o)?;
+    let base=skin.fill(v.layout,s.bones,0,fn(p)=>r.point(p.x+p.y*p.y,p.y,p.z),skin.identity())?;
+    let joints=[layers.Joint{part:1,slot:Some(1)},layers.Joint{part:0,slot:None}];
+    let m=layers.meshPose(base,[0],[r.identity()],joints)?;
+    return Ok(m.matrices.at_or(1,0.0)==1.8 && m.matrices.at_or(9,0.0)==-0.81 &&
+        m.matrices.at_or(13,0.0)==0.6 && m.matrices.at_or(21,0.0)==-0.09 && m.rotations==[r.identity()]);
+}
+fn test_mesh_joint_order()->Bool {return mesh().fold(fn(ok)=>ok,fn(e)=>false);}

@@ -1,0 +1,157 @@
+# k0-math uses the same typed seed state and clamped ease selector.
+KIT.clamp implemented geometry_math.clamp -
+KIT.frac implemented geometry_math.frac -
+KIT.seed implemented geometry_math.seed -
+KIT.rnd implemented geometry_math.rnd -
+KIT.hash implemented geometry_math.hash -
+KIT.wobble implemented geometry_math.wobble -
+KIT.ease.linear implemented geometry_math.ease -
+KIT.ease.smooth implemented geometry_math.ease -
+KIT.ease.in implemented geometry_math.ease -
+KIT.ease.out implemented geometry_math.ease -
+KIT.ease.in3 implemented geometry_math.ease -
+KIT.ease.out3 implemented geometry_math.ease -
+KIT.ease.inout3 implemented geometry_math.ease -
+KIT.ease.back implemented geometry_math.ease -
+KIT.ease.elastic implemented geometry_math.ease -
+KIT.ease.bounce implemented geometry_math.ease -
+KIT.ease.step implemented geometry_math.ease -
+
+KIT.ik2 implemented animation_motion.ik2 actor_performance.test_hip_before_two_bone_ik,actor_performance.test_bow_grip_scales_both_segments_before_ik
+KIT.gait partial animation_motion.stride,animation_motion.swing -
+KIT.grid partial animation_grid.include,animation_grid.create,animation_grid.indices,animation_grid.walk,animation_grid.neighbor -
+# Stage loop and time routing omit the live system registry and host callbacks.
+KIT.stage partial animation_stage.begin,animation_stage.next,animation_stage.schedule -
+KIT.stage().update partial animation_stage.local,animation_stage.sampled,animation_stage.next,animation_stage.step_enabled -
+KIT.stage().advanceCloth partial animation_stage.cloth -
+KIT.stage().sceneWind partial animation_stage.air_time,render_airflow.sample,render_airflow.xyz render_airflow.test_precise_shelter
+KIT.stage().poke partial animation_grid.pickPacked sand_stage.test_packed_pick_uses_live_prefix_solid_threshold_and_first_tie
+
+# Particle kernels use sampled vectors. Vortex expects an already normalized axis.
+KIT.noise3 implemented physics_particles.noise3 -
+KIT.flow.curl partial physics_particles.curl,physics_particles.curl_value -
+KIT.flow.sink partial physics_particles.sink -
+KIT.flow.vortex partial physics_particles.vortex -
+KIT.flow.around partial physics_particles.around -
+# Typed fields only. No custom source or normal callback, and an additional work-based sampling cap.
+KIT.facets.fromSdf partial scene_facets.facets scene_facets.test_surface_nets,scene_facets.test_dual_contour
+# Built-in grouping only. The original also accepts a custom grouping function.
+KIT.facets.toMesh partial scene_facets.toMesh,scene_facets.resolve scene_facets.test_oriented_spatial_groups,scene_facets.test_dual_contour
+KIT.facets.appearance partial scene_facets.inputs,scene_facets.resolve scene_facets.test_oriented_spatial_groups
+KIT.emissionBands.create partial portpixel_emission.style,portpixel_emission.scan,portpixel_emission.halo -
+
+# Typed neighborhood transitions and block permutations lack JS rule factories and metadata.
+KIT.cellular.create partial portcurve_cells.links,portcurve_cells.evolve,portcurve_cells.blockRun -
+KIT.cellular.rules.elementary partial portcurve_cells.elementary -
+KIT.cellular.rules.rule30 partial portcurve_cells.elementary -
+KIT.cellular.rules.rule90 partial portcurve_cells.elementary -
+KIT.cellular.rules.rule110 partial portcurve_cells.elementary -
+KIT.cellular.rules.cyclic partial porttype_grid.cyclic,portcurve_cells.evolve -
+KIT.cellular.rules.life partial portcurve_cells.life -
+KIT.cellular.rules.briansBrain partial portcurve_cells.brain -
+KIT.cellular.rules.excitable partial portcurve_cells.charge,portcurve_cells.excite,portcurve_cells.describe -
+KIT.cellular.rules.margolus partial portcurve_cells.inverse,portcurve_cells.blocks -
+KIT.cellular.rules.blockRotate partial portcurve_core.rotateBlock,portcurve_core.blockTable -
+KIT.cellular.rules.blockGas partial portcurve_core.gas,portcurve_core.blockTable -
+KIT.cellular.graph.rules.pulse partial portcurve_cells.pulseStates,portcurve_cells.pulse,portcurve_cells.successor -
+KIT.cellular.continuous.create partial portcurve_filters.inject,portcurve_filters.correlate,portcurve_filters.blend -
+KIT.cellular.continuous.kernel partial portcurve_core.subpixel,portcurve_core.radial,portcurve_core.tap,portcurve_filters.normalize -
+KIT.cellular.continuous.presets.lenia partial portcurve_core.lenia,portcurve_core.shell -
+KIT.cellular.continuous.presets.smoothLife partial portcurve_core.coverage,portcurve_core.smoothLife,portcurve_core.lifeRate -
+KIT.cellular.learned.create partial portcurve_neural.infer,portcurve_neural.disk -
+KIT.cellular.sandpile.create partial portcurve_sand.deposit,portcurve_sand.links,portcurve_sand.advance -
+
+# ko-grow and the form constructors have individual sampling or geometry kernels only.
+KIT.grow.dice partial noise.mulberry32,noise.range -
+KIT.grow.arrange partial portcurve_core.domeBud,portcurve_core.whorl,portcurve_core.rosette -
+KIT.grow.put partial portcurve_core.yaw -
+KIT.grow.ray partial portcurve_core.advance,portcurve_core.rayStep,portcurve_core.gradient -
+KIT.grow.scatter partial portcurve_core.disc,portcurve_core.sunlight,portcurve_core.crowd -
+KIT.grow.scatterIn partial portcurve_core.randomPoint -
+KIT.grow.branch partial portcurve_core.shoot,portcurve_core.forkDir,portcurve_core.forkLength -
+KIT.grow.leaves partial portcurve_foliage.template,portcurve_foliage.placement -
+KIT.grow.creep partial portcurve_growth.creepExpr2 -
+KIT.grow.settle partial portcurve_growth.settleExpr3 -
+KIT.grow.species partial portcurve_growth.speciesExpr1 -
+KIT.grow.rock partial portcurve_growth.rockExpr34 -
+KIT.grow.spread partial portcurve_growth.spreadExpr6 -
+KIT.grow.vine partial portcurve_foliage.blade,portcurve_growth.vineExpr3 -
+KIT.form.crystal partial portcurve_stone.crystalExpr13 -
+KIT.form.cluster partial portcurve_stone.clusterExpr6 -
+KIT.form.columns partial portcurve_stone.columnsExpr22 -
+KIT.form.geode partial portcurve_stone.geodeExpr28 -
+KIT.form.drips partial portcurve_stone.dripsExpr3 -
+KIT.form.flowstone partial portcurve_stone.flowstoneExpr7 -
+KIT.form.icicles partial portcurve_stone.iciclesExpr1 -
+KIT.form.steps partial portcurve_stone.stepsExpr4 -
+KIT.form.fence partial portcurve_stone.fenceExpr7 -
+KIT.form.mud partial portcurve_stone.mudExpr3 -
+KIT.form.pebbles partial portcurve_stone.pebblesExpr8 -
+KIT.form.pipeRadii implemented portcurve_shared.pipe -
+KIT.form.colonize partial portcurve_forms.colonizeExpr3 -
+KIT.form.ribbed partial portcurve_forms.ribbedExpr9 -
+KIT.form.cactus partial portcurve_forms.cactusExpr3 -
+KIT.form.rosette partial portcurve_forms.rosetteExpr6 -
+KIT.form.coral partial portcurve_forms.coralExpr4 -
+KIT.form.horn partial portcurve_forms.hornExpr2 -
+KIT.form.antler partial portcurve_forms.antlerExpr3 -
+KIT.form.ribs partial portcurve_forms.ribsExpr7 -
+KIT.form.tentacle partial portcurve_forms.tentacleExpr6 -
+KIT.form.shelf partial portcurve_forms.shelfExpr7 -
+KIT.form.shell partial portcurve_forms.shellExpr9 -
+KIT.form.plumage partial portcurve_forms.plumageExpr2 -
+KIT.form.shingle partial portcurve_forms.shingleExpr5 -
+KIT.form.wall partial portcurve_land.wallPathExpr12,portcurve_land.wallExpr49 -
+KIT.form.strata partial portcurve_land.strataExpr15 -
+KIT.form.arch partial portcurve_land.archExpr13 -
+KIT.form.hoodoo partial portcurve_land.hoodooExpr5 -
+KIT.form.boulders partial portcurve_land.bouldersExpr14 -
+KIT.form.frost partial portcurve_land.frostExpr5 -
+KIT.form.drifts partial portcurve_land.driftsExpr6 -
+
+# Domain sampling and state advance without full adapters, graph storage or checkpoints.
+KIT.cellular.domain.image partial portcurve_cells.centers,portcurve_cells.links,portcurve_cells.edgeLength -
+KIT.cellular.domain.volume partial portcurve_cells.centers,portcurve_cells.links,portcurve_cells.edgeLength -
+KIT.cellular.domain.charts partial portcurve_cells.uv,portcurve_cells.distance -
+KIT.cellular.domain.graph partial portcurve_cells.distance -
+KIT.cellular.domain.rules.diffusion partial portcurve_core.weighted,portcurve_core.diffuse -
+KIT.cellular.graph.create partial portcurve_cells.times -
+KIT.cellular.learned.compile partial portcurve_neural.signature,portcurve_neural.pack -
+
+KIT.ecology.create partial portsky_ecology.index,portsky_ecology.edges,portsky_ecology.disc,portsky_ecology.contacts,portsky_ecology.advance -
+KIT.ecology.processes.diffusion partial portsky_ecology.diffusion,portsky_ecology.transfer,portsky_ecology.limit -
+KIT.ecology.processes.fire partial portsky_ecology.burn,portsky_ecology.ignition,portsky_ecology.changed -
+KIT.ecology.appearance partial portsky_ecology.coefficients,portsky_ecology.shade -
+KIT.ecology.lights partial portsky_ecology.rank,portsky_ecology.powered,portsky_ecology.raise -
+KIT.ecology.atlasPoints partial portsky_ecology.texel,portsky_ecology.triangle,portsky_ecology.scanline -
+KIT.ecology.bind partial portsky_ecology.shade,portsky_ecology.revisions -
+KIT.ecology.atlasUpdates partial portsky_ecology.revisions,portsky_ecology.revision -
+
+KIT.skyEnvironment.airTransmission implemented portsky_core.transmission,portsky_raised.airTransmission -
+KIT.skyEnvironment.compile partial portsky_core.sunEdge,portsky_core.right,portsky_core.up -
+KIT.skyEnvironment.aerial partial portsky_core.aerialActive -
+KIT.skyEnvironment.scattering partial portsky_core.horizon,portsky_core.gradient,portsky_core.sunlight -
+KIT.skyEnvironment.shade partial portsky_core.gradient,portsky_core.sunlight,portsky_core.splat -
+KIT.skyEnvironment.forReflection partial portsky_core.reflectPalette -
+KIT.clouds.dim implemented portlens_integrate.dim -
+KIT.clouds.recipe partial portsky_cloud.bakeGrid,portsky_cloud_raised.layered -
+KIT.clouds.compile partial portsky_cloud.density,portsky_cloud.lit,portsky_cloud.integrateSample,portsky_cloud.composite -
+KIT.clouds.asset partial portsky_cloud.tiles,portsky_cloud.tileOrigin,portsky_cloud.uv,portsky_cloud.taps -
+KIT.weather.fall partial portsky_core.speed,portsky_core.sway,portsky_core.rain,portsky_core.leaf -
+KIT.weather.lightning partial portsky_core.flash,portsky_core.stepSize -
+KIT.weather.exposure partial portsky_core.zone,portsky_core.clip,portsky_core.quadrature -
+KIT.weather.tracks.compile partial portsky_weather.rising,portsky_weather.between,portsky_weather.select -
+
+# Mirror matrix rows, detail taps and input guards are individually callable.
+KIT.reflection.reflectedView partial portlens_optics.mirror -
+KIT.reflection.captureView partial portlens_optics.distance,portlens_optics.mirror -
+KIT.reflection.plane partial portlens_optics.normal -
+KIT.reflection.probe partial portlens_optics.inside -
+KIT.reflection.detail.prepare partial portlens_optics.distinct -
+KIT.reflection.detail.axis partial portlens_optics.cross,portlens_optics.normal,portlens_optics.rotate -
+KIT.reflection.detail.weight partial portlens_optics.weight -
+KIT.reflection.detail.streak partial portlens_optics.taps -
+KIT.reflection.detail.planar partial portlens_optics.weight,portlens_optics.mix,portlens_optics.spread,portlens_optics.tap -
+KIT.reflection.proxy.keep partial portlens_optics.keep -
+KIT.reflection.proxy.planarWeight partial portlens_optics.keep -
+KIT.reflection.proxy.reflected partial portlens_optics.dot,portlens_optics.reflect -

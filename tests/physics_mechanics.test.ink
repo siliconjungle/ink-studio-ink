@@ -1,0 +1,147 @@
+module StudioPhysicsMechanicsTests;
+import "../src/physics_mechanics.ink" as m;
+import "../src/physics_joints.ink" as j;
+import "../src/physics_groups.ink" as b;
+import "../src/physics_colliders.ink" as h;
+import "../src/physics_boxpaint.ink" as boxpaint;
+import "../src/physics_stamps.ink" as coat;
+import "../src/physics_contacts.ink" as c;
+import "../src/rig.ink" as r;
+import "../src/geometry_math.ink" as g;
+
+// KIT.world.runtime.create at ee23e527e767bd90a47edc8a817c6774dbfd7a83.
+// Drive order and mount order diverge. The jack carries the hand but the
+// remote shaft drives it backwards. Each tick is 0.05 seconds.
+fn close(a:f64,d:f64)->Bool {return g.abs(a-d)<1e-8f64;}
+fn limb(id:String,mass:f64)->b.Body {
+    return b.Body{..b.box(id,r.zero(),r.point(0.1f64,0.1f64,0.1f64)),mass:mass};
+}
+fn crane(power:Bool)->m.Config {
+    let bed=b.Body{..limb("bed",2f64),position:r.point(1f64,2f64,3f64),fixed:true};
+    let arm=j.Mount{..j.mount("arm","hinge","hand","lift",r.point(0.8f64,0f64,0f64)),drive:"drive",ratio:-1.5f64,load:2f64};
+    let driver=j.Mount{..j.mount("drive","shaft","fan","bed",r.point(-1f64,0f64,0f64)),
+        speed:2f64,low:-1f64,high:0.16f64,capacity:if power {2f64} else {4f64}};
+    let jack=j.Mount{..j.mount("jack","slider","lift","bed",r.point(0f64,0.8f64,0f64)),speed:1f64,
+        low:0f64,high:1f64,power:power,gravityLoad:power,idle:if power {2f64} else {1f64}};
+    let rows=[bed,limb("lift",3f64),limb("hand",2f64),limb("fan",1f64)];
+    return m.Config{..m.settings(rows),joints:[arm,driver,jack],gravity:r.point(0f64,-10f64,0f64),drag:0f64,
+        ground:-6f64,mode:"continuous"};
+}
+fn rig(cfg:m.Config)->m.Rig {
+    return m.create(cfg).fold(fn(q)=>q,fn(e)=>m.Rig{config:m.settings([]),plan:j.Plan{spec:[],owners:[],drives:[]},
+        defs:[],atlas:[],continuous:false,advanced:false});
+}
+fn state(value:Result<m.State,String>)->m.State {return value.fold(fn(q)=>q,fn(e)=>m.empty());}
+fn step(scene:m.Rig,s:m.State)->m.State {return state(m.step(scene,s,m.idle(),0.05f64));}
+fn test_gear_ratio_is_measured_after_end_stop_and_detachment_keeps_child_motion()->Bool {
+    let scene=rig(crane(false));
+    let first=step(scene,m.initial(scene));
+    let next=step(scene,first);
+    let saved=state(m.restore(scene,next));
+    let released=state(m.detach(scene,saved,"arm"));
+    let hit=state(m.impulse(released,"hand",r.point(2f64,1f64,1f64),r.point(0f64,2f64,0f64)));
+    let after=step(scene,hit);
+    let final=step(scene,after);
+    let p=m.body(final,"hand");
+    return close(m.joint(first,"arm").speed,-3f64) && close(m.joint(next,"drive").speed,1.2f64) &&
+        close(m.joint(saved,"arm").speed,-1.8f64) && close(m.body(saved,"hand").position.z,3.190162101141708f64) &&
+        !m.joint(after,"arm").active && after.events.map(fn(q)=>q.kind)==["detached","impulse"] &&
+        length(final.events)==0 && p.root=="hand" && close(p.velocity.x,0.721070350655796f64) &&
+        close(p.angular.y,-0.8f64) && close(p.position.x,1.8491774149472033f64) && close(p.position.y,2.975f64) &&
+        close(p.position.z,3.3813852914673643f64) && close(p.rotation.x.z,-0.3145665606161178f64);
+}
+fn supply(amount:f64)->m.Input {
+    return m.Input{..m.idle(),drives:[j.Signal{..j.signal("jack"),power:amount}]};
+}
+fn test_power_budget_and_shared_stall_apply_at_the_driver_once()->Bool {
+    let scene=rig(crane(true));
+    let first=state(m.step(scene,m.initial(scene),supply(27f64),0.05f64));
+    let next=state(m.step(scene,first,supply(62f64),0.05f64));
+    let jack=m.joint(first,"jack");
+    let full=m.joint(next,"jack");
+    return m.joint(next,"arm").stalled && m.joint(next,"drive").stalled &&
+        m.joint(next,"drive").networkLoad==3f64 && jack.limited && jack.demand==52f64 &&
+        jack.draw==27f64 && jack.gravity==50f64 && jack.speed==0.5f64 && !full.limited &&
+        close(full.draw,52f64) && close(full.value,0.075f64) && length(next.events)==0 &&
+        first.events.map(fn(q)=>q.joint)==["drive","arm","jack"] &&
+        first.events.map(fn(q)=>q.kind)==["machine-stall","machine-stall","motor-power-limited"];
+}
+fn test_simple_boxes_keep_floor_and_horizontal_restitution()->Bool {
+    let half=r.point(0.5f64,0.5f64,0.5f64);
+    let a=b.Body{..b.box("a",r.point(0.3f64,0.51f64,0f64),half),velocity:r.point(1f64,-2f64,0f64)};
+    let other=b.Body{..b.box("b",r.point(1.2f64,0.51f64,0f64),half),velocity:r.point(-1f64,-1f64,0f64),mass:3f64};
+    let scene=rig(m.Config{..m.settings([a,other]),drag:0f64,gravity:r.point(0f64,-10f64,0f64)});
+    let q=step(scene,m.initial(scene));
+    let left=m.body(q,"a");
+    let right=m.body(q,"b");
+    return !scene.advanced && close(left.position.x,0.2f64) && close(right.position.x,1.2f64) &&
+        close(left.position.y,0.5f64) && close(left.velocity.y,0.3f64) && close(right.velocity.y,0.18f64) &&
+        close(left.velocity.x,-0.15f64) && close(right.velocity.x,0.15f64);
+}
+fn test_cycles_are_rejected_in_each_independent_dependency_order()->Bool {
+    let spec=crane(false);
+    let a=j.mount("a","fixed","hand","fan",r.zero());
+    let d=j.mount("b","fixed","fan","hand",r.zero());
+    let cycle=m.Config{..spec,joints:[a,d]};
+    let separate=j.Mount{..d,parent:"bed",drive:"a"};
+    let gears=m.Config{..spec,joints:[j.Mount{..a,drive:"b"},separate]};
+    let good=m.Config{..spec,joints:[a,separate]};
+    return m.create(cycle).fold(fn(q)=>false,fn(e)=>true) && m.create(gears).fold(fn(q)=>false,fn(e)=>true) &&
+        m.create(good).fold(fn(q)=>true,fn(e)=>false);
+}
+fn test_paint_follows_rotated_box_face_and_survives_reshape()->Bool {
+    let board=b.Body{..b.box("board",r.point(2f64,1f64,0f64),r.point(0.5f64,0.2f64,1f64)),fixed:true,
+        rotation:g.rot(r.point(0f64,1f64,0f64),r.pi()*0.5f64)};
+    let scene=rig(m.settings([board]));
+    let brush=coat.rectangle(coat.rect(coat.uv(0.4f64,0.5f64),coat.uv(0.9f64,1f64)));
+    let edit=boxpaint.Edit{body:"board",side:"+y",stamp:coat.scalar("heat",175f64,brush)};
+    let marked=state(m.stamp(scene,m.initial(scene),edit));
+    let changed=state(m.reshape(marked,"board",r.point(1f64,0.2f64,2f64)));
+    let s=state(m.restore(scene,step(scene,changed)));
+    let where=boxpaint.frame(m.body(s,"board"),r.point(3f64,1.2f64,-0.5f64),"");
+    let sample=boxpaint.sample(s.atlas,"board",where).fold(fn(q)=>q.sample,fn(e)=>coat.emptySample());
+    return length(s.atlas)==6 && sample.chart=="board/+y" && close(sample.uv.u,0.75f64) &&
+        close(sample.uv.v,0.75f64) && coat.get(sample,"heat").scalar==175f64 &&
+        boxpaint.find(s.atlas,"board","+y").chart.size==coat.uv(1f64,2f64);
+}
+fn test_compound_ray_hides_internal_hits_and_clearance_keeps_exclusions()->Bool {
+    let cube=h.box(r.point(1f64,1f64,1f64));
+    let rounded=h.capsule(r.point(0f64,0.4f64,0f64),r.point(0f64,1.15f64,0f64),0.5f64);
+    let parts=b.rigid("pump",r.zero(),[cube,rounded]);
+    let other=b.Body{..limb("rod",1f64),entity:"crank",position:r.point(2f64,0f64,0f64)};
+    let s=m.initial(rig(m.settings([parts,other])));
+    let rows=m.support(s,r.zero(),-2f64,4f64).fold(fn(q)=>q,fn(e)=>[]);
+    let first=rows.at_or(0,c.absent());
+    let blank=m.clearance(s,r.zero(),["crank","pump"]);
+    return length(rows)==1 && first.shape=="pump" && first.index==1 && close(first.point.y,1.65f64) &&
+        close(m.clearance(s,r.zero(),[]).clearance,-1f64) && close(m.clearance(s,r.zero(),["pump"]).clearance,1.9f64) &&
+        blank.source=="" && !is_finite(blank.clearance);
+}
+
+fn flatChecks(part:h.Primitive,body:b.Body)->Bool {
+    let posed=b.geometry(body);
+    let cap=h.columns(posed,0.17f64,0.12f64,-2f64,2f64);
+    let misses=h.columns(posed,0.28f64,0f64,-2f64,2f64);
+    let top=cap.map(fn(e)=>e.ray.point.y).at_or(0,0f64);
+    let normal=cap.map(fn(e)=>e.ray.normal).at_or(0,r.zero());
+    return length(part.points)==81 && length(part.faces)==81 && length(part.edges)==160 &&
+        close(part.points.at_or(58,r.zero()).x,-0.14f64) && close(h.half([part]).y,0.88f64) &&
+        close(h.distance(posed,r.point(0f64,-0.05f64,0f64),false),0.1f64) &&
+        close(h.distance(posed,r.point(0.22f64,1.11f64,0.15f64),false),0.06687343499821996f64) &&
+        length(cap)==1 && close(top,1.076804571444689f64) && close(normal.x,0.6894817632572126f64) &&
+        close(normal.y,0.548124191938772f64) && close(normal.z,0.4734709794139373f64) && length(misses)==0;
+}
+fn flatLanding()->Result<Bool,String> {
+    let a=r.point(0f64,-0.25f64,0f64);
+    let q=h.flatCapsule(a,r.point(0f64,0.6f64,0f64),0.28f64)?;
+    let base=b.rigid("strut",r.point(0f64,0.3f64,0f64),[q]);
+    let body=b.Body{..base,rotation:g.rot(r.point(0f64,1f64,0f64),0.38f64),velocity:r.point(0f64,-3f64,0f64)};
+    let world=m.create(m.Config{..m.settings([body]),gravity:r.zero(),drag:0f64,measure:true,impacts:true})?;
+    let first=m.step(world,m.initial(world),m.idle(),0.05f64)?;
+    let stop=m.body(first,"strut");
+    let invalid=h.flatCapsule(a,a,0.28f64).fold(fn(v)=>false,fn(e)=>true);
+    return Ok(invalid && close(stop.position.y,0.25f64) && stop.velocity==r.zero() && flatChecks(q,body));
+}
+fn test_flat_bottom_uses_the_original_facets_for_columns_distance_and_landing()->Bool {
+    return flatLanding().fold(fn(v)=>v,fn(e)=>false);
+}

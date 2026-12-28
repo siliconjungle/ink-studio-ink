@@ -1,0 +1,351 @@
+# Typed geometry. Callback scheduling, metadata assembly and field queries
+# are partial where the public functions implement individual stages.
+KIT.procedural.geometry.builder partial geometry_mesh.face,geometry_mesh.quad,geometry_mesh.grouping,geometry_mesh.append,geometry_mesh.bounds -
+KIT.procedural.geometry.toKitMesh partial geometry_mesh.weld -
+KIT.procedural.geometry.closestTrianglePoint implemented geometry_mesh.closest -
+KIT.procedural.geometry.samplePatch partial geometry_patch.cell,geometry_patch.probes,geometry_patch.decide,geometry_patch.jitter -
+KIT.procedural.geometry.triangulate2D implemented geometry_profile.triangulate -
+# Clipping accepts 1–32 planes and indexed face materials. The original also
+# accepts an empty plane list and retains arbitrary group and cap metadata.
+KIT.procedural.geometry.clipConvex partial scene_mesh.clip scene_mesh.test_section_with_and_without_cap,scene_graph.test_forward_ports_and_shared_measurement
+KIT.procedural.geometry.clipSurface partial scene_mesh.clip scene_mesh.test_interpolated_uv_and_normals,scene_mesh.test_section_with_and_without_cap
+KIT.procedural.geometry.clipHeightMesh partial geometry_trim.plan,geometry_trim.edge,geometry_trim.advance,geometry_trim.heightTriangles -
+KIT.procedural.geometry.clipConvexFaces partial geometry_planes.clip -
+KIT.procedural.geometry.clipPlanarFaces partial geometry_planes.clip -
+KIT.procedural.geometry.subtractConvexFaces partial geometry_planes.subtract -
+KIT.procedural.geometry.intersectConvexPlans implemented geometry_plans.normalize,geometry_plans.intersect -
+KIT.procedural.geometry.heightPrismPlanes implemented geometry_prisms.prism -
+KIT.procedural.geometry.convexPerimeter implemented geometry_prisms.perimeter -
+KIT.procedural.geometry.inclinedPerimeter partial geometry_prisms.incline,geometry_prisms.perimeter -
+KIT.procedural.geometry.profileDistance implemented geometry_profile.edges,geometry_profile.distance -
+KIT.procedural.geometry.profilePlaneSection implemented geometry_sections.planeSection -
+KIT.procedural.geometry.profileCylinderSection implemented geometry_sections.cylinderSection,geometry_sections.at -
+KIT.procedural.geometry.fitExteriorOutline implemented geometry_exterior.fit -
+KIT.procedural.geometry.fitMonotoneOutline implemented geometry_monotone.fit -
+KIT.procedural.geometry.recessedProfile partial geometry_recess.build,geometry_recess.distance,geometry_recess.surfaceAt -
+# Implicit sampling and triangle assembly omit the supplied per-face meta.
+KIT.procedural.geometry.implicitSurface partial scene_shapes.implicitSurface,scene_shapes.fromImplicit scene_shapes.test_refined_edges_and_linear_baseline,scene_shapes.test_missing_samples,scene_shapes.test_field_view_winding_and_triangle_budget
+KIT.procedural.geometry.implicitTriangles partial geometry_implicit.grid,geometry_implicit.triangles -
+KIT.procedural.geometry.hermite.crossing partial geometry_hermite.start,geometry_hermite.refine,geometry_hermite.probes,geometry_hermite.gradient geometry_brick_surface.test_zero_gradient_and_iso_snap
+KIT.procedural.geometry.hermite.fit implemented geometry_hermite.fit geometry_brick_surface.test_dual_and_surface_fits
+# Hermite diagonal selection uses face-local indices. The caller must gather
+# points and normals and remap the resulting triangles to original indices.
+KIT.procedural.geometry.hermite.trianglesFor partial geometry_hermite.triangles geometry_brick_surface.test_dual_and_surface_fits
+# Request.dualContour selects the fit for both extract variants, including
+# aligned lattices, owned edges and captured samples. The returned data lacks
+# the original mesh(metadata) operation and per-active-cell key and bounds.
+KIT.procedural.geometry.dualGrid partial geometry_surface_nets.extract,geometry_surface_nets.extractWithNormal geometry_brick_surface.test_dual_and_surface_fits,geometry_brick_surface.test_neighbor_halos
+KIT.procedural.geometry.surfaceNets partial geometry_surface_nets.surfaceNets,geometry_surface_nets.extract,geometry_surface_nets.extractWithNormal geometry_surface_nets.test_plane,geometry_surface_nets.test_rebirth_bead,geometry_surface_nets.test_refine,geometry_brick_surface.test_dual_and_surface_fits
+KIT.procedural.geometry.dualContour partial geometry_surface_nets.dualContour,geometry_surface_nets.extract,geometry_surface_nets.extractWithNormal geometry_brick_surface.test_cube,geometry_brick_surface.test_dual_and_surface_fits
+KIT.procedural.geometry.delaunay implemented geometry_sites.initial,geometry_delaunay.delaunay -
+KIT.procedural.geometry.triangulatePolygon implemented scene_mesh.triangulatePolygon scene_mesh.test_closed_ring_and_hole,scene_mesh.test_concavity_collinear_edge_and_constraint_errors
+KIT.procedural.geometry.distanceTransform partial geometry_distance.seed,geometry_distance.sweep,geometry_distance.finish -
+KIT.procedural.geometry.fourD.rotation implemented geometry_four.rotation,geometry_four.apply,geometry_four.inverse -
+KIT.procedural.geometry.fourD.frame implemented geometry_four.frame,geometry_four.embed,geometry_four.project,geometry_four.depth -
+KIT.procedural.geometry.fourD.polytope implemented geometry_polytopes.polytope,geometry_polytopes.field -
+# regular selects cell24 with diagonal=true and tesseract with diagonal=false.
+KIT.procedural.geometry.fourD.cell24 implemented geometry_polytopes.regular,geometry_polytopes.field -
+KIT.procedural.geometry.fourD.tesseract implemented geometry_polytopes.regular,geometry_polytopes.field -
+KIT.procedural.geometry.fourD.project partial geometry_four.apply,geometry_four.project,geometry_four.depth -
+KIT.procedural.geometry.fourD.slice partial geometry_slices.slice,geometry_slices.triangles -
+KIT.procedural.geometry.fourD.projectField partial geometry_four.distances,geometry_four.probes,geometry_four.combine -
+KIT.procedural.geometry.fourD.sliceField partial geometry_four.embed,geometry_four.inverse -
+KIT.procedural.geometry.modelSkin.interpolate partial geometry_skin.mix -
+KIT.procedural.geometry.modelSkin.blend implemented geometry_skin.blend -
+KIT.procedural.geometry.modelFur partial geometry_fur.mask,geometry_fur.surface,geometry_fur.scatter,geometry_fur.groom -
+KIT.procedural.geometry.analyticModelPart partial geometry_parts.analytic -
+KIT.procedural.geometry.guideModelTopology partial geometry_guides.topology -
+
+# Headless generators and their graph adapters share internal computations.
+# The adapters also require context, parameter and output port handling.
+KIT.procedural.generator.cable partial portfield_objects.cable,portfield_objects.project -
+KIT.procedural.generator.operations["proc.cable"].run partial portfield_objects.cable,portfield_objects.project -
+KIT.procedural.generator.tree partial portfield_objects.tree,portfield_objects.project -
+KIT.procedural.generator.operations["proc.tree"].run partial portfield_objects.tree,portfield_objects.project -
+KIT.procedural.generator.cellEdges partial portfield_generator.sites,portfield_generator.cells -
+KIT.procedural.generator.operations["proc.cellEdges"].run partial portfield_generator.sites,portfield_generator.cells -
+KIT.procedural.generator.flowPlume partial portfield_generator.plume,portfield_generator.flowRow -
+KIT.procedural.generator.operations["proc.flowPlume"].run partial portfield_generator.plume,portfield_generator.flowRow -
+KIT.procedural.generator.plasma partial portfield_plasma.program,portfield_plasma.row -
+KIT.procedural.generator.operations["proc.plasma"].run partial portfield_plasma.program,portfield_plasma.row -
+KIT.procedural.generator.rain partial portfield_weather.rain -
+KIT.procedural.generator.operations["proc.rain"].run partial portfield_weather.rain -
+KIT.procedural.generator.sparks partial portfield_weather.sparks -
+KIT.procedural.generator.operations["proc.sparks"].run partial portfield_weather.sparks -
+KIT.procedural.generator.plume partial portfield_plume.splats,portfield_plume.scan,portfield_plume.integrate -
+KIT.procedural.generator.operations["proc.plume"].run partial portfield_plume.splats,portfield_plume.scan,portfield_plume.integrate -
+KIT.procedural.generator.discharge partial portfield_effects.discharge -
+KIT.procedural.generator.operations["proc.discharge"].run partial portfield_effects.discharge -
+KIT.procedural.generator.vortex partial portfield_effects.vortex -
+KIT.procedural.generator.operations["proc.vortex"].run partial portfield_effects.vortex -
+KIT.procedural.generator.parallax partial portfield_plasma.parallax -
+KIT.procedural.generator.operations["proc.parallax"].run partial portfield_plasma.parallax -
+KIT.procedural.generator.fieldSprite partial portfield_sprite.basis,portfield_sprite.rays,portfield_sprite.advance,portfield_sprite.probes,portfield_sprite.light -
+KIT.procedural.generator.operations["proc.fieldSprite"].run partial portfield_sprite.basis,portfield_sprite.rays,portfield_sprite.advance,portfield_sprite.probes,portfield_sprite.light -
+KIT.procedural.generator.fieldMaterial partial portfield_sprite.planes,portfield_sprite.texture,portfield_sprite.mask,portfield_sprite.paint -
+KIT.procedural.generator.operations["proc.fieldMaterial"].run partial portfield_sprite.planes,portfield_sprite.texture,portfield_sprite.mask,portfield_sprite.paint -
+KIT.procedural.generator.shadeFieldSprite partial portfield_sprite.frame,portfield_sprite.blend -
+KIT.procedural.generator.operations["proc.fieldSpriteShade"].run partial portfield_sprite.frame,portfield_sprite.blend -
+KIT.procedural.generator.sphereMap partial portfield_generator.globe,portfield_generator.sphereRow -
+KIT.procedural.generator.operations["proc.sphereMap"].run partial portfield_generator.globe,portfield_generator.sphereRow -
+KIT.procedural.generator.projectSphere partial portfield_generator.globe,portfield_generator.sphereRow,portfield_generator.shade -
+KIT.procedural.generator.operations["proc.projectSphere"].run partial portfield_generator.globe,portfield_generator.sphereRow,portfield_generator.shade -
+KIT.procedural.generator.scatter partial portfield_sample.span,portfield_sample.scatter,portfield_plasma.maskIndex,portfield_plasma.gate,portfield_poisson.fixed -
+KIT.procedural.generator.operations["proc.scatter"].run partial portfield_sample.span,portfield_sample.scatter,portfield_plasma.maskIndex,portfield_plasma.gate,portfield_poisson.fixed -
+KIT.procedural.generator.tiles partial portfield_tiles.compile,portfield_tiles.wang,portfield_solver.solve -
+KIT.procedural.generator.operations["proc.tiles"].run partial portfield_tiles.compile,portfield_tiles.wang,portfield_solver.solve -
+KIT.procedural.generator.operations["proc.noiseFamily"].run partial portfield_noise.plan,portfield_noise.sample -
+KIT.procedural.namedNoise.create partial portfield_noise.plan,portfield_noise.sample -
+
+# Direct scene operations and linked ports.
+KIT.procedural.generator.path implemented scene_mesh.path scene_mesh.test_resampled_closed_spline_cap
+# The graph exposes a Path with points and arcLength, without separate
+# points and length output ports.
+KIT.procedural.generator.operations["proc.path"].run partial scene_graph.dispatch,scene_mesh.path scene_graph.test_proc_path_to_polygon
+KIT.procedural.geometry.sampledSDF implemented scene_sampled.sampledSDF,scene_sampled.sample,scene_sampled.raycast scene_sampled.test_raycast,scene_sampled.test_projected
+# Revision sources omit loft pose. Compilation and edit plans retain ring
+# cages rather than the full editable topology and vertex/face/edge patch.
+# Anchor lookup supports authored rings but no arbitrary vertex-ID mesh.
+KIT.procedural.sectionMeshes.compile partial scene_revisions.compile scene_revisions.test_loft_revisions,scene_revisions.test_meridian_revisions
+KIT.procedural.sectionMeshes.revision partial scene_revisions.revision scene_revisions.test_section_revision
+KIT.procedural.sectionMeshes.anchor partial scene_revisions.anchor,scene_revisions.authored scene_revisions.test_preserve_authored_offsets
+KIT.procedural.sectionMeshes.plan partial scene_revisions.plan,scene_revisions.authored scene_revisions.test_plan,scene_revisions.test_preserve_authored_offsets
+# These generators produce triangulated meshes. The originals also return
+# section sources, topology revisions and attachment reports.
+KIT.procedural.sectionMeshes.sweep partial scene_sections.sweep scene_sections.test_seams_caps_and_smooth_bands,scene_sections.test_transport_rolled_profile_and_normals,scene_sections.test_closed_seam_and_normals
+KIT.procedural.sectionMeshes.loft partial scene_sections.loft scene_sections.test_mixed_loft
+KIT.procedural.sectionMeshes.revolve partial scene_sections.revolve scene_sections.test_meridian_poles,scene_sections.test_nested_meridians
+KIT.procedural.spatial.bounds partial geometry_spatial.valid -
+# The empty point list returns a zero box instead of inverted infinities.
+KIT.procedural.spatial.boxOf partial geometry_spatial.boxOf -
+KIT.procedural.spatial.overlap implemented geometry_spatial.overlap -
+KIT.procedural.spatial.contains partial geometry_spatial.contains -
+KIT.procedural.spatial.expand implemented geometry_spatial.expand -
+KIT.procedural.spatial.rayBox implemented geometry_spatial.rayBox -
+KIT.procedural.transforms.local implemented geometry_spatial.local -
+KIT.procedural.transforms.combine implemented geometry_spatial.combine -
+KIT.procedural.transforms.point implemented geometry_spatial.point -
+KIT.procedural.transforms.normal implemented geometry_spatial.normal -
+KIT.procedural.transforms.inversePoint implemented geometry_spatial.inversePoint -
+KIT.procedural.transforms.bounds implemented geometry_spatial.bounds -
+KIT.procedural.transforms.distanceScale implemented geometry_spatial.distanceScale -
+KIT.procedural.surface.plane partial geometry_surface.plane,geometry_surface.planeBounds,geometry_surface.planeFrame,geometry_surface.planeProject,geometry_surface.planeClosest,geometry_surface.planeRay -
+KIT.procedural.surface.cylinder partial geometry_surface.cylinder,geometry_surface.cylinderBounds,geometry_surface.cylinderFrame,geometry_surface.cylinderProject,geometry_surface.cylinderClosest,geometry_surface.cylinderRay -
+KIT.procedural.surface.transform partial geometry_surface.projectFrame,geometry_surface.cylinderClosest -
+KIT.procedural.surface.topology partial geometry_surface.topology,geometry_surface.canonical,geometry_surface.liftNear,geometry_surface.orientation -
+
+# Component conversions. Packet validation and graph specialization remain separate.
+KIT.procedural.conversions.fromRGB8 partial portgraph_core.graph_fromByte,portgraph_core.graph_fromAlpha -
+KIT.procedural.conversions.toRGB8 partial portgraph_core.graph_toByte -
+KIT.procedural.conversions.toLinear partial portgraph_core.graph_decode -
+KIT.procedural.conversions.toDisplay partial portgraph_core.graph_encode,portgraph_core.graph_clamp -
+KIT.procedural.conversions.rasterToDisplay partial portgraph_core.graph_encode,portgraph_core.graph_clamp -
+KIT.procedural.conversions.rasterToLinear partial portgraph_core.graph_decode -
+KIT.procedural.conversions.project partial portgraph_core.graph_eye,portgraph_core.graph_focal,portgraph_core.graph_project,portgraph_core.graph_visible -
+KIT.procedural.conversions.unproject partial portgraph_core.graph_focal,portgraph_core.graph_ray,portgraph_core.graph_axial,portgraph_core.graph_world -
+KIT.procedural.conversions.operations["color.fromRGB8"].run partial portgraph_core.graph_fromByte,portgraph_core.graph_fromAlpha -
+KIT.procedural.conversions.operations["color.toRGB8"].run partial portgraph_core.graph_toByte -
+KIT.procedural.conversions.operations["color.toLinear"].run partial portgraph_core.graph_decode -
+KIT.procedural.conversions.operations["color.toDisplay"].run partial portgraph_core.graph_encode,portgraph_core.graph_clamp -
+KIT.procedural.conversions.operations["color.rasterToDisplay"].run partial portgraph_core.graph_encode,portgraph_core.graph_clamp -
+KIT.procedural.conversions.operations["color.rasterToLinear"].run partial portgraph_core.graph_decode -
+KIT.procedural.conversions.operations["coord.project"].run partial portgraph_core.graph_eye,portgraph_core.graph_focal,portgraph_core.graph_project,portgraph_core.graph_visible -
+KIT.procedural.conversions.operations["coord.unproject"].run partial portgraph_core.graph_focal,portgraph_core.graph_ray,portgraph_core.graph_axial,portgraph_core.graph_world -
+KIT.procedural.conversions.operations["quantity.convert"].specialize partial portgraph_groups.graph_quantity -
+KIT.procedural.takeTime.read partial animation_clock.read,animation_timecode.decimal -
+KIT.procedural.takeTime.seconds partial animation_clock.seconds,animation_timecode.seconds -
+KIT.procedural.takeTime.compare implemented animation_timecode.compare animation_clock.test_exact_fit
+KIT.procedural.takeTime.add implemented animation_timecode.add -
+KIT.procedural.takeTime.sub implemented animation_timecode.sub -
+KIT.procedural.takeTime.mul implemented animation_timecode.mul -
+KIT.procedural.takeTime.div implemented animation_timecode.div animation_clock.test_exact_fraction_cuts
+KIT.procedural.takeTime.affine implemented animation_timecode.affine -
+KIT.procedural.takeTime.roundDown implemented animation_timecode.round_down -
+KIT.procedural.takeTime.period partial animation_timecode.reciprocal -
+KIT.procedural.takeTime.requireFrame partial animation_timecode.safe_index -
+KIT.procedural.takeTime.create partial animation_timecode.valid_rates,animation_timecode.window,animation_timecode.locate -
+KIT.procedural.takeTime.locate partial animation_timecode.locate -
+
+# Colour, masks and material channels.
+KIT.procedural.materials.blueNoise implemented portcolor_noise.blueNoise,portcolor_noise.sample render_ranks.test_original_ranks_on_eight_by_eight_tile
+KIT.procedural.materials.colorCurves.luminance implemented portcolor_core.luminance -
+KIT.procedural.materials.colorCurves.segmentIndex implemented portcolor_core.segment -
+KIT.procedural.materials.colorCurves.weight implemented portcolor_core.weight -
+KIT.procedural.materials.colorCurves.scalar partial portcolor_core.segment,portcolor_core.weight,portcolor_core.bezier,portcolor_raised.cubic -
+KIT.procedural.materials.colorCurves.ramp partial portcolor_core.segment,portcolor_core.weight,portcolor_core.mix -
+KIT.procedural.materials.colorCurves.rgba partial portcolor_core.premul,portcolor_core.rgba -
+KIT.procedural.materials.perceptual.angle implemented portcolor_raised.angle -
+KIT.procedural.materials.perceptual.gamut implemented portcolor_core.gamut -
+KIT.procedural.materials.perceptual.lab partial portcolor_core.linear,portcolor_core.lab -
+KIT.procedural.materials.perceptual.parse partial portcolor_core.unpack -
+KIT.procedural.materials.perceptual.toHex implemented portcolor_core.pack -
+KIT.procedural.materials.ramp partial portcolor_core.segment,portcolor_core.weight,portcolor_core.gamut,portcolor_palette.interpolate -
+KIT.procedural.materials.triplanar partial portcolor_masks.planes,portcolor_masks.accumulate -
+KIT.procedural.materials.tangent partial portcolor_masks.uv,portcolor_masks.rotate -
+KIT.procedural.materials.threshold partial portcolor_masks.strata,portcolor_masks.locations,portcolor_masks.cover -
+KIT.procedural.materials.outline partial portcolor_masks.outline -
+KIT.procedural.materials.fitDither partial portcolor_palette.levels,portcolor_palette.fit,portcolor_palette.slots -
+KIT.procedural.materials.reviewDither partial portcolor_palette.adjacent_edges,portcolor_palette.texture -
+KIT.procedural.materials.palettePlot partial portcolor_palette.plot_component,portcolor_palette.line_center,portcolor_palette.line_radius -
+KIT.procedural.materials.paletteChart partial portcolor_palette.size,portcolor_palette.bounds,portcolor_palette.digit,portcolor_palette.contrast -
+KIT.procedural.materials.reviewRamp partial portcolor_palette.expected,portcolor_palette.reversal -
+KIT.procedural.materialBase.resolve partial portcolor_material.dimensions,portcolor_material.positive,portcolor_material.integer -
+KIT.procedural.materialBase.measure implemented portcolor_material.measure -
+KIT.procedural.materialBase.ratioFromPitch implemented portcolor_material.ratio -
+KIT.procedural.materialBase.checkRules partial portcolor_material.allowed -
+KIT.procedural.materialBase.inherit partial portcolor_material.inheritance,portcolor_material.adjusted_size,portcolor_material.adjusted_ratio,portcolor_material.adjust -
+KIT.procedural.materialBase.primaryImage partial portcolor_material.depth,portcolor_material.ratio -
+KIT.procedural.materialBase.fit partial portcolor_material.fit_actions -
+KIT.procedural.materialBase.operations["material.base"].run partial portcolor_material.dimensions,portcolor_material.measure,portcolor_material.samples -
+KIT.procedural.materialBase.operations["material.inherit"].run partial portcolor_material.inheritance,portcolor_material.adjusted_size,portcolor_material.adjusted_ratio -
+KIT.procedural.materialBase.operations["material.imageOutput"].run partial portcolor_material.fit_actions -
+KIT.procedural.materialChannels.validMap partial portcolor_material.layout,portcolor_material.compatible,portcolor_material.raster -
+KIT.procedural.materialChannels.valid partial portcolor_material.layout,portcolor_material.compatible,portcolor_material.raster -
+KIT.procedural.materialChannels.channel partial portcolor_material.lookup -
+KIT.procedural.materialChannels.pack partial portcolor_material.merge_plan -
+KIT.procedural.materialChannels.replace partial portcolor_material.merge_plan -
+KIT.procedural.materialChannels.operations["material.channel"].run partial portcolor_material.lookup -
+KIT.procedural.materialChannels.operations["material.pack"].run partial portcolor_material.merge_plan -
+KIT.procedural.materialChannels.operations["material.replace"].run partial portcolor_material.merge_plan -
+KIT.procedural.fields.spectral.analyze implemented geometry_spectral.analyze -
+KIT.procedural.fields.spectral.fourier partial geometry_waves.chart,geometry_waves.fourier,geometry_waves.mix,geometry_waves.details -
+KIT.procedural.fields.spectral.membrane partial geometry_spectral.roots,geometry_spectral.radial,geometry_waves.rectangular,geometry_waves.disk,geometry_waves.mix -
+
+# Sampling, coordinates, streamed terrain and procedural placement.
+KIT.procedural.geometry.adaptiveSurface partial geometry_octree.inspect,geometry_octree.plan,geometry_transitions.split,geometry_transitions.face -
+KIT.procedural.geometry.stitchVoxelLevels partial geometry_transitions.seeds,geometry_transitions.split,geometry_transitions.incident,geometry_transitions.face,geometry_hermite.triangles -
+KIT.procedural.geometry.octree partial geometry_octree.grid,geometry_octree.inspect,geometry_octree.plan,geometry_octree.balance,geometry_octree.interpolate -
+KIT.procedural.geometry.simplifyQEM partial geometry_decimate.target,geometry_decimate.simplify -
+KIT.procedural.geometry.topology partial geometry_paths.validFaces -
+KIT.procedural.geometry.meshPaths partial geometry_paths.edges,geometry_paths.paths,geometry_paths.solve,geometry_paths.channels -
+KIT.procedural.fields.compile partial geometry_fields.prepare,geometry_fields.evaluate,geometry_fields.fractal,geometry_fields.warp_step -
+KIT.procedural.fields.potential partial geometry_potential.solve,geometry_potential.stencil,geometry_potential.interpolate -
+KIT.procedural.generator.noise partial geometry_fields.prepare,geometry_fields.evaluate,geometry_fields.fractal -
+KIT.procedural.generator.operations["proc.noise"].run partial geometry_fields.prepare,geometry_fields.evaluate,geometry_fields.fractal -
+KIT.procedural.coordinateTransforms.mobius implemented portfield_maps.mobius,portfield_maps.evaluate -
+KIT.procedural.coordinateTransforms.inversion implemented portfield_maps.inversion,portfield_maps.evaluate -
+KIT.procedural.coordinateTransforms.compose implemented portfield_maps.compose,portfield_maps.evaluate -
+KIT.procedural.coordinateTransforms.repeat implemented portfield_maps.power,portfield_maps.evaluate -
+KIT.procedural.coordinateTransforms.droste partial portfield_maps.levels,portfield_maps.resolve -
+KIT.procedural.coordinateTransforms.mesh partial portfield_mapped.mesh,portfield_maps.evaluate -
+KIT.procedural.coordinateTransforms.image partial portfield_mapped.scan,portfield_mapped.taps,portfield_mapped.pixels -
+KIT.procedural.mathFields.mapping partial portfield_chart.affine,portfield_chart.mobius,portfield_chart.power,portfield_chart.polar,portfield_chart.spiral,portfield_chart.compose -
+KIT.procedural.mathFields.mask partial portfield_chart.checker,portfield_chart.bands,portfield_chart.coverage,portfield_chart.gradient -
+KIT.procedural.mathFields.deformation partial portfield_motion.factor,portfield_motion.project,portfield_motion.jac -
+KIT.procedural.mathFields.flow partial portfield_motion.velocity,portfield_motion.factor,portfield_motion.product -
+KIT.procedural.mathFields.integrator partial portfield_motion.mid,portfield_motion.endStage,portfield_motion.advance,portfield_motion.boundary -
+KIT.procedural.mathFields.attractorFlow partial portfield_motion.lorenz,portfield_motion.rossler,portfield_motion.thomas,portfield_motion.aizawa -
+KIT.procedural.attractors.trace partial portfield_motion.lorenz,portfield_motion.rossler,portfield_motion.thomas,portfield_motion.aizawa,portfield_motion.clifford,portfield_motion.deJong,portfield_motion.advance -
+KIT.procedural.routes.polyline implemented geometry_routes.polyline,geometry_routes.sample,geometry_routes.closest -
+KIT.procedural.routes.aroundConvex implemented geometry_routes.perimeter,geometry_routes.sample,geometry_routes.closest -
+KIT.procedural.routes.layout partial geometry_routes.layout,geometry_routes.sample -
+KIT.procedural.routes.convexFootprint partial geometry_plans.footprint -
+KIT.procedural.sampling.centeredGridRange partial portfield_sample.boundary -
+KIT.procedural.sampling.patch partial geometry_patch.probes,geometry_patch.decide,geometry_patch.jitter -
+KIT.procedural.sampling.grid partial portfield_sample.span,portfield_sample.cell,portfield_sample.scatter -
+KIT.procedural.sampling.triangles partial portfield_sample.area,portfield_sample.stratum,portfield_sample.triangle -
+KIT.procedural.sampling.geodesicSpacing partial portfield_graph.geodesic -
+KIT.procedural.sampling.eliminate partial portfield_eliminate.eliminate -
+KIT.procedural.sampling.lloyd partial portfield_sample.centroid,portfield_sample.move -
+KIT.procedural.sampling.phyllotaxis.sphere partial portfield_sample.sphereArea,portfield_sample.coord,portfield_sample.sphere -
+KIT.procedural.sampling.phyllotaxis.surface partial portfield_sample.patchArea,portfield_sample.coord,portfield_sample.segment -
+KIT.procedural.sampling.poisson partial portfield_poisson.fixed,portfield_poisson.select,portfield_poisson.propose,portfield_poisson.check -
+KIT.procedural.chunks.create partial portfield_realizer.invalidate,portfield_realizer.plan -
+KIT.procedural.chunks.createScheduler partial portfield_scheduler.requests,portfield_scheduler.plan,portfield_scheduler.transition,portfield_scheduler.capacity -
+KIT.procedural.chunks.grid partial portfield_chunks.index,portfield_chunks.bounds,portfield_chunks.cover -
+KIT.procedural.chunks.visibility.camera partial portfield_chunks.valid -
+KIT.procedural.chunks.visibility.frustum implemented portfield_chunks.frustum -
+KIT.procedural.chunks.visibility.visible implemented portfield_chunks.visible -
+KIT.procedural.chunks.visibility.distance implemented portfield_chunks.distance -
+KIT.procedural.chunks.visibility.projected implemented portfield_chunks.projected -
+KIT.procedural.chunks.visibility.aperture implemented portfield_chunks.aperture -
+KIT.procedural.tiles.compile partial portfield_tiles.compile -
+KIT.procedural.tiles.solve partial portfield_solver.solve -
+KIT.procedural.tiles.wang partial portfield_tiles.wang -
+KIT.procedural.tiles.learn partial portfield_pattern.learn -
+KIT.procedural.tiles.overlap partial portfield_pattern.extent,portfield_pattern.anchors,portfield_pattern.reconstruct,portfield_solver.solve -
+KIT.procedural.tiles.refine partial portfield_pattern.block,portfield_pattern.fine,portfield_pattern.parent,portfield_pattern.expanded -
+KIT.procedural.tiles.quasiperiodic partial portfield_substitution.lookup,portfield_substitution.levels -
+KIT.procedural.tiles.quasiperiodic.levels partial portfield_substitution.levels -
+KIT.procedural.tiles.hyperbolic partial portfield_disk.disk -
+KIT.procedural.grammar.expand partial portfield_layout.piece,portfield_layout.socket,portfield_layout.inset,portfield_layout.option,portfield_layout.partition,portfield_layout.pins,portfield_layout.bays -
+KIT.procedural.grammar.children partial portfield_rewrite.children -
+KIT.procedural.grammar.symmetry partial portfield_layout.transform -
+KIT.procedural.grammar.rewriteGrid partial portfield_rewrite.rewrite -
+KIT.procedural.grammar.rewriteGraph partial portfield_rules.pickRule,portfield_rules.editGraph -
+KIT.procedural.terrainSet.create partial portfield_terrain.layout,portfield_terrain.order -
+KIT.procedural.terrainSet.edit partial portfield_terrain.edit -
+KIT.procedural.terrainSet.revision partial portfield_terrain.digest -
+KIT.procedural.terrainSet.bake partial portfield_bake.slots,portfield_bake.stitch,portfield_bake.mask,portfield_bake.erode,portfield_bake.carve,portfield_bake.normals -
+KIT.procedural.terrainSet.mesh partial portfield_terrain.mesh -
+KIT.procedural.terrainSet.lod partial portfield_terrain.lod -
+KIT.procedural.hydrology.analyze partial portfield_drain.analyze,portfield_network.network -
+KIT.procedural.hydrology.breach partial portfield_breach.regions,portfield_breach.plan,portfield_breach.resolve -
+KIT.procedural.hydrology.incise partial portfield_hydro.incise -
+KIT.procedural.hydrology.habitat partial portfield_hydro.habitat -
+KIT.procedural.hydrology.meander partial portfield_river.migrate,portfield_river.distinct,portfield_river.split -
+KIT.procedural.hydrology.corridor partial portfield_river.radius,portfield_river.probes,portfield_river.sample,portfield_river.height -
+KIT.procedural.verticalSpans.create partial portfield_spans.domain,portfield_spans.center,portfield_spans.pack -
+KIT.procedural.verticalSpans.bake partial portfield_spans.steps,portfield_spans.interval,portfield_spans.refine,portfield_spans.segments -
+KIT.procedural.verticalSpans.bakeTiles partial portfield_spans.sameDomain,portfield_spans.reuse,portfield_spans.equal -
+KIT.procedural.verticalSpans.layout partial portfield_spans.layout -
+KIT.procedural.motion.loopTrajectory partial geometry_motion.wrap,geometry_motion.unwrap,geometry_motion.loop,geometry_motion.knots,geometry_motion.trajectory -
+KIT.procedural.motion.surfaceAdvection partial geometry_motion.normalize,geometry_motion.axes,geometry_motion.difference,geometry_motion.derivative,geometry_motion.speed,geometry_motion.midpoint,geometry_motion.advance -
+KIT.procedural.attributes.remap partial portfield_remap.remap -
+
+# Shared hashes and periodic coordinates
+KIT.procedural.data.hash implemented geometry_patch.hash -
+KIT.procedural.data.hash01 implemented geometry_patch.hash,geometry_patch.hash01 -
+KIT.procedural.periodicCoordinates.wrap implemented geometry_motion.wrap -
+KIT.procedural.periodicCoordinates.delta implemented geometry_motion.delta -
+KIT.procedural.periodicCoordinates.unwrap implemented geometry_motion.unwrap -
+KIT.procedural.periodicCoordinates.loop partial geometry_motion.loop,geometry_motion.locate,geometry_motion.station -
+
+# Splat persistence, reduction and preview
+KIT.procedural.splatCodec.maxEncodedBytes implemented splats_codec.maxEncodedBytes -
+KIT.procedural.splatCodec.encode implemented splats_codec.encode,splats_codec.encodeWith splats_codec.test_quantized_xyz_axis_mask_exact_fallback_and_field_order,splats_codec.test_exact_writer_retains_active_native_rows_and_ignores_unused_capacity,splats_codec.test_writer_rejects_bad_counts_errors_and_every_nonfinite_position
+KIT.procedural.splatCodec.decode implemented splats_codec.decode,splats_codec.decodeLimited splats_codec.test_coat,splats_codec.test_bad_tensor,splats_codec.test_row_limits,splats_codec.test_quantized_xyz_axis_mask_exact_fallback_and_field_order
+KIT.procedural.lod.compareCoverage implemented splats_lod.accumulate,splats_lod.coverage -
+KIT.procedural.lod.mergeSplats partial splats_merge.init,splats_merge.candidates,splats_merge.score,splats_merge.merge -
+KIT.procedural.lod.packSplats partial splats_lod.pack,splats_lod.valid -
+KIT.procedural.lod.reduceWorld partial splats_merge.native,splats_merge.merge,splats_lod.pack -
+KIT.procedural.lod.preview.camera partial splats_preview.focal -
+KIT.procedural.lod.preview.project implemented splats_preview.project -
+KIT.procedural.lod.preview.create partial splats_preview.inspect,splats_preview.project -
+KIT.procedural.lod.preview.tiling partial splats_preview.art -
+KIT.procedural.lod.preview.menger partial splats_preview.menger -
+
+# Animation sampling and transform channels
+# The exact cue schedule is present. Uncued clocks in the original use
+# binary64 subtraction and wrapping, which can differ at loop boundaries.
+# compileClock also exposes forTake with frame validation in the original.
+KIT.procedural.animationGraph.compileClock partial animation_clock.compileClock,animation_clock.sample animation_clock.test_seek_pingpong,animation_clock.test_exact_fraction_cuts
+KIT.procedural.animationGraph.clock partial animation_clock.compileClock,animation_clock.sample animation_clock.test_seek_pingpong
+KIT.procedural.animationGraph.stagger partial portgraph_timeline.graph_delayed,animation_clock.sample -
+KIT.procedural.animationGraph.frameIndex partial portgraph_timeline.graph_frameAt,animation_clock.sample -
+KIT.procedural.animationGraph.operations["anim.clock"].instantiate partial animation_clock.compileClock,animation_clock.sample -
+KIT.procedural.animationGraph.captureTransforms partial portgraph_timeline.graph_capture -
+KIT.procedural.animationGraph.staleTransforms partial portgraph_timeline.graph_changes,portgraph_timeline.graph_channel -
+KIT.procedural.animationGraph.operations["anim.captureTransforms"].run partial portgraph_timeline.graph_capture -
+KIT.procedural.animationGraph.operations["anim.staleTransforms"].run partial portgraph_timeline.graph_changes,portgraph_timeline.graph_channel -
+
+# Typed graph lookups and reaction-diffusion kernels
+KIT.procedural.graphTypes.description partial portgraph_groups.graph_description -
+KIT.procedural.graphTypes.conversion partial portgraph_groups.graph_conversion -
+KIT.procedural.graphTypes.compatible partial portgraph_groups.graph_compatibility -
+KIT.procedural.growth.grayScottGrid partial portcurve_reaction.gridPoints,portcurve_reaction.gridLinks,portcurve_reaction.initial,portcurve_reaction.solve -
+KIT.procedural.growth.grayScottSurface partial portcurve_reaction.initial,portcurve_reaction.solve -
+KIT.procedural.generator.reaction partial portcurve_reaction.gridLinks,portcurve_reaction.initial,portcurve_reaction.solve -
+KIT.procedural.generator.operations["proc.reaction"].run partial portcurve_reaction.gridLinks,portcurve_reaction.initial,portcurve_reaction.solve -
+
+# Splat row metadata and ordering. Ink uses fixed depth bins, while the
+# original normalizes the retained set to its current depth range.
+KIT.procedural.splatProvenance.targetKey partial splats_provenance.flags -
+KIT.procedural.splatProvenance.validId partial splats_provenance.valid -
+KIT.procedural.splatProvenance.restData partial splats_provenance.baseFits -
+KIT.procedural.splatProvenance.identities partial splats_provenance.valid,splats_provenance.finite,splats_provenance.duplicate -
+KIT.procedural.splatProvenance.fromRecords partial splats_provenance.dictionary -
+KIT.procedural.splatProvenance.join partial splats_provenance.spans,splats_provenance.shift,splats_provenance.bindings -
+KIT.procedural.splatProvenance.subset partial splats_provenance.validSelection,splats_provenance.gather,splats_provenance.retained -
+KIT.procedural.splatProvenance.appendStatic partial splats_provenance.additions,splats_provenance.extendSlots -
+KIT.procedural.splatOrder.compile partial render_splat_order.depthBin,render_splat_order.stableOrder render_splat_order.test_stable_painter_order

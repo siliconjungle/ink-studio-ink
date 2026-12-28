@@ -1,4 +1,7 @@
 module Studio.SceneTrace;
+import "scene_sampled.ink" as sampled;
+import "geometry_sampled_tiles.ink" as tiles;
+import "geometry_spatial.ink" as spatial;
 import "rig.ink" as r;
 import "scene_intervals.ink" as analytic;
 import "scene_mesh.ink" as mesh;
@@ -13,28 +16,30 @@ import "portscene_sdf.ink" as sdf;
 
 // par-geometry-trace.js. Local emitters are evaluated at their prepared
 // world positions. A point light is a line light with no incidence term.
-record Camera {target:Option<r.Point>,dist:Option<f64>,yaw:f64,pitch:f64,fov:f64,ortho:Bool,pose:Option<r.Transform>,}
+record Camera {composition:Option<lens.Pair>,target:Option<r.Point>,dist:Option<f64>,yaw:f64,pitch:f64,fov:f64,ortho:Bool,pose:Option<r.Transform>,}
 record Sun {direction:r.Point,ambient:f64,intensity:f64,shadows:Bool,}
 record Light {at:r.Point,radius:f64,normal:r.Point,line:Bool,twoSided:Bool,intensity:f64,rgb:r.Point,shadows:Bool,}
 record Options {intervals:Bool,width:u32,height:u32,camera:Camera,sun:Sun,locals:List<Light>,color:r.Point,background:r.Point,
     transparent:Bool,steps:u32,epsilon:Option<f64>,stepScale:f64,shades:u32,shadows:Bool,}
 pub fn options()->Options {
-    let cam=Camera{target:None,dist:None,yaw:0.42f64,pitch:0.25f64,fov:38f64*r.pi()/180f64,ortho:false,pose:None};
+    let cam=Camera{composition:None,target:None,dist:None,yaw:0.42f64,pitch:0.25f64,fov:38f64*r.pi()/180f64,ortho:false,pose:None};
     let sun=Sun{direction:r.point(-0.6f64,0.8f64,0.4f64),ambient:0.34f64,intensity:0.87f64,shadows:true};
     return Options{intervals:false,width:128,height:128,camera:cam,sun:sun,locals:[],color:math.divide(r.point(184f64,137f64,100f64),255f64),
         background:math.divide(r.point(23f64,30f64,49f64),255f64),transparent:false,steps:104,epsilon:None,stepScale:0.76f64,shades:8,shadows:true};
 }
 record View {pose:r.Transform,near:f64,far:f64,focal:f64,ortho:Bool,}
 record Frame {value:raster.Image,rgb:List<u32>,alpha:List<u32>,coverage:List<f64>,depth:List<f64>,normal:List<r.Point>,
-    position:List<r.Point>,objectId:List<u32>,materialId:List<u32>,objects:List<String>,materials:List<String>,hits:u32,queries:u32,intervalRays:u32,camera:View,}
-record Scene {intervals:Bool,f:shapes.Field,o:Options,view:View,radius:f64,eps:f64,bins:f64,cast:Bool,sun:r.Point,colors:List<c.Swatch>,objects:List<String>,materials:List<String>,}
+    position:List<r.Point>,objectId:List<u32>,materialId:List<u32>,objects:List<String>,materials:List<String>,hits:u32,queries:u32,intervalRays:u32,sampledRays:u32,camera:View,}
+record Scene {lattice:Option<sampled.Field>,tiles:Option<tiles.Tiles>,bounded:Bool,intervals:Bool,f:shapes.Field,o:Options,view:View,radius:f64,eps:f64,bins:f64,cast:Bool,sun:r.Point,colors:List<c.Swatch>,objects:List<String>,materials:List<String>,}
 fn view(f:shapes.Field,o:Options,radius:f64)->Result<View,String> {
     let cam=o.camera;
     let d=cam.dist.fold(fn(x)=>x,fn(unit)=>r.max(0.6f64,radius*3.7f64));
     let target=cam.target.fold(fn(p)=>p,fn(unit)=>r.add(f.bounds.min,r.scale(r.sub(f.bounds.max,f.bounds.min),0.5f64)));
     if !(cam.fov>0f64&&cam.fov<r.pi()&&d>0f64)||!is_finite(d+cam.yaw+cam.pitch)||!mesh.vector(target) {return Err("Invalid orbit or lens");}
     let eye=d+(if cam.ortho&&cam.pose==None {lens.setback(radius)} else {0f64});
-    let pose=cam.pose.fold(fn(p)=>p,fn(unit)=>lens.orbit(cam.yaw,cam.pitch,eye,target));
+    let framed=cam.composition.fold(fn(p)=>lens.target(target,cam.yaw,cam.pitch,d,lens.frameAngle(trig.tan(cam.fov/2f64)),
+        p.x,p.y,f64_from_u32(o.width)/f64_from_u32(o.height)),fn(u)=>target);
+    let pose=cam.pose.fold(fn(p)=>p,fn(unit)=>lens.orbit(cam.yaw,cam.pitch,eye,framed));
     let focal=c.focal(f64_from_u32(o.height),trig.tan(cam.fov/2f64),if cam.ortho {d} else {1f64});
     return Ok(View{pose:pose,near:lens.nearClip(d),far:400f64,focal:focal,ortho:cam.ortho});
 }
@@ -59,7 +64,7 @@ fn scene(f:shapes.Field,o:Options,colors:List<c.Swatch>)->Result<Scene,String> {
     let v=view(f,o,radius)?;
     let bins=r.max(0f64,f64_from_u32(o.shades)-1f64);
     let saturated=if bins>0f64 {c.ambientBin(o.sun.ambient,bins)==bins} else {o.sun.ambient>=1f64};
-    return Ok(Scene{intervals:o.intervals&&analytic.eligible(f.plan,size*(2+length(o.locals))),f:f,o:o,view:v,radius:radius,eps:eps,bins:bins,cast:o.shadows&&!saturated,
+    return Ok(Scene{lattice:None,tiles:None,bounded:false,intervals:o.intervals&&analytic.eligible(f.plan,size*(2+length(o.locals))),f:f,o:o,view:v,radius:radius,eps:eps,bins:bins,cast:o.shadows&&!saturated,
         sun:math.unit(o.sun.direction),colors:colors,objects:labels(f.plan.objects),materials:labels(f.plan.materials)});
 }
 record Trace {distance:f64,queries:u32,hit:Bool,}
@@ -78,7 +83,11 @@ fn step(s:Scene,p:r.Point,d:r.Point,t:Trace)->Trace {
     return Trace{queries:t.queries+1,hit:hit,distance:if hit {t.distance} else {c.advance(t.distance,sd,s.eps,s.o.stepScale)}};
 }
 fn trace(s:Scene,p:r.Point,d:r.Point,start:f64,end:f64)->Trace {
-    let span=clip(s,p,d,start,end);
+    let span=if s.lattice!=None&&!s.bounded {optics.Span{lo:start,hi:end,hit:true,changed:false}} else {clip(s,p,d,start,end)};
+    if s.lattice!=None&&span.hit {
+        let at=s.lattice.fold(fn(f)=>sampled.trace(f,p,d,span.lo,span.hi,start==0f64),fn(u)=>f64_from_bits(9218868437227405312));
+        return Trace{distance:at,queries:1,hit:is_finite(at)};
+    }
     let init=Trace{distance:span.lo,queries:0,hit:false};
     if s.intervals&&span.hit {
         let at=analytic.firstHit(s.f.plan,analytic.Ray{o:p,d:d},span.lo,span.hi);
@@ -90,6 +99,10 @@ fn difference(f:shapes.Field,p:r.Point,a:r.Point)->f64 {
     return shapes.sample(f,r.add(p,a)).value-shapes.sample(f,r.sub(p,a)).value;
 }
 fn normal(s:Scene,p:r.Point,d:r.Point)->r.Point {
+    if s.lattice!=None {
+        let gradient=s.lattice.fold(fn(f)=>sampled.differences(f,p,s.eps),fn(u)=>r.zero());
+        return math.norm(gradient,r.scale(d,-1f64));
+    }
     let x=difference(s.f,p,r.point(s.eps,0f64,0f64));
     let y=difference(s.f,p,r.point(0f64,s.eps,0f64));
     let z=difference(s.f,p,r.point(0f64,0f64,s.eps));
@@ -146,6 +159,7 @@ fn shaded(level:r.Point,ink:r.Point,bins:f64)->r.Point {
     return r.point(c.shade(level.x,ink.x,bins),c.shade(level.y,ink.y,bins),c.shade(level.z,ink.z,bins));
 }
 fn surface(s:Scene,p:r.Point)->c.SliceColor {
+    if s.lattice!=None {return c.SliceColor{rgb:s.o.color,owner:1,material:1};}
     let paint=shapes.sample(s.f,p).paint;
     let updated=sdf.Paint{..paint,objectId:if paint.objectId=="" {"signed-field"} else {paint.objectId},
         materialId:if paint.materialId=="" {"signed-field"} else {paint.materialId}};
@@ -168,7 +182,11 @@ fn pixel(s:Scene,i:u32)->Pixel {
     let y=h-f64_from_u32(quot_or(i,w,0))-0.5f64;
     let v=s.view;
     let q=lens.ray(v.pose.axes,v.pose.offset,x,y,f64_from_u32(w),h,v.focal,v.ortho);
-    let t=trace(s,q.origin,q.direction,v.near/q.axial,v.far/q.axial);
+    let col=quot_or(rem_or(i,w,0),8,0);
+    let tile:u32=col+quot_or(quot_or(i,w,0),8,0)*quot_or(w+7,8,0);
+    let near=s.tiles.fold(fn(b)=>r.max(v.near,b.near.at_or(tile,v.near)),fn(u)=>v.near);
+    let far=s.tiles.fold(fn(b)=>r.min(v.far,b.far.at_or(tile,v.far)),fn(u)=>v.far);
+    let t=if near<=far {trace(s,q.origin,q.direction,near/q.axial,far/q.axial)} else {Trace{hit:false,distance:0f64,queries:0}};
     if t.hit {return expose(s,q,t);}
     let bg=s.o.background;
     let rgb=if s.o.transparent {r.zero()} else {r.point(c.byte(bg.x),c.byte(bg.y),c.byte(bg.z))};
@@ -186,7 +204,8 @@ fn pack(s:Scene,rows:List<Pixel>,queries:u32,hits:u32)->Frame {
     return Frame{value:image,rgb:rgb.freeze(),alpha:if s.o.transparent {rows.map(fn(p)=>math.unsigned(p.alpha))} else {[]},
         coverage:rows.map(fn(p)=>if p.hit {1f64} else {0f64}),depth:rows.map(fn(p)=>p.depth),normal:rows.map(fn(p)=>p.normal),
         position:rows.map(fn(p)=>p.position),objectId:rows.map(fn(p)=>p.owner),materialId:rows.map(fn(p)=>p.material),
-        objects:s.objects,materials:s.materials,hits:hits,queries:if s.intervals {0} else {queries},intervalRays:if s.intervals {queries} else {0},camera:s.view};
+        objects:s.objects,materials:s.materials,hits:hits,queries:if s.intervals||s.lattice!=None {0} else {queries},
+        sampledRays:if s.lattice!=None {queries} else {0},intervalRays:if s.intervals {queries} else {0},camera:s.view};
 }
 record Scan {pixels:Buffer<Pixel>,hits:u32,queries:u32,work:u32,}
 fn scan(s:Scene,i:u32,a:Scan)->Scan {
@@ -197,7 +216,21 @@ fn scan(s:Scene,i:u32,a:Scan)->Scan {
 }
 pub fn render(f:shapes.Field,o:Options,colors:List<c.Swatch>)->Result<Frame,String> {
     let s=scene(f,o,colors)?;
-    let limit:u32=quot_or(120000000,f.plan.work,0);
+    return capture(s,quot_or(120000000,f.plan.work,0));
+}
+pub fn renderSampled(field:sampled.Field,bounds:Option<spatial.Box>,o:Options)->Result<Frame,String> {
+    let extent=bounds.fold(fn(b)=>b,fn(u)=>spatial.box(field.grid.lo,field.grid.hi));
+    // A sampled field has no analytic operators or authored pigments.
+    let plan=sdf.Plan{ops:[],work:1,objects:[],materials:[],tagged:false};
+    let base=scene(shapes.Field{bounds:extent,plan:plan},Options{..o,intervals:false},[])?;
+    let v=base.view;
+    let limits=if bounds==None&&o.width*o.height>=1024 {
+        sampled.ranges(field,v.pose,v.ortho,v.focal,o.width,o.height)
+    } else {None};
+    return capture(Scene{..base,lattice:Some(field),tiles:limits,bounded:bounds!=None},120000000);
+}
+fn capture(s:Scene,limit:u32)->Result<Frame,String> {
+    let o=s.o;
     let init=Scan{pixels:Buffer.empty(),hits:0,queries:0,work:0};
     let result=repeat_until(o.width*o.height,init,fn(a)=>a.work>limit,fn(i)=>fn(a)=>scan(s,i,a));
     if result.work>limit {return Err("Field sampling budget exceeded");}

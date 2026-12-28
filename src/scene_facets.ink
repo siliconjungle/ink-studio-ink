@@ -120,24 +120,53 @@ fn group(f:core.Facet,p:Paint,keys:List<String>)->String {
     if p.grouping=="spatial" {return key(core.facetGroup(f.center,p.groupSize,true));}
     return key(core.facetGroup(f.normal,math.sin(p.normalAngle),false));
 }
-fn tint(k:String,p:Paint)->r.Point {
-    let h=repeat_until(string_byte_len(k),p.seed,fn(h)=>false,fn(i)=>fn(h)=>(h^string_byte_at(k,i).fold(fn(n)=>n,fn(u)=>0))*16777619);
-    let rgb=p.palette.at_or(rem_or(h,length(p.palette),0),r.zero());
+// A typed color function may override a facet or defer to the seeded
+// palette. Voxel callbacks see the original block and quad, before
+// triangulation. Color values are bytes, like the JS callback contract.
+record Voxel {block:b.Block,face:b.Face,}
+record Context {node:u32,facet:core.Facet,group:String,voxel:Option<Voxel>,}
+fn context(id:u32,f:core.Facet,name:String,voxels:List<Option<Voxel>>)->Context {
+    let none:Option<Voxel>=None;
+    let i:u32=quot_or(f.id,2,0);
+    let voxel=voxels.at_or(i,none);
+    return Context{node:id,facet:f,group:name,voxel:voxel};
+}
+fn hash(k:String,seed:u32)->u32 {
+    return repeat_until(string_byte_len(k),seed,fn(h)=>false,fn(i)=>fn(h)=>(h^string_byte_at(k,i).fold(fn(n)=>n,fn(u)=>0))*16777619);
+}
+fn tint(k:String,p:Paint,override:Option<r.Point>)->r.Point {
+    let h=hash(k,p.seed);
+    let rgb=override.fold(fn(v)=>v,fn(u)=>p.palette.at_or(rem_or(h,length(p.palette),0),r.zero()));
     return core.facetTint(r.zero(),r.zero(),0f64,1f64,true,p.variation,h,rgb);
 }
 fn material(name:String,c:r.Point)->io.Material {return io.Material{name:name,rgb:r.point(c.x/255f64,c.y/255f64,c.z/255f64)};}
-fn assemble(plan:Plan,p:Paint,keys:List<String>)->Result<mesh.Mesh,String> {
+record Batch {plan:Plan,paint:Paint,keys:List<String>,rows:List<Option<Voxel>>,}
+pub fn inputs(batch:Batch,id:u32)->List<Context> {
+    return batch.plan.facets.map(fn(f)=>context(id,f,group(f,batch.paint,batch.keys),batch.rows));
+}
+pub fn resolve(batch:Batch,values:List<Option<r.Point>>)->Result<mesh.Mesh,String> {
+    let plan=batch.plan;
+    let p=batch.paint;
+    if length(values)!=0&&length(values)!=length(plan.facets) {return Err("Expected one color per facet");}
     if !allowed(length(p.palette),256)||!foldl(p.palette,true,fn(c)=>fn(ok)=>ok&&valid(c)&&smallest(c)>=0f64&&math.largest(c)<=255f64) {
         return Err("Invalid palette");
     }
     if !is_finite(p.normalAngle+p.groupSize+p.variation)||p.normalAngle<0.02f64||p.normalAngle>r.pi()/2f64||p.groupSize<0.0001f64||p.groupSize>1e5f64||p.variation<0f64||p.variation>0.5f64 {
         return Err("Invalid grouping or variation");
     }
-    return pack(plan,p,keys);
+    return painted(batch,values);
 }
-fn pack(plan:Plan,p:Paint,keys:List<String>)->Result<mesh.Mesh,String> {
-    let names=plan.facets.map(fn(f)=>group(f,p,keys));
-    let colors=names.map(fn(n)=>tint(n,p));
+fn painted(batch:Batch,values:List<Option<r.Point>>)->Result<mesh.Mesh,String> {
+    let plan=batch.plan;
+    let p=batch.paint;
+    let names=plan.facets.map(fn(f)=>group(f,p,batch.keys));
+    if !foldl(values,true,fn(x)=>fn(ok)=>ok&&x.fold(fn(v)=>valid(v)&&smallest(v)>=0f64&&math.largest(v)<=255f64,fn(u)=>true)) {
+        return Err("Expected RGB bytes");
+    }
+    let colors=names.map_indexed(fn(i)=>fn(n)=>tint(n,p,values.at_or(i,None)));
+    return pack(plan,names,colors);
+}
+fn pack(plan:Plan,names:List<String>,colors:List<r.Point>)->Result<mesh.Mesh,String> {
     let palette=core.facetPalette(colors);
     if length(palette.first)>65535 {return Err("Material budget exceeded");}
     let mats=palette.first.map(fn(i)=>material(names.at_or(i,""),colors.at_or(i,r.zero())));
@@ -147,19 +176,30 @@ fn pack(plan:Plan,p:Paint,keys:List<String>)->Result<mesh.Mesh,String> {
         mats:if length(mats)>0 {mats} else {[material("empty",r.zero())]},vcol:[],normals:[],uvs:[]});
 }
 pub fn toMesh(plan:Plan,p:Paint)->Result<mesh.Mesh,String> {
+    let batch=facetBatch(plan,p)?;
+    return resolve(batch,[]);
+}
+pub fn facetBatch(plan:Plan,p:Paint)->Result<Batch,String> {
     if p.grouping!="normal"&&p.grouping!="spatial"&&p.grouping!="facet" {return Err("Unknown color grouping");}
-    return assemble(plan,p,[]);
+    return Ok(Batch{plan:plan,paint:p,keys:[],rows:[]});
 }
 pub fn voxelMesh(v:Voxels,p:Paint)->Result<mesh.Mesh,String> {
+    let batch=voxelBatch(v,p)?;
+    return resolve(batch,[]);
+}
+pub fn voxelBatch(v:Voxels,p:Paint)->Result<Batch,String> {
     if p.grouping!="normal"&&p.grouping!="block" {return Err("Grouping is block or normal");}
+    var rows:Buffer<Option<Voxel>>=Buffer.empty();
     let keys=v.blocks.map(fn(row)=>blockKey(row));
     var points:Buffer<r.Point>=Buffer.empty();
     var labels:Buffer<String>=Buffer.empty();
     for face in v.faces {
         for pt in face.points {points=points.push(pt);}
         labels=labels.push(keys.at_or(face.block,""));
+        let fallback=b.Block{index:r.zero(),span:r.zero(),label:r.zero(),center:r.zero(),half:r.zero()};
+        rows=rows.push(Some(Voxel{block:v.blocks.at_or(face.block,fallback),face:face}));
     }
     let pts=points.freeze();
     let fs=core.compileFacets(pts,core.voxelTriangles(length(v.faces)));
-    return assemble(Plan{bounds:v.bounds,method:v.mode,activeCells:0,size:v.grid.size,orientation:r.zero(),vertices:pts,facets:fs,samples:v.samples,cells:v.cells},p,labels.freeze());
+    return Ok(Batch{plan:Plan{bounds:v.bounds,method:v.mode,activeCells:0,size:v.grid.size,orientation:r.zero(),vertices:pts,facets:fs,samples:v.samples,cells:v.cells},paint:p,keys:labels.freeze(),rows:rows.freeze()});
 }

@@ -154,3 +154,20 @@ pub fn frame(editor:Editor,s:live.Live,rotations:List<r.Matrix>)->Result<Frame,S
     let v=viewFrame(editor,s,weights)?;
     return Ok(Frame{display:v,weights:weights});
 }
+
+// KIT.poseCorrectives.meshPose. Resolve a part to its first slot, unless
+// an explicit slot was supplied for that mesh joint. Rotations are still
+// indexed by declaration order, independent of the mesh's joint order.
+record Joint {part:u32,slot:Option<u32>,}
+record MeshPose {matrices:List<f32>,rotations:List<r.Matrix>,}
+pub fn meshPose(base:packed.Rig,first:List<u32>,rotations:List<r.Matrix>,joints:List<Joint>)->Result<MeshPose,String> {
+    let n=length(base.dirty);
+    if length(base.matrices)!=12*n || length(first)!=length(rotations) {return Err("Invalid mesh pose source");}
+    let slots=joints.map(fn(j)=>j.slot.fold(fn(i)=>i,fn(unit)=>first.at_or(j.part,n)));
+    if !foldl(slots,true,fn(i)=>fn(ok)=>ok && i<n) {return Err("Unknown mesh joint or bone");}
+    var out:Buffer<f32>=Buffer.empty();
+    for i in slots {
+        for j in 0..12 {out=out.push(base.matrices.at_or(i*12+j,0.0));}
+    }
+    return Ok(MeshPose{matrices:out.freeze(),rotations:rotations.map(fn(v)=>c.driver(v))});
+}

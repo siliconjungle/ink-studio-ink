@@ -15,7 +15,17 @@ fn unsigned(x:f64)->u32 { return u32_from_f64(x).fold(fn(i)=>i,fn(unit)=>0); }
 fn divide(p:r.Point,k:f64)->r.Point { return r.point(p.x/k,p.y/k,p.z/k); }
 fn largest(a:r.Point)->f64 { return r.max(abs(a.x),r.max(abs(a.y),abs(a.z))); }
 pub fn len(a:r.Point)->f64 {
-    let h=largest(a);
+    // Math.hypot gives infinity precedence over NaN, even when a
+    // component came from subtracting two finite positions in dist.
+    let x=abs(a.x);
+    let y=abs(a.y);
+    let z=abs(a.z);
+    if !is_finite(x)||!is_finite(y)||!is_finite(z) {
+        let inf=f64_from_bits(9218868437227405312);
+        if x==inf||y==inf||z==inf { return inf; }
+        return f64_from_bits(9221120237041090560);
+    }
+    let h=r.max(x,r.max(y,z));
     if h==0f64 { return 0f64; }
     let b=divide(a,h);
     let u=b.x*b.x;
@@ -193,12 +203,16 @@ pub fn inv(m:r.Matrix)->r.Matrix {
 fn f32Point(p:r.Point)->r.Point {
     return r.point(f64_from_f32(f32_from_f64(p.x)),f64_from_f32(f32_from_f64(p.y)),f64_from_f32(f32_from_f64(p.z)));
 }
+fn polarStorage(m:r.Matrix,single:Bool)->r.Matrix {
+    return if single { r.axes(f32Point(m.x),f32Point(m.y),f32Point(m.z)) } else { m };
+}
 fn polarSteps(m:r.Matrix,single:Bool)->r.Matrix {
-    var a:r.Matrix=m;
+    // A.slice() keeps the input array's element type, including before the first inverse.
+    var a:r.Matrix=polarStorage(m,single);
     for i in 0..6 {
         let t=tr(inv(a));
         let next=r.axes(mul(add(a.x,t.x),0.5f64),mul(add(a.y,t.y),0.5f64),mul(add(a.z,t.z),0.5f64));
-        a=if single { r.axes(f32Point(next.x),f32Point(next.y),f32Point(next.z)) } else { next };
+        a=polarStorage(next,single);
     }
     return a;
 }
@@ -217,7 +231,8 @@ fn refine(a:r.Matrix,step:Turn)->Turn {
 pub fn turnOf(m:r.Matrix,guess:r.Matrix,iterations:u32)->r.Matrix {
     let a=tr(m);
     let start=Turn{matrix:guess,done:false};
-    return repeat_until(iterations,start,fn(step)=>step.done,fn(i)=>fn(step)=>refine(a,step)).matrix;
+    let count=if iterations==0 { 8 } else { iterations };
+    return repeat_until(count,start,fn(step)=>step.done,fn(i)=>fn(step)=>refine(a,step)).matrix;
 }
 fn skew(m:r.Matrix)->r.Point { return r.point(m.z.y-m.y.z,m.x.z-m.z.x,m.y.x-m.x.y); }
 fn trace(m:r.Matrix)->f64 { return m.x.x+m.y.y+m.z.z; }

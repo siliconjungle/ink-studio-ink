@@ -2,6 +2,7 @@ module StudioPhysicsContacts;
 import "rig.ink" as r;
 import "geometry_math.ink" as g;
 import "portworld_core.ink" as core;
+import "physics_stamps.ink" as coat;
 
 fn eps()->f64 { return 0.00000001f64; }
 fn minus(p:r.Point)->r.Point { return r.scale(p,-1f64); }
@@ -51,20 +52,20 @@ fn closest(p:r.Point,a:r.Point,b:r.Point)->r.Point { return g.mad(a,r.sub(b,a),s
 pub fn capsule_distance(p:r.Point,a:r.Point,b:r.Point,radius:f64)->f64 { return g.dist(p,closest(p,a,b))-radius; }
 record Pair { a:r.Point,b:r.Point,d2:f64, }
 fn pair(a:r.Point,b:r.Point)->Pair { return Pair{a:a,b:b,d2:square(r.sub(a,b))}; }
+record System {aa:f64,bb:f64,ab:f64,av:f64,bv:f64,det:f64,}
+fn coefficients(a:r.Point,b:r.Point,v:r.Point)->System {
+    return System{aa:square(a),bb:square(b),ab:r.dot(a,b),av:r.dot(a,v),bv:r.dot(b,v),det:square(r.cross(a,b))};
+}
+fn intersecting(p:r.Point,q:r.Point,a:r.Point,b:r.Point,k:System)->Pair {
+    let first=if k.det>1e-14f64*k.aa*k.bb {r.sat((k.ab*k.bv-k.bb*k.av)/k.det)} else {0f64};
+    let t=if k.bb==0f64 {0f64} else {r.sat((k.ab*first+k.bv)/k.bb)};
+    let u=if k.aa==0f64 {0f64} else {r.sat((k.ab*t-k.av)/k.aa)};
+    return pair(g.mad(p,a,u),g.mad(q,b,t));
+}
 pub fn segments(p:r.Point,q:r.Point,r0:r.Point,s:r.Point)->Pair {
     let a=r.sub(q,p);
     let b=r.sub(s,r0);
-    let v=r.sub(p,r0);
-    let aa=square(a);
-    let bb=square(b);
-    let ab=r.dot(a,b);
-    let av=r.dot(a,v);
-    let bv=r.dot(b,v);
-    let det=square(r.cross(a,b));
-    let first=if det>0.00000000000001f64*aa*bb {r.sat((ab*bv-bb*av)/det)} else {0f64};
-    let t=if bb==0f64 {0f64} else {r.sat((ab*first+bv)/bb)};
-    let u=if aa==0f64 {0f64} else {r.sat((ab*t-av)/aa)};
-    return pair(g.mad(p,a,u),g.mad(r0,b,t));
+    return intersecting(p,r0,a,b,coefficients(a,b,r.sub(p,r0)));
 }
 record Nearest { p:r.Point, d2:f64, inside:Bool, i:u32, }
 fn edge(old:Nearest,a:r.Point,b:r.Point,q:r.Point,n:r.Point)->Nearest {
@@ -253,6 +254,7 @@ record Cell {index:u32,a:u32,b:u32,c:u32,live:Bool,}
 record Fabric {
     id:String,entity:String,material:String,kind:String,support:Bool,radius:f64,
     points:List<r.Point>,faces:List<Cell>,strands:List<Cell>,water:List<f64>,style:String,look:List<u32>,
+    chart:coat.Chart,uvs:List<coat.UV>,
 }
 record Hit {
     hit:Bool,shape:String,entity:String,material:String,face:Bool,index:u32,
@@ -306,6 +308,10 @@ fn precedes(a:Hit,b:Hit)->Bool {
     if a.point.y!=b.point.y {return a.point.y>b.point.y;}
     if a.shape!=b.shape {return nameBefore(a.shape,b.shape);}
     return a.index<b.index;
+}
+pub fn floorHit(p:r.Point,y:f64)->Hit {
+    return Hit{..absent(),hit:true,shape:"ground",material:"ground",
+        point:r.point(p.x,y,p.z),normal:r.point(0f64,1f64,0f64)};
 }
 pub fn insert(rows:List<Hit>,h:Hit)->List<Hit> {
     if !h.hit {return rows;}

@@ -65,10 +65,13 @@ pub fn raycast(f:Field,o:r.Point,d:r.Point,limit:f64)->Result<Option<Hit>,String
     return Ok(Some(Hit{distance:t,point:ray.pointAt(o,axis.axis,t)}));
 }
 pub fn ranges(f:Field,pose:r.Transform,ortho:Bool,focal:f64,width:u32,height:u32)->Option<tiles.Tiles> {
-    let camera=tiles.camera(pose.axes,pose.offset,ortho,focal,f64_from_u32(width),f64_from_u32(height));
-    let active=f.bricks.map_indexed(fn(i)=>fn(b)=>if f.tree.spans.at_or(i,0)==1 {[b]} else {[]});
+    let camera=tiles.camera(r.transpose(pose.axes),pose.offset,ortho,focal,f64_from_u32(width),f64_from_u32(height));
     var visible:Buffer<g.Brick>=Buffer.empty();
-    for row in active {for b in row {visible=visible.push(b);}}
+    var i:u32=0;
+    for b in f.bricks {
+        if f.tree.spans.at_or(i,0)==1 {visible=visible.push(b);}
+        i=i+1;
+    }
     let projection=tiles.project(f.grid,camera,tiles.boxes(visible.freeze(),f.tree.magnitude));
     if !projection.valid {return None;}
     return Some(tiles.ranges(camera.cols,0,camera.rows,projection.rects));

@@ -1,0 +1,414 @@
+# Reviewed against the documented KIT.world methods at the Studio pin.
+# Typed trigger rules have no embedded-document registry. Lifecycle supports
+# automatic event objectives and routes. It does not model every command.
+KIT.world.storyTriggers.compile partial story_triggers.compile,story_triggers.initial,story_triggers.advance,story_triggers.validate story_triggers.test_invalid_trigger_definitions,story_triggers.test_event_window_cutoff_filter_order_and_restore,story_triggers.test_hold_and_edge_after_an_unavailable_probe
+# Only floor and ceil are selectable. There is no caller-supplied round function or budget message.
+KIT.world.storyTriggers.ticks partial story_triggers.ticks story_triggers.test_tick_rounding_and_budget
+# Checks an already selected gate and evidence, without trigger lookup or the no-triggers case.
+KIT.world.storyTriggers.validEvidence partial story_triggers.validEvidence story_triggers.test_event_window_cutoff_filter_order_and_restore
+KIT.world.storyLifecycle.compile partial story_lifecycle.compile,story_lifecycle.advance,story_lifecycle.chooseBranch story_lifecycle.test_validation_and_bounded_route,story_lifecycle.test_open_new_chapter_before_prior_automatic_branch,story_lifecycle.test_loop_is_one_visit_and_evidence_is_first_matching_event
+# Memory operations require an enabled policy. The source also accepts an absent definition and returns null.
+KIT.world.worldMemories.compile partial world_memories.compile,world_memories.initial,world_memories.checkAction,world_memories.begin,world_memories.remember,world_memories.validate world_memories.test_limits_unique_axes_and_identifiers,world_memories.test_save_validation_corroborates_current_tick_and_expiry,world_memories.test_checked_observation_data_and_subject_requirements
+# The queries require a ledger and cannot return the disabled-system missing result.
+KIT.world.worldMemories.inspect partial world_memories.inspect world_memories.test_retained_partitions_and_numeric_event_order
+KIT.world.worldMemories.relationship partial world_memories.relationship world_memories.test_directed_decay_keeps_zero_contributors_until_expiry,world_memories.test_retained_partitions_and_numeric_event_order
+
+# Carry uses immutable state and explicit sweep callbacks. Queries are separate.
+# The custom socket resolver is exposed on posesWith, not throughout pickup, movement and travel.
+KIT.world.carry.create partial world_carry.create,world_carry.posesWith,world_carry.pickup,world_carry.planTravel,world_carry.restore world_carry.test_empty,world_carry.test_bad_claims,world_carry.test_claim_limit_and_order,world_carry.test_portal,world_carry.test_throw_recover
+
+# A selector is decoded from pre-split tokens. Equality compares flattened
+# slots. Endpoint validation does not itself resolve a prefab port.
+KIT.world.data.id implemented portworld_core.identifier,portsocial_facts.identifier world_memories.test_limits_unique_axes_and_identifiers
+KIT.world.data.safeKey implemented portworld_core.safe_key -
+KIT.world.data.selector partial portworld_core.pointer,portworld_core.selector_length,portworld_core.safe_key -
+KIT.world.data.endpoint partial portworld_core.endpoint -
+KIT.world.data.equal partial portsocial_story.equivalent -
+KIT.world.data.vector partial portsocial_facts.point -
+# These validators consume split strings. Callers supply the segment boundaries and qualified length limit.
+KIT.world.worldFacts.qualified partial portsocial_facts.qualified world_memories.test_checked_observation_data_and_subject_requirements
+KIT.world.worldFacts.eventId partial portsocial_facts.eventId -
+KIT.world.worldFacts.eventTick implemented portworld_core.parse_event -
+KIT.world.worldFacts.compare implemented portworld_core.parse_event,portsocial_facts.compare world_memories.test_retained_partitions_and_numeric_event_order
+KIT.world.worldFacts.valueOK partial portsocial_facts.integer,portsocial_facts.finite,portsocial_facts.point,portsocial_facts.qualified world_memories.test_checked_observation_data_and_subject_requirements
+KIT.world.worldKnowledge.keyFor implemented portsocial_facts.keyFor -
+KIT.world.worldKnowledge.sameHolder implemented portsocial_facts.same -
+KIT.world.worldKnowledge.holderOK partial portsocial_facts.holder,portsocial_facts.qualified world_memories.test_checked_observation_data_and_subject_requirements
+
+# Paged roster operations. Rest checks here assume a caller already tested mode.
+KIT.world.agentStorage.count implemented portworld_core.population -
+KIT.world.agentStorage.order implemented portworld_core.agent_order -
+KIT.world.agentStorage.sameVector implemented portworld_core.same_vector,geometry_vectors.agentSameVector -
+KIT.world.agentStorage.atRest partial portworld_core.agent_rest -
+KIT.world.agentStorage.edit partial portworld_core.slot,portworld_core.generation,portworld_core.next_serial -
+KIT.world.agentStorage.read partial portworld_core.column_at,portworld_core.task_index -
+KIT.world.agentStorage.find partial portworld_core.index_page,portworld_core.lookup_page -
+KIT.world.agentStorage.validate partial portworld_core.agent_header,portworld_core.agent_page,portworld_core.agent_identity -
+KIT.world.agentOrders.runnable implemented portworld_core.runnable -
+
+# Scalar operations and bounds, including safe-integer limits.
+KIT.world.contactExciterPlans.integer implemented studio_linked.boundedInteger -
+KIT.world.influenceChoices.keys implemented portworld_core.allowed -
+KIT.world.influenceChoices.integer implemented studio_linked.boundedInteger -
+KIT.world.influenceChoices.magnitude implemented studio_linked.magnitude -
+KIT.world.modalAssets.integer implemented studio_linked.boundedInteger -
+KIT.world.populationModel.integer implemented studio_linked.boundedInteger -
+KIT.world.populationModel.count implemented studio_linked.populationCount -
+KIT.world.populationModel.tick implemented studio_linked.populationTick -
+KIT.world.waveTopology.finite implemented portsocial_waves.finite -
+KIT.world.waveTopology.array partial portsocial_waves.isArray -
+KIT.world.waveTopology.integer implemented studio_linked.boundedInteger -
+KIT.world.gestureScoreData.integer implemented studio_linked.gestureInteger -
+KIT.world.gestureScoreData.clamp implemented studio_scalars.scoreClamp -
+KIT.world.gestureScoreData.mix implemented studio_scalars.scoreMix -
+KIT.world.routeRequests.priority implemented studio_linked.routePriority -
+KIT.world.directSolvers.array partial portsocial_waves.isArray -
+KIT.world.directSolvers.integer implemented studio_linked.solverInteger -
+KIT.world.worksites.positive implemented studio_linked.sitePositive -
+KIT.world.worksites.reach implemented studio_linked.siteReach -
+KIT.world.worksites.rate implemented studio_linked.siteRate -
+KIT.world.perceptionSensors.decibels implemented studio_linked.sensorDecibels -
+KIT.world.soundEvents.levelOK implemented studio_linked.eventLevel -
+KIT.world.acousticPropagation.amplitude implemented studio_linked.acousticAmplitude -
+KIT.world.airTransport.total implemented studio_linked.flowSum -
+KIT.world.enclosedFlow.total implemented studio_linked.flowSum -
+KIT.world.powerDispatch.sum implemented studio_linked.flowSum -
+KIT.world.fields.clamp implemented studio_scalars.fieldClamp -
+KIT.world.fields.hysteresis implemented studio_scalars.hysteresis -
+KIT.world.stickSlip.dynamic implemented studio_scalars.dynamicFriction -
+
+# Controllers, schedules and local decisions. These are components of the
+# factories. None of these rows implies a complete running world system.
+KIT.world.agentOrders.create partial portworld_agents.issue,portworld_agents.cancel -
+KIT.world.agentNeeds.create partial portworld_state.meter_valid,portworld_state.window_valid,portworld_state.schedule,portworld_state.score,portworld_state.advance,portworld_state.apply_effects -
+KIT.world.agentDecisions.create partial portworld_agents.ranked -
+KIT.world.agentTravel.create partial portworld_state.travel_points,portworld_state.dock_port,portworld_state.walking,portworld_state.next_waypoint,portworld_state.seat_point,portworld_state.queue_order,portworld_state.rider_valid -
+KIT.world.crowd.create partial portworld_agents.travelStep,portworld_agents.separation -
+KIT.world.bottlenecks.create partial portworld_agents.hit,portworld_agents.queueGap -
+KIT.world.formations.create partial portworld_agents.rankGap,portworld_agents.rowOffset,portworld_agents.slotOffset -
+KIT.world.actionWindows.create partial portworld_agents.schedule,portworld_agents.deadlines,portworld_agents.advance,portworld_agents.clampTime -
+KIT.world.entityLifecycle.assertAvailable partial portworld_state.first_collision -
+KIT.world.entityLifecycle.create partial portworld_state.valid_generation,portworld_state.capacity,portworld_state.unique_members,portworld_state.next_generation,portworld_state.travel_status,portworld_state.restore_members,portworld_state.loading_action -
+KIT.world.characters.create partial portworld_scene.body_size,portworld_agents.sections,portworld_agents.stride -
+KIT.world.characters.surfaces partial portworld_state.response_valid,portworld_state.launch_valid -
+KIT.world.characters.fromQuery partial portworld_state.climbable,portworld_state.medium_kind -
+KIT.world.boarding.create partial portworld_scene.rider_status,portworld_scene.seat_status,portworld_scene.accepts,portworld_scene.capsule,portworld_scene.raised,portworld_scene.body_size,portworld_scene.ride_duration,portworld_scene.choose_ride -
+KIT.world.boarding.fromQuery partial portworld_state.body_query,portworld_state.body_result -
+KIT.world.carry.fromQuery partial portworld_state.body_query,portworld_state.body_result -
+
+# Room air balance, tracer transport, water levels and hydraulic ports.
+# Connected air groups and water transfers require external orchestration.
+KIT.world.airTransport.airflow implemented portworld_physics.airflow -
+KIT.world.airTransport.transport implemented portworld_physics.transport -
+KIT.world.enclosedFlow.level implemented portworld_core.level -
+KIT.world.enclosedFlow.empty implemented portworld_core.empty -
+KIT.world.enclosedFlow.airSpace implemented portworld_core.space -
+KIT.world.enclosedFlow.dryVent implemented portworld_core.dry -
+KIT.world.enclosedFlow.hydraulic implemented portworld_core.hydraulic -
+KIT.world.enclosedFlow.air partial portworld_core.connected,portworld_core.mix -
+KIT.world.enclosedFlow.exchange partial portworld_core.steps,portworld_core.candidate,portworld_core.request,portworld_core.share,portworld_core.accepted,portworld_core.fill -
+KIT.world.fields.zone partial portworld_core.inside -
+KIT.world.fields.bounds partial portworld_core.ordered,portsocial_facts.point -
+# Every Ink patch has bounds. Original entries without bounds replace the value everywhere.
+KIT.world.fields.regions partial portsocial_sediment.region -
+KIT.world.gravity.normalize partial portworld_state.gravity_axis,portworld_state.up_axis -
+
+# Fatigue and plasticity. The normal helper returns the changed axis.
+KIT.world.durability.damage implemented portworld_core.damage -
+# The caller selects the bend axis and handles a body without bend data before sampling the offset.
+KIT.world.durability.bendPoint partial portworld_core.offset,portworld_core.bend -
+KIT.world.durability.unbendPoint partial portworld_core.offset,portworld_core.bend -
+KIT.world.durability.unbendNormal partial portworld_core.normal -
+KIT.world.durability.physicalAt partial portworld_core.along,portworld_core.offset,portworld_core.bend,portworld_core.physical -
+KIT.world.durability.beamInitial partial portworld_core.tracker -
+KIT.world.durability.beam partial portworld_core.local_load,portworld_core.beam_stress,portworld_core.cycle,portworld_core.damage,portworld_core.creep,portworld_core.offsets -
+KIT.world.durability.jointInitial partial portworld_core.tracker -
+KIT.world.durability.joint partial portworld_core.stress,portworld_core.stable,portworld_core.cycle,portworld_core.joint -
+KIT.world.durability.fragment partial portworld_core.offset,portworld_core.child_offset,portworld_core.fragment -
+
+# Signal analysis. The silent centered trace uses an empty buffer in Ink.
+# Measurements also need channel selection, input checks and evidence wrapping.
+KIT.world.traceMeasurements.window partial portsocial_signal.window -
+KIT.world.traceMeasurements.arrival partial portsocial_signal.crossing,portsocial_signal.arrival -
+KIT.world.traceMeasurements.centered partial portsocial_signal.centered -
+KIT.world.traceMeasurements.peakOffset implemented portsocial_signal.peakOffset -
+KIT.world.traceMeasurements.spectrum implemented portsocial_signal.spectrum -
+KIT.world.traceMeasurements.frequency partial portsocial_signal.band,portsocial_signal.strongest,portsocial_signal.frequency,portsocial_signal.peakOffset,portsocial_signal.spectrum -
+KIT.world.traceMeasurements.decay partial portsocial_signal.blockRms,portsocial_signal.observe,portsocial_signal.decay -
+
+# Solvers take prepared matrices and explicit controls. Source wrappers also
+# validate shape, defaults and report formatting, including null residual ratios.
+KIT.world.directSolvers.norm implemented portworld_core.norm -
+KIT.world.directSolvers.tolerance implemented portworld_core.nonnegative -
+# Only the generic range check is exposed. The caller must supply the unit interval.
+KIT.world.directSolvers.unitTolerance partial portworld_state.bounded -
+KIT.world.directSolvers.controls partial portworld_core.norm,portworld_core.threshold,portworld_core.fits,portworld_core.exceeds -
+KIT.world.directSolvers.dense partial portsocial_direct.solve,portworld_core.dense -
+KIT.world.directSolvers.tridiagonal partial portsocial_direct.solve,portworld_core.banded -
+KIT.world.sparseSolver partial portsocial_sparse.sparse -
+
+# Spatial descriptors and axis-aligned probes.
+KIT.world.spatialFields.checkBounds partial portsocial_spatial.ordered -
+KIT.world.spatialFields.inside partial portsocial_spatial.contains -
+KIT.world.spatialFields.grid partial portsocial_spatial.grid,portsocial_spatial.stencil,portsocial_spatial.interpolate -
+
+# Tick conversion and event storage. The time interpolator lacks endpoint
+# shortcuts. parse_event accepts leading zeros for committed event IDs.
+KIT.world.rates.buffered implemented portsocial_core.buffered -
+KIT.world.rates.gcd implemented portsocial_core.gcd -
+KIT.world.rates.zero partial portsocial_core.zero -
+KIT.world.rates.scale partial portsocial_core.multiply -
+KIT.world.rates.add partial portsocial_core.eventBudget,portsocial_core.plus -
+KIT.world.rates.policy partial portsocial_core.sampling -
+KIT.world.timedEvents.at partial portsocial_core.timestamp,portsocial_core.sampleIndex -
+KIT.world.timedEvents.withinTime partial portsocial_core.fraction,portsocial_core.interpolate -
+KIT.world.committedEvents.eventId implemented portworld_core.parse_event -
+KIT.world.committedEvents.tickOf implemented portworld_core.parse_event -
+KIT.world.committedEvents.branchAt partial portworld_core.branch -
+KIT.world.committedEvents.stream partial portworld_core.lineage -
+
+# Story execution. Rows exposing one decision, index or gate do not imply
+# document-level compilation, caller dispatch, or event publication.
+KIT.world.query.condition partial portsocial_story.condition,portsocial_story.predicate,portworld_state.compare,portworld_state.logical -
+KIT.world.storyCommitments.pass partial portsocial_story.pass -
+KIT.world.storyCommitments.blocked partial portsocial_story.blocked -
+KIT.world.storyCommitments.attempt partial portsocial_story.actorCheck,portsocial_story.decision,portsocial_story.callback -
+KIT.world.storyCommitments.reasons partial portsocial_story.blockers -
+KIT.world.storyCommitments.releases partial portsocial_story.releases -
+KIT.world.storyCommitments.valid partial portsocial_story.reportTime,portsocial_story.validChecks,portsocial_story.term -
+KIT.world.storyCommitments.validCallbacks partial portsocial_story.callbacks -
+KIT.world.storyHandoffs.pending implemented portsocial_story.pending -
+KIT.world.storyHandoffs.blockers partial portsocial_story.blockers -
+KIT.world.storyHandoffs.request partial portsocial_story.requestGate,portsocial_story.stage -
+KIT.world.storyHandoffs.cancel partial portsocial_story.cancel -
+KIT.world.storyHandoffs.attempt partial portsocial_story.attemptGate,portsocial_story.incomplete,portsocial_story.sameActor -
+KIT.world.storyHandoffs.creditAt partial portsocial_story.credit -
+KIT.world.storyHandoffs.valid partial portsocial_story.chain,portsocial_story.handoffDecision,portsocial_story.validChecks -
+KIT.world.storyChildren.gate partial portsocial_story.childGate -
+KIT.world.storyChildren.opened partial portsocial_story.childOpened -
+KIT.world.storyChildren.result partial portsocial_story.terminal -
+KIT.world.storyChildren.validResults partial portsocial_story.childTime,portsocial_story.childGate -
+KIT.world.storyBeats.compile partial story_triggers.ticks,portsocial_story.duration -
+KIT.world.storyBeats.initial implemented portsocial_story.beat -
+# Requires a precomputed otherwise match and a resolve list. No absent-policy result.
+KIT.world.storyBeats.controlled partial portsocial_story.controlled -
+KIT.world.storyBeats.step partial portsocial_story.beatTime,portsocial_story.beatResult -
+KIT.world.storyBeats.valid partial portsocial_story.elapsed,portsocial_story.controlled -
+KIT.world.storyDecisions.compile partial story_triggers.ticks,portsocial_story.duration -
+KIT.world.storyDecisions.playerBlocker implemented portsocial_story.playerBlocker -
+# Always constructs a proof, including when the original would omit it for a missing policy.
+KIT.world.storyDecisions.proof partial portsocial_story.proof -
+KIT.world.storyDecisions.advance partial portsocial_story.openWindow,portsocial_story.advanceWindow -
+KIT.world.storyDecisions.describeWindow partial portsocial_story.remaining -
+KIT.world.storyDecisions.inspect partial portsocial_story.decisionStatus -
+KIT.world.storyDecisions.valid partial portsocial_story.elapsed,portsocial_story.decisionBy -
+KIT.world.storyStages.initial partial portsocial_story.visit -
+KIT.world.storyStages.targetOf partial portsocial_story.targetStage,portsocial_story.targetOutcome -
+KIT.world.storyStages.checkAction partial portsocial_story.action -
+KIT.world.storyStages.eligibility partial portsocial_story.missing,portsocial_story.childGate -
+KIT.world.storyStages.advance partial portsocial_story.stale,portsocial_story.objective,portsocial_story.advanceRoute,story_lifecycle.route story_lifecycle.test_validation_and_bounded_route
+KIT.world.storyStages.confirm partial portsocial_story.change -
+KIT.world.storyStages.validate partial portsocial_story.visits,story_lifecycle.validRoute story_lifecycle.test_validation_and_bounded_route
+KIT.world.storyDeadlines.advance partial portsocial_story.open,portsocial_story.charge,portsocial_story.expiry -
+KIT.world.storyDeadlines.transition partial portsocial_story.clockTransition -
+KIT.world.storyDeadlines.valid partial portsocial_story.retained -
+KIT.world.storyDeadlines.inspect partial portsocial_story.worldTime,portsocial_story.offerTime,portsocial_story.workTime -
+KIT.world.storyCallbacks.compile partial portsocial_story.placeholder,portsocial_story.callbackField -
+KIT.world.storyCallbacks.checkUse partial portsocial_story.callbackUse -
+KIT.world.storyCallbacks.inspect partial portsocial_story.callbackActor,portsocial_story.callbackState -
+KIT.world.storyCallbacks.run partial portsocial_story.callbackResult -
+
+# Story recordings, authored cues and branch previews. Receipt analysis
+# and complete replay still need a host.
+KIT.world.storyEvents.read partial portsocial_events.validDt,portsocial_events.validTick,portsocial_events.validateRows -
+KIT.world.storyEvents.readEnvelopes partial portsocial_events.validDt,portsocial_events.validTick,portsocial_events.validateRows -
+KIT.world.storyEvents.analyze partial portsocial_events.selectEvents,portsocial_events.analyze -
+KIT.world.storyEvents.timeline partial portsocial_events.selectEvents,portsocial_events.labels,portsocial_events.cue -
+KIT.world.actionWindows.markers partial portworld_core.markers -
+KIT.world.forecast.run partial portworld_scene.forecast_ticks,portworld_scene.difference,portworld_scene.observed,portworld_scene.flow -
+KIT.world.forecast.runAsync partial portworld_scene.forecast_ticks,portworld_scene.difference,portworld_scene.observed,portworld_scene.flow -
+KIT.world.forecast.commands partial portworld_core.forecast_window,portworld_core.commands,portworld_core.ghosts,portworld_core.world_marker,portworld_core.pixel_marker -
+KIT.world.spatialFields.matches partial portsocial_spatial.category,portsocial_spatial.finite -
+
+# Causal references and traversal. Lookup and projection onto event streams
+# are separate from the bounded walk.
+KIT.world.causality.savedReference implemented portworld_core.saved -
+KIT.world.causality.policy partial portworld_core.retention_limit -
+KIT.world.causality.initial partial portworld_core.delay_refs -
+KIT.world.causality.begin partial portworld_core.refs,portworld_core.earlier_refs,portworld_core.retention,portworld_core.ring_index -
+KIT.world.causality.validate partial portworld_core.valid_reference,portworld_core.valid_node -
+KIT.world.causality.walk partial portworld_core.walk -
+KIT.world.causality.trace partial portworld_core.trace_limits,portworld_core.trace_match,portworld_core.trace_root,portworld_core.walk -
+
+# Source also documents these solver routes apart from directSolvers.
+KIT.world.solvers.dense partial portsocial_direct.solve,portworld_core.dense -
+KIT.world.solvers.tridiagonal partial portsocial_direct.solve,portworld_core.banded -
+KIT.world.solvers.sparse partial portsocial_sparse.sparse -
+KIT.world.solvers.root partial portsocial_numerics.startRoot,portsocial_numerics.nextRoot,portsocial_numerics.advanceRoot -
+KIT.world.diagnostics.create partial portworld_physics.classify,portworld_physics.outranks,portworld_physics.decide,portworld_physics.insert_at,portworld_physics.status -
+KIT.world.diagnostics.remap partial portworld_physics.remap -
+KIT.world.diagnostics.coupling partial portworld_physics.coupling -
+
+# Account validation, allocation and iterative settlement.
+KIT.world.transfers.components partial portsocial_exchange.size,portsocial_exchange.component -
+KIT.world.transfers.balanceOf partial portsocial_exchange.defaultMinimum,portsocial_exchange.bound -
+KIT.world.transfers.bind partial portsocial_exchange.allocate,portsocial_exchange.posted,portsocial_exchange.receipt -
+KIT.world.transferCoupling.registerLaw partial portsocial_exchange.revisionOK -
+KIT.world.transferCoupling.create partial portsocial_exchange.trials,portsocial_exchange.iterate,portsocial_exchange.decision -
+
+# Debug traces and run records. firstDivergence shares a comparison
+# implementation between the two documented entry points.
+KIT.world.query.keyedChanges partial portsocial_runtime.edits -
+KIT.world.stepDebug.actionSystem partial portsocial_runtime.actionField -
+KIT.world.stepDebug.capture partial portsocial_runtime.retain -
+KIT.world.stepDebug.firstDivergence partial portsocial_runtime.intervalRange,portsocial_runtime.compareStep,portsocial_runtime.preview -
+KIT.world.runtime.firstDivergence partial portsocial_runtime.intervalRange,portsocial_runtime.compareStep,portsocial_runtime.preview -
+KIT.world.runtime.diff partial portsocial_runtime.diffTime,portsocial_runtime.edits -
+KIT.world.runRecords.capture partial portsocial_runtime.time,portsocial_runtime.range,portsocial_runtime.phase,portsocial_runtime.submission -
+KIT.world.runRecords.playback partial portsocial_runtime.stamps,portsocial_runtime.schedule,portsocial_runtime.windows -
+KIT.world.runRecords.difference partial portsocial_runtime.scene,portsocial_runtime.firstDifference,portsocial_runtime.earliest,portsocial_runtime.earlier -
+KIT.world.runRecords.mismatch partial portsocial_runtime.mismatchLabel -
+
+# Chunk clocks and aggregate state. The representation decisions still
+# need a provider to do the actual conversions and step its state.
+KIT.world.simulationAggregate.isAggregate implemented portsocial_simulation.marked -
+KIT.world.simulationAggregate.define partial portsocial_simulation.supports,portsocial_simulation.tolerance -
+KIT.world.simulationAggregate.bind partial portsocial_simulation.representation,portsocial_simulation.conserved,portsocial_simulation.mode,portsocial_simulation.validState -
+KIT.world.simulationChunks.compile partial portsocial_simulation.cadence,portsocial_simulation.wake,portsocial_simulation.tier,portsocial_simulation.stepClock,portsocial_simulation.validClock,portsocial_simulation.nearest -
+KIT.world.simulationChunks.mergeWrites partial portsocial_simulation.union -
+
+# Contact, acoustics, visual effects and the follower camera. Filters yield
+# matched row indices. Draw helpers prepare values for the host to emit.
+KIT.world.contactSamples.tangent implemented portworld_dynamics.tangent -
+KIT.world.contactSamples.sample partial portworld_dynamics.normalized,portworld_dynamics.tangent,portworld_core.convert,portworld_core.consistent -
+KIT.world.contactExciterPlans.compile partial portworld_dynamics.interval,portworld_dynamics.key_time,portworld_dynamics.bow_coefficients,portworld_dynamics.scrape_coefficients,portworld_dynamics.chatter_coefficients -
+KIT.world.contactExciters.prepare partial portworld_dynamics.valid_block,portworld_dynamics.valid_buffer,portworld_dynamics.geometry,portworld_dynamics.window,portworld_dynamics.bow,portworld_dynamics.grain,portworld_dynamics.scrape,portworld_dynamics.chatter -
+KIT.world.contactEffects.capture partial portworld_dynamics.contact_id -
+KIT.world.stickSlip.contact partial portsocial_friction.limits,portsocial_friction.allow,portsocial_friction.amplitude,portsocial_friction.advance,portsocial_friction.crossing,portsocial_friction.transition -
+KIT.world.directionalAudio.compile partial portworld_dynamics.valid_axis,portworld_dynamics.valid_level,portworld_dynamics.orient,portworld_dynamics.polar -
+KIT.world.earlyReflections.compile partial portworld_dynamics.panel,portworld_dynamics.wall,portworld_dynamics.paths,portworld_dynamics.level_check -
+KIT.world.eventVisualEffects.open partial portworld_dynamics.sample_effects,portworld_dynamics.effect_gain,portworld_dynamics.effect_amount,portworld_dynamics.event_point,portworld_dynamics.event_axis -
+KIT.world.eventVisualEffects.project partial portworld_dynamics.default_bindings,portworld_dynamics.event_site -
+KIT.world.eventVisualEffects.replay partial portworld_dynamics.event_budget,portworld_dynamics.event_site -
+KIT.world.eventVisualEffects.visible partial portworld_dynamics.visible -
+KIT.world.eventVisualEffects.stamp partial portworld_dynamics.burst,portworld_dynamics.particle,portworld_dynamics.halo -
+KIT.world.eventVisualEffects.paint partial portworld_dynamics.spacing -
+KIT.world.eventVisualEffects.optics partial portworld_dynamics.light,portworld_dynamics.fog,portworld_dynamics.fog_sample,portworld_dynamics.palette_threshold -
+KIT.world.cameras.follow partial portworld_dynamics.camera_valid,portworld_dynamics.camera_start,portworld_dynamics.camera_step,portworld_dynamics.camera_transfer,portworld_dynamics.arm_length,portworld_dynamics.next_distance -
+
+# Story cleanup and instrumentation.
+KIT.world.storyCleanup.compile partial portsocial_policy.cleanupKind -
+KIT.world.storyCleanup.begin partial portsocial_policy.cleanupStart,portsocial_policy.actions -
+KIT.world.storyCleanup.advance partial portsocial_policy.readyForCleanup,portsocial_policy.pendingAction,portsocial_policy.cleanupAction -
+KIT.world.storyCleanup.valid partial portsocial_policy.actions,portsocial_policy.receipts -
+KIT.world.storyBudgets.validate partial portsocial_policy.budgetSpec,portsocial_policy.probeTolerance -
+KIT.world.storyBudgets.create partial portsocial_policy.peak,portsocial_policy.phase,portsocial_policy.samplePlan,portsocial_policy.observe -
+KIT.world.storyBudgets.unrelated partial portsocial_policy.probeDelta,portsocial_policy.profileDelta,portsocial_policy.changes -
+
+# Interaction limits and attribute changes. validToken uses a 400-character
+# limit with the same qualified identifier validator as worldFacts (512).
+KIT.world.targetedInteractions.capacityBlocker implemented portsocial_facts.capacity -
+# The token predicate requires pre-split segments and a caller-supplied limit of 400.
+KIT.world.targetedInteractions.validToken partial portsocial_facts.qualified -
+# The commitment comparator uses agent rather than id and requires a generation, optional on targeted handles.
+KIT.world.targetedInteractions.equalActor partial portsocial_story.sameActor -
+KIT.world.targetedEffects.attributes partial portsocial_facts.attribute -
+KIT.world.targetedEffects.changes partial portsocial_facts.change -
+KIT.world.targetedEffects.adjust partial portsocial_facts.add,portsocial_facts.adjust -
+
+# Boundary signals and native solver gauges. Invalid intervals use a negative
+# sentinel. The tape kernels take validated keyframes or pulse parameters.
+KIT.world.boundarySignals.finite implemented portworld_core.finite -
+KIT.world.boundarySignals.fields implemented portworld_core.allowed -
+KIT.world.boundarySignals.interval implemented portworld_core.interval -
+KIT.world.boundarySignals.nonnegative implemented portworld_core.nonnegative -
+KIT.world.boundarySignals.positive implemented portworld_core.positive -
+KIT.world.boundarySignals.tape partial portworld_core.pulse,portworld_core.pulse_area,portworld_core.prefix,portworld_core.value_at,portworld_core.integral,portworld_core.constant_area -
+KIT.world.sensorSources.prepare partial portsocial_sensors.nodeRange,portsocial_sensors.prefix,portsocial_sensors.waveMeasure,portsocial_sensors.unitAxis,portsocial_sensors.distance -
+KIT.world.sensorSources.value partial portsocial_sensors.reading -
+KIT.world.sensorSources.missing partial portsocial_sensors.missingStatus -
+
+# Acoustic paths, sound descriptors and point checks.
+KIT.world.acousticPropagation.point implemented portworld_state.travel_point -
+KIT.world.acousticPropagation.same implemented portworld_agents.same -
+KIT.world.acousticPropagation.compile partial portworld_core.junction,portworld_core.mouth -
+KIT.world.acousticPropagation.propagation partial portworld_core.direct_parts,portworld_core.pieces,portworld_core.combine,portworld_core.transfer,portworld_core.portal_parts,portworld_core.aperture,portworld_core.nearest,portworld_core.totals -
+KIT.world.perceptionSensors.point implemented portworld_state.travel_point -
+KIT.world.soundEvents.describe partial portsocial_policy.soundFields -
+KIT.world.soundEvents.detailsOK partial portsocial_policy.sound -
+KIT.world.soundEvents.validate partial portsocial_policy.sound,portsocial_policy.position -
+
+# Prepared water grids, suspended sediment and atmospheric detail.
+KIT.world.waterBoundaries.create partial portsocial_water.selected,portsocial_water.walls,portsocial_water.flow,portsocial_water.account,portsocial_water.edge,portsocial_water.open,portsocial_water.note -
+KIT.world.aggregateWater partial portworld_physics.grid,portworld_physics.coarse,portworld_physics.expand,portworld_physics.measure,portworld_physics.water_volume,portworld_physics.water_error,portworld_physics.water_sample -
+KIT.world.sediment.create partial portsocial_sediment.bedrock,portsocial_sediment.edit,portsocial_sediment.feed,portsocial_sediment.advect,portsocial_sediment.erosion,portsocial_sediment.wear,portsocial_sediment.deposit,portsocial_sediment.settled,portsocial_sediment.report -
+KIT.world.fieldCoupling.relays partial portworld_physics.relay_check,portworld_physics.affected -
+KIT.world.atmosphere.options partial portworld_physics.atmosphere_options -
+KIT.world.atmosphere.upRes partial portworld_physics.phases,portworld_physics.brick_key,portworld_physics.refine,portworld_physics.mass,portworld_physics.fine_grid,portworld_physics.cell_field -
+KIT.world.storyCommitments.checkProposal partial portsocial_story.roster -
+
+# Signal propagation. sound calculates apparent position unconditionally.
+KIT.world.audioPropagation.medium partial portworld_physics.medium -
+KIT.world.audioPropagation.settings partial portworld_physics.audio_valid -
+KIT.world.audioPropagation.compile partial portworld_physics.sound,portworld_physics.delay_at -
+KIT.world.audioPropagation.session partial portworld_physics.estimate,portworld_physics.initial_clock,portworld_physics.advance_clock,portworld_physics.remaining -
+
+# Clock reconciliation, fractional delay, wave topology and pressure solvers.
+KIT.world.simulationPlace partial portsocial_simulation.placeTick,portsocial_simulation.timeOK -
+KIT.world.simulationTransport.compile partial portsocial_simulation.nextFrame,portsocial_simulation.insideLoop,portsocial_simulation.locate -
+KIT.world.signalCrossings.compile partial portsocial_numerics.stride,portsocial_numerics.offset,portsocial_numerics.spec,portsocial_numerics.layout,portsocial_numerics.aligned -
+KIT.world.signalCrossings.describe partial portsocial_numerics.describe -
+KIT.world.signalCrossings.filterBank partial portsocial_numerics.tap,portsocial_numerics.coefficients -
+KIT.world.signalCrossings.bind partial portsocial_numerics.capacity,portsocial_numerics.savedLength,portsocial_numerics.firstIndex,portsocial_numerics.position,portsocial_numerics.reads,portsocial_numerics.accumulate,portsocial_numerics.blend -
+KIT.world.waveTopology.compile partial portsocial_waves.boundary,portsocial_waves.compatible,portsocial_waves.distance,portsocial_waves.compileTube,portsocial_waves.admittance,portsocial_waves.probe -
+KIT.world.waveDistributed partial portsocial_acoustics.cellPlan,portsocial_acoustics.stability,portsocial_acoustics.gains,portsocial_acoustics.distributed -
+KIT.world.waveDelay partial portsocial_acoustics.delayPlan,portsocial_acoustics.taps,portsocial_acoustics.tapPlan,portsocial_acoustics.sampleTap,portsocial_acoustics.scatter -
+KIT.world.waveNetworks.prepare partial portsocial_acoustics.block,portsocial_acoustics.residual -
+
+# Trace comparison, clip clocks and performance cues.
+KIT.world.blockReview.playback partial portworld_review.partition,portworld_review.proposed -
+KIT.world.blockReview.prepareCapture partial portworld_review.capture_budget,portworld_review.required,portworld_review.request -
+KIT.world.blockReview.compare partial portworld_review.tolerances,portworld_review.compare,portworld_review.status -
+KIT.world.blockReview.review partial portworld_review.capture_budget,portworld_review.summary -
+KIT.world.alignedReview.compare partial portworld_review.crop,portworld_review.frame_index,portworld_review.tolerances,portworld_review.analyze,portworld_review.event_difference -
+KIT.world.clockMapping.map partial portworld_review.clock_time,portworld_review.clip_valid,portworld_review.clock_budget,portworld_review.in_clip,portworld_review.trim_word,portworld_review.matching_events,portworld_review.event_issue -
+KIT.world.clockMapping.timeline partial portworld_review.cue_ids -
+KIT.world.actorPerformance.open partial portworld_review.actor_duration,portworld_review.actor_key,portworld_review.actions,portworld_review.pose_time,portworld_review.caption -
+KIT.world.actorPerformance.project partial portworld_review.actor_kind,portworld_review.filter_kinds -
+KIT.world.actorPerformance.replay partial portworld_review.actor_budget,portworld_review.role -
+KIT.world.actorPerformance.scene partial portworld_review.scene_edits -
+KIT.world.domains.compile partial portworld_review.domain_point,portworld_review.domain_endpoints,portworld_review.components,portworld_review.volume,portworld_review.station -
+KIT.world.domains.trace partial portworld_review.station_name -
+
+# Population counters, cohort movement, shipment totals and route summaries.
+KIT.world.populationModel.keys implemented portworld_core.allowed -
+KIT.world.populationModel.numbers implemented studio_linked.flowSum -
+KIT.world.populationModel.actorKey partial portsocial_story.callbackActor -
+KIT.world.aggregatePopulation.population partial portworld_core.species_counts,portworld_core.population -
+KIT.world.aggregatePopulation.cohorts partial portworld_review.cell_width,portworld_review.cohort_coordinates,portworld_review.mean,portworld_review.member,portworld_review.heading,portworld_review.advance,portworld_review.movement,portworld_review.totals -
+KIT.world.logisticsFlow.ledger partial portworld_physics.ledger -
+KIT.world.aggregateLogistics partial portworld_physics.closed_routes,portworld_physics.route_summary -
+
+# Typed material coefficients, timing stamps and event grouping.
+KIT.world.materials.profile partial portauthor_catalog.profile -
+KIT.world.durability.checkStructure partial portworld_core.structural -
+KIT.world.durability.checkWear partial portworld_core.structural -
+KIT.world.timedEvents.timeOf partial portworld_core.stamp -
+KIT.world.timedEvents.select partial portsocial_core.near -
+KIT.world.timedEvents.boundaries partial portsocial_core.near,portsocial_core.clampTime -
+KIT.world.binauralProfile.compile partial portworld_scene.binaural_budget,portworld_scene.ear,portworld_scene.audible,portworld_scene.binaural_axis,portworld_scene.coincident -
+KIT.world.binauralProfile.describe partial portworld_scene.description -
+
+# Selection, lifetime and causal queries over prepared scene rows.
+KIT.world.entityPromotion.inspect partial portworld_scene.lifetimes -
+KIT.world.entityPromotion.plan partial portworld_scene.entities,portworld_scene.bodies,portworld_scene.within,portworld_scene.selected,portworld_scene.occupied,portworld_scene.swatch,portworld_scene.resolution,portworld_scene.shape -
+KIT.world.causalInspection.inspect partial portworld_scene.ordered,portworld_scene.around,portworld_scene.midpoint,portworld_scene.overlap,portworld_scene.root_available,portworld_scene.evidence,portworld_scene.omitted -
+KIT.world.executionPlan.describe partial portworld_scene.publication,portworld_scene.frequency,portworld_scene.feedback -
+KIT.world.branches.create partial portworld_scene.session,portworld_scene.advance,portworld_scene.branch_slot -
+
+# Checked edit decisions, local reference names and captured memberships.
+# The helpers leave document copying and validation to the caller.
+KIT.world.apply partial portworld_state.edit_index,portworld_state.edit_op,portworld_state.write_action -
+KIT.world.data.prefabParts partial portworld_state.local_name,portworld_state.local_port -
+KIT.world.capture partial portworld_state.local,portworld_state.members,portworld_state.reference_kind,portworld_state.attachment_ok -
+KIT.world.controllers.prepare partial portworld_state.controller_bounds,portworld_state.controller_step,portworld_state.checkpoint_valid,portworld_state.limited -

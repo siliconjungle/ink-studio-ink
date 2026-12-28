@@ -1,0 +1,220 @@
+# Rendering, lighting, splat and texture operations.
+# Partial rows name the narrower operation provided by the Ink code.
+# A dash records the lack of a directly matching named test in this review.
+
+KIT.areaLights.evaluate partial portlens_area.incident,portlens_area.energy,portlens_area.accumulate,portlens_area.finish,portlens_area.visibility - # Per-sample illumination and accumulation. The host supplies the light loop and shadow queries.
+KIT.areaLights.occludes partial portlens_area.intersection,portlens_area.begin,portlens_area.advance,portlens_area.march - # Ray bounds and step logic, with distances supplied by the scene.
+KIT.areaLights.prepare partial portlens_area.emitter,portlens_area.grid - # Emitter axes, sampled shape and colour conversion for resolved inputs.
+KIT.areaLights.shadowField partial portlens_area.field,portlens_area.shadowRow,portlens_area.minimumDistances - # Grid and distance reduction kernels.
+KIT.areaLights.staticSources partial portlens_area.current,portlens_area.retained - # Eligibility of the static and retained casters.
+KIT.areaLights.transmission partial portlens_area.transmit,portlens_cookies.project - # Incident direction and projected cookie coordinates.
+
+KIT.atmosphere.box partial portlens_media.bounds,portlens_media.density - # Box extents and density validation.
+KIT.atmosphere.cutouts partial portsky_core.axisDistance,portsky_core.cutout,portsky_core.outside - # Geometric cutout masks and feather response.
+KIT.atmosphere.depthBands.frame partial portsky_core.depth,portsky_core.envelope,portsky_core.advect,portsky_core.texture,portsky_core.march - # Band sampling after camera and noise setup.
+KIT.atmosphere.depthBands.settings partial portsky_core.feather,portsky_core.validFeather,portsky_core.validDepth - # Depth intervals and edge widths.
+KIT.atmosphere.field partial portlens_fields.march,portlens_fields.edge,portlens_media.bounds - # March controls, edge limits and field bounds.
+KIT.atmosphere.fog partial portlens_media.height,portlens_media.density,portsky_core.validDepth - # Height and depth checks for fog.
+KIT.atmosphere.history partial portlens_media.reuse,portlens_media.filterRows - # Reprojection acceptance and blending on supplied frame histories.
+KIT.atmosphere.occluder partial portlens_media.query,portlens_media.march - # One field query step with hit and stop conditions.
+KIT.atmosphere.prepare partial portsky_core.unpackVolumeColor,portlens_fields.medium,portlens_fields.shaft - # Colour, optical medium and shaft direction.
+KIT.atmosphere.shaft partial portlens_fields.shaft,portlens_fields.magnitude - # Endpoint difference and length before normalization.
+KIT.atmosphere.shaped partial portlens_fields.shape,portlens_fields.march - # Shape source dispatch and field marching checks.
+KIT.atmosphere.trace partial portsky_core.clipBox,portsky_core.sphere,portsky_core.shaft,portsky_core.integrate,portlens_integrate.integrate - # Ray intervals and extinction, with host volume sampling.
+
+KIT.curveSplats.bakedRibbon partial splats_ribbon.depths,splats_ribbon.split,splats_ribbon.basis,splats_ribbon.vertices,splats_ribbon.normal - # Depth strips and normals from existing atlas samples.
+KIT.curveSplats.bind partial animation_curve_binding.bind,animation_curve_binding.pose animation_curve_binding.test_original_hose,animation_curve_binding.test_hidden_recovery,animation_curve_binding.test_elliptical_sidecars # Retains and updates an authored attachment range. Source compilation is separate.
+KIT.curveSplats.bundle partial splats_growth.cable,splats_growth.hair,splats_growth.fringe,splats_growth.braidWord - # Strand generation around a prepared guide.
+KIT.curveSplats.draw partial splats_author.path,splats_author.plan,splats_author.edits,splats_author.weights,splats_author.placement - # Path cuts, end styling and placement for prepared rows.
+KIT.curveSplats.drivers.bones partial animation_curve_binding.bones animation_curve_binding.test_original_hose,animation_curve_binding.test_reject_detached_range_topology_and_joint # Blends one or two indexed joints and carries normals. No named joint lookup across stage and rig tables.
+KIT.curveSplats.drivers.chart partial splats_drivers.nonzero,splats_drivers.unit,splats_drivers.offset - # Pose offsets for a supplied chart sample.
+KIT.curveSplats.drivers.sockets partial splats_drivers.transform,splats_drivers.add - # World point from resolved socket pose and offset.
+KIT.curveSplats.drivers.xpbd partial splats_drivers.active,splats_drivers.close - # Broken link and closure decisions for bound nodes.
+KIT.curveSplats.grow partial splats_growth.trim,splats_growth.scatter,splats_growth.grow - # Root placement and strand points on sampled frames.
+KIT.curveSplats.renderKernel.axialUnits implemented splats_curve.curveUnits,studio_linked.axialUnits -
+KIT.curveSplats.renderKernel.carrier partial splats_strands.roundTensor,splats_strands.tensor,animation_curve_binding.pose animation_curve_binding.test_original_hose,animation_curve_binding.test_elliptical_sidecars # Round and profiled carrier covariance in a bound segment.
+KIT.curveSplats.renderKernel.directional implemented splats_curve.curveDirectional -
+KIT.curveSplats.renderKernel.emissionAt partial splats_strands.emission - # Detects a nonzero RGB channel in a material row.
+KIT.curveSplats.renderKernel.hardGroup implemented splats_curve.curveGroup,studio_linked.hardGroup -
+KIT.curveSplats.renderKernel.isRow implemented splats_curve.curveGroup,splats_strands.section,splats_strands.isRow -
+KIT.curveSplats.renderKernel.lightingAt partial splats_curve.curveLighting - # Lighting exponents and gains with an external light direction.
+KIT.curveSplats.renderKernel.overlapsDepth implemented geometry_vectors.overlapsDepth -
+KIT.curveSplats.renderKernel.prepare partial splats_strands.dimensions,splats_strands.profile,splats_curve.curveSupport,splats_strands.tau - # Shape, support and optical depth from a prepared row.
+KIT.curveSplats.renderKernel.roundSpan partial splats_strands.dimensions,splats_strands.shift - # Extracts round dimensions and supports endpoint placement.
+KIT.curveSplats.renderKernel.sample partial splats_strands.radial,splats_strands.entry,splats_strands.alpha,splats_curve.curveGaussian,splats_curve.curveBeta - # Per-ray intersections and density integration.
+KIT.curveSplats.renderKernel.spanShape partial splats_strands.section,splats_strands.dimensions,splats_strands.profile,splats_curve.curveSupport - # Decodes the shape components of a row.
+KIT.curveSplats.renderKernel.specular implemented splats_strands.specular -
+KIT.curveSplats.renderKernel.tag partial splats_strands.tag - # Tag encoding for a supplied group within budget.
+KIT.curveSplats.renderKernel.timeWindow partial splats_strands.interval - # Computes the span and normalized trail age before track evaluation.
+KIT.curveSplats.renderKernel.timedOpacity implemented studio_linked.timedOpacity -
+KIT.curveSplats.renderKernel.writeClips partial animation_curve_binding.pose animation_curve_binding.test_original_hose # Writes relative clip points and normals on bound segments.
+KIT.curveSplats.strandLod.coverageFrame partial animation_curve_draw.coverageFrame animation_curve_lod.test_coverage_draw # Produces coverage codes and draw rows. No protected-feature object or group, part and feature identities.
+KIT.curveSplats.strandLod.measureGroup implemented animation_curve_lod.measureGroup animation_curve_lod.test_view_measurements,animation_curve_lod.test_position_callback,animation_curve_lod.test_coverage_guards
+KIT.curveSplats.strandLod.posedParts partial splats_drivers.detailed - # Reports which pose source is present. Does not return the rig or pose itself.
+KIT.curveSplats.strandLod.visible implemented animation_curve_draw.visible,studio_linked.strandVisible animation_curve_lod.test_strand_visibility
+KIT.curveSplats.subdivision.prepare partial splats_strands.budget - # Subdivision tolerance range check.
+KIT.curveSplats.subdivision.viewPlane partial splats_strands.viewOffset - # Plane offset given the transformed normal.
+KIT.curveSplats.surfacePath partial splats_drivers.refine,splats_drivers.fraction,splats_drivers.offset - # Adaptive refinement and lift for sampled chart stations.
+
+KIT.frameSplats partial animation_raised.frame_color - # Converts a palette row for the frame drawing pool.
+
+KIT.light.capture partial lighting_live.capture - # Ramp slot and marched range decisions for a captured tap.
+KIT.light.flicker partial lighting_live.phase,lighting_live.flicker - # Strength and quantized change code. System touch scheduling remains external.
+KIT.light.pack partial lighting_live.reference,lighting_live.step - # Sun reference and ramp selection arithmetic only.
+KIT.light.proxyFrame partial lighting_proxies.inverse - # Caster inverse for each posed transform.
+KIT.light.proxyVisibility implemented lighting_proxies.visibility -
+KIT.light.shadow partial lighting_live.ray,lighting_live.probe,lighting_live.advance,lighting_live.dark - # Samples a shadow ray with host distance queries.
+KIT.light.step partial lighting_live.level,lighting_live.base,lighting_live.chooseLamp - # Determines ramp choice from unpacked light data.
+KIT.light.system partial lighting_live.grid,lighting_live.schedule,lighting_live.tick,lighting_live.turn,lighting_live.chooseLamp - # Retained cell scheduling, flash decay and lamp choice.
+
+KIT.lightCookies.geometric partial portlens_caustic.refract,portlens_caustic.focus,portlens_caustic.deposit,portlens_caustic.blurLine,portlens_caustic.expose - # Optics and raster stages of the geometric light mask.
+KIT.lightCookies.pattern partial portlens_cookies.pattern - # Generates pattern pixels in bounded batches from resolved settings.
+KIT.lightCookies.projection partial portlens_cookies.project - # Maps a light ray into an existing projection basis.
+KIT.lightCookies.sample partial portlens_cookies.taps,portlens_cookies.accumulate - # Sample indices, filtering weights and byte normalization.
+
+KIT.lightEmitters.caustic partial portlens_caustic.refract,portlens_caustic.focus,portlens_caustic.deposit,portlens_caustic.blurLine,portlens_caustic.expose - # Shared with lightCookies.geometric.
+KIT.lightEmitters.cookie partial portlens_cookies.pattern - # Shared with lightCookies.pattern.
+KIT.lightEmitters.disc partial portlens_area.emitter,portlens_area.grid - # Disk sample placement for a resolved emitter.
+KIT.lightEmitters.follow partial portlens_area.inverse,portlens_area.transform - # Direction transform for a supplied world matrix.
+KIT.lightEmitters.line partial portlens_area.line,portlens_area.lineSize,portlens_area.perpendicular - # Line basis, width and orthogonality checks.
+KIT.lightEmitters.prepare partial portlens_area.emitter,portlens_area.grid - # Uses the same area light sampling as areaLights.prepare.
+KIT.lightEmitters.rectangle partial portlens_area.emitter,portlens_area.grid - # Rectangular sample placement for a resolved emitter.
+KIT.lightEmitters.report partial portlens_area.dimensions,portlens_area.emitter - # Prepared emitter geometry and reported dimensions.
+
+KIT.material.f0 implemented studio_linked.reflectance -
+KIT.material.inspect partial lighting_materials.finish - # Optical coefficients from resolved controls.
+KIT.material.resolve partial lighting_materials.pigment,lighting_materials.finish - # Metal tint, anisotropic roughness, transmission, reflection and coat terms.
+
+KIT.materialisation.anchors.chart partial portlens_anchors.covariance - # Normal-aligned covariance from the supplied chart sample.
+KIT.materialisation.anchors.validate partial portcolor_anchors.valid,portcolor_anchors.covariance - # Direction magnitude and positive semidefinite covariance checks.
+KIT.materialisation.color partial portcolor_anchors.from_hex,portcolor_anchors.from_rgb - # Converts numeric hex and normalized triples. No string parser.
+KIT.materialisation.correspondence partial portlens_anchors.indices,portlens_anchors.spatial,portlens_anchors.normalize - # Index mapping, spatial ordering keys and normalized weights.
+KIT.materialisation.paths.arc implemented portcolor_anchors.arc -
+KIT.materialisation.paths.vortex implemented portcolor_anchors.basis,portcolor_anchors.vortex -
+KIT.materialisation.sample partial portcolor_anchors.sample - # Default anchor geometry, color and opacity. The Ink record lacks the velocity field.
+
+KIT.renderContract.clock partial portlens_stages.clocks - # Domain cadence for resolved art direction and scene stepping.
+KIT.renderContract.compatibility partial portlens_stages.issues - # Compatibility codes for flattened stage inputs.
+KIT.renderContract.describe partial portlens_stages.mode,portlens_stages.rows,portlens_stages.issues - # Palette mode, output row count and portability issues.
+KIT.renderContract.hasStages partial portlens_stages.enabled,portlens_stages.hasPaint,portlens_stages.hasRules - # Counts preselected rules and checks material layers.
+KIT.renderContract.materialData partial portlens_stages.materialSlot,portlens_stages.reference,portlens_stages.baked,portlens_stages.repaint,portlens_stages.changed - # Albedo adjustment and packed per-splat replacement.
+KIT.renderContract.options partial portlens_stages.clockSource,portlens_stages.validTimes - # Selects the clock provider and validates times.
+KIT.renderContract.requirePortable partial portlens_stages.issues - # Portability checks without the throwing wrapper.
+KIT.renderContract.review partial portlens_stages.issues,portlens_stages.analytic,portlens_stages.overLimit - # Issue codes and analytic volume limits.
+
+KIT.renderGraph.cube partial portlens_graph.cube,portlens_graph.pack - # Enumerates and packs the colour cube around an external transform.
+KIT.renderGraph.effectProbe partial portlens_history.reason,portlens_history.particle,portlens_history.chooseSample - # Probe sample and diagnostic decisions.
+KIT.renderGraph.effects.budget partial portlens_scan.pixels,portlens_scan.integers,portlens_scan.filter - # Budget defaults and individual checks.
+KIT.renderGraph.effects.depth partial portlens_scan.interval,portlens_scan.inRange - # Range checks on an existing depth mask.
+KIT.renderGraph.effects.depthWeight implemented portlens_scan.depthWeight -
+KIT.renderGraph.effects.hash implemented studio_linked.effectHash -
+KIT.renderGraph.effects.render partial portlens_effects.glow,portlens_effects.outline,portlens_effects.chromatic,portlens_effects.block,portlens_effects.ranked,portlens_effects.reconstruct - # Kernels for several pass types, with frame traversal supplied externally.
+KIT.renderGraph.effects.settings partial portlens_scan.defaults,portlens_scan.validMode,portlens_scan.validSide,portlens_scan.validSort - # Effect defaults and selected mode checks.
+KIT.renderGraph.feedbackMotion partial portlens_motion.transform,portlens_frames.scale - # Inverse transform, phase and elapsed offsets.
+KIT.renderGraph.history partial portlens_history.still,portlens_history.clock,portlens_history.due,portlens_history.retained - # Age, decay and capture schedule for retained frames.
+KIT.renderGraph.ownerGroups partial portlens_graph.groups - # Groups preindexed entities, objects and materials.
+KIT.renderGraph.replay partial portlens_motion.cutTick,portlens_motion.lastTick,portlens_frames.tick - # Timing boundaries and sample times.
+KIT.renderGraph.resources partial portlens_graph.resources - # Computes pass and allocation costs for prepared nodes, without enforcing plan limits.
+KIT.renderGraph.rowTable partial portlens_scan.table,portlens_scan.scanlines - # Interpolates supplied rows with scanline edits.
+KIT.renderGraph.selection partial portlens_targets.matchMask - # Selector matching on encoded target rows.
+
+KIT.renderGrid.apply partial portsky_grid.sources - # Builds the source map for the output pixels.
+KIT.renderGrid.cellAt partial portsky_grid.cell - # Computes address, center, edge and vertices. The renderer's mode-prefixed string ID is absent.
+KIT.renderGrid.cells partial portsky_grid.region,portsky_grid.enumerate - # Batch enumeration for an existing plan and search region.
+KIT.renderGrid.dimensions partial portsky_grid.dimensions - # Computes pixel and byte costs without the plan budget check.
+
+KIT.renderOutputs.mask partial portlens_frames.ownerId,portlens_frames.mask - # Builds the mask bytes from resolved owner names and IDs. Width, height and channel metadata remain external.
+KIT.renderOutputs.pick partial portlens_frames.pixel,portlens_frames.position - # Pixel indexing and surface position reconstruction.
+KIT.renderOutputs.pickUV partial portlens_frames.coordinate,portlens_frames.pixel,portlens_frames.position - # UV to pixel mapping and surface position.
+KIT.renderOutputs.raster partial portlens_frames.layout,portlens_frames.raster - # Depth, UV and position output plus colour and ID layouts.
+
+KIT.rendering.colorStages.create partial render_color_stages.create,render_color_stages.upload,render_color_stages.present,render_color_stages.bindSurface,render_color_stages.bindPoolOptics,render_color_stages.dispose,render_color_stages.trace,render_color_stages.resize,render_color_stages.paletteWords,render_color_stages.uploadLookup,render_color_stages.sampleLookup render_color_stages.test_present_and_resize,render_color_stages.test_palette_upload_and_layer_filter,render_color_stages.test_pool_and_surface_binding # Typed surface bindings, lookup data, trace and pixel presentation. The host supplies frame targets and samplers.
+KIT.rendering.contactGrid.create implemented render_contact_grid.create,render_contact_grid.setBody,render_contact_grid.setPin,render_contact_grid.setLoad,render_contact_grid.finishSlots render_contact_grid.test_slots,render_contact_grid.test_overlap_receiver_and_reset
+KIT.rendering.contactGrid.shader partial render_contact_grid.shadeWith,render_contact_grid.shade render_contact_grid.test_shader_strip_pressure_and_seam,render_contact_grid.test_shader_detail_override # Contact response in Ink, without GLSL source generation.
+KIT.rendering.edgeAntialias.create partial edge_antialias.create edge_antialias.test_framebuffer_and_full_screen_triangle,edge_antialias.test_shared_display_bindings_stay_in_order # Declares the color target and presentation pass. The host allocates, resizes and disposes of the texture.
+KIT.rendering.framePacing.create implemented render_frame_pacing.create,render_frame_pacing.createWith,render_frame_pacing.sample,render_frame_pacing.reset,render_frame_pacing.pixels render_frame_pacing.test_validation,render_frame_pacing.test_overload_and_retry,render_frame_pacing.test_pause_stall_and_recreate
+KIT.rendering.lightField.bake implemented render_light_field.bake render_light_field.test_bivouac,render_light_field.test_reject_bad_lamps,render_light_field.test_blocked_source
+KIT.rendering.lightField.bank implemented render_light_field.bank render_light_field.test_reject_invalid_grids # The cited test checks invalid bank input.
+KIT.rendering.lightField.distances implemented render_light_field.distances render_light_field.test_distance
+KIT.rendering.lightField.solve implemented render_light_field.solve render_light_field.test_transport
+KIT.rendering.lightMap.create partial render_light_map.create,render_light_map.install,render_light_map.mixWith,render_light_map.bind,render_light_map.dispose,render_light_map.bindTo,render_light_map.disposeOn render_light_map.test_bake,render_light_map.test_switches_and_dominant_height,render_light_map.test_reinstall_clear_dispose,render_light_map.test_migrate_texture_without_a_version_change,render_light_map.test_clear_reuse_reshape_dispose_and_rebind # Mixes atlas pixels and plans uploads, context switches and disposal. Texture operations run on the host.
+KIT.rendering.paint.mip partial portlens_render.mip - # Averages and rounds RGBA blocks over supplied tile offsets.
+KIT.rendering.shadowVolume.axes implemented render_shadow_volume.axes render_shadow_volume.test_axes_and_cache
+KIT.rendering.shadowVolume.envelope implemented render_shadow_volume.envelope render_shadow_volume.test_strided_envelope
+KIT.rendering.shadowVolume.inLight implemented render_shadow_volume.inLight render_shadow_volume.test_caster_runs
+KIT.rendering.shadowVolume.receiverGLSL partial render_shadow_volume.receiver,render_shadow_volume.slope,render_shadow_volume.filtered,render_shadow_volume.surface,render_shadow_volume.clean render_shadow_volume.test_receiver_bias_and_slope,render_shadow_volume.test_cross_and_plane # Receiver filtering and bias in Ink, without the GLSL text emitter.
+KIT.rendering.shadowVolume.runs implemented render_shadow_volume.runs render_shadow_volume.test_caster_runs
+KIT.rendering.shadowVolume.withinTexel implemented render_shadow_volume.withinTexel render_shadow_volume.test_axes_and_cache
+KIT.rendering.spatialGrade.bake implemented render_spatial_grade.bake render_spatial_grade.test_original_bytes
+KIT.rendering.spatialGrade.channel implemented render_spatial_grade.channel render_spatial_grade.test_mask
+KIT.rendering.spatialGrade.context implemented render_spatial_grade.context,render_spatial_grade.probeWith,render_spatial_grade.probe render_spatial_grade.test_query_dispatch,render_spatial_grade.test_probe,render_spatial_grade.test_replace_volume
+KIT.rendering.spatialGrade.mask implemented render_spatial_grade.mask render_spatial_grade.test_mask
+KIT.rendering.splats.upload partial render_splats.upload,render_splats.upload512 render_splats.test_upload_actor_span,render_splats.test_upload_boundaries # Plans exact source offsets and texel rectangles for a host upload.
+KIT.rendering.volumeLighting.create partial render_volume_lighting.create,render_volume_lighting.createWith,render_volume_lighting.load,render_volume_lighting.prepare,render_volume_lighting.drawAir,render_volume_lighting.input,render_volume_lighting.begin,render_volume_lighting.composite,render_volume_lighting.dispose,render_volume_lighting.setup,render_volume_lighting.active,render_volume_lighting.wants,render_volume_lighting.picture render_volume_lighting.test_load_uploads_neutral_padded_texture_and_typed_metadata,render_volume_lighting.test_original_air_pass,render_volume_lighting.test_rolling_receiver_cache_retains_unvisited_rows,render_volume_lighting.test_reload_drops_cache_and_dispose_is_terminal,render_volume_lighting.test_air_after_mist # Typed lighting state, receiver cache, mist and air composition. Framebuffer setup and draw execution remain external.
+
+KIT.shadowArt.allows partial portlens_quality.allows - # Combines precomputed selector matches.
+KIT.shadowArt.frame partial portlens_quality.patches - # Per-row replacement decisions for coarse shadows.
+KIT.shadowArt.prepare partial portlens_quality.ramp - # Validity of the shadow ramp.
+KIT.shadowArt.small implemented portlens_quality.small -
+KIT.shadowArt.transfer implemented portlens_quality.transfer -
+
+KIT.splatEffects.births partial splats_fields.window,splats_fields.emitterSeed,splats_fields.draw,splats_fields.particle - # Birth window and deterministic age, phase and lifetime for an individual serial.
+KIT.splatEffects.emitter partial splats_fields.capacity,splats_effects.emit,splats_effects.row - # Capacity, particle motion and draw row for supplied source samples.
+KIT.splatEffects.field partial splats_deposition.grid,splats_deposition.stroke,splats_deposition.capture,splats_deposition.read - # Stroke expansion, deposition and field interpolation.
+KIT.splatEffects.prepareMask partial splats_effects.axis,splats_effects.coverage,splats_effects.texel,splats_effects.channel,splats_motifs.hatch,splats_motifs.stripes - # Projection, raster and motif mask kernels.
+KIT.splatEffects.project implemented splats_effects.ribbon,splats_effects.nearest,splats_effects.basis,splats_effects.projected -
+KIT.splatEffects.surfaceSource partial splats_effects.pick,splats_effects.surface,splats_effects.accepts,splats_effects.luma - # Point choice, grazing and luminance filtering.
+
+KIT.splatFields.compile partial splats_fields.place,splats_fields.position,splats_fields.color,splats_fields.alpha,splats_fields.covariance - # Particle shape, movement and paint for prepared fields.
+
+KIT.splatFootprints.assign partial splats_tiles.assign - # Updates selected indices with a supplied style slot.
+KIT.splatFootprints.captureFrames partial splats_tiles.gather - # Six values per requested frame. Presence checks remain with the caller.
+KIT.splatFootprints.carryFrame implemented splats_footprints.carry,splats_footprints.carryPair -
+KIT.splatFootprints.coverage partial splats_footprints.coverage,splats_footprints.locate,splats_footprints.interpolate - # Soft-edge response to a signed distance on a host-resident tile.
+KIT.splatFootprints.distance partial splats_footprints.locate,splats_footprints.interpolate - # Bilinear distance sampling with caller-supplied texels.
+KIT.splatFootprints.field partial splats_tiles.tile,splats_tiles.mask - # Signed distances for polygon and alpha-mask tiles.
+KIT.splatFootprints.frameTransform implemented splats_footprints.frameTransform -
+KIT.splatFootprints.join partial splats_tiles.runs,splats_tiles.sameRun - # Identifies adjacent ranges in a part before merging layouts.
+KIT.splatFootprints.layout partial splats_tiles.validIndex,splats_tiles.validFrames - # Style index and frame value constraints.
+KIT.splatFootprints.plan partial splats_tiles.dimensions,splats_tiles.renderRows - # Atlas dimensions and row layout.
+KIT.splatFootprints.planeSample partial splats_footprints.rayTime,splats_footprints.planeUV - # Ray parameter and UV with hit-position rounding between calls.
+KIT.splatFootprints.posedFrame partial splats_footprints.pose,splats_footprints.carryPair - # Pose mode, growth and frame transforms for supplied bases.
+KIT.splatFootprints.prepare partial splats_tiles.style,splats_tiles.star,splats_tiles.chip,splats_tiles.area - # Transform, reach and polygon kernels.
+KIT.splatFootprints.rayCoverage partial splats_footprints.project,splats_footprints.mapped,splats_footprints.coverage - # Screen projection and tile lookup for existing footprint data.
+KIT.splatFootprints.recorder partial splats_tiles.sameRun - # Contiguous range coalescing rule.
+KIT.splatFootprints.sample partial splats_footprints.mapped,splats_footprints.interpolate,splats_footprints.coverage - # Maps the sampling point and resolves coverage with supplied tile neighbours.
+KIT.splatFootprints.setFrames partial splats_tiles.validFrames - # Validates frame entries before assignment.
+KIT.splatFootprints.setTransform partial splats_tiles.style - # Recomputes the transform matrix and reach.
+KIT.splatFootprints.subset partial splats_tiles.pick,splats_tiles.gather - # Selects style and frame data from the existing layout.
+KIT.splatFootprints.transform implemented splats_footprints.transform -
+KIT.splatFootprints.validate partial splats_tiles.validIndex,splats_tiles.validFrames - # Checks numeric entries without validating all layout relationships.
+
+KIT.splatFrames.covariance implemented splats_frames.covariance splats_frames.test_rime,splats_frames.test_orbit_and_reconstruction
+KIT.splatFrames.create implemented splats_frames.create,splats_frames.sample splats_frames.test_selection,splats_frames.test_rime,splats_frames.test_rest_recovery_and_disable_bit,splats_frames.test_matrix_palette_isolation,splats_frames.test_singular_and_free
+KIT.splatFrames.interpolatePose implemented splats_frames.interpolatePose,splats_frames.interpolateVisible splats_frames.test_pose_endpoints
+
+KIT.splatInteractionDetail.compile implemented splats_lod.compile - # Input rows supply resolved owner and material labels and the protected flag.
+KIT.splatInteractionDetail.restore partial splats_lod.restore - # Rebuilds affected groups and sorted extras. Hidden filtering remains external.
+
+KIT.splatRelighting.rows partial lighting_schedule.lamp,lighting_schedule.direct,lighting_schedule.factor - # Per-row lamp and lighting ratios for a resolved rig.
+
+KIT.tex.brick implemented portcolor_tex.brick -
+KIT.tex.checker implemented portcolor_tex.checker -
+KIT.tex.curve implemented portcolor_tex.curve -
+KIT.tex.gradient implemented portcolor_tex.direction,portcolor_tex.gradient -
+KIT.tex.noise partial portcolor_tex.noise - # Same octave accumulation for explicit positive counts. No default of three at zero.
+KIT.tex.range implemented portcolor_tex.remap -
+KIT.tex.step implemented portcolor_tex.step -
+KIT.tex.voronoi implemented portcolor_voronoi.voronoi -
+KIT.tex.wave implemented portcolor_tex.wave -
+KIT.tex.white implemented portcolor_tex.white -
+
+webgl.createRenderer partial pixel_palette_lookup.compile,pixel_palette_lookup.webgl pixel_palette_lookup.test_authored_texels,pixel_palette_lookup.test_texture_reuse # Palette shortlist compilation and texture reuse only.
+webgl.decodeBinauralProfile partial portworld_scene.binaural_budget,portworld_scene.ear,portworld_scene.audible,portworld_scene.binaural_axis,portworld_scene.coincident - # Impulse duration, ear sample bounds, audibility and duplicate directions. No host decoder.
+webgl.pixelShaderSources partial pixel_palette_lookup.address,pixel_palette_lookup.nearest pixel_palette_lookup.test_edge_and_fallback,pixel_palette_lookup.test_fifth_candidate_requires_full_search # Embedded PixelLook nearest-color computation only. No GLSL emission.
+webgl.splatShaderSources partial render_splats.covariance,render_splats.project,render_splats.ellipse,render_splats.gaussian,render_splats.opacity render_splats.test_jacobian_and_clamped_slopes,render_splats.test_solid_trim_and_correlation,render_splats.test_three_sigma_and_crisp_edges # Projection and ordinary fragment coverage. No GLSL source generation.
+
+webgpu.createGaussianChunkStream partial portfield_stream.guard,portfield_stream.project,portfield_chunks.frustum,portfield_chunks.visible,portfield_chunks.projected - # Shared scene stream frustum, projected error, guard bands and detail hysteresis. No asynchronous uploads.
+webgpu.createGaussianContourResolve partial pixel_palette_lookup.compile,pixel_palette_lookup.texel,pixel_palette_lookup.address,pixel_palette_lookup.nearest pixel_palette_lookup.test_authored_texels,pixel_palette_lookup.test_edge_and_fallback,pixel_palette_lookup.test_fifth_candidate_requires_full_search # Weighted nearest-color resolve, including shortlist and fallback. No GPU pass.
+webgpu.createGaussianSplatRenderer partial gaussian.project,gaussian.project_world,gaussian.project_sorted_world - # Gaussian ellipse projection, clipping and depth ordering. No device or resource management.
+webgpu.createOpaqueMeshChunkStream partial portfield_stream.guard,portfield_stream.project,portfield_chunks.frustum,portfield_chunks.visible,portfield_chunks.projected - # Same shared stream planner and mesh visibility decisions. No mesh buffer management.

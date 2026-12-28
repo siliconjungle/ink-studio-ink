@@ -1,0 +1,135 @@
+# cli/pixel-art.js. In-memory editor operations only. No Node directory,
+# shared scene transaction, automatic dispatch or compressed byte writer.
+node.createPixelEditor partial pixel_document.open_pixel_document,pixel_document.load_pixel_editor,pixel_document.start_pixel_journal -
+node.pixelDocumentFromPNG partial pixel_document.inspect_pixel_png,pixel_document.decode_pixel_png,pixel_document.restore_pixel_png -
+node.openPixelEditorSession partial pixel_document.pixel_checkpoint_identity,pixel_document.stage_pixel_checkpoint,pixel_document.restore_pixel_checkpoint -
+# The typed snapshot splits authored data, edited marks and packed planes.
+# Reports use the caller-supplied journal revision for the document fingerprint.
+node.createPixelEditor().snapshot implemented pixel_document.snapshot_pixel_editor -
+node.createPixelEditor().describe partial pixel_document.describe_pixel_command_document -
+node.createPixelEditor().palette implemented pixel_document.pixel_editor_palette -
+node.createPixelEditor().layerDeck implemented pixel_document.export_pixel_command_layer_deck -
+node.createPixelEditor().timeline implemented pixel_document.timeline_pixel_editor -
+node.createPixelEditor().slices implemented pixel_document.slices_pixel_editor -
+node.createPixelEditor().slice implemented pixel_document.export_pixel_slice -
+node.createPixelEditor().tilemap implemented pixel_document.inspect_pixel_tilemap -
+node.createPixelEditor().tilemapRaster implemented pixel_document.export_pixel_tilemap -
+node.createPixelEditor().tilemapNeighborhood implemented pixel_document.export_pixel_tilemap_neighbors -
+node.createPixelEditor().extractPalette implemented pixel_document.extract_pixel_editor_palette -
+node.createPixelEditor().inspect partial pixel_document.inspect_pixel_command -
+# Raster sample and selection work on the local artwork. Source-channel
+# sampling and semantic binding, depth and material selections need a scene.
+node.createPixelEditor().sample partial pixel_document.sample_pixel_editor -
+node.createPixelEditor().captureBrush implemented pixel_document.capture_pixel_editor_brush -
+node.createPixelEditor().copySelection implemented pixel_document.copy_pixel_editor_selection -
+node.createPixelEditor().select partial pixel_document.select_pixel_editor -
+node.createPixelEditor().snap implemented pixel_document.snap_pixel_editor -
+node.createPixelEditor().stamp implemented pixel_document.export_pixel_command_stamp -
+node.createPixelEditor().png partial pixel_document.export_pixel_command_png -
+node.createPixelEditor().execute partial pixel_document.plan_pixel_command,pixel_document.resolve_pixel_edit -
+node.createPixelEditor().apply partial pixel_document.resolve_pixel_edit,pixel_document.paint_pixel_editor,pixel_document.edit_pixel_editor_palette,pixel_document.edit_pixel_editor_canvas,pixel_document.edit_pixel_editor_guides,pixel_document.edit_pixel_editor_timeline,pixel_document.save_pixel_editor_selection,pixel_document.replace_guarded_pixels,pixel_document.accept_pixel_edit -
+node.createPixelEditor().applyBatch partial pixel_document.plan_pixel_batch_step,pixel_document.pixel_batch_plan,pixel_document.pixel_batch_count -
+node.createPixelEditor().recordBatch partial pixel_document.pixel_batch_draft,pixel_document.pixel_batch_anchor -
+node.createPixelEditor().replayBatch partial pixel_document.pixel_batch_receipt,pixel_document.plan_pixel_batch_step -
+node.createPixelEditor().revalidateBatch partial pixel_document.pixel_batch_receipt,pixel_document.pixel_batch_input_changes,pixel_document.pixel_batch_same_target -
+node.createPixelEditor().begin implemented pixel_document.begin_pixel_edit -
+# Commit checks receipt identity rather than resolving and validating the
+# draft. Cancel and history travel restore only the pixel edition. They cannot
+# restore a shared scene transaction or issue journal notifications.
+node.createPixelEditor().commit partial pixel_document.commit_pixel_edit -
+node.createPixelEditor().cancel partial pixel_document.cancel_pixel_edit -
+node.createPixelEditor().undo partial pixel_document.travel_pixel_history -
+node.createPixelEditor().redo partial pixel_document.travel_pixel_history -
+node.createPixelEditor().history implemented pixel_document.pixel_journal -
+node.createPixelEditor().transact partial pixel_document.begin_pixel_edit,pixel_document.commit_pixel_edit,pixel_document.cancel_pixel_edit -
+node.createPixelEditor().preview partial pixel_document.pixel_journal,pixel_document.snapshot_pixel_editor -
+node.createPixelEditor().previewChanges partial pixel_document.pixel_draft_diff -
+node.createPixelEditor().previewEdit partial pixel_document.observe_pixel_preview,pixel_document.pixel_preview_diff -
+
+# cli/graph-project.js. The Ink evaluator is limited to typed geometry,
+# field, camera and world nodes. No file project, adapter registry or
+# artifact transport. GraphHost has no matching adapter/codec lifecycle.
+node.createGraphProject partial scene_graph.node,scene_graph.run scene_graph.test_mixed_mesh_field_nodes
+node.createGraphProject().run partial scene_graph.run,scene_graph.runWithMaterials,scene_graph.output scene_graph.test_forward_ports_and_shared_measurement,scene_world.test_baked_scene_world
+node.createGraphProject().validate partial scene_graph.run scene_graph.test_graph_rejects_cycles_bad_ids_and_wrong_port_types
+node.createGraphProject().geometry partial scene_graph.run,scene_graph.output scene_graph.test_forward_ports_and_shared_measurement,scene_retained_graph.test_edit_to_attachment_to_mesh
+node.createGraphProject().evaluateSoftware partial scene_graph.run,scene_graph.output,scene_trace.render scene_graph.test_render_to_extrusion
+node.createGraphProject().previewFrame partial scene_graph.run,scene_graph.output scene_graph.test_render_to_extrusion
+
+# p23-scene-editor.js. The sculpt cut stack covers one kind of edit.
+# These are not general scene document operations or change listeners.
+node.createSceneEditor partial edit.start_edit -
+node.createSceneEditor().applyBrush partial edit.carve,edit.rebake -
+node.createSceneEditor().build partial edit.rebake,scene_world.assemble scene_world.test_baked_scene_world
+node.createSceneEditor().buildIncremental partial portauthor_cache.changed,portauthor_cache.channels -
+node.createSceneEditor().sourceDependencies partial portauthor_cache.signature -
+node.createSceneEditor().undo partial edit.undo_cut -
+node.createSceneEditor().redo partial edit.redo_cut -
+node.createSceneEditor().commit partial portauthor_records.commit -
+node.createSceneEditor().planSceneLayers partial portauthor_edits.layerTree,portauthor_edits.reconcile -
+node.createSceneEditor().selectSceneLayer partial portauthor_edits.layerQuery -
+node.createSceneEditor().planCustomProperties partial portauthor_records.propertyFields,portauthor_records.definitionChoices,portauthor_records.editScope,portauthor_records.editDecision -
+node.createSceneEditor().suggestBreakable partial portauthor_breaks.sample,portauthor_breaks.neighbors,portauthor_breaks.cluster -
+node.createSceneEditor().planPrefabMirror partial portauthor_prefabs.mirrorNormal,portauthor_prefabs.reflection,portauthor_prefabs.reflected -
+node.createSceneEditor().planPrefabBillboards partial portauthor_prefabs.billboardSources,portauthor_prefabs.solve -
+node.createSceneEditor().planPrefabReparent partial portauthor_prefabs.subtree,portauthor_prefabs.compose,portauthor_prefabs.inverse -
+node.createSceneEditor().planPrefabCombination partial portauthor_variants.conflicts,portauthor_variants.replace -
+node.createSceneEditor().planPrefabReplacement partial portauthor_variants.conflicts,portauthor_variants.replace -
+node.createSceneEditor().planPrefabVariant partial portauthor_variants.mergeAction,portauthor_variants.memberStatus,portauthor_variants.meshStatus -
+# Retained mesh and component algorithms only. Editor ownership checks,
+# patch application, mesh attachment writeback and live previews are separate.
+# Compiling a section document does not retrieve editable topology by object and part.
+node.createSceneEditor().meshHealth partial portmesh_audit.analyze,portmesh_audit.classify -
+node.createSceneEditor().selectMeshTopology partial portmesh_core.relations,portmesh_core.selectComponents -
+node.createSceneEditor().reviewMeshOverlaps partial portmesh_audit.review -
+node.createSceneEditor().planMeshRepair partial portmesh_core.weldPlan,portmesh_core.orientFaces,portmesh_core.duplicateFaces,portmesh_core.unusedVertices -
+node.createSceneEditor().planMeshTransform partial portmesh_core.motionGroups,scene_mesh.transform -
+node.createSceneEditor().planMeshEdgeEdit partial portmesh_core.planWeldEdit,portmesh_core.weldRings -
+node.createSceneEditor().planMeshBevel partial portmesh_core.bevelJobs,portmesh_core.bevelWidth,portmesh_core.trimRegion -
+node.createSceneEditor().planMeshSkin partial portmesh_core.solveSkin,portmesh_core.bindWeights -
+node.createSceneEditor().planMeshShapeKeys partial portmesh_core.shapeDelta,portmesh_core.morphPoint,portmesh_core.keyStatus -
+node.createSceneEditor().inspectMeshUV partial portmesh_core.layoutGraph,portmesh_core.seam,portmesh_core.density -
+node.createSceneEditor().selectMeshUV partial portmesh_core.layoutChoice,portmesh_core.insideLayout,portmesh_core.closestRows -
+node.createSceneEditor().planMeshUV partial portmesh_core.chartFrame,portmesh_core.coordinates,portmesh_core.straighten -
+node.createSceneEditor().planMeshShading partial portmesh_core.faceNormal,portmesh_core.crease -
+node.createSceneEditor().planMeshCut partial scene_mesh.clip scene_mesh.test_section_with_and_without_cap,scene_mesh.test_interpolated_uv_and_normals
+
+# Tileset rectangle, UV, primitive, binding and collection kernels.
+node.createBlankTileset partial portauthor_tiles.edge,portauthor_sheets.texels,portauthor_sheets.layout -
+node.pickTilesetRectangle partial portauthor_sheets.fits,portauthor_tiles.selection -
+node.pickTilesetBlock partial portauthor_sheets.fits,portauthor_sheets.gridFits,portauthor_brushes.cell -
+node.tilesetBrushUV partial portauthor_brushes.inset,portauthor_brushes.transform -
+node.tilesetBrushCellUV partial portauthor_brushes.cell,portauthor_brushes.inset,portauthor_brushes.transform -
+node.sizeTilesetBrush partial portauthor_brushes.extent -
+node.rasterizeTilesetBrush partial portauthor_brushes.cell,portauthor_brushes.turn,portauthor_brushes.flipAxes -
+node.createTilesetCollection partial portauthor_sheets.weight,portauthor_sheets.validName -
+node.inspectTilesetCollection partial portauthor_sheets.totals,portauthor_sheets.probability -
+node.sampleTilesetCollection partial portauthor_sheets.hashText,portauthor_sheets.chooseEntry,portauthor_sheets.roll -
+node.playTilesetCollection partial portauthor_sheets.sequenceIndex,portauthor_sheets.roll -
+node.selectTilesetAtlas partial portauthor_tiles.matches,portauthor_tiles.touches,portauthor_brushes.classify -
+node.selectTilesetComponents partial portauthor_edits.domainMask,portmesh_core.selectComponents -
+node.createSceneEditor().selectTilesetAtlas partial portauthor_tiles.matches,portauthor_tiles.touches,portauthor_brushes.classify -
+node.createSceneEditor().selectTilesetComponents partial portauthor_edits.domainMask,portmesh_core.selectComponents -
+node.createSceneEditor().planTilesetWrap partial portauthor_edits.validWrap,portauthor_edits.wrapEligible -
+node.createSceneEditor().planTilesetCanvas partial portauthor_brushes.texel,portauthor_edits.normalizeGrid -
+node.createSceneEditor().planTilesetPrimitive partial portauthor_edits.radial,portauthor_edits.capUV,portauthor_edits.wallUV -
+node.createSceneEditor().planTilesetStroke partial portauthor_sheets.sequenceIndex,portauthor_sheets.chooseEntry,portauthor_brushes.bindingWrites -
+node.createSceneEditor().planTilesetRectangle partial portauthor_tiles.centers,portauthor_brushes.bindingWrites -
+
+# In-memory audio and rendering kernels. No filesystem or job runner credit.
+node.decodeWav partial portmusic_wav.container,portmusic_wav.advance,portmusic_wav.format,portmusic_wav.sample_count,portmusic_wav.decode -
+node.encodeWav partial portmusic_wav.header,portmusic_wav.broadcast,portmusic_wav.encode -
+node.pickSurface partial portcolor_art.pick,portcolor_art.tuple -
+node.bakeBounceProbes partial portlens_bounce.directions,portlens_bounce.basis,portlens_bounce.project -
+node.createBounceProbeSampler partial portlens_bounce.influence,portlens_bounce.basis -
+node.render partial render_splats.covariance,render_splats.project,render_splats.gaussian,render_splats.opacity render_splats.test_jacobian_and_clamped_slopes,render_splats.test_three_sigma_and_crisp_edges
+node.renderPathInk partial portlens_path.sampleSeed,portlens_path.random,portlens_path.jitter,portlens_path.pixel -
+node.readReferencePalette partial portcolor_palette.include_sample,portcolor_palette.quantize,portcolor_palette.moments,portcolor_palette.summary,portcolor_palette.median -
+node.comparePaletteDistributions partial portcolor_palette.classify -
+
+# Edge attachment rejection and frame math only, no scene target resolution.
+node.createSceneEditor().planConstructionOrigin partial portauthor_core.offEdge,portauthor_core.planeNormal -
+node.createSceneEditor().snapConstructionOrigin partial portauthor_core.offEdge,portauthor_core.planeNormal -
+
+# No credit for motion or surface histories. Per-frame sample arithmetic
+# does not retain the original lanes or implement reprojection and reset.

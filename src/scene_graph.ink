@@ -1,4 +1,11 @@
 module Studio.SceneGraph;
+import "scene_layers.ink" as attached;
+import "scene_camera_track.ink" as shots;
+import "scene_world.ink" as world;
+import "scene_revisions.ink" as rev;
+import "scene_sampled.ink" as sampled;
+import "portlens_core.ink" as lens;
+import "js_trig.ink" as trig;
 import "scene_sections.ink" as sections;
 import "geometry_profile.ink" as profile;
 import "scene_trace.ink" as trace;
@@ -25,12 +32,19 @@ record Node {
     op:String,sources:List<u32>,links:List<Link>,params:Params,options:Params,
     rings:List<List<List<f64>>>,planes:List<planes.Plane>,cap:Bool,bounds:Option<space.Box>,
     mesh:Option<mesh.Mesh>,field:Option<shapes.Field>,
+    lattice:Option<sampled.Field>,
+    retained:Option<rev.Source>,edit:Option<rev.Request>,location:Option<rev.Attachment>,
     section:Option<sections.Options>,loft:List<sections.Loft>,outline:List<List<profile.UV>>,
-    render:Option<trace.Options>,palette:List<r.Point>,
+    track:Option<shots.Definition>,channels:Option<shots.Channels>,attachments:attached.Layers,render:Option<trace.Options>,palette:List<r.Point>,
     images:List<raster.Image>,sourcePort:String,useLayout:Bool,points:List<List<f64>>,closed:Bool,selection:mesh.Selection,
 }
 record Sample {value:f64,objectId:String,materialId:String,color:r.Point,hasColor:Bool,}
+record Camera {view:trace.Camera,sensorHeight:f64,focalLength:f64,focusDistance:Option<f64>,}
+record Light {id:String,kind:String,sun:Option<trace.Sun>,local:Option<trace.Light>,}
 record Output {
+    object:Option<world.Object>,world:Option<world.World>,
+    document:Option<rev.Document>,patch:Option<rev.Patch>,anchor:Option<rev.Anchor>,
+    track:Option<shots.Sample>,camera:Option<Camera>,light:Option<Light>,lattice:Option<sampled.Field>,
     mesh:Option<mesh.Mesh>,field:Option<shapes.Field>,measurement:Option<mesh.Measurement>,
     sample:Option<Sample>,vectors:List<Vector>,cells:u32,path:Option<mesh.Path>,scramble:Option<core.Scrambled>,
     frame:Option<trace.Frame>,voxels:Option<facets.Voxels>,facets:Option<facets.Plan>,
@@ -39,12 +53,12 @@ record Output {
 pub fn params()->Params {return Params{vectors:[],numbers:[],strings:[]};}
 pub fn node(op:String,sources:List<u32>)->Node {
     return Node{op:op,sources:sources,links:[],params:params(),options:params(),rings:[],planes:[],cap:false,bounds:None,mesh:None,field:None,
-        section:None,loft:[],outline:[],render:None,palette:[],images:[],sourcePort:"value",useLayout:false,points:[],closed:false,selection:mesh.selection()};
+        retained:None,edit:None,location:None,lattice:None,section:None,loft:[],outline:[],track:None,channels:None,attachments:attached.empty(),render:None,palette:[],images:[],sourcePort:"value",useLayout:false,points:[],closed:false,selection:mesh.selection()};
 }
 pub fn vec(key:String,value:r.Point)->Vector {return Vector{key:key,value:value};}
 pub fn num(key:String,value:f64)->Number {return Number{key:key,value:value};}
 pub fn text(key:String,value:String)->Text {return Text{key:key,value:value};}
-fn empty()->Output {return Output{mesh:None,field:None,measurement:None,sample:None,vectors:[],cells:0,
+fn empty()->Output {return Output{object:None,world:None,document:None,patch:None,anchor:None,track:None,camera:None,light:None,lattice:None,mesh:None,field:None,measurement:None,sample:None,vectors:[],cells:0,
     frame:None,voxels:None,facets:None,path:None,scramble:None,layers:None,front:None,volume:None,bounds:None};}
 fn rgb(x:f64)->r.Point {return r.point(x,x,x);}
 fn find(rows:List<Vector>,key:String)->Option<r.Point> {
@@ -166,13 +180,11 @@ fn signed(n:Node,p:Params,src:List<Output>,id:u32,colors:List<Pigment>)->Result<
     if n.op=="sdf.shape"||n.op=="sdf.primitive" {return primitive(n.op,p);}
     if n.op=="sdf.boolean"||n.op=="sdf.combine" {return combine(n.op,p,src);}
     let source=inputField(n,src)?;
-    let f=if n.op=="sdf.render"||n.op=="sdf.mesh"||n.op=="sdf.transform"||n.op=="sdf.slices"||n.op=="sdf.voxels"||n.op=="sdf.facets" {
+    let f=if n.op=="sdf.mesh"||n.op=="sdf.transform"||n.op=="sdf.slices"||n.op=="sdf.voxels" {
         shapes.Field{..source,bounds:n.bounds.fold(fn(b)=>b,fn(unit)=>source.bounds)}
     } else {source};
     if !shapes.domain(f.bounds) {return Err("Expected finite increasing XYZ bounds");}
-    if n.op=="sdf.render" {return rendered(n,p,f,colors);}
     if n.op=="sdf.mesh" {return surface(f,p);}
-    if n.op=="sdf.facets" {return facetOutput(n,p,f);}
     if n.op=="sdf.voxels" {return voxelOutput(n,p,f);}
     if n.op=="sdf.slices" {return layers(f,p,colors);}
     if n.op=="sdf.bounds" {return Ok(Output{..empty(),vectors:ports(f.bounds,"value")});}
@@ -227,10 +239,30 @@ fn bind(n:Node,done:List<Output>)->Result<Params,String> {
 record Pigment {id:u32,value:r.Point,}
 record Results {outputs:List<Output>,colors:List<Pigment>,error:String,}
 record Eval {value:Output,colors:List<Pigment>,}
+fn special(op:String)->Bool {
+    return op=="scene.world"||op=="sectionMeshes.compile"||op=="sectionMeshes.plan"||op=="sectionMeshes.anchor"||
+        op=="sdf.facets"||op=="voxels.mesh";
+}
 pub fn dispatch(n:Node,src:List<Output>,linked:List<Output>,id:u32,colors:List<Pigment>)->Result<Eval,String> {
     let p=bind(n,linked)?;
+    // Keep recursive section hashes and field sweeps close to dispatch to
+    // leave enough evaluator stack for their inner geometry loops.
+    if special(n.op) {
+        if n.op=="scene.world" {
+            let scene=worldNode(n,p,src)?;
+            return Ok(Eval{value:scene,colors:colors});
+        }
+        if n.op!="sdf.facets"&&n.op!="voxels.mesh" {
+            let doc=retainedNode(n,src)?;
+            return Ok(Eval{value:doc,colors:colors});
+        }
+        let b=batch(n,p,src)?;
+        let out=publish(n,b,[])?;
+        return Ok(Eval{value:out,colors:colors});
+    }
     let signedOp=string_find(n.op,"sdf.",0).fold(fn(k)=>k==0,fn(unit)=>false);
-    let result=if signedOp {signed(n,p,src,id,colors)} else {model(n,p,src)};
+    let sceneOp=string_find(n.op,"scene.",0).fold(fn(k)=>k==0,fn(u)=>false);
+    let result=if signedOp {fieldNode(n,p,src,id,colors)} else {if sceneOp {resource(n,p,src,id)} else {model(n,p,src)}};
     let value=result?;
     let palette=if n.op=="sdf.attributes" && find(p.vectors,"color")!=None {
         colors.concat([Pigment{id:id+1,value:point(p,"color",rgb(1f64))}])
@@ -241,19 +273,38 @@ pub fn dispatch(n:Node,src:List<Output>,linked:List<Output>,id:u32,colors:List<P
 // Reuse the graph runtime DFS. Each node closes once, each edge binds
 // once, and independent roots are opened in author order.
 record Frame {id:u32,slot:u32,}
-record Walk {root:u32,depth:u32,stack:Map<u32,Frame>,active:Map<u32,Bool>,ready:Map<u32,Bool>,data:Buffer<Output>,colors:List<Pigment>,error:String,}
-fn close(w:Walk,id:u32,n:Node)->Walk {
+record Job {node:Node,id:u32,batch:facets.Batch,}
+record Walk {job:Option<Job>,root:u32,depth:u32,stack:Map<u32,Frame>,active:Map<u32,Bool>,ready:Map<u32,Bool>,data:Buffer<Output>,colors:List<Pigment>,error:String,}
+fn prepareBatch(n:Node,src:List<Output>,linked:List<Output>)->Result<facets.Batch,String> {
+    let p=bind(n,linked)?;
+    return batch(n,p,src);
+}
+fn applyPaint(n:Node,b:facets.Batch,values:List<Option<r.Point>>,colors:List<Pigment>)->Result<Eval,String> {
+    let out=publish(n,b,values)?;
+    return Ok(Eval{value:out,colors:colors});
+}
+fn close(w:Walk,id:u32,n:Node,active:Bool)->Walk {
     var src:Buffer<Output>=Buffer.empty();
     var linked:Buffer<Output>=Buffer.empty();
     for i in n.sources {src=src.push(w.data.at_or(i,empty()));}
     for port in n.links {linked=linked.push(w.data.at_or(port.node,empty()));}
-    let result=dispatch(n,src.freeze(),linked.freeze(),id,w.colors);
+    let sources=src.freeze();
+    let bindings=linked.freeze();
+    if active&&(n.op=="sdf.facets"||n.op=="voxels.mesh") {
+        let request=prepareBatch(n,sources,bindings);
+        let job:Option<Job>=request.fold(fn(b)=>Some(Job{node:n,id:id,batch:b}),fn(e)=>None);
+        return Walk{..w,job:job,error:request.fold(fn(b)=>"",fn(e)=>e)};
+    }
+    let result=dispatch(n,sources,bindings,id,w.colors);
+    return commitNode(w,id,result);
+}
+fn commitNode(w:Walk,id:u32,result:Result<Eval,String>)->Walk {
     let message=result.fold(fn(v)=>"",fn(e)=>e);
     let out=result.fold(fn(v)=>v,fn(e)=>Eval{value:empty(),colors:[]});
-    return Walk{..w,data:w.data.set(id,out.value),colors:out.colors,depth:w.depth-1,active:w.active.set(id,false),
+    return Walk{..w,job:None,data:w.data.set(id,out.value),colors:out.colors,depth:w.depth-1,active:w.active.set(id,false),
         ready:w.ready.set(id,true),error:message};
 }
-fn visit(nodes:List<Node>,w:Walk)->Walk {
+fn visit(nodes:List<Node>,w:Walk,active:Bool)->Walk {
     let nested=w.depth>0;
     let top=if nested {w.depth-1} else {0};
     let frame=if nested {w.stack.get_or(top,Frame{id:0,slot:0})} else {Frame{id:w.root,slot:0}};
@@ -262,7 +313,7 @@ fn visit(nodes:List<Node>,w:Walk)->Walk {
     let id=if !nested {w.root} else {dependency(n,frame.slot)};
     let step=runtime.graph_walk(w.root,length(nodes),nested,frame.slot,size,true,w.ready.get_or(id,false),w.active.get_or(id,false));
     if step.action=="cycle" {return Walk{..w,error:"Cyclic geometry graph"};}
-    if step.action=="close" {return close(w,frame.id,n);}
+    if step.action=="close" {return close(w,frame.id,n,active);}
     if step.action=="open" {
         if id>=length(nodes) {return Walk{..w,error:"Missing geometry node"};}
         return Walk{..w,root:step.root,depth:w.depth+1,stack:w.stack.set(w.depth,Frame{id:id,slot:0}),active:w.active.set(id,true)};
@@ -274,11 +325,32 @@ fn dependency(n:Node,slot:u32)->u32 {
     if slot<length(n.sources) {return n.sources.at_or(slot,0);}
     return n.links.at_or(slot-length(n.sources),Link{node:0,output:"",input:""}).node;
 }
+fn begin(nodes:List<Node>)->Walk {
+    return Walk{job:None,root:0,depth:0,stack:Map.empty(),active:Map.empty(),ready:Map.empty(),data:buffer_fill(length(nodes),empty()),colors:[],error:""};
+}
+fn steps(nodes:List<Node>)->u32 {return foldl(nodes,length(nodes)*3,fn(n)=>fn(k)=>k+length(n.sources)+length(n.links));}
+fn finish(end:Walk)->Results {return Results{outputs:end.data.freeze(),colors:end.colors,error:end.error};}
 pub fn run(nodes:List<Node>)->Results {
-    let start=Walk{root:0,depth:0,stack:Map.empty(),active:Map.empty(),ready:Map.empty(),data:buffer_fill(length(nodes),empty()),colors:[],error:""};
-    let count=foldl(nodes,length(nodes)*3,fn(n)=>fn(k)=>k+length(n.sources)+length(n.links));
-    let end=repeat_until(count,start,fn(w)=>w.error!=""||(w.depth==0&&w.root==length(nodes)),fn(i)=>fn(w)=>visit(nodes,w));
-    return Results{outputs:end.data.freeze(),colors:end.colors,error:end.error};
+    let end=repeat_until(steps(nodes),begin(nodes),fn(w)=>w.error!=""||(w.depth==0&&w.root==length(nodes)),fn(i)=>fn(w)=>visit(nodes,w,false));
+    return finish(end);
+}
+fn inputs(job:Option<Job>)->List<facets.Context> {return job.fold(fn(j)=>facets.inputs(j.batch,j.id),fn(u)=>[]);}
+fn resume(w:Walk,values:List<Option<r.Point>>)->Walk {
+    if w.job==None {return w;}
+    let result:Result<Eval,String>=w.job.fold(fn(j)=>applyPaint(j.node,j.batch,values,w.colors),fn(u)=>Err("Missing paint job"));
+    let id=w.job.fold(fn(j)=>j.id,fn(u)=>0);
+    return commitNode(w,id,result);
+}
+pub fn runWithMaterials(nodes:List<Node>,color:fn(facets.Context)->Option<r.Point>)->Results {
+    var state:Walk=begin(nodes);
+    for i in profile.indices(steps(nodes)) {
+        if state.error==""&&(state.depth>0||state.root<length(nodes)) {
+            let next=visit(nodes,state,true);
+            let values=inputs(next.job).map(fn(v)=>color(v));
+            state=resume(next,values);
+        }
+    }
+    return finish(state);
 }
 pub fn output(results:Results,id:u32)->Output {return results.outputs.at_or(id,empty());}
 
@@ -377,24 +449,31 @@ fn voxelOutput(n:Node,p:Params,f:shapes.Field)->Result<Output,String> {
     let v=facets.voxels(f,o)?;
     return Ok(Output{..empty(),cells:v.cells,bounds:v.bounds,voxels:Some(v)});
 }
-fn voxelMesh(n:Node,p:Params,src:List<Output>)->Result<Output,String> {
+fn voxelBatch(n:Node,p:Params,src:List<Output>)->Result<facets.Batch,String> {
     if length(src)!=1||n.sourcePort!="value" {return Err("Expected one voxel source");}
     let colors=paint(n,p,true)?;
-    return src.at_or(0,empty()).voxels.fold(fn(v)=>produced(facets.voxelMesh(v,colors)),fn(unit)=>Err("Expected a voxel surface"));
+    return src.at_or(0,empty()).voxels.fold(fn(v)=>facets.voxelBatch(v,colors),fn(unit)=>Err("Expected a voxel surface"));
 }
-fn facetOutput(n:Node,p:Params,f:shapes.Field)->Result<Output,String> {
+fn batch(n:Node,p:Params,src:List<Output>)->Result<facets.Batch,String> {
+    if n.op=="voxels.mesh" {return voxelBatch(n,p,src);}
+    let field=inputField(n,src)?;
+    let f=shapes.Field{..field,bounds:n.bounds.fold(fn(b)=>b,fn(u)=>field.bounds)};
     let count=number(p,"refine",2f64);
     if count<0f64||count>8f64||count!=floor(count) {return Err("Invalid facet refinement");}
     let o=facets.Options{sampling:sampling(p,false),method:string(p,"method","dualContour"),refine:integer(count),
         maxFacets:integer(number(p,"maxFacets",50000f64)),maxVertices:integer(number(p,"maxVertices",100000f64))};
     let colors=paint(n,p,false)?;
     let plan=facets.facets(f,o)?;
-    let m=facets.toMesh(plan,colors)?;
+    return facets.facetBatch(plan,colors);
+}
+fn publish(n:Node,b:facets.Batch,colors:List<Option<r.Point>>)->Result<Output,String> {
+    let m=facets.resolve(b,colors)?;
+    if n.op=="voxels.mesh" {return Ok(Output{..empty(),mesh:Some(m)});}
+    let plan=b.plan;
     return Ok(Output{..empty(),cells:plan.cells,bounds:plan.bounds,facets:Some(plan),mesh:Some(m)});
 }
 
-fn rendered(n:Node,p:Params,f:shapes.Field,colors:List<Pigment>)->Result<Output,String> {
-    let base=n.render.fold(fn(v)=>v,fn(unit)=>trace.options());
+fn renderOptions(p:Params,base:trace.Options)->Result<trace.Options,String> {
     let shades=number(p,"shades",f64_from_u32(base.shades));
     if shades<0f64||shades>256f64||shades!=floor(shades) {return Err("Invalid shade count");}
     let o=trace.Options{..base,width:integer(number(p,"width",f64_from_u32(base.width))),height:integer(number(p,"height",f64_from_u32(base.height))),
@@ -403,16 +482,18 @@ fn rendered(n:Node,p:Params,f:shapes.Field,colors:List<Pigment>)->Result<Output,
         epsilon:foldl(p.numbers,base.epsilon,fn(v)=>fn(old)=>if v.key=="epsilon" {Some(v.value)} else {old})};
     let solver=string(p,"raySolver",if base.intervals {"intervals"} else {"march"});
     if solver!="march"&&solver!="intervals" {return Err("Unknown signed-field ray solver");}
-    let palette=colors.map(fn(v)=>core.Swatch{id:v.id,rgb:v.value});
-    let frame=trace.render(f,trace.Options{..o,intervals:solver=="intervals"},palette)?;
-    return Ok(Output{..empty(),frame:Some(frame)});
+    return Ok(trace.Options{..o,intervals:solver=="intervals"});
+
 }
 
 // The pin exposes these section generators on P.sectionMeshes separately
 // from the stock geometry nodes. In Ink their triangulated outputs use
 // the same mesh sockets as geo.* and their sweep accepts proc.path.
 fn model(n:Node,p:Params,src:List<Output>)->Result<Output,String> {
-    if n.op=="voxels.mesh" {return voxelMesh(n,p,src);}
+    if n.op=="geometry.sampledSDF" {
+        return n.lattice.fold(fn(f)=>Ok(Output{..empty(),lattice:Some(f),bounds:Some(space.box(f.grid.lo,f.grid.hi))}),
+            fn(u)=>Err("Expected a sampled SDF"));
+    }
     if n.op=="sectionMeshes.sweep"||n.op=="sectionMeshes.loft"||n.op=="sectionMeshes.revolve" {
         return sectionMesh(n,p,src);
     }
@@ -434,4 +515,187 @@ fn sectionMesh(n:Node,p:Params,src:List<Output>)->Result<Output,String> {
         return produced(sections.loft(n.loft,Some(t),opts));
     }
     return produced(sections.revolve(n.outline,point(p,"origin",r.zero()),opts));
+}
+
+// Resource sockets are ordered after the field. The light list retains
+// author order, including when camera and light nodes are forward references.
+fn resource(n:Node,p:Params,src:List<Output>,id:u32)->Result<Output,String> {
+    if n.op=="scene.object" {return objectNode(n,p,src,id);}
+    if n.op=="scene.cameraTrack" {return cameraTrack(n,p);}
+    if n.op=="scene.camera" {return camera(p);}
+    if n.op=="scene.light" {return light(p,id);}
+    return Err("Unknown scene operation");
+}
+fn numeric(p:Params,name:String)->Option<f64> {
+    let none:Option<f64>=None;
+    return foldl(p.numbers,none,fn(v)=>fn(old)=>if v.key==name {Some(v.value)} else {old});
+}
+fn flag(p:Params,name:String,base:Bool)->Bool {return number(p,name,if base {1f64} else {0f64})==1f64;}
+fn positive(v:f64)->Bool {return is_finite(v)&&v>0f64;}
+fn lensAngle(p:Params,height:f64)->Result<f64,String> {
+    let standard=trace.options().camera.fov;
+    let length=numeric(p,"focalLength");
+    let fov=numeric(p,"fov");
+    let mm=length.fold(fn(n)=>n,fn(u)=>12f64/trig.tan(standard/2f64));
+    if !positive(mm)||!positive(height) {return Err("Expected positive focal length and sensor height");}
+    let angle=lens.frameAngle(height/2f64/mm);
+    let degrees=fov.fold(fn(v)=>v,fn(u)=>if length==None&&numeric(p,"sensorHeight")==None {standard} else {angle});
+    if !(degrees>0f64&&degrees<r.pi())||(length!=None&&math.abs(degrees-angle)>=1e-10f64) {return Err("Choose field of view or focal length");}
+    return Ok(if length!=None {angle} else {degrees});
+}
+fn camera(p:Params)->Result<Output,String> {
+    let projection=string(p,"projection","perspective");
+    if projection!="perspective"&&projection!="orthographic" {return Err("Unknown camera projection");}
+    let height=number(p,"sensorHeight",24f64);
+    let angle=lensAngle(p,height)?;
+    let focus=numeric(p,"focusDistance");
+    let d=number(p,"dist",12f64);
+    if !positive(d)||!focus.fold(fn(x)=>positive(x),fn(u)=>true) {return Err("Expected positive camera distances");}
+    let at=point(p,"target",r.zero());
+    let aim=find(p.vectors,"composition").map(fn(v)=>lens.Pair{x:v.x,y:v.y});
+    let yaw=number(p,"yaw",0f64);
+    let pitch=number(p,"pitch",0f64);
+    if !is_finite(yaw+pitch)||!mesh.vector(at)||!aim.fold(fn(v)=>lens.normalized(v.x)&&lens.normalized(v.y),fn(u)=>true) {return Err("Invalid camera framing");}
+    let cam=trace.Camera{target:Some(at),dist:Some(d),yaw:yaw,pitch:pitch,fov:angle,composition:aim,
+        ortho:flag(p,"ortho",projection=="orthographic"),pose:None};
+    return Ok(Output{..empty(),camera:Some(Camera{view:cam,sensorHeight:height,focalLength:height/2f64/trig.tan(angle/2f64),focusDistance:focus})});
+}
+fn light(p:Params,index:u32)->Result<Output,String> {
+    let kind=string(p,"kind","sun");
+    let id=string(p,"id",mesh.text(f64_from_u32(index)));
+    if id=="" {return Err("Lights need a name");}
+    if kind!="sun" {return emitter(p,id,kind);}
+    let base=trace.options().sun;
+    let direction=point(p,"direction",base.direction);
+    let ambient=number(p,"ambient",base.ambient);
+    let gain=number(p,"intensity",base.intensity);
+    if !mesh.vector(direction)||math.len(direction)<1e-8f64||!lens.interval(ambient,ambient,0f64,4f64)||!lens.interval(gain,gain,0f64,4f64) {
+        return Err("Invalid directional light settings");
+    }
+    let sun=trace.Sun{direction:math.unit(direction),ambient:ambient,intensity:gain,shadows:flag(p,"shadows",true)};
+    return Ok(Output{..empty(),light:Some(Light{id:id,kind:kind,sun:Some(sun),local:None})});
+}
+fn emitter(p:Params,id:String,kind:String)->Result<Output,String> {
+    if kind!="rectangle"&&kind!="disk"&&kind!="line"&&kind!="point" {return Err("Unknown graph light kind");}
+    let defaults=core.lightDefaults(kind);
+    let line=defaults.shape=="line";
+    let size=point(p,"size",r.point(defaults.size.at_or(0,0f64),defaults.size.at_or(1,0f64),0f64));
+    let samples=number(p,"sampleGrid",if defaults.point {1f64} else {4f64});
+    if !lens.interval(size.x,size.x,0.001f64,1000f64)||!lens.interval(size.y,size.y,0.001f64,1000f64)||(line&&size.x<size.y)||
+        samples<1f64||samples>8f64||floor(samples)!=samples {return Err("Invalid area light sampling");}
+    let normal=point(p,"normal",r.point(0f64,0f64,1f64));
+    let up=find(p.vectors,"up");
+    if !mesh.vector(normal)||math.len(normal)<1e-8f64||!up.fold(fn(v)=>math.len(r.cross(v,math.unit(normal)))>=1e-8f64,fn(u)=>true) {
+        return Err("Invalid light orientation");
+    }
+    let l=trace.Light{at:point(p,"at",r.point(0f64,2f64,3f64)),normal:math.unit(normal),line:line,twoSided:flag(p,"twoSided",line),
+        radius:number(p,"radius",6f64),intensity:number(p,"intensity",2f64),shadows:flag(p,"shadows",true),
+        rgb:point(p,"color",math.divide(r.point(255f64,242f64,221f64),255f64))};
+    if !trace.validLight(l)||l.radius<0.001f64||l.radius>1000f64||l.intensity>64f64 {return Err("Invalid area light settings");}
+    return Ok(Output{..empty(),light:Some(Light{id:id,kind:kind,sun:None,local:Some(l)})});
+}
+fn resources(src:List<Output>,base:trace.Options)->Result<trace.Options,String> {
+    var camera:Option<Camera>=None;
+    var sun:Option<trace.Sun>=None;
+    var lamps:List<trace.Light>=[];
+    var names:List<String>=[];
+    var bad:Bool=false;
+    for row in src {
+        if row.camera!=None {bad=bad||camera!=None;camera=row.camera;}
+        if row.light!=None {
+            let l=row.light.fold(fn(v)=>v,fn(u)=>Light{id:"",kind:"",sun:None,local:None});
+            bad=bad||(l.sun!=None&&sun!=None)||foldl(names,false,fn(name)=>fn(found)=>found||name==l.id);
+            names=names.concat([l.id]);
+            if l.sun!=None {sun=l.sun;}
+            lamps=l.local.fold(fn(v)=>lamps.concat([v]),fn(u)=>lamps);
+        }
+        if row.light==None&&row.camera==None {bad=true;}
+    }
+    if bad||length(names)>17||length(lamps)>16 {return Err("Expected one camera, one sun and uniquely named lights");}
+    return Ok(trace.Options{..base,camera:camera.fold(fn(c)=>c.view,fn(u)=>base.camera),sun:sun.fold(fn(s)=>s,fn(u)=>base.sun),
+        locals:if length(names)==0 {base.locals} else {lamps}});
+}
+fn fieldNode(n:Node,p:Params,src:List<Output>,id:u32,colors:List<Pigment>)->Result<Output,String> {
+    let source=src.at_or(0,empty());
+    if n.op=="sdf.render" {
+        let base=resources(src.drop(1),n.render.fold(fn(o)=>o,fn(u)=>trace.options()))?;
+        let o=renderOptions(p,base)?;
+        let palette=colors.map(fn(v)=>core.Swatch{id:v.id,rgb:v.value});
+        let result=source.lattice.fold(fn(v)=>trace.renderSampled(v,n.bounds,o),fn(u)=>drawField(n,src.take(1),o,palette));
+        let frame=result?;
+        return Ok(Output{..empty(),frame:Some(frame)});
+    }
+    if n.op=="sdf.sample"&&source.lattice!=None&&length(src)==1 {
+        let v=source.lattice.fold(fn(f)=>sampled.sample(f,point(p,"position",r.zero())),fn(u)=>0f64);
+        return Ok(Output{..empty(),sample:Some(Sample{value:v,objectId:"",materialId:"",color:rgb(1f64),hasColor:false})});
+    }
+    return signed(n,p,src,id,colors);
+}
+fn drawField(n:Node,src:List<Output>,o:trace.Options,palette:List<core.Swatch>)->Result<trace.Frame,String> {
+    let f=inputField(n,src)?;
+    return trace.render(shapes.Field{..f,bounds:n.bounds.fold(fn(v)=>v,fn(u)=>f.bounds)},o,palette);
+}
+
+fn document(doc:rev.Document,patch:Option<rev.Patch>)->Result<Output,String> {
+    let m=sections.triangulate(doc.cage)?;
+    return Ok(Output{..empty(),document:Some(doc),mesh:Some(m),patch:patch});
+}
+fn retainedNode(n:Node,src:List<Output>)->Result<Output,String> {
+    if n.op=="sectionMeshes.compile" {
+        if length(src)!=0 {return Err("Expected an authored section source");}
+        let result=n.retained.fold(fn(v)=>rev.compile(v),fn(u)=>Err("Missing section source"));
+        let doc=result?;
+        return document(doc,None);
+    }
+    if length(src)!=1 {return Err("Expected a retained section document");}
+    let result:Result<rev.Document,String>=src.at_or(0,empty()).document.fold(fn(v)=>Ok(v),fn(u)=>Err("Missing section document"));
+    let doc=result?;
+    if n.op=="sectionMeshes.plan" {
+        let changed=n.edit.fold(fn(v)=>rev.plan(doc,v),fn(u)=>Err("Missing section request"));
+        let patch=changed?;
+        return document(patch.document,Some(patch));
+    }
+    let found=n.location.fold(fn(a)=>rev.anchor(doc,a),fn(u)=>Err("Missing attachment location"));
+    let a=found?;
+    return Ok(Output{..empty(),anchor:Some(a),vectors:[vec("p",a.point)]});
+}
+
+fn objectNode(n:Node,p:Params,src:List<Output>,id:u32)->Result<Output,String> {
+    let m=inputMesh(n,src)?;
+    let name=string(p,"id",mesh.text(f64_from_u32(id)));
+    let o=world.Settings{id:name,material:string(p,"material",name),resolution:number(p,"resolution",0.075f64),
+        cells:integer(number(p,"cells",52f64)),thickness:numeric(p,"thickness"),emissive:flag(p,"emissive",false),facets:flag(p,"facets",false)};
+    let obj=world.object(m,o,find(p.vectors,"color"))?;
+    return Ok(Output{..empty(),object:Some(obj)});
+}
+fn worldNode(n:Node,p:Params,src:List<Output>)->Result<Output,String> {
+    var objects:List<world.Object>=[];
+    var descriptors:List<Output>=[];
+    var cam:Option<trace.Camera>=None;
+    for row in src {
+        if row.object==None {descriptors=descriptors.concat([row]);}
+        objects=row.object.fold(fn(o)=>objects.concat([o]),fn(u)=>objects);
+        cam=row.camera.fold(fn(c)=>Some(c.view),fn(u)=>cam);
+    }
+    let lights=resources(descriptors,trace.options())?;
+    let seed=number(p,"seed",0f64);
+    if !is_finite(seed)||floor(seed)!=seed||math.abs(seed)>9007199254740991f64 {return Err("Expected a finite scene seed");}
+    let style=world.Style{sky:number(p,"sky",0.24f64),strength:number(p,"sunStrength",0.63f64),seed:math.unsigned(seed-floor(seed/4294967296f64)*4294967296f64),palette:n.palette,
+        ambient:number(p,"ambient",0.38f64),direction:point(p,"direction",r.point(-0.58f64,0.8f64,0.42f64)),
+        background:point(p,"background",math.divide(r.point(23f64,29f64,48f64),255f64))};
+    let result=world.assemble(objects,style,lights,cam,n.attachments)?;
+    return Ok(Output{..empty(),world:Some(result),bounds:Some(result.bounds)});
+}
+
+fn cameraTrack(n:Node,p:Params)->Result<Output,String> {
+    let definition=n.track.fold(fn(d)=>shots.compile(d),fn(u)=>Err("Expected camera track definition"));
+    let compiled=definition?;
+    let channels=n.channels.fold(fn(v)=>v,fn(u)=>shots.channels());
+    let target=find(p.vectors,"target").fold(fn(q)=>shots.Channels{..channels,target:Some(q)},fn(u)=>channels);
+    let result=shots.sampleWith(compiled,number(p,"time",0f64),string(p,"shot",""),target)?;
+    let v=result.camera;
+    let view=trace.Camera{target:Some(v.target),dist:Some(v.dist),pitch:v.pitch,yaw:v.yaw,fov:v.fov,pose:None,
+        composition:Some(lens.Pair{x:v.cx,y:v.cy}),ortho:v.incoming};
+    let cam=Camera{view:view,sensorHeight:v.sensorHeight,focalLength:v.sensorHeight/2f64/trig.tan(v.fov/2f64),focusDistance:Some(v.focusDistance)};
+    return Ok(Output{..empty(),track:Some(result),camera:Some(cam)});
 }

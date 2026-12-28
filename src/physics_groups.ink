@@ -10,13 +10,13 @@ import "physics_world.ink" as w;
 // An empty name denotes a mount fixed to the world, with no dynamic root.
 record Body {
     id:String,entity:String,material:String,root:String,fixed:Bool,mass:f64,friction:f64,
-    position:r.Point,rotation:r.Matrix,velocity:r.Point,angular:r.Point,parts:List<hull.Primitive>,
+    position:r.Point,rotation:r.Matrix,velocity:r.Point,angular:r.Point,parts:List<hull.Primitive>,simple:Bool,
 }
 pub fn rigid(id:String,at:r.Point,parts:List<hull.Primitive>)->Body {
     return Body{id:id,entity:id,material:"stone",root:id,fixed:false,mass:1f64,friction:-1f64,
-        position:at,rotation:r.identity(),velocity:r.zero(),angular:r.zero(),parts:parts};
+        position:at,rotation:r.identity(),velocity:r.zero(),angular:r.zero(),parts:parts,simple:false};
 }
-pub fn box(id:String,at:r.Point,half:r.Point)->Body {return rigid(id,at,[hull.box(half)]);}
+pub fn box(id:String,at:r.Point,half:r.Point)->Body {return Body{..rigid(id,at,[hull.box(half)]),simple:true};}
 pub fn blank()->Body {return rigid("",r.zero(),[]);}
 pub fn index(rows:List<Body>,id:String)->u32 {
     let n=length(rows);
@@ -24,8 +24,8 @@ pub fn index(rows:List<Body>,id:String)->u32 {
 }
 pub fn find(rows:List<Body>,id:String)->Body {return rows.at_or(index(rows,id),blank());}
 record Sheet {system:String,surfaces:List<c.Fabric>,}
-record Options {floor:Bool,ground:f64,friction:f64,measure:Bool,fabric:List<Sheet>,}
-pub fn options()->Options {return Options{floor:false,ground:0f64,friction:-1f64,measure:false,fabric:[]};}
+record Options {floor:Bool,ground:f64,friction:f64,measure:Bool,fabric:List<Sheet>,rolling:List<String>,}
+pub fn options()->Options {return Options{floor:false,ground:0f64,friction:-1f64,measure:false,fabric:[],rolling:[]};}
 record Group {root:u32,mass:f64,inverse:f64,}
 record Impact {
     a:String,b:String,partA:u32,partB:i32,normal:r.Point,at:f64,speed:f64,system:String,seat:c.Hit,
@@ -86,6 +86,7 @@ fn bodyAt(s:Prepared,i:u32)->Body {return s.bodies.at_or(i,blank());}
 fn velocity(s:Prepared,a:Group)->r.Point {return if a.inverse>0f64 {bodyAt(s,a.root).velocity} else {r.zero()};}
 fn drift(s:Prepared,i:u32,dt:f64)->r.Point {return r.scale(velocity(s,binding(s,i)),dt);}
 fn geometry(body:Body)->hull.Geometry {return hull.geometry(body.parts,body.position,body.rotation);}
+fn envelope(body:Body)->hull.Envelope {return hull.envelope(body.parts,body.position,body.rotation);}
 pub fn move(s:Prepared,duration:f64)->Prepared {
     if duration<=0f64 {return s;}
     let rows=s.bodies.map_indexed(fn(i)=>fn(b)=>Body{..b,position:r.add(b.position,drift(s,i,duration))});
@@ -100,7 +101,8 @@ fn speedAt(s:Prepared,a:Group,p:r.Point)->r.Point {
     return c.contact_velocity(row.velocity,row.angular,p,row.position);
 }
 fn boundsOf(s:Prepared,i:u32,part:u32)->hull.Bounds {
-    return geometry(bodyAt(s,i)).parts.at_or(part,hull.vacant()).bounds;
+    let member=bodyAt(s,i);
+    return hull.extent(member.parts.at_or(part,hull.empty()),member.position,member.rotation);
 }
 fn pointAt(s:Prepared,e:Event)->r.Point {
     if e.seat.hit {return e.seat.point;}
@@ -148,7 +150,7 @@ fn transfer(s:Prepared,e:Event,a:Group,speed:f64)->List<w.Reaction> {
     if !e.seat.hit || speed<=eps() {return s.loads;}
     let force=r.scale(e.hit.normal,speed*a.mass);
     let item=w.reaction(e.seat,bodyAt(s,e.a).id,force);
-    return w.addReaction(s.loads,w.Reaction{..item,system:e.system});
+    return w.addReaction(s.loads,w.Reaction{..item,system:e.system,entity:bodyAt(s,e.a).entity});
 }
 // A zero dt marks overlap cleanup. Its reactions are real loads, although
 // only contacts along a timed flight belong to the impacts event stream.
@@ -158,7 +160,8 @@ fn adjust(s:Prepared,e:Event,dt:f64)->Prepared {
     let depth=if dt==0f64 && e.hit.gap< -eps() {-e.hit.gap} else {0f64};
     let start=c.response(velocity(s,a),velocity(s,b),a.inverse,b.inverse,e.hit.normal,depth);
     if dt==0f64 && depth==0f64 && start.speed<=eps() {return s;}
-    let ground=!e.seat.hit && e.b>=length(s.bodies) && start.speed>eps();
+    let rolling=foldl(s.opts.rolling,false,fn(k)=>fn(found)=>found || k==bodyAt(s,a.root).id);
+    let ground=!rolling && !e.seat.hit && e.b>=length(s.bodies) && start.speed>eps();
     let after=if ground {groundDrag(start.va,start.speed,bodyAt(s,e.a).friction,s.opts.friction)} else {start.va};
     let q=c.Response{..start,va:after};
     let bodies=s.bodies.map_indexed(fn(i)=>fn(row)=>reposition(s,i,a,b,q));
@@ -183,7 +186,7 @@ fn visit(scan:Search,e:Event)->Search {
 fn floorHit(scan:Search,i:u32)->Search {
     let s=scan.state;
     if binding(s,i).inverse==0f64 {return scan;}
-    let shape=geometry(bodyAt(s,i));
+    let shape=envelope(bodyAt(s,i));
     let gap=shape.bounds.low.y-s.opts.ground;
     let t=c.floor_time(gap,velocity(s,binding(s,i)).y,scan.duration);
     if t<0f64 {return scan;}
@@ -193,7 +196,7 @@ fn floorHit(scan:Search,i:u32)->Search {
 fn fabricHit(scan:Search,i:u32)->Search {
     let s=scan.state;
     if binding(s,i).inverse==0f64 {return scan;}
-    let shape=geometry(bodyAt(s,i));
+    let shape=envelope(bodyAt(s,i));
     let boxAt=shape.bounds;
     let center=hull.midpoint(boxAt,boxAt);
     let p=r.point(center.x,boxAt.low.y,center.z);
@@ -249,8 +252,8 @@ fn mergePass(rows:List<Span>,width:u32)->List<Span> {
     }
     return merged.freeze();
 }
-fn intervals(scan:Search)->List<Span> {
-    var rows:List<Span>=scan.state.bodies.map_indexed(fn(i)=>fn(b)=>span(scan.state,i,scan.duration));
+fn intervals(initial:List<Span>)->List<Span> {
+    var rows:List<Span>=initial;
     var width:u32=1;
     for stage in 0..9 {
         if width<length(rows) {rows=mergePass(rows,width);}
@@ -258,54 +261,77 @@ fn intervals(scan:Search)->List<Span> {
     }
     return rows;
 }
-fn orderedPair(scan:Search,a:Span,b:Span)->Search {
-    let i=a.index;
-    let j=b.index;
-    let s=scan.state;
-    let ra=binding(s,i);
-    let rb=binding(s,j);
-    if ra.root==rb.root || (ra.inverse==0f64 && rb.inverse==0f64) {return scan;}
-    if !hull.intersects(a.bounds,b.bounds) {return scan;}
-    let hit=if scan.duration==0f64 {hull.contact(geometry(bodyAt(s,i)),geometry(bodyAt(s,j)))}
-        else {hull.sweep(a.shape,b.shape,r.sub(a.motion,b.motion),false)};
-    return visit(scan,plain(i,j,hit));
+fn eligible(a:Group,b:Group)->Bool {
+    return a.root!=b.root && (a.inverse>0f64 || b.inverse>0f64);
 }
-fn comparePair(scan:Search,a:Span,b:Span)->Search {
-    return if a.index<b.index {orderedPair(scan,a,b)} else {orderedPair(scan,b,a)};
+record Pair {a:u32,b:u32,}
+record Queue {scan:Search,rows:List<Span>,pairs:List<Pair>,}
+fn partner(rows:List<Span>,i:u32,j:u32)->Bool {
+    return rows.at_or(j,vacant()).bounds.low.x<=rows.at_or(i,vacant()).bounds.high.x+eps();
 }
-record Iterator {scan:Search,next:u32,}
-fn neighbours(rows:List<Span>,i:u32,scan:Search)->Search {
-    let a=rows.at_or(i,vacant());
-    let first=Iterator{scan:scan,next:i+1};
-    let stop=a.bounds.high.x+eps();
-    let rest=repeat_until(length(rows)-1-i,first,fn(q)=>rows.at_or(q.next,vacant()).bounds.low.x>stop,
-        fn(k)=>fn(q)=>Iterator{scan:comparePair(q.scan,a,rows.at_or(q.next,vacant())),next:q.next+1});
-    return rest.scan;
+fn possible(s:Prepared,a:Span,b:Span,rows:Buffer<Pair>)->Buffer<Pair> {
+    if !eligible(binding(s,a.index),binding(s,b.index)) || !hull.intersects(a.bounds,b.bounds) {return rows;}
+    let pair=if a.index<b.index {Pair{a:a.index,b:b.index}} else {Pair{a:b.index,b:a.index}};
+    return rows.push(pair);
 }
-fn hits(s:Prepared,duration:f64)->Search {
+fn shortlist(scan:Search)->Queue {
+    if length(scan.state.bodies)<2 {return Queue{scan:scan,rows:[],pairs:[]};}
+    let raw=scan.state.bodies.map_indexed(fn(i)=>fn(b)=>span(scan.state,i,scan.duration));
+    let sorted=intervals(raw);
+    var keys:Buffer<Pair>=Buffer.empty();
+    var i:u32=0;
+    for a in sorted {
+        let count:u32=repeat_until(length(sorted)-i-1,0,fn(k)=>!partner(sorted,i,i+1+k),fn(j)=>fn(k)=>k+1);
+        let cursor=i+1;
+        keys=repeat_until(count,keys,fn(out)=>false,fn(k)=>fn(out)=>possible(scan.state,a,sorted.at_or(cursor+k,vacant()),out));
+        i=i+1;
+    }
+    return Queue{scan:scan,rows:raw,pairs:keys.freeze()};
+}
+fn relative(a:Span,b:Span,stationary:Bool)->hull.Contact {
+    if stationary {return hull.contact(a.shape,b.shape);}
+    return hull.sweep(a.shape,b.shape,r.sub(a.motion,b.motion),false);
+}
+fn orderedPair(scan:Search,rows:List<Span>,p:Pair)->Search {
+    let hit=if scan.duration==0f64 && scan.state.moved {
+        hull.contact(geometry(bodyAt(scan.state,p.a)),geometry(bodyAt(scan.state,p.b)))
+    } else {relative(rows.at_or(p.a,vacant()),rows.at_or(p.b,vacant()),scan.duration==0f64)};
+    return visit(scan,plain(p.a,p.b,hit));
+}
+fn pairs(q:Queue)->Search {
+    return foldl(q.pairs,q.scan,fn(pair)=>fn(scan)=>orderedPair(scan,q.rows,pair));
+}
+fn surfaces(s:Prepared,duration:f64)->Search {
     let n=length(s.bodies);
     let start=Search{state:s,best:none(),duration:duration};
     let floors=if s.opts.floor {repeat_until(n,start,fn(t)=>false,fn(i)=>fn(t)=>floorHit(t,i))} else {start};
-    let fabric=if length(s.opts.fabric)>0 {repeat_until(n,floors,fn(t)=>false,fn(i)=>fn(t)=>fabricHit(t,i))} else {floors};
-    if n<2 {return fabric;}
-    let rows=intervals(fabric);
-    return repeat_until(n-1,fabric,fn(t)=>false,fn(i)=>fn(t)=>neighbours(rows,i,t));
+    return if length(s.opts.fabric)>0 {repeat_until(n,floors,fn(t)=>false,fn(i)=>fn(t)=>fabricHit(t,i))} else {floors};
 }
+fn hits(s:Prepared,duration:f64)->Search {return pairs(shortlist(surfaces(s,duration)));}
+fn resolve(s:Prepared)->Prepared {return hits(Prepared{..s,moved:false},0f64).state;}
 pub fn settle(s:Prepared,iterations:u32)->Prepared {
-    let seed=Prepared{..s,moved:true};
-    return repeat_until(iterations,seed,fn(t)=>!t.moved,fn(i)=>fn(t)=>hits(Prepared{..t,moved:false},0f64).state);
+    return repeat_until(iterations,Prepared{..s,moved:true},fn(t)=>!t.moved,fn(i)=>fn(t)=>resolve(t));
 }
-fn nextImpact(s:Prepared,dt:f64,iterations:u32)->Prepared {
-    let event=hits(s,s.remaining).best;
-    if !event.hit.hit {return Prepared{..move(s,s.remaining),remaining:0f64};}
+record Flight {state:Prepared,cleanup:u32,}
+fn landing(s:Prepared,event:Event,dt:f64,iterations:u32)->Flight {
+    if !event.hit.hit {return Flight{state:Prepared{..move(s,s.remaining),remaining:0f64},cleanup:0};}
     let travel=event.hit.time*s.remaining;
     let at=Prepared{..move(s,travel),remaining:s.remaining-travel};
     let after=adjust(at,event,dt);
-    if event.hit.limited {return Prepared{..after,limited:true};}
-    return settle(after,iterations);
+    return Flight{state:Prepared{..after,limited:event.hit.limited},cleanup:iterations};
+}
+// Keep cleanup and travel in one bounded loop. All cleanup iterations
+// complete before the next flight, even on a hit at the end of the tick.
+fn advance(t:Flight,dt:f64,iterations:u32)->Flight {
+    if t.cleanup==0 {return landing(t.state,hits(t.state,t.state.remaining).best,dt,iterations);}
+    let settled=resolve(t.state);
+    return Flight{state:settled,cleanup:if settled.moved {t.cleanup-1} else {0}};
+}
+fn done(t:Flight)->Bool {
+    return t.state.limited || (t.cleanup==0 && (t.state.remaining<=eps() || length(t.state.impacts)>=64));
 }
 pub fn sweep(s:Prepared,dt:f64,iterations:u32)->Prepared {
-    let start=Prepared{..s,impacts:[],remaining:dt,limited:false};
-    let after=repeat_until(64,start,fn(t)=>t.limited || t.remaining<=eps(),fn(i)=>fn(t)=>nextImpact(t,dt,iterations));
+    let start=Flight{state:Prepared{..s,impacts:[],remaining:dt,limited:false},cleanup:0};
+    let after=repeat_until(64*(iterations+1),start,fn(t)=>done(t),fn(i)=>fn(t)=>advance(t,dt,iterations)).state;
     return Prepared{..after,limited:after.limited || after.remaining>eps()};
 }

@@ -1,0 +1,214 @@
+KIT.M.aim implemented geometry_math.aim reference_matrix.test_aim_and_dot_floor
+KIT.M.app implemented geometry_math.app reference_matrix.test_apply
+KIT.M.axisAngle implemented geometry_math.axisAngle reference_matrix.test_axis_angle,reference_matrix.test_near_half_turn
+KIT.M.cols implemented geometry_math.cols reference_matrix.test_columns
+KIT.M.det implemented geometry_math.det reference_matrix.test_determinant
+KIT.M.id implemented geometry_math.id reference_matrix.test_identity
+KIT.M.inv implemented geometry_math.inv reference_matrix.test_inverse,reference_matrix.test_singular_and_tiny_inverse
+KIT.M.mul implemented geometry_math.multiply reference_matrix.test_product_order
+KIT.M.polar implemented geometry_math.polar,geometry_math.polar32 reference_matrix.test_polar_six_passes,reference_matrix.test_polar_float32_storage,reference_matrix.test_polar_singular_ranks,reference_matrix.test_polar_input_rounding,reference_matrix.test_polar_input_becomes_singular,reference_matrix.test_polar_float32_overflow
+KIT.M.rot implemented geometry_math.rot geometry_math.test_opposing_turn,reference_matrix.test_oblique_rotation
+KIT.M.stretch implemented geometry_math.stretch reference_matrix.test_stretch_and_volume_floor
+KIT.M.tr implemented geometry_math.tr reference_matrix.test_transpose
+KIT.M.turnOf implemented geometry_math.turnOf reference_matrix.test_turn_from_quarter_guess,reference_matrix.test_turn_flat_eight_steps,reference_matrix.test_turn_no_torque
+
+KIT.Q.angle implemented geometry_quaternion.angle reference_quats.test_angle
+KIT.Q.fromAxisAngle implemented geometry_quaternion.fromAxisAngle reference_quats.test_fromAxisAngle
+KIT.Q.fromMatrix implemented geometry_quaternion.fromMatrix,geometry_quaternion.proper reference_quats.test_fromMatrix
+KIT.Q.id implemented geometry_quaternion.id reference_quats.test_id
+KIT.Q.inverse implemented geometry_quaternion.inverse reference_quats.test_inverse
+KIT.Q.mul implemented geometry_quaternion.mul reference_quats.test_mul
+KIT.Q.nlerp implemented geometry_quaternion.nlerp reference_quats.test_nlerp
+KIT.Q.normalize implemented geometry_quaternion.normalize reference_quats.test_normalize
+KIT.Q.rotate implemented geometry_quaternion.rotate reference_quats.test_rotate
+KIT.Q.slerp implemented geometry_quaternion.slerp reference_quats.test_slerp
+# Checked entries return validation messages. Dynamic option errors and the frozen JS wrapper remain outside the typed interface.
+KIT.Q.spline partial geometry_quaternion.spline,geometry_quaternion.sample,geometry_quaternion.toMatrix,geometry_quaternion.checkedSpline,geometry_quaternion.checkedSample reference_quats.test_spline,reference_quats.test_spline_knots,reference_quats.test_spline_validation
+KIT.Q.toMatrix implemented geometry_quaternion.toMatrix reference_quats.test_toMatrix
+
+KIT.shape.all partial portmesh_solids.allDistance -
+KIT.shape.box partial portmesh_solids.box -
+KIT.shape.capsule partial portmesh_solids.capsule,portmesh_solids.center,portmesh_solids.reach -
+KIT.shape.cone partial portmesh_solids.cone,portmesh_solids.unit -
+KIT.shape.plane partial portmesh_solids.plane,portmesh_solids.unit -
+KIT.shape.sphere partial portmesh_solids.sphere -
+
+KIT.sculpt partial sculpt_capture.makeSculpt,sculpt_capture.add,sculpt_capture.bake sculpt_capture.test_body_capture
+
+KIT.sculpt().add partial sculpt_capture.add sculpt_capture.test_body_capture,sculpt_capture.test_repeated_capture
+KIT.sculpt().bake partial sculpt_capture.bake,scene_solids.bake sculpt_capture.test_body_capture,sculpt_capture.test_repeated_capture,scene_world.test_baked_scene_world
+KIT.sculpt().ball partial geometry_sdf.ball,geometry_sdf.samples,sculpt_capture.add sculpt_capture.test_body_capture
+KIT.sculpt().box partial geometry_sdf.box,geometry_sdf.samples,sculpt_capture.add -
+KIT.sculpt().bubbles partial geometry_profile.bubble,geometry_profile.reach -
+KIT.sculpt().convex partial geometry_profile.convex -
+KIT.sculpt().extrude partial geometry_profile.shape,geometry_profile.bound,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
+KIT.sculpt().ground partial geometry_ground.groundStart,geometry_ground.ground,geometry_ground.keep,geometry_ground.distance -
+KIT.sculpt().grp implemented sculpt_capture.grp -
+# src/sculpt.js uses depth || 6. A zero depth stops trace_height at the origin.
+KIT.sculpt().heightAt partial sculpt.trace_height -
+KIT.sculpt().inflate partial geometry_profile.skin -
+KIT.sculpt().join partial geometry_profile.join,geometry_profile.minField -
+KIT.sculpt().lathe partial geometry_sdf.lathe,geometry_sdf.profile,geometry_sdf.profileDistance,geometry_sdf.profilePosition -
+KIT.sculpt().mesh partial scene_solids.solid,geometry_look.samples scene_solids.test_emissive_sheet
+KIT.sculpt().modelBounds implemented geometry_metadata.modelBounds -
+KIT.sculpt().modelSource partial geometry_metadata.partition -
+# rampIndex computes the clamped slot only. S.pick returns the selected ramp entry.
+KIT.sculpt().pick partial geometry_metadata.rampIndex -
+KIT.sculpt().poly partial geometry_profile.poly,geometry_profile.polySamples,geometry_profile.convex -
+KIT.sculpt().psd partial geometry_sdf.distance,geometry_sdf.rough,geometry_sdf.bump -
+KIT.sculpt().puff partial geometry_profile.shape,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
+KIT.sculpt().ready partial sculpt.prepare_scene,geometry_sdf.grid,geometry_sdf.buckets -
+KIT.sculpt().regular partial geometry_profile.regular,geometry_profile.poly,geometry_profile.polySamples -
+KIT.sculpt().revolve partial geometry_profile.shape,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
+# Section meshes (also sweep.mesh): cages and revisions plus a separate triangle export.
+# No combined retained topology mesh with its per-section vertex ID report as in docs/procedural.md.
+KIT.sculpt().revolve.mesh partial scene_sections.revolve,scene_revisions.compile scene_sections.test_meridian_poles,scene_sections.test_nested_meridians,scene_revisions.test_meridian_revisions
+KIT.sculpt().rock partial geometry_sdf.ball,geometry_sdf.rough,geometry_sdf.bump -
+KIT.sculpt().rough partial geometry_profile.rough -
+KIT.sculpt().sdf partial sculpt.scene_distance,scene_solids.sample -
+KIT.sculpt().shell partial geometry_profile.skin -
+KIT.sculpt().smooth partial portcurve_shared.coordinates,portcurve_shared.locate,portcurve_shared.interpolate -
+KIT.sculpt().solid partial geometry_metadata.local,geometry_metadata.source,geometry_metadata.samplePoint,sculpt_capture.add -
+KIT.sculpt().surfaceAt partial sculpt.scene_hit,scene_solids.sample -
+KIT.sculpt().swell partial geometry_profile.skin -
+KIT.sculpt().terrain partial geometry_ground.terrainStart,geometry_ground.terrain,geometry_ground.distance -
+KIT.sculpt().torus partial geometry_sdf.torus,geometry_sdf.samples,sculpt_capture.add -
+KIT.sculpt().transformSolids partial geometry_metadata.rescale,geometry_metadata.scaled,geometry_metadata.distance,geometry_metadata.spacing -
+KIT.sculpt().tube partial geometry_sdf.path,geometry_sdf.tube,geometry_sdf.tubeSamples,sculpt_capture.taper sculpt_capture.test_repeated_capture
+KIT.sculpt().vox partial geometry_voxels.place,geometry_voxels.ask,geometry_voxel_samples.faces,geometry_voxel_samples.samples -
+
+KIT.sdf.JOIN.chamfer implemented geometry_profile.join -
+KIT.sdf.JOIN.columns implemented geometry_profile.join -
+KIT.sdf.JOIN.common implemented geometry_profile.join -
+KIT.sdf.JOIN.commonChamfer implemented geometry_profile.join -
+KIT.sdf.JOIN.commonRound implemented geometry_profile.join -
+KIT.sdf.JOIN.commonStairs implemented geometry_profile.join -
+KIT.sdf.JOIN.cut implemented geometry_profile.join -
+KIT.sdf.JOIN.cutChamfer implemented geometry_profile.join -
+KIT.sdf.JOIN.cutColumns implemented geometry_profile.join -
+KIT.sdf.JOIN.cutRound implemented geometry_profile.join -
+KIT.sdf.JOIN.cutStairs implemented geometry_profile.join -
+KIT.sdf.JOIN.engrave implemented geometry_profile.join -
+KIT.sdf.JOIN.groove implemented geometry_profile.join -
+KIT.sdf.JOIN.pipe implemented geometry_profile.join -
+KIT.sdf.JOIN.round implemented geometry_profile.join -
+KIT.sdf.JOIN.stairs implemented geometry_profile.join -
+KIT.sdf.JOIN.tongue implemented geometry_profile.join -
+KIT.sdf.JOIN.union implemented geometry_profile.join -
+KIT.sdf.solid partial scene_shapes.implicitSurface,scene_shapes.fromImplicit,geometry_look.samples -
+# p29-sdf-conversion: field meshing is present, but the remesh work callback is missing.
+KIT.sdf.toMesh partial scene_shapes.implicitSurface,scene_shapes.fromImplicit,scene_shapes.sdfMesh scene_shapes.test_cylinder,scene_shapes.test_capsule_difference,scene_shapes.test_held_torus
+KIT.sdf.toSplats partial scene_shapes.sdfMesh,geometry_look.look,scene_solids.bake,splat_builder.finish -
+
+KIT.sdfgrid partial portcurve_shared.coordinates,portcurve_shared.locate,portcurve_shared.interpolate -
+
+KIT.sceneMeshes.bindTileWraps partial portmesh_core.wrapFits -
+# Bounds reduction on supplied points, not a query of the latest retained mesh pose.
+KIT.sceneMeshes.bounds partial portmesh_core.poseBounds,geometry_spatial.boxOf -
+KIT.sceneMeshes.channelUV partial geometry_interchange.resolveUV,portmesh_core.weights,portmesh_core.blend -
+KIT.sceneMeshes.clipUV partial portmesh_core.clip,portmesh_core.mix,portmesh_core.texture -
+KIT.sceneMeshes.create partial portmesh_core.positionCount,portmesh_core.indexed,portmesh_core.drawPlan,portmesh_core.shadeTexel -
+KIT.sceneMeshes.inspectUV partial portmesh_core.metrics,portmesh_core.seam,portmesh_core.overlaps,portmesh_core.density,portmesh_core.gap -
+KIT.sceneMeshes.intersect partial geometry_spatial.rayBox,portmesh_core.parallel,portmesh_core.rejectV,portmesh_core.rejectW,portmesh_core.blocked,portmesh_core.invisible -
+KIT.sceneMeshes.layer partial portmesh_core.drawPlan,portmesh_core.shadeTexel -
+KIT.sceneMeshes.layers partial scene_layers.prepare,portmesh_core.drawPlan -
+KIT.sceneMeshes.list partial scene_layers.prepare,portmesh_core.sceneSize scene_world.test_scene_world_duplicate_layers
+KIT.sceneMeshes.pose partial portmesh_core.frame,portmesh_core.transport,portmesh_core.poseBounds,portmesh_core.nextPose,sprite_surface.markGeometryDirty -
+KIT.sceneMeshes.projector partial portmesh_core.facing,geometry_spatial.boxOf,geometry_spatial.expand -
+KIT.sceneMeshes.revision partial portmesh_core.nextPose -
+KIT.sceneMeshes.sampleProjection partial portmesh_core.frame,portmesh_core.blend -
+KIT.sceneMeshes.skin partial portmesh_core.bindWeights,portmesh_core.deform -
+KIT.sceneMeshes.sourceTriangle partial portmesh_core.drawPlan -
+KIT.sceneMeshes.trianglePigment partial portmesh_core.sampleTile,portmesh_core.atlas,portmesh_core.rgb -
+KIT.sceneMeshes.uvAnchors partial portmesh_core.anchor,portmesh_core.area -
+KIT.sceneMeshes.withPose partial sprite_surface.forkGeometry,portmesh_core.transport,portmesh_core.poseBounds,portmesh_core.nextPose sprite_surface.test_independent_fork
+
+KIT.mesh.box implemented geometry_mesh.box -
+# Field arrays use one-based face IDs with zero for no hit. grid divides by cells directly
+# instead of applying cells || 56. Ink callers assemble the distance and face queries.
+KIT.mesh.field partial geometry_field.grid,geometry_field.field,geometry_mesh.voxel,geometry_mesh.sample scene_world.test_baked_scene_world,scene_solids.test_emissive_sheet
+KIT.mesh.fieldFromData partial geometry_mesh.voxel,geometry_mesh.sample,scene_solids.sample -
+# Transformed positions and socket vectors only. The original preserves IDs and other mesh channels.
+KIT.mesh.fit partial geometry_mesh.fit -
+KIT.mesh.glb partial geometry_interchange.validHeader,geometry_interchange.chunk,geometry_interchange.accessor,geometry_interchange.primitive -
+KIT.mesh.glbParts partial geometry_interchange.validHeader,geometry_interchange.chunk -
+KIT.mesh.gltf partial geometry_interchange.accessor,geometry_interchange.primitive,geometry_interchange.roots,geometry_interchange.binding,geometry_interchange.resolveUV -
+KIT.mesh.gltfTransforms.mul implemented geometry_mesh.mat4 -
+# Only component TRS. The glTF node matrix override takes precedence in kb-mesh.
+KIT.mesh.gltfTransforms.trs partial geometry_mesh.trs -
+KIT.mesh.gridSampler implemented geometry_mesh.voxel,geometry_mesh.sample -
+KIT.mesh.info partial geometry_mesh.openness,geometry_mesh.box,scene_mesh.measure -
+# Palette, face hues and ramps only. No returned material factory with field lookup and overrides.
+KIT.mesh.look partial geometry_look.look,geometry_look.shadeIndex scene_solids.test_weighted_vertex_palette,scene_world.test_baked_scene_world
+KIT.mesh.make partial scene_mesh.source,scene_mesh.indexed,geometry_mesh.make -
+KIT.mesh.mtl partial geometry_interchange.mtl -
+KIT.mesh.obj partial geometry_interchange.obj,geometry_interchange.mtl -
+KIT.mesh.ramp implemented geometry_mesh.ramp scene_solids.test_weighted_vertex_palette
+KIT.mesh.solid partial scene_solids.solid,geometry_look.bound,geometry_look.samples,scene_solids.bake scene_solids.test_emissive_sheet,scene_world.test_baked_scene_world
+# OBJ formatting is present but indexed() excludes empty and large meshes accepted by kb-mesh.
+KIT.mesh.toObj partial scene_mesh.toObj scene_mesh.test_obj_colors_rounding_and_one_based_faces,scene_shapes.test_sphere_to_clipped_assembly_obj
+
+KIT.voxelSurface.bind partial portscene_blocks.blockPose,portscene_blocks.blockIds -
+KIT.voxelSurface.draw partial scene_facets.voxelBatch,portscene_blocks.ranges -
+KIT.voxelSurface.fromMask partial portscene_blocks.blocks,portscene_blocks.surface -
+KIT.voxelSurface.fromSdf partial scene_facets.voxels,portscene_blocks.blocks,portscene_blocks.surface scene_facets.test_cubes,scene_facets.test_columns,scene_facets.test_slabs,scene_facets.test_relief
+KIT.voxelSurface.groups partial portscene_blocks.nonempty,portscene_blocks.ranges -
+KIT.voxelSurface.toMesh implemented scene_facets.voxelMesh,scene_facets.voxelBatch,scene_facets.resolve scene_facets.test_cubes,scene_facets.test_oriented_gapped_columns,scene_resources.test_voxel_and_facet_callbacks
+KIT.voxelSurface.world partial scene_facets.voxelBatch,portscene_blocks.ranges,splat_builder.finish -
+
+KIT.vox.add partial geometry_voxels.place,geometry_voxels.ask,geometry_voxels.distance,geometry_voxel_samples.faces,geometry_voxel_samples.samples -
+# kl-vox: typed rows omit trailing-whitespace removal before mirroring, affecting parse and size.
+# The parsed grid also omits the key table. Cell fallback selection is external to dimensions.
+KIT.vox.parse partial geometry_voxels.parse -
+KIT.vox.size partial geometry_voxels.parse,geometry_voxels.dimensions -
+
+KIT.curve.adaptive partial portcurve_sampling.assess -
+KIT.curve.arc implemented geometry_curve.arc geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.archimedeanSpiral partial portcurve_sampling.spiralSampleBatch -
+KIT.curve.at implemented geometry_curve.at geometry_curve.test_duplicate_stations_clamp_and_spline_landmarks
+KIT.curve.bend.create partial portcurve_retained.bend -
+KIT.curve.bezier implemented geometry_curve.bezier geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.circle implemented geometry_curve.circle geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.closest partial portcurve_sampling.project,portcurve_sampling.boxDistance -
+KIT.curve.clothoid partial portcurve_sampling.integrate -
+KIT.curve.create partial portcurve_sampling.uniform,portcurve_sampling.transformPoints,portcurve_sampling.cumulative -
+KIT.curve.curvature partial portcurve_sampling.circumcircle,portcurve_sampling.derivatives -
+KIT.curve.cycloid partial portcurve_sampling.cycloidSampleBatch -
+KIT.curve.dragon partial portcurve_sampling.peakSample -
+KIT.curve.drawOnPath partial portcurve_sampling.strokeCount,portcurve_sampling.strokeSample -
+KIT.curve.epitrochoid partial portcurve_sampling.gearSampleBatch -
+KIT.curve.fermatSpiral partial portcurve_sampling.spiralSampleBatch -
+KIT.curve.flower partial portcurve_sampling.flowerSampleBatch -
+KIT.curve.frames implemented geometry_curve.frames,geometry_curve.transport geometry_curve.test_open_and_closed_frames_distribute_twist_by_distance
+# helix and spiral use abs(turns) and at least one segment for automatic counts.
+# kp-curve uses signed ceil(turns * density), including nonpositive turns.
+KIT.curve.helix partial geometry_curve.helix geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.hilbert partial portcurve_sampling.hilbert,portcurve_sampling.lattice,portcurve_sampling.latticePositions -
+KIT.curve.hypotrochoid partial portcurve_sampling.gearSampleBatch -
+KIT.curve.interpolate partial portcurve_sampling.knotDerivative,portcurve_sampling.hermiteSample -
+KIT.curve.koch partial portcurve_sampling.peakSample -
+KIT.curve.length implemented geometry_curve.arcLength geometry_curve.test_scaled_hypot_keeps_extreme_stations_finite
+KIT.curve.line implemented geometry_curve.line geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.lissajous partial portcurve_sampling.lissajousSampleBatch -
+KIT.curve.logSpiral partial portcurve_sampling.logSampleBatch -
+KIT.curve.noise implemented geometry_curve.noise geometry_curve.test_noise_and_reversed_trim_use_path_distance
+KIT.curve.path partial geometry_curve.path,geometry_curve.sample,geometry_curve.transport -
+KIT.curve.peano partial portcurve_sampling.peano,portcurve_sampling.lattice,portcurve_sampling.latticePositions -
+KIT.curve.place partial portcurve_core.placeCount,portcurve_core.position,portcurve_core.orient -
+KIT.curve.recursive partial portcurve_sampling.lattice,portcurve_sampling.latticePositions,portcurve_sampling.peakSample -
+KIT.curve.resample implemented geometry_curve.resample geometry_curve.test_duplicate_stations_clamp_and_spline_landmarks,geometry_curve.test_default_spline_and_explicit_zero_resample_are_distinct
+KIT.curve.retained.compile partial portcurve_retained.nets,portcurve_retained.cubic,portcurve_retained.assemble,portcurve_retained.section -
+KIT.curve.retained.inspect partial portcurve_retained.anchors,portcurve_retained.section -
+KIT.curve.retained.plan partial portcurve_retained.split,portcurve_retained.displacements -
+KIT.curve.retained.revision partial portcurve_retained.revision -
+KIT.curve.spiral partial geometry_curve.spiral geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.spline implemented geometry_curve.spline geometry_curve.test_ridge_spacing_uses_the_interpolated_arc,geometry_curve.test_duplicate_stations_clamp_and_spline_landmarks
+KIT.curve.star implemented geometry_curve.star geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes
+KIT.curve.superellipse partial portcurve_sampling.ellipseSampleBatch -
+KIT.curve.text partial portcurve_sampling.strokeCount,portcurve_sampling.strokeSample -
+KIT.curve.torusKnot partial portcurve_sampling.torusSampleBatch -
+KIT.curve.trim implemented geometry_curve.trim geometry_curve.test_noise_and_reversed_trim_use_path_distance
+
+KIT.sweep partial geometry_curve.transport,portscene_services.sweptSection -
+KIT.sweep.mesh partial scene_sections.sweep,scene_revisions.compile,scene_revisions.meshRevision scene_sections.test_transport_rolled_profile_and_normals,scene_sections.test_override_and_hard_edges,scene_revisions.test_mesh_revision
+KIT.sweep.outline partial portscene_services.sweptSection,portscene_raised.sweepRoundedBox,portscene_raised.sweepLift -
