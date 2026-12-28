@@ -136,6 +136,11 @@ fn corners(g:Grid,x:f64,y:f64,open:List<u32>)->Corners {
         b:fx*(1f64-fz)*f64_from_u32(open.at_or(j,0)),c:(1f64-fx)*fz*f64_from_u32(open.at_or(k,0)),d:fx*fz*f64_from_u32(open.at_or(l,0))};
 }
 pub fn sample(g:Grid,open:List<u32>,data:List<f64>,u:f64,v:f64)->f64 {
+    return sampleChannel(g,open,data,0,u,v);
+}
+// render() stores one contiguous slab per channel. Sample a named
+// channel in place without copying its slab for each surface point.
+pub fn sampleChannel(g:Grid,open:List<u32>,data:List<f64>,channel:u32,u:f64,v:f64)->f64 {
     let limit=maximum(g);
     if !is_finite(u)|| !is_finite(v)||u<g.ox||v<g.oz||u>limit.u||v>limit.v {return 0f64;}
     let x=(u-g.ox)/g.dx;
@@ -146,7 +151,11 @@ pub fn sample(g:Grid,open:List<u32>,data:List<f64>,u:f64,v:f64)->f64 {
     let q=corners(g,x,y,open);
     let total=q.a+q.b+q.c+q.d;
     if total==0f64 {return 0f64;}
-    return (q.a*data.at_or(q.i,0f64)+q.b*data.at_or(q.j,0f64)+q.c*data.at_or(q.k,0f64)+q.d*data.at_or(q.l,0f64))/total;
+    let n=size(g);
+    if channel!=0 && channel>=quot_or(length(data),n,0) {return 0f64;}
+    let start=n*channel;
+    return (q.a*data.at_or(start+q.i,0f64)+q.b*data.at_or(start+q.j,0f64)+
+        q.c*data.at_or(start+q.k,0f64)+q.d*data.at_or(start+q.l,0f64))/total;
 }
 pub fn stroke(a:r.Point,b:r.Point,spacing:f64,used:f64)->List<r.Point> {
     let count=ceil((b.x-a.x)/spacing);

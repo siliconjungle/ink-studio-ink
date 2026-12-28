@@ -2,6 +2,7 @@ module Studio.RenderStageMasks;
 import "splats_effects.ink" as fx;
 import "portpixel_stamp.ink" as stamp;
 import "render_spatial_grade.ink" as spatial;
+import "render_effect_context.ink" as fields;
 import "geometry_math.ink" as geometry;
 import "rig.ink" as r;
 
@@ -19,7 +20,9 @@ record Indexed {
     wrap:Bool,top:Bool,projection:Projection,
 }
 record Query {context:spatial.Context,channel:String,fallback:Option<f64>,}
-enum Source {Color(Texture),Cut(Indexed),Grade(Query),}
+record Field {projection:Projection,channel:fields.Channel,}
+enum Source {Color(Texture),Cut(Indexed),Grade(Query),Projected(Field),}
+record Binding {next:fields.Context,source:Source,revision:u32,reused:Bool,}
 fn finite(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
 fn uv(u:f64,v:f64)->fx.UV {return fx.UV{u:u,v:v};}
 fn validUV(p:fx.UV)->Bool {return is_finite(p.u) && is_finite(p.v);}
@@ -101,6 +104,13 @@ pub fn query(grade:Option<spatial.Grade>,channel:String,fallback:Option<f64>)->R
     if channel=="" || !fallback.fold(fn(x)=>is_finite(x),fn(unit)=>true) {return Err("Invalid grade query");}
     return Ok(Source.Grade(Query{context:spatial.context(grade),channel:channel,fallback:fallback}));
 }
+// Optional projected fields use a frame at the caller's effect time.
+// For colorStages.upload pass zero, matching the original rest sample.
+pub fn field(c:fields.Context,name:String,channel:String,time:f64,projection:Projection)->Result<Binding,String> {
+    let bound=fields.bind(c,name,channel,time)?;
+    let s=Source.Projected(Field{projection:projection,channel:bound.channel});
+    return Ok(Binding{next:bound.next,source:s,revision:bound.revision,reused:bound.reused});
+}
 
 fn color(t:Texture,p:r.Point,time:f64)->Option<f64> {
     let coords=project(t.projection,p);
@@ -129,11 +139,17 @@ fn readGrade(q:Query,p:r.Point)->Option<f64> {
     for v in result.value {if v.name==q.channel {value=Some(v.amount);}}
     return value;
 }
+fn readField(f:Field,p:r.Point)->Option<f64> {
+    let point=project(f.projection,p);
+    if !validUV(point) {return None;}
+    return Some(fields.sample(f.channel,p,point));
+}
 pub fn sample(s:Source,p:r.Point,time:f64)->Option<f64> {
     if !finite(p) || !is_finite(time) {return None;}
     return match s {
         Source.Color(t)=>color(t,p,time),
         Source.Cut(t)=>cut(t,p),
         Source.Grade(q)=>readGrade(q,p),
+        Source.Projected(f)=>readField(f,p),
     };
 }
