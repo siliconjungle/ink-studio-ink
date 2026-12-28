@@ -4552,6 +4552,98 @@
     {
       "path": "tests/scene_camera_impulses.test.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/field_reflection.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/field_reflection_material.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_review.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/physics_rope.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/portauthor_assets.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/portauthor_bindings.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/portauthor_properties.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/portauthor_references.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/scene_meshes.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/sky_schedule.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/author_assets.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/author_bindings.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/author_properties.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/author_references.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/field_reflection.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/field_reflection_material.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_beams.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_boxpaint.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_review.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_rope.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/physics_surfaces.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/scene_meshes.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/sky_schedule.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []

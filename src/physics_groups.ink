@@ -31,7 +31,15 @@ record Impact {
     a:String,b:String,partA:u32,partB:i32,normal:r.Point,at:f64,speed:f64,system:String,seat:c.Hit,
     measured:Bool,point:r.Point,basis:String,slip:r.Point,impulse:r.Point,
 }
+// pu41 adjust calls onContact before moving either owner. The same
+// receipt gives onGround its root and speed or identifies the loaded sheet.
+// These include settlement impulses, unlike the timed flight impacts.
+record Push {
+    a:String,b:String,root:String,partA:u32,partB:i32,normal:r.Point,speed:f64,impulse:f64,
+    ground:Bool,system:String,seat:c.Hit,
+}
 record Prepared {
+    pushes:List<Push>,
     bodies:List<Body>,units:List<Group>,opts:Options,impacts:List<Impact>,loads:List<w.Reaction>,
     remaining:f64,limited:Bool,moved:Bool,
 }
@@ -72,7 +80,7 @@ fn consistent(rows:List<Body>)->Bool {
 }
 fn ready(rows:List<Body>,opts:Options)->Prepared {
     let bindings=rows.map(fn(b)=>unit(rows,b));
-    return Prepared{bodies:rows,units:bindings,opts:opts,impacts:[],loads:[],remaining:0f64,limited:false,moved:false};
+    return Prepared{pushes:[],bodies:rows,units:bindings,opts:opts,impacts:[],loads:[],remaining:0f64,limited:false,moved:false};
 }
 // KIT.world.contactMotion.prepare
 pub fn prepare(bodies:List<Body>,opts:Options)->Result<Prepared,String> {
@@ -85,7 +93,9 @@ fn binding(s:Prepared,i:u32)->Group {return s.units.at_or(i,Group{root:length(s.
 fn bodyAt(s:Prepared,i:u32)->Body {return s.bodies.at_or(i,blank());}
 fn velocity(s:Prepared,a:Group)->r.Point {return if a.inverse>0f64 {bodyAt(s,a.root).velocity} else {r.zero()};}
 fn drift(s:Prepared,i:u32,dt:f64)->r.Point {return r.scale(velocity(s,binding(s,i)),dt);}
-fn geometry(body:Body)->hull.Geometry {return hull.geometry(body.parts,body.position,body.rotation);}
+pub fn geometry(body:Body)->hull.Geometry {
+    return hull.identified(body.id,body.material,body.parts,body.position,body.rotation);
+}
 fn envelope(body:Body)->hull.Envelope {return hull.envelope(body.parts,body.position,body.rotation);}
 pub fn move(s:Prepared,duration:f64)->Prepared {
     if duration<=0f64 {return s;}
@@ -152,6 +162,16 @@ fn transfer(s:Prepared,e:Event,a:Group,speed:f64)->List<w.Reaction> {
     let item=w.reaction(e.seat,bodyAt(s,e.a).id,force);
     return w.addReaction(s.loads,w.Reaction{..item,system:e.system,entity:bodyAt(s,e.a).entity});
 }
+pub fn clearPushes(s:Prepared)->Prepared {return Prepared{..s,pushes:[]};}
+fn notify(s:Prepared,e:Event,a:Group,q:c.Response)->List<Push> {
+    if q.speed<=eps() {return s.pushes;}
+    let right=e.b<length(s.bodies);
+    let part=i32_from_f64(f64_from_u32(e.hit.b)).fold(fn(v)=>v,fn(u)=>-1);
+    let push=Push{a:bodyAt(s,e.a).id,b:bodyAt(s,e.b).id,root:bodyAt(s,a.root).id,
+        partA:e.hit.a,partB:choose(right,part,-1),normal:e.hit.normal,speed:q.speed,impulse:q.impulse,
+        ground:!right && !e.seat.hit,system:e.system,seat:e.seat};
+    return s.pushes.concat([push]);
+}
 // A zero dt marks overlap cleanup. Its reactions are real loads, although
 // only contacts along a timed flight belong to the impacts event stream.
 fn adjust(s:Prepared,e:Event,dt:f64)->Prepared {
@@ -165,7 +185,7 @@ fn adjust(s:Prepared,e:Event,dt:f64)->Prepared {
     let after=if ground {groundDrag(start.va,start.speed,bodyAt(s,e.a).friction,s.opts.friction)} else {start.va};
     let q=c.Response{..start,va:after};
     let bodies=s.bodies.map_indexed(fn(i)=>fn(row)=>reposition(s,i,a,b,q));
-    let t=Prepared{..s,bodies:bodies,moved:true,loads:transfer(s,e,a,q.speed)};
+    let t=Prepared{..s,bodies:bodies,moved:true,loads:transfer(s,e,a,q.speed),pushes:notify(s,e,a,q)};
     if dt==0f64 {return t;}
     return Prepared{..t,impacts:s.impacts.concat([recordHit(s,t,e,q.speed,dt)])};
 }

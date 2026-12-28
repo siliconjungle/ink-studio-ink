@@ -156,3 +156,11 @@ fn test_moving_pegs_and_a_free_sheet_keep_the_same_motion()->Bool {
         free.velocities.at_or(7,r.zero())==r.point(0.7177591323852539f64,-0.35036802291870117f64,0.001278519630432129f64) &&
         free.positions.at_or(98,r.zero())==r.point(0.6342928409576416f64,-0.016798416152596474f64,0.18004590272903442f64);
 }
+
+fn test_fixed_binding_rejects_live_tears_but_accepts_review_proxy()->Bool {
+    let panel=swatch();
+    let paint=cloth.binding(panel,2,fn(u,v)=>[1,2,3]);
+    let proxy=cloth.proxy(panel,[]);
+    return cloth.splatBinding(panel,paint).fold(fn(v)=>false,fn(e)=>true) &&
+        cloth.splatBinding(proxy,paint).fold(fn(v)=>v.nu==3 && v.nv==2 && length(v.paint.dabs)==8,fn(e)=>false);
+}

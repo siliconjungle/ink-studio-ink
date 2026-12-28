@@ -137,8 +137,8 @@ fn seat(b:group.Body,ray:c.Ray,part:u32)->c.Hit {
 }
 fn supportsBody(rows:List<c.Hit>,b:group.Body,p:r.Point,lo:f64,hi:f64,slope:f64)->List<c.Hit> {
     if b.simple {
-        let ray=c.box_column(b.rotation,b.position,hull.half(b.parts),r.point(p.x,hi,p.z),lo);
-        return if ray.hit && ray.normal.y>slope {c.insert(rows,seat(b,ray,0))} else {rows};
+        let hit=column(b,p.x,p.z,lo,hi);
+        return if hit.hit && hit.normal.y>slope {c.insert(rows,hit)} else {rows};
     }
     var out:List<c.Hit>=rows;
     for hit in hull.columns(group.geometry(b),p.x,p.z,lo,hi) {
@@ -470,4 +470,75 @@ pub fn restore(rig:Rig,s:State)->Result<State,String> {
     }
     if !ok {return Err("Invalid mechanical checkpoint");}
     return Ok(State{..s,bodies:rows,joints:joints,queued:[]});
+}
+
+// pu4-world-mechanics. Unlike walkable support, a single-body column has
+// no slope threshold. Keep the first exposed part even on a steep face.
+pub fn distance(b:group.Body,p:r.Point)->f64 {
+    return cloth.gap(obstruction(b),p);
+}
+pub fn column(b:group.Body,x:f64,z:f64,lo:f64,hi:f64)->c.Hit {
+    if b.simple {
+        let ray=c.box_column(b.rotation,b.position,hull.half(b.parts),r.point(x,hi,z),lo);
+        return if ray.hit {seat(b,ray,0)} else {c.absent()};
+    }
+    let rows=hull.columns(group.geometry(b),x,z,lo,hi);
+    return rows.map(fn(q)=>seat(b,q.ray,q.part)).at_or(0,c.absent());
+}
+record RayHit {hit:Bool,distance:f64,surface:c.Hit,}
+pub fn raycast(s:State,origin:r.Point,direction:r.Point,span:f64,exclude:List<String>)->Result<RayHit,String> {
+    let size=g.len(direction);
+    if !is_finite(size) || size<=1e-8f64 || !(span>=0f64 && span<=1e5f64) {return Err("Invalid mechanical ray");}
+    let axis=r.scale(direction,1f64/size);
+    var best:RayHit=RayHit{hit:false,distance:span,surface:c.absent()};
+    for b in s.bodies {
+        if !has(exclude,b.id) && !has(exclude,b.entity) {
+            for q in hull.ray(group.geometry(b),origin,axis,best.distance) {
+                if !best.hit || q.ray.t<best.distance {
+                    best=RayHit{hit:true,distance:q.ray.t,surface:seat(b,q.ray,q.part)};
+                }
+            }
+        }
+    }
+    return Ok(best);
+}
+
+fn magnitude(p:r.Point)->f64 {return r.max(g.abs(p.x),r.max(g.abs(p.y),g.abs(p.z)));}
+fn region(b:group.Body)->Option<hull.Bounds> {
+    let bounds=hull.envelope(b.parts,b.position,b.rotation).bounds;
+    if !is_finite(magnitude(bounds.low)) || !is_finite(magnitude(bounds.high)) {return None;}
+    if !b.simple {return Some(bounds);}
+    let matrix=r.multiply(b.rotation,r.transpose(b.rotation));
+    let id=r.identity();
+    let xy=r.max(magnitude(r.sub(matrix.x,id.x)),magnitude(r.sub(matrix.y,id.y)));
+    let error=r.max(xy,magnitude(r.sub(matrix.z,id.z)));
+    if error>1e-9f64 {return None;}
+    let scale=r.max(1f64,r.max(magnitude(b.position),magnitude(r.sub(bounds.high,b.position))));
+    let pad=scale*(1e-12f64+8f64*error);
+    let v=r.point(pad,pad,pad);
+    return Some(hull.Bounds{low:r.sub(bounds.low,v),high:r.add(bounds.high,v)});
+}
+fn sameShape(a:group.Body,b:group.Body)->Bool {
+    return a.id==b.id && a.entity==b.entity && a.position==b.position && a.rotation==b.rotation &&
+        a.simple==b.simple && a.parts==b.parts;
+}
+pub fn changedBounds(before:State,after:State)->Option<List<hull.Bounds>> {
+    let keys=before.bodies.map(fn(b)=>b.id);
+    let added=after.bodies.filter(fn(b)=>!has(keys,b.id)).map(fn(b)=>b.id);
+    var out:List<hull.Bounds>=[];
+    var count:u32=0;
+    for id in keys.concat(added) {
+        let a=body(before,id);
+        let b=body(after,id);
+        if !sameShape(a,b) {
+            for q in [a,b] {
+                if q.id!="" {
+                    count=count+1;
+                    out=out.concat(region(q).fold(fn(v)=>[v],fn(e)=>[]));
+                }
+            }
+        }
+    }
+    if count!=length(out) {return None;}
+    return Some(out);
 }

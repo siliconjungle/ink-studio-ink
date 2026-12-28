@@ -209,3 +209,13 @@ pub fn drawPose(s:Sheet,x:List<r.Point>,b:Binding)->Result<List<Splat>,String> {
     let local=Sheet{..s,base:0,edge:0};
     return Ok(draw(local,solver.Motion{positions:x,velocities:[],broken:[]},b));
 }
+
+// The fixed splat layout can be reused on a solved pose only when no
+// structural link can tear. Dynamic paint uses draw's live owner weights.
+record FixedBinding {nu:u32,nv:u32,paint:Binding,}
+pub fn splatBinding(s:Sheet,b:Binding)->Result<FixedBinding,String> {
+    if s.spec.tear!=0f64 || foldl(s.grid.links,false,fn(l)=>fn(torn)=>torn || l.ratio!=0f64) {
+        return Err("A fixed cloth splat binding needs a panel without tearing");
+    }
+    return Ok(FixedBinding{nu:s.spec.nu,nv:s.spec.nv,paint:b});
+}

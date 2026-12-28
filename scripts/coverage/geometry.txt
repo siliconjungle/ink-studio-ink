@@ -102,45 +102,44 @@ KIT.sdf.toSplats partial scene_shapes.sdfMesh,geometry_look.look,scene_solids.ba
 
 KIT.sdfgrid partial portcurve_shared.coordinates,portcurve_shared.locate,portcurve_shared.interpolate -
 
-KIT.sceneMeshes.bindTileWraps partial portmesh_core.wrapFits -
-# Bounds reduction on supplied points, not a query of the latest retained mesh pose.
-KIT.sceneMeshes.bounds partial portmesh_core.poseBounds,geometry_spatial.boxOf -
-KIT.sceneMeshes.channelUV partial geometry_interchange.resolveUV,portmesh_core.weights,portmesh_core.blend -
-KIT.sceneMeshes.clipUV partial portmesh_core.clip,portmesh_core.mix,portmesh_core.texture -
-KIT.sceneMeshes.create partial portmesh_core.positionCount,portmesh_core.indexed,portmesh_core.drawPlan,portmesh_core.shadeTexel -
+# Wrap references are supplied in draw order. Face-to-rule lookup remains with the caller.
+KIT.sceneMeshes.bindTileWraps partial scene_meshes.bindTileWraps scene_meshes.test_wrapped_triangle_pigment_and_region_fit
+KIT.sceneMeshes.bounds implemented scene_meshes.bounds scene_meshes.test_skin_pose_rest_normals_and_revision
+KIT.sceneMeshes.channelUV implemented scene_meshes.channelUV,scene_meshes.layoutUV scene_meshes.test_channel_uv_mask_inherits_bake
+KIT.sceneMeshes.clipUV implemented scene_meshes.clipUV scene_meshes.test_clip_uv_rest_vertices_and_retained_faces
+# Solid and mask-cut RGBA materials. No scan paints, semantic mips, block textures or corner tints.
+KIT.sceneMeshes.create partial scene_meshes.create,portmesh_core.drawPlan,portmesh_core.shadeTexel scene_meshes.test_material_shelves_and_draw_order,scene_meshes.test_shape_override_and_invalid_skin_inputs
 KIT.sceneMeshes.inspectUV partial portmesh_core.metrics,portmesh_core.seam,portmesh_core.overlaps,portmesh_core.density,portmesh_core.gap -
 KIT.sceneMeshes.intersect partial geometry_spatial.rayBox,portmesh_core.parallel,portmesh_core.rejectV,portmesh_core.rejectW,portmesh_core.blocked,portmesh_core.invisible -
-KIT.sceneMeshes.layer partial portmesh_core.drawPlan,portmesh_core.shadeTexel -
-KIT.sceneMeshes.layers partial scene_layers.prepare,portmesh_core.drawPlan -
-KIT.sceneMeshes.list partial scene_layers.prepare,portmesh_core.sceneSize scene_world.test_scene_world_duplicate_layers
-KIT.sceneMeshes.pose partial portmesh_core.frame,portmesh_core.transport,portmesh_core.poseBounds,portmesh_core.nextPose,sprite_surface.markGeometryDirty -
+KIT.sceneMeshes.layer partial scene_meshes.layer scene_meshes.test_material_shelves_and_draw_order
+KIT.sceneMeshes.layers partial scene_meshes.layers scene_meshes.test_pose_fork_and_scene_identity
+KIT.sceneMeshes.list implemented scene_meshes.listMeshes scene_meshes.test_pose_fork_and_scene_identity
+KIT.sceneMeshes.pose implemented scene_meshes.pose scene_meshes.test_pose_fork_and_scene_identity,scene_meshes.test_skin_pose_rest_normals_and_revision
 KIT.sceneMeshes.projector partial portmesh_core.facing,geometry_spatial.boxOf,geometry_spatial.expand -
-KIT.sceneMeshes.revision partial portmesh_core.nextPose -
-KIT.sceneMeshes.sampleProjection partial portmesh_core.frame,portmesh_core.blend -
-KIT.sceneMeshes.skin partial portmesh_core.bindWeights,portmesh_core.deform -
-KIT.sceneMeshes.sourceTriangle partial portmesh_core.drawPlan -
-KIT.sceneMeshes.trianglePigment partial portmesh_core.sampleTile,portmesh_core.atlas,portmesh_core.rgb -
-KIT.sceneMeshes.uvAnchors partial portmesh_core.anchor,portmesh_core.area -
-KIT.sceneMeshes.withPose partial sprite_surface.forkGeometry,portmesh_core.transport,portmesh_core.poseBounds,portmesh_core.nextPose sprite_surface.test_independent_fork
+KIT.sceneMeshes.revision implemented scene_meshes.revision scene_meshes.test_skin_pose_rest_normals_and_revision
+KIT.sceneMeshes.sampleProjection implemented scene_meshes.sampleProjection scene_meshes.test_uv_anchors_follow_skin_and_reject_collapsed_faces
+KIT.sceneMeshes.skin implemented scene_meshes.skin,scene_meshes.poseSkin scene_meshes.test_skin_pose_rest_normals_and_revision,scene_meshes.test_shape_override_and_invalid_skin_inputs
+KIT.sceneMeshes.sourceTriangle implemented scene_meshes.sourceTriangle scene_meshes.test_material_shelves_and_draw_order
+KIT.sceneMeshes.trianglePigment implemented scene_meshes.trianglePigment scene_meshes.test_material_shelves_and_draw_order,scene_meshes.test_wrapped_triangle_pigment_and_region_fit
+KIT.sceneMeshes.uvAnchors implemented scene_meshes.uvAnchors,scene_meshes.layoutAnchors,scene_meshes.bind,scene_meshes.sample scene_meshes.test_uv_anchors_follow_skin_and_reject_collapsed_faces
+KIT.sceneMeshes.withPose implemented scene_meshes.withPose scene_meshes.test_pose_fork_and_scene_identity
 
-KIT.mesh.box implemented geometry_mesh.box -
+KIT.mesh.box implemented geometry_mesh.box scene_mesh.test_info_nonmanifold_and_empty,scene_mesh.test_fit_named_socket_and_attributes
 # Field arrays use one-based face IDs with zero for no hit. grid divides by cells directly
 # instead of applying cells || 56. Ink callers assemble the distance and face queries.
 KIT.mesh.field partial geometry_field.grid,geometry_field.field,geometry_mesh.voxel,geometry_mesh.sample scene_world.test_baked_scene_world,scene_solids.test_emissive_sheet
 KIT.mesh.fieldFromData partial geometry_mesh.voxel,geometry_mesh.sample,scene_solids.sample -
-# Transformed positions and socket vectors only. The original preserves IDs and other mesh channels.
-KIT.mesh.fit partial geometry_mesh.fit -
+KIT.mesh.fit implemented scene_mesh.fit,geometry_mesh.fit scene_mesh.test_fit_named_socket_and_attributes
 KIT.mesh.glb partial geometry_interchange.validHeader,geometry_interchange.chunk,geometry_interchange.accessor,geometry_interchange.primitive -
 KIT.mesh.glbParts partial geometry_interchange.validHeader,geometry_interchange.chunk -
 KIT.mesh.gltf partial geometry_interchange.accessor,geometry_interchange.primitive,geometry_interchange.roots,geometry_interchange.binding,geometry_interchange.resolveUV -
-KIT.mesh.gltfTransforms.mul implemented geometry_mesh.mat4 -
-# Only component TRS. The glTF node matrix override takes precedence in kb-mesh.
-KIT.mesh.gltfTransforms.trs partial geometry_mesh.trs -
+KIT.mesh.gltfTransforms.mul implemented geometry_mesh.mat4 scene_mesh.test_gltf_override_and_composition
+KIT.mesh.gltfTransforms.trs implemented scene_mesh.nodeMatrix,geometry_mesh.trs scene_mesh.test_gltf_override_and_composition
 KIT.mesh.gridSampler implemented geometry_mesh.voxel,geometry_mesh.sample -
-KIT.mesh.info partial geometry_mesh.openness,geometry_mesh.box,scene_mesh.measure -
+KIT.mesh.info implemented scene_mesh.info,geometry_mesh.openness,geometry_mesh.box scene_mesh.test_info_nonmanifold_and_empty,scene_mesh.test_fit_named_socket_and_attributes
 # Palette, face hues and ramps only. No returned material factory with field lookup and overrides.
 KIT.mesh.look partial geometry_look.look,geometry_look.shadeIndex scene_solids.test_weighted_vertex_palette,scene_world.test_baked_scene_world
-KIT.mesh.make partial scene_mesh.source,scene_mesh.indexed,geometry_mesh.make -
+KIT.mesh.make implemented scene_mesh.make scene_mesh.test_fit_named_socket_and_attributes,scene_mesh.test_info_nonmanifold_and_empty
 KIT.mesh.mtl partial geometry_interchange.mtl -
 KIT.mesh.obj partial geometry_interchange.obj,geometry_interchange.mtl -
 KIT.mesh.ramp implemented geometry_mesh.ramp scene_solids.test_weighted_vertex_palette

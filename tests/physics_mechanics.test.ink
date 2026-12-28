@@ -145,3 +145,33 @@ fn flatLanding()->Result<Bool,String> {
 fn test_flat_bottom_uses_the_original_facets_for_columns_distance_and_landing()->Bool {
     return flatLanding().fold(fn(v)=>v,fn(e)=>false);
 }
+
+fn crateAt(id:String,x:f64)->b.Body {
+    return b.Body{..b.box(id,r.point(x,2f64,0f64),r.point(0.5f64,0.5f64,0.5f64)),material:"oak"};
+}
+fn scan(s:m.State,exclude:List<String>,span:f64)->m.RayHit {
+    return m.raycast(s,r.point(-3f64,2f64,0f64),r.point(2f64,0f64,0f64),span,exclude)
+        .fold(fn(v)=>v,fn(e)=>m.RayHit{hit:false,distance:-1f64,surface:c.absent()});
+}
+fn test_occlusion_ray_normalizes_orders_ties_and_excludes_entities()->Bool {
+    let cab=b.Body{..crateAt("a",0f64),entity:"cab"};
+    let s=m.initial(rig(m.settings([cab,crateAt("c",2f64),crateAt("b",2f64)])));
+    let first=scan(s,[],2.5f64);
+    let second=scan(s,["cab"],100f64);
+    let miss=scan(s,["cab","b","c"],100f64);
+    return first.hit && first.distance==2.5f64 && first.surface.shape=="a" && first.surface.material=="oak" &&
+        g.dist(first.surface.normal,r.point(-1f64,0f64,0f64))<1e-12f64 && second.hit && second.surface.shape=="c" &&
+        second.distance==4.5f64 && !miss.hit && miss.distance==100f64 && !scan(s,[],2.4f64).hit &&
+        m.raycast(s,r.zero(),r.zero(),1f64,[]).fold(fn(v)=>false,fn(e)=>true);
+}
+fn test_move_invalidates_both_bounds_while_repaint_keeps_geometry()->Bool {
+    let a=crateAt("a",0f64);
+    let other=crateAt("b",2f64);
+    let before=m.State{..m.empty(),bodies:[a,other]};
+    let after=m.State{..before,bodies:[crateAt("a",1f64),b.Body{..other,material:"paint"}]};
+    let areas=m.changedBounds(before,after).fold(fn(v)=>v,fn(e)=>[]);
+    let low=areas.map(fn(q)=>q.low.x);
+    return length(low)==2 && g.abs(low.at_or(0,0f64)+0.500000000002f64)<1e-14f64 &&
+        g.abs(low.at_or(1,0f64)-0.499999999998f64)<1e-14f64 && m.distance(a,a.position)== -0.5f64 &&
+        m.column(a,0f64,0f64,0f64,4f64).point.y==2.5f64 && !m.column(a,0f64,0f64,0f64,2f64).hit;
+}

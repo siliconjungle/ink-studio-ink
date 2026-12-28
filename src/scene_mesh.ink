@@ -42,6 +42,30 @@ fn channels(m:Mesh,n:u32,k:u32)->Bool {
         (length(m.uvs)==0 || (length(m.uvs)==2*n && valid(m.uvs))) &&
         (length(m.normals)==0 || (length(m.normals)==3*n && valid(m.normals)));
 }
+// KIT.mesh.make has no graph validity checks. In particular, open and
+// empty meshes can be inspected before they are ready for indexed().
+pub fn make(pos:List<f64>,tri:List<u32>,vcol:List<f64>,tmat:List<u32>,mats:List<io.Material>)->Mesh {
+    let base=source(geo.make(pos),tri);
+    let slots=if length(tmat)==0 {zeros(quot_or(length(tri),3,0))} else {tmat.map(fn(i)=>i & 65535)};
+    return Mesh{..base,vcol:geo.make(vcol),tmat:slots,mats:if length(mats)==0 {base.mats} else {mats}};
+}
+record Info {tris:u32,verts:u32,lo:r.Point,hi:r.Point,open:f64,mats:List<String>,}
+fn triples(data:List<f64>)->List<r.Point> {
+    return profile.indices(quot_or(length(data),3,0)).map(fn(i)=>point(data,i));
+}
+pub fn info(m:Mesh)->Info {
+    let b=geo.box(triples(m.pos));
+    return Info{tris:quot_or(length(m.tri),3,0),verts:quot_or(length(m.pos),3,0),lo:b.min,hi:b.max,
+        open:geo.openness(m.tri),mats:m.mats.map(fn(mat)=>mat.name)};
+}
+record Socket {id:String,p:r.Point,dir:r.Point,}
+record Fitted {mesh:Mesh,sockets:List<Socket>,}
+pub fn fit(m:Mesh,sockets:List<Socket>,at:r.Point,turn:f64,zUp:Bool,size:f64,ground:Bool)->Fitted {
+    let fitted=geo.fit(triples(m.pos),sockets.map(fn(s)=>geo.Socket{p:s.p,dir:s.dir}),at,turn,zUp,size,ground);
+    let updated=fitted.sockets.map_indexed(fn(i)=>fn(s)=>Socket{
+        id:sockets.at_or(i,Socket{id:"",p:r.zero(),dir:r.zero()}).id,p:s.p,dir:s.dir});
+    return Fitted{mesh:Mesh{..m,pos:flatten(fitted.positions)},sockets:updated};
+}
 pub fn indexed(m:Mesh)->Result<Mesh,String> {
     let n=quot_or(length(m.pos),3,0);
     let k=quot_or(length(m.tri),3,0);
@@ -50,8 +74,8 @@ pub fn indexed(m:Mesh)->Result<Mesh,String> {
     }
     if k==0 || !valid(m.pos) {return Err("Expected finite XYZ triangle geometry");}
     if !channels(m,n,k) {return Err("Invalid mesh material, color, normal or UV buffer");}
-    let ids:List<u32>=if length(m.tmat)==0 {zeros(k)} else {m.tmat};
-    return Ok(Mesh{..m,pos:geo.make(m.pos),tmat:ids,normals:geo.make(m.normals),uvs:geo.make(m.uvs),vcol:geo.make(m.vcol)});
+    let prepared=make(m.pos,m.tri,m.vcol,m.tmat,m.mats);
+    return Ok(Mesh{..prepared,normals:geo.make(m.normals),uvs:geo.make(m.uvs)});
 }
 fn write(out:Buffer<f64>,p:r.Point)->Buffer<f64> {return out.push(p.x).push(p.y).push(p.z);}
 fn flatten(points:List<r.Point>)->List<f64> {
@@ -416,4 +440,11 @@ pub fn scrambleIndices(sourceMesh:Mesh,o:Limits,chosen:Selection)->Result<Change
         return Err("Expected finite increasing XYZ bounds");
     }
     return redirected(m,o,chosen,edits,b);
+}
+
+// kb-mesh gltfTransforms.trs. Authored matrices take precedence over TRS.
+record NodeTransform {matrix:Option<List<f64>>,translation:Option<r.Point>,rotation:Option<List<f64>>,scale:Option<r.Point>,}
+pub fn nodeMatrix(node:NodeTransform)->List<f64> {
+    return node.matrix.fold(fn(m)=>m,fn(u)=>geo.trs(node.translation.fold(fn(t)=>t,fn(v)=>r.zero()),
+        node.rotation.fold(fn(q)=>q,fn(v)=>[0f64,0f64,0f64,1f64]),node.scale.fold(fn(s)=>s,fn(v)=>r.point(1f64,1f64,1f64))));
 }

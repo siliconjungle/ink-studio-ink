@@ -102,3 +102,14 @@ fn test_convex_order_and_winding_and_separated_tangent()->Bool {
         close(hit.normal.x,0.7071067811865475f64) && close(hit.normal.y,hit.normal.x) &&
         !h.sweep(left,right,d,false).hit && !h.sweep(left,right,d,true).hit && !h.contact(left,right).hit;
 }
+
+fn test_cleanup_impulses_reach_both_floor_listeners_without_extra_timed_hit()->Bool {
+    let a=m.Body{..m.rigid("a",r.point(5f64,2f64,0f64),[part()]),velocity:r.point(0f64,-10f64,0f64)};
+    let b=m.Body{..a,id:"b",root:"b",entity:"b",mass:2f64,position:r.point(0f64,2f64,0f64)};
+    let q=m.sweep(plan([b,a],m.Options{..m.options(),floor:true}),0.25f64,10);
+    let flags=q.pushes.map(fn(p)=>p.ground && p.a==p.root && p.b=="" && p.partA==0 && p.partB== -1 &&
+        p.normal==r.point(0f64,-1f64,0f64) && p.speed==10f64);
+    return length(q.impacts)==1 && q.impacts.at_or(0,hit()).a=="a" && flags==[true,true] &&
+        q.pushes.map(fn(p)=>p.a)==["a","b"] && q.pushes.map(fn(p)=>p.impulse)==[10f64,20f64] &&
+        length(m.clearPushes(q).pushes)==0;
+}

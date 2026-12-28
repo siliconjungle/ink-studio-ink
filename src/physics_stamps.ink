@@ -47,12 +47,23 @@ pub fn defaults()->List<Channel> {
 fn named(defs:List<Channel>,id:String)->Channel {
     return foldl(defs,color(""),fn(d)=>fn(found)=>if d.id==id {d} else {found});
 }
+fn codeUnits(b:u32)->u32 {
+    if b<128 {return 1;}
+    if b<192 {return 0;}
+    return if b>=240 {2} else {1};
+}
+fn units(s:String)->u32 {
+    return repeat_until(string_byte_len(s),0,fn(n)=>n>200,fn(i)=>fn(n)=>n+codeUnits(byte(s,i)));
+}
+fn validName(name:String)->Bool {
+    return name!="" && name!="__proto__" && name!="constructor" && name!="prototype" && units(name)<=200;
+}
 fn validChannel(d:Channel)->Bool {
     let name=d.id;
-    if name=="" || name=="__proto__" || name=="constructor" || name=="prototype" || string_byte_len(name)>200 {return false;}
+    if !validName(name) {return false;}
     if d.color {return d==color(d.id);}
     return is_finite(d.lo) && is_finite(d.hi) && is_finite(d.start) && d.start>=d.lo &&
-        d.start<=d.hi && string_byte_len(d.units)<=64;
+        d.start<=d.hi && units(d.units)<=64;
 }
 // KIT.procedural.surfaceState.channels
 pub fn channels(extra:List<Channel>)->Result<List<Channel>,String> {
@@ -285,4 +296,130 @@ pub fn shade(rgb:r.Point,s:Sample,light:f64)->r.Point {
     return r.point(service.stain(rgb.x,ink.color.x,light,ink.coverage,wear,heat,grime,scar,wet,0),
         service.stain(rgb.y,ink.color.y,light,ink.coverage,wear,heat,grime,scar,wet,1),
         service.stain(rgb.z,ink.color.z,light,ink.coverage,wear,heat,grime,scar,wet,2));
+}
+
+pub fn editBounds(padding:Option<UV>)->Result<Rect,String> {
+    let p=padding.fold(fn(v)=>v,fn(u)=>uv(0f64,0f64));
+    if !isUv(p) || p.u>=0.5f64 || p.v>=0.5f64 {return Err("Invalid rest chart padding");}
+    return Ok(rect(p,uv(1f64-p.u,1f64-p.v)));
+}
+
+record Corner {chart:String,uv:UV,}
+pub fn corresponding(rows:List<Corner>,weights:List<f64>)->Result<Option<Corner>,String> {
+    if length(rows)!=3 || length(weights)!=3 || g.abs(service.total(weights)-1f64)>1e-8f64 ||
+        !foldl(weights,true,fn(v)=>fn(ok)=>ok && unit(v)) {return Err("Invalid barycentric weights");}
+    let id=rows.at_or(0,Corner{chart:"",uv:uv(0f64,0f64)}).chart;
+    if !validName(id) || !foldl(rows,true,fn(q)=>fn(ok)=>ok && q.chart==id && isUv(q.uv)) {return Ok(None);}
+    let p=correspondence(rows.map(fn(q)=>q.uv),weights)?;
+    return Ok(Some(Corner{chart:id,uv:p}));
+}
+
+fn active(s:Sample)->Bool {
+    let heat=get(s,"heat");
+    return (heat.id!="" && heat.scalar!=20f64) || get(s,"paint").coverage>0f64 || get(s,"wear").scalar!=0f64 ||
+        get(s,"scar").scalar!=0f64 || get(s,"grime").scalar!=0f64 || get(s,"wetness").scalar>0f64;
+}
+fn solid(rgb:r.Point,palette:List<r.Point>)->u32 {
+    var best:u32=0;
+    var cost:f64=1e100f64;
+    var i:u32=0;
+    for p in palette {
+        let d=r.sub(rgb,p);
+        let q=0.3f64*d.x*d.x+0.55f64*d.y*d.y+0.15f64*d.z*d.z;
+        if (i>0 || length(palette)==1) && q<cost {cost=q;best=i;}
+        i=i+1;
+    }
+    return best;
+}
+// Palette entries use display bytes, while stamp paint and material albedo are normalized.
+pub fn ramp(indices:List<u32>,palette:List<r.Point>,s:Sample)->List<u32> {
+    if !active(s) {return indices;}
+    let fallback=palette.at_or(1,palette.at_or(0,r.zero()));
+    var out:Buffer<u32>=buffer([]);
+    var i:u32=0;
+    for index in indices {
+        let light=service.light(f64_from_u32(i),f64_from_u32(length(indices)));
+        out=out.push(solid(shade(palette.at_or(index,fallback),s,light),palette));
+        i=i+1;
+    }
+    return out.freeze();
+}
+record Finish {surfaceId:String,indices:List<u32>,albedo:r.Point,roughness:f64,}
+pub fn finish(indices:List<u32>,palette:List<r.Point>,albedo:r.Point,roughness:f64,s:Sample)->Finish {
+    let wet=r.sat(get(s,"wetness").scalar);
+    let rgb=if active(s) {r.scale(shade(r.scale(albedo,255f64),s,1f64),1f64/255f64)} else {albedo};
+    return Finish{surfaceId:s.chart,indices:ramp(indices,palette,s),albedo:rgb,roughness:roughness+(0.25f64-roughness)*wet};
+}
+
+// Rest charts need not be orthogonal. Padding bounds the editing area only.
+// A two-sided chart can accept a point while a front-only stamp rejects it.
+record Plane {
+    id:String,origin:r.Point,u:r.Point,v:r.Point,depth:f64,minFacing:f64,twoSided:Bool,
+    padding:Option<UV>,stamps:List<Stamp>,
+}
+record Projector {plane:Plane,axis:r.Point,uu:f64,vv:f64,cross:f64,det:f64,sampler:Sampler,}
+record Match {chart:String,uv:UV,distance:f64,facing:f64,}
+pub fn plane(id:String,origin:r.Point,u:r.Point,v:r.Point)->Plane {
+    return Plane{id:id,origin:origin,u:u,v:v,depth:0.035f64,minFacing:0.5f64,twoSided:false,padding:None,stamps:[]};
+}
+fn finiteVector(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
+pub fn restSampler(p:Plane,defs:List<Channel>)->Result<Sampler,String> {
+    return prepare(chart(p.id,uv(g.len(p.u),g.len(p.v)),defs,p.stamps));
+}
+fn projector(p:Plane,defs:List<Channel>,coordinatesOnly:Bool)->Result<Projector,String> {
+    if !validName(p.id) || !finiteVector(p.origin) || !finiteVector(p.u) || !finiteVector(p.v) ||
+        !unit(p.minFacing) || !(p.depth>0f64 && p.depth<=10000f64) {return Err("Invalid rest chart");}
+    let bounds=editBounds(p.padding)?;
+    let axis=r.cross(p.u,p.v);
+    let det=r.dot(axis,axis);
+    let uu=r.dot(p.u,p.u);
+    let vv=r.dot(p.v,p.v);
+    if det<=1e-12f64 || det<=uu*vv*1e-10f64 {return Err("Degenerate rest chart");}
+    let sampler:Result<Sampler,String>=if coordinatesOnly {Ok(Sampler{id:p.id,defs:[],layers:[]})} else {restSampler(p,defs)};
+    let prepared=sampler?;
+    return Ok(Projector{plane:p,axis:g.norm(axis,r.zero()),uu:uu,vv:vv,cross:r.dot(p.u,p.v),det:det,sampler:prepared});
+}
+pub fn projection(rows:List<Plane>,defs:List<Channel>,coordinatesOnly:Bool)->Result<List<Projector>,String> {
+    if length(rows)<1 || length(rows)>32 {return Err("Expected one to 32 rest charts");}
+    var out:List<Projector>=[];
+    for p in rows {
+        let next=projector(p,defs,coordinatesOnly);
+        let duplicate=foldl(out,false,fn(q)=>fn(old)=>old || p.id==q.plane.id);
+        if !duplicate {out=out.concat(next.fold(fn(v)=>[v],fn(e)=>[]));}
+    }
+    if length(out)!=length(rows) {return Err("Invalid or duplicate rest chart");}
+    return Ok(out);
+}
+fn unmatched()->Match {return Match{chart:"",uv:uv(0f64,0f64),distance:0f64,facing:0f64};}
+pub fn inspect(q:Projector,point:r.Point,normal:r.Point,eligible:Bool)->Match {
+    let p=q.plane;
+    let d=r.sub(point,p.origin);
+    let depth=g.abs(r.dot(d,q.axis));
+    let facing=r.dot(q.axis,normal);
+    let cosine=if p.twoSided {g.abs(facing)} else {facing};
+    if eligible && (depth>p.depth || cosine<p.minFacing || (!p.twoSided && facing<=0f64)) {return unmatched();}
+    let a=r.dot(d,p.u);
+    let b=r.dot(d,p.v);
+    let u=(q.vv*a-q.cross*b)/q.det;
+    let v=(q.uu*b-q.cross*a)/q.det;
+    if u< -1e-6f64 || v< -1e-6f64 || u>1.000001f64 || v>1.000001f64 {return unmatched();}
+    return Match{chart:p.id,uv:uv(r.sat(u),r.sat(v)),distance:depth,facing:facing};
+}
+pub fn locate(rows:List<Projector>,point:r.Point,normal:r.Point)->Match {
+    var best:Match=unmatched();
+    for q in rows {
+        let hit=inspect(q,point,normal,true);
+        if hit.chart!="" && (best.chart=="" || hit.distance<best.distance) {best=hit;}
+    }
+    return best;
+}
+pub fn projected(rows:List<Projector>,point:r.Point,normal:r.Point)->Sample {
+    let hit=locate(rows,point,normal);
+    var result:Sample=emptySample();
+    for q in rows {
+        if hit.chart==q.plane.id {
+            result=read(q.sampler,hit.uv,hit.distance,hit.facing).fold(fn(v)=>v,fn(e)=>emptySample());
+        }
+    }
+    return result;
 }

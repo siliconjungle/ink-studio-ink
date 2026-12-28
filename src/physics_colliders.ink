@@ -10,7 +10,8 @@ record Edge {a:u32,b:u32,}
 record Primitive {points:List<r.Point>,faces:List<Face>,edges:List<Edge>,radius:f64,}
 record Bounds {low:r.Point,high:r.Point,}
 record Part {index:u32,shape:Primitive,vectors:List<r.Point>,bounds:Bounds,}
-record Geometry {parts:List<Part>,bounds:Bounds,foot:u32,}
+record Bend {half:r.Point,axis:u32,offsets:List<r.Point>,position:r.Point,rotation:r.Matrix,}
+record Geometry {position:r.Point,rotation:r.Matrix,bend:Option<Bend>,id:String,material:String,parts:List<Part>,bounds:Bounds,foot:u32,}
 fn eps()->f64 {return 1e-8f64;}
 fn negative(v:r.Point)->r.Point {return r.scale(v,-1f64);}
 fn up()->r.Point {return r.point(0f64,1f64,0f64);}
@@ -215,7 +216,7 @@ fn piece(shape:Primitive,i:u32)->Part {
 }
 fn zeroBounds()->Bounds {return Bounds{low:r.zero(),high:r.zero()};}
 fn vacant()->Part {return Part{index:0,shape:empty(),vectors:[],bounds:zeroBounds()};}
-pub fn nothing()->Geometry {return Geometry{parts:[],bounds:zeroBounds(),foot:0};}
+pub fn nothing()->Geometry {return Geometry{position:r.zero(),rotation:r.identity(),bend:None,id:"",material:"",parts:[],bounds:zeroBounds(),foot:0};}
 // Ground, cloth and impulse measurements only need the extrema of a
 // transformed member. Do not build the separating axes for those queries.
 record Envelope {bounds:Bounds,foot:u32,}
@@ -238,7 +239,7 @@ pub fn geometry(shapes:List<Primitive>,position:r.Point,rotation:r.Matrix)->Geom
     let first=parts.at_or(0,vacant());
     let full=foldl(parts,first.bounds,fn(p)=>fn(total)=>merge(total,p.bounds));
     let lowest=foldl(parts,first,fn(p)=>fn(q)=>if p.bounds.low.y<q.bounds.low.y {p} else {q});
-    return Geometry{parts:parts,bounds:full,foot:lowest.index};
+    return Geometry{position:position,rotation:rotation,bend:None,id:"",material:"",parts:parts,bounds:full,foot:lowest.index};
 }
 pub fn shifted(b:Bounds,d:r.Point)->Bounds {return Bounds{low:r.add(b.low,d),high:r.add(b.high,d)};}
 pub fn stretched(b:Bounds,d:r.Point)->Bounds {return merge(b,shifted(b,d));}
@@ -361,10 +362,28 @@ fn partDistance(part:Part,point:r.Point,fast:Bool)->f64 {
     return sqrt(best);
 }
 // KIT.world.colliders.distance
+// Rest distance avoids internal segment caps. Outside, the precise query
+// still measures the closest point of the deformed surface.
+pub fn unbend(b:Bend,p:r.Point)->r.Point {
+    let u=r.sat(0.5f64+0.5f64*c.dim(p,b.axis)/c.dim(b.half,b.axis))*f64_from_u32(length(b.offsets)-1);
+    let i=u32_from_f64(floor(u)).fold(fn(k)=>k,fn(e)=>0);
+    let a=at(b.offsets,i);
+    return r.sub(p,g.mad(a,r.sub(at(b.offsets,i+1),a),u-floor(u)));
+}
+fn restGap(b:Bend,p:r.Point)->f64 {
+    return c.box_distance(unbend(b,r.apply(r.transpose(b.rotation),r.sub(p,b.position))),b.half);
+}
 pub fn distance(shape:Geometry,p:r.Point,fast:Bool)->f64 {
+    if shape.bend!=None {
+        let d=shape.bend.fold(fn(b)=>restGap(b,p),fn(e)=>1e280f64);
+        if d<=0f64 || fast {return d;}
+    }
     return foldl(shape.parts,1e280f64,fn(part)=>fn(best)=>r.min(best,partDistance(part,p,fast)));
 }
-record Entry {part:u32,ray:c.Ray,}
+pub fn identified(id:String,material:String,shapes:List<Primitive>,position:r.Point,rotation:r.Matrix)->Geometry {
+    return Geometry{..geometry(shapes,position,rotation),id:id,material:material};
+}
+record Entry {id:String,material:String,part:u32,ray:c.Ray,}
 fn ordered(hits:List<Entry>,q:Entry)->List<Entry> {
     let i:u32=repeat_until(length(hits),0,fn(k)=>hits.at_or(k,q).ray.t>q.ray.t,fn(k)=>fn(v)=>v+1);
     return hits.take(i).concat([q]).concat(hits.drop(i));
@@ -383,7 +402,7 @@ pub fn ray(shape:Geometry,from:r.Point,axis:r.Point,span:f64)->List<Entry> {
     for part in shape.parts {
         let hit=cast(part,from,axis,span);
         if hit.hit && r.dot(hit.normal,axis)< -eps() && !buried(shape,part.index,hit.point) {
-            result=ordered(result,Entry{part:part.index,ray:hit});
+            result=ordered(result,Entry{id:shape.id,material:shape.material,part:part.index,ray:hit});
         }
     }
     return result;
@@ -391,4 +410,117 @@ pub fn ray(shape:Geometry,from:r.Point,axis:r.Point,span:f64)->List<Entry> {
 // KIT.world.colliders.columns
 pub fn columns(shape:Geometry,x:f64,z:f64,low:f64,high:f64)->List<Entry> {
     return ray(shape,r.point(x,high,z),negative(up()),high-low);
+}
+
+fn bentPoint(b:Bend,p:r.Point,i:u32)->r.Point {
+    let j=if c.dim(p,b.axis)>0f64 {i+1} else {i};
+    let v=(2f64*f64_from_u32(j)/f64_from_u32(length(b.offsets)-1)-1f64)*c.dim(b.half,b.axis);
+    let q=if b.axis==0 {r.point(v,p.y,p.z)} else {if b.axis==1 {r.point(p.x,v,p.z)} else {r.point(p.x,p.y,v)}};
+    return r.add(q,at(b.offsets,j));
+}
+fn bentFace(points:List<r.Point>,f:Face)->Face {
+    let n=facet(points,f.nodes).normal;
+    return face(f.nodes,if r.dot(n,f.normal)<0f64 {negative(n)} else {n});
+}
+fn section(b:Bend,base:Primitive,i:u32)->Primitive {
+    let points=base.points.map(fn(p)=>bentPoint(b,p,i));
+    return Primitive{..base,points:points,faces:base.faces.map(fn(f)=>bentFace(points,f))};
+}
+pub fn beam(id:String,material:String,b:Bend)->Result<Geometry,String> {
+    if b.axis>2 || length(b.offsets)<2 || !(b.half.x>0f64 && b.half.y>0f64 && b.half.z>0f64) {
+        return Err("Invalid bent box sections");
+    }
+    let base=box(b.half);
+    let parts=b.offsets.take(length(b.offsets)-1).map_indexed(fn(i)=>fn(p)=>section(b,base,i));
+    return Ok(Geometry{..identified(id,material,parts,b.position,b.rotation),bend:Some(b)});
+}
+
+// Recover the painted face normal from the slope of the current segment.
+pub fn restNormal(b:Bend,p:r.Point,n:r.Point)->r.Point {
+    let extent=c.dim(b.half,b.axis);
+    let count=f64_from_u32(length(b.offsets)-1);
+    let span=2f64*extent/count;
+    let u=r.min(count-1f64,r.max(0f64,floor((c.dim(p,b.axis)+extent)/span)));
+    let i=g.unsigned(u);
+    let slope=r.dot(n,r.sub(at(b.offsets,i+1),at(b.offsets,i)))/span;
+    let direction=if b.axis==0 {right()} else {if b.axis==1 {up()} else {front()}};
+    return g.mad(n,direction,slope);
+}
+
+// pu40 sweepTurn. Bound the travel by the furthest participating vertex.
+// A yaw can slide over a supporting surface. Tilting can hit it.
+record TurnPair {left:Part,against:List<Part>,radius:f64,}
+fn turnReach(p:r.Point,pivot:r.Point,upright:Bool)->f64 {
+    let d=r.sub(p,pivot);
+    return if upright {g.len(r.point(d.x,0f64,d.z))} else {g.len(d)};
+}
+fn turnCandidate(l:Part,h:Part,path:Bounds,d:r.Point,upright:Bool)->Bool {
+    let b=h.bounds;
+    if upright && (l.bounds.low.y+r.min(0f64,d.y)>=b.high.y-eps() ||
+        l.bounds.high.y+r.max(0f64,d.y)<=b.low.y+eps()) {return false;}
+    if !upright && (path.low.y>b.high.y || path.high.y<b.low.y) {return false;}
+    return path.low.x<=b.high.x && path.low.z<=b.high.z && path.high.x>=b.low.x && path.high.z>=b.low.z;
+}
+fn turnPair(p:Part,pivot:r.Point,b:Geometry,d:r.Point,upright:Bool)->TurnPair {
+    let radius=p.shape.radius+foldl(p.shape.points,0f64,fn(v)=>fn(old)=>r.max(old,turnReach(v,pivot,upright)));
+    let extent=r.point(radius,radius,radius);
+    let path=stretched(Bounds{low:r.sub(pivot,extent),high:r.add(pivot,extent)},d);
+    let rows=b.parts.filter(fn(h)=>turnCandidate(p,h,path,d,upright));
+    return TurnPair{left:p,against:rows,radius:radius};
+}
+fn leastGap(l:Part,h:Part,best:Contact)->Contact {
+    let q=separation(l,h,r.zero());
+    if best.hit && best.gap<=q.gap {return best;}
+    return Contact{hit:true,a:l.index,b:h.index,time:0f64,gap:q.gap,normal:q.normal,limited:false};
+}
+fn turned(pair:TurnPair,offset:r.Point,rot:r.Matrix,initial:Bool,best:Contact)->Contact {
+    let l=if initial {pair.left} else {piece(transform(pair.left.shape,offset,rot),pair.left.index)};
+    return foldl(pair.against,best,fn(h)=>fn(old)=>leastGap(l,h,old));
+}
+fn sweepTurn(a:Geometry,b:Geometry,d:r.Point,axis:r.Point,angle:f64,upright:Bool)->Contact {
+    let pairs=a.parts.map(fn(p)=>turnPair(p,a.position,b,d,upright)).filter(fn(p)=>length(p.against)>0);
+    if length(pairs)==0 {return missing();}
+    let reach=foldl(pairs,0f64,fn(p)=>fn(old)=>r.max(old,p.radius));
+    let travel=g.len(d)+reach*g.abs(angle);
+    var t:f64=0f64;
+    var k:u32=0;
+    var result:Contact=missing();
+    while t<1f64 && !result.hit limit 64 {
+        let rot=g.rot(axis,angle*t);
+        let offset=r.sub(g.mad(a.position,d,t),r.apply(rot,a.position));
+        let first=t==0f64;
+        let q=foldl(pairs,missing(),fn(p)=>fn(old)=>turned(p,offset,rot,first,old));
+        if q.gap<=eps() || k==63 {result=Contact{..q,time:t,limited:q.gap>eps()};}
+        else {t=if travel>0f64 {t+q.gap/travel} else {1f64};}
+        k=k+1;
+    }
+    return result;
+}
+pub fn sweepYaw(a:Geometry,b:Geometry,d:r.Point,angle:f64)->Contact {
+    return sweepTurn(a,b,d,up(),angle,true);
+}
+pub fn sweepRotation(a:Geometry,b:Geometry,d:r.Point,target:r.Matrix)->Contact {
+    let q=g.axisAngle(r.multiply(target,r.transpose(a.rotation)));
+    if q.angle==0f64 {return sweep(a,b,d,true);}
+    return sweepTurn(a,b,d,q.axis,q.angle,turnReach(q.axis,r.zero(),true)<eps());
+}
+
+// Authored colliders retain bounds on source dimensions. The unchecked
+// primitives above also serve internal geometry with already posed vertices.
+record Local {parts:List<Primitive>,half:r.Point,}
+pub fn localBox(size:r.Point,center:r.Point,turn:f64)->Result<Primitive,String> {
+    if !bounded(center) || !bounded(size) || !is_finite(turn) ||
+        size.x<0.005f64 || size.y<0.005f64 || size.z<0.005f64 {return Err("Invalid box collider");}
+    return Ok(offsetBox(size,center,turn));
+}
+pub fn localCapsule(a:r.Point,b:r.Point,radius:f64,flat:Bool)->Result<Primitive,String> {
+    if flat {return flatCapsule(a,b,radius);}
+    if !bounded(a) || !bounded(b) || !(radius>=0.005f64 && radius<=10000f64) {return Err("Invalid capsule collider");}
+    return Ok(capsule(a,b,radius));
+}
+pub fn local(rows:List<Result<Primitive,String>>)->Result<Local,String> {
+    if length(rows)==0 || length(rows)>12 {return Err("Invalid bounded collider compound");}
+    let parts=rows.map(fn(row)=>row.fold(fn(p)=>p,fn(e)=>empty()));
+    if !foldl(parts,true,fn(p)=>fn(ok)=>ok && length(p.points)>0) {return Err("Invalid collider part");}
+    return Ok(Local{parts:parts,half:half(parts)});
 }

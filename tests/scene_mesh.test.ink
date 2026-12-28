@@ -1,5 +1,6 @@
 module Studio.SceneMeshTests;
 import "../src/scene_mesh.ink" as m;
+import "../src/geometry_mesh.ink" as geo;
 import "../src/portscene_core.ink" as graph;
 import "../src/rig.ink" as r;
 import "../src/geometry_spatial.ink" as s;
@@ -112,3 +113,36 @@ fn editBox()->Result<Bool,String> {
         hash(changed.value.tri)==1045596611 && changed.value.pos==a.pos && changed.value.tmat==a.tmat);
 }
 fn test_random_and_explicit_index_edits()->Bool {return editBox()==Ok(true);}
+
+// kb-mesh.js at ee23e527. Vertex storage rounds both before and after
+// centering. Attachments rotate in double precision about that same box.
+fn test_fit_named_socket_and_attributes()->Bool {
+    let raw=m.make([1f64,2f64,3f64,4f64,3f64,7f64,0f64,-2f64,5f64],[0,1,2],[0.1f64,0f64,0f64],[65539],[]);
+    let socket=m.Socket{id:"a",p:r.point(2f64,3f64,4f64),dir:r.point(0f64,1f64,0f64)};
+    let result=m.fit(raw,[socket],r.point(1f64,2f64,3f64),0.7f64,true,6f64,false);
+    let a=result.sockets.at_or(0,socket);
+    let mesh=result.mesh;
+    let info=m.info(mesh);
+    return a.id=="a" && a.p.x>0.2638215476f64 && a.p.x<0.2638215478f64 &&
+        a.dir.x< -0.6442176872f64 && a.dir.x> -0.6442176873f64 && mesh.tmat==[3] &&
+        mesh.vcol==[0.10000000149011612f64,0f64,0f64] && info.mats==["default"] &&
+        mesh.pos==[0.15075519680976868f64,0.12531691789627075f64,2.5284745693206787f64,
+            1.6976581811904907f64,3.874683141708374f64,0f64,1.8492448329925537f64,2f64,6f64] &&
+        info.tris==1 && info.verts==3 && info.open==1f64 &&
+        info.lo==r.point(0.15075519680976868f64,0.12531691789627075f64,0f64) &&
+        info.hi==r.point(1.8492448329925537f64,3.874683141708374f64,6f64);
+}
+fn test_info_nonmanifold_and_empty()->Bool {
+    let empty=m.info(m.make([],[],[],[],[]));
+    let mesh=m.make([0f64,0f64,0f64,1f64,0f64,0f64,0f64,1f64,0f64],[0,1,2,0,1,2,0,1,2],[],[],[]);
+    return empty.open==1f64 && empty.lo.x==1e9f64 && empty.hi.y== -1e9f64 &&
+        mesh.tmat==[0,0,0] && m.info(mesh).open==1f64 && m.info(m.Mesh{..mesh,tri:mesh.tri.take(6)}).open==0f64;
+}
+fn test_gltf_override_and_composition()->Bool {
+    let a=m.NodeTransform{matrix:None,translation:Some(r.point(1f64,2f64,3f64)),rotation:Some([0f64,1f64,0f64,0f64]),
+        scale:Some(r.point(2f64,3f64,4f64))};
+    let b=m.NodeTransform{..a,matrix:Some(m.nodeMatrix(a)),translation:Some(r.point(10f64,20f64,30f64))};
+    let c=m.NodeTransform{matrix:None,translation:Some(r.point(3f64,2f64,1f64)),rotation:None,scale:None};
+    return geo.mat4(m.nodeMatrix(b),m.nodeMatrix(c))==[-2f64,0f64,0f64,0f64,0f64,3f64,0f64,0f64,
+        0f64,0f64,-4f64,0f64,-5f64,8f64,-1f64,1f64];
+}

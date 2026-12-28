@@ -172,3 +172,30 @@ fn test_actuator_field_and_projector_share_the_velocity_recovery()->Bool {
         third.motion.positions.at_or(1,r.zero())==r.point(0.09343456476926804f64,0.38780131936073303f64,0.11419252306222916f64) &&
         third.motion.velocities.at_or(1,r.zero())==r.point(-2.57277774810791f64,-3.14176082611084f64,-0.19893109798431396f64);
 }
+
+fn waterline(v:r.Point)->f64 {return v.y-0.5f64;}
+fn test_contact_hit_without_projection_and_invalid_distance()->Bool {
+    let up=r.point(0f64,1f64,0f64);
+    let q=r.point(0.4f64,0.62f64,0f64);
+    let near=p.fieldHit(q,0.1f64,0.03f64,up,waterline);
+    let miss=p.projectContact(q,r.zero(),0.1f64,0.03f64,0.25f64,up,waterline);
+    let hit=p.projectContact(r.point(0.4f64,0.4f64,0f64),r.zero(),0.1f64,0.03f64,0.25f64,up,waterline);
+    let bad=p.fieldHit(q,0.1f64,0.03f64,up,fn(v)=>f64_from_bits(18442240474082181120));
+    return near.fold(fn(v)=>v.fold(fn(h)=>h.point.y==0.5f64,fn(u)=>false),fn(e)=>false) &&
+        miss.fold(fn(v)=>v==None,fn(e)=>false) && bad.fold(fn(v)=>false,fn(e)=>true) &&
+        hit.fold(fn(v)=>v.fold(fn(x)=>g.dist(x,r.point(0.3f64,0.6f64,0f64))<1e-12f64,fn(u)=>false),fn(e)=>false);
+}
+fn blowing(s:p.Simulation)->p.Simulation {
+    return p.stepWind(s,0.02f64,0.5f64,p.idle(),fn(v,t)=>r.point(v.x+t,0f64,0f64));
+}
+fn test_spatial_wind_resamples_point_position_and_substep_time()->Bool {
+    let node=p.Point{..p.point(r.point(1f64,0f64,0f64),1f64,0f64),drag:3f64};
+    let options=p.Options{..p.defaults(),gravity:r.zero(),damp:0f64,substeps:2};
+    let s=p.sim(p.Net{..p.empty(),points:[node]},options);
+    let q=blowing(s);
+    return q.motion.positions.at_or(0,r.zero()).x==1.0013307332992554f64;
+}
+fn test_flow_adapter_clears_unwritten_components()->Bool {
+    let wind=p.fromFlow(r.point(1f64,2f64,3f64),4f64,fn(a,b,c,t,out)=>r.point(out.x,out.y,a+b+c+t));
+    return wind==r.point(0f64,0f64,10f64);
+}

@@ -128,9 +128,9 @@ KIT.ecology.bind partial portsky_ecology.shade,portsky_ecology.revisions -
 KIT.ecology.atlasUpdates partial portsky_ecology.revisions,portsky_ecology.revision -
 
 # Resolved typed frames support external band/ramp/field samplers and celestial poses.
-# Full-profile transitions only. Named sequences and sparse channel schedules remain open.
+# Sparse schedules, overrides and gain/tint bindings. Full provenance reports and palette program compilation remain external.
 KIT.skyEnvironment.airTransmission implemented portsky_core.transmission,portsky_raised.airTransmission sky_environment.test_aerial_override_and_transmission
-KIT.skyEnvironment.compile partial sky_environment.compile,sky_environment.sample,sky_environment.frame sky_environment.test_interrupted_weather_capture_and_seek,sky_environment.test_weather_profile_linear_light_and_wrap
+KIT.skyEnvironment.compile partial sky_environment.compile,sky_environment.sample,sky_environment.frame,sky_schedule.compile,sky_schedule.sample,sky_schedule.interrupt,sky_schedule.withTransitions,sky_schedule.bind,sky_schedule.boundFrame sky_schedule.test_overlapping_tracks_sparse_interrupt_and_hold,sky_schedule.test_track_override_changes_capture,sky_schedule.test_transition_replacement_preserves_old_timeline,sky_schedule.test_scheduled_splat_tint_gain_and_removal,sky_environment.test_interrupted_weather_capture_and_seek,sky_environment.test_weather_profile_linear_light_and_wrap
 KIT.skyEnvironment.aerial implemented sky_environment.aerial sky_environment.test_aerial_override_and_transmission
 KIT.skyEnvironment.scattering implemented sky_environment.scattering,sky_environment.scatteringWith sky_environment.test_scattering_below_horizon,sky_environment.test_meadow_disk_and_scattered_glow,sky_environment.test_unpainted_band_preserves_scattering
 KIT.skyEnvironment.shade implemented sky_environment.shade,sky_environment.shadeWith sky_environment.test_meadow_disk_and_scattered_glow,sky_environment.test_reflection_keeps_ramp_and_splat,sky_environment.test_replacement_sun_horizon_and_eclipse,sky_environment.test_unpainted_band_preserves_scattering
@@ -146,16 +146,20 @@ KIT.weather.lightning implemented weather_lightning.compile,weather_lightning.ev
 KIT.weather.exposure partial portsky_core.zone,portsky_core.clip,portsky_core.quadrature -
 KIT.weather.tracks.compile partial portsky_weather.rising,portsky_weather.between,portsky_weather.select -
 
-# Mirror matrix rows, detail taps and input guards are individually callable.
-KIT.reflection.reflectedView partial portlens_optics.mirror -
-KIT.reflection.captureView partial portlens_optics.distance,portlens_optics.mirror -
-KIT.reflection.plane partial portlens_optics.normal -
-KIT.reflection.probe partial portlens_optics.inside -
-KIT.reflection.detail.prepare partial portlens_optics.distinct -
-KIT.reflection.detail.axis partial portlens_optics.cross,portlens_optics.normal,portlens_optics.rotate -
-KIT.reflection.detail.weight partial portlens_optics.weight -
-KIT.reflection.detail.streak partial portlens_optics.taps -
-KIT.reflection.detail.planar partial portlens_optics.weight,portlens_optics.mix,portlens_optics.spread,portlens_optics.tap -
-KIT.reflection.proxy.keep partial portlens_optics.keep -
-KIT.reflection.proxy.planarWeight partial portlens_optics.keep -
-KIT.reflection.proxy.reflected partial portlens_optics.dot,portlens_optics.reflect -
+# Typed planes carry tags but no host selection callback. Material edits merge
+# reflection layer options without normalizing arbitrary sibling LUTs or stacks.
+KIT.reflection.reflectedView implemented field_reflection.reflectedView field_reflection.test_oblique_plane_and_bias
+KIT.reflection.captureView implemented field_reflection.captureView field_reflection.test_oblique_plane_and_bias
+KIT.reflection.plane partial field_reflection.plane field_reflection.test_oblique_plane_and_bias
+KIT.reflection.probe implemented field_reflection.probe field_reflection.test_box_probe_face_and_falloff
+KIT.reflection.material partial field_reflection_material.material field_reflection_material.test_palette_array_material,field_reflection_material.test_mirror_and_probe_layer_merge
+KIT.reflection.localMaterial partial field_reflection_material.localMaterial field_reflection_material.test_mirror_and_probe_layer_merge
+KIT.reflection.detail.prepare implemented field_reflection.detail,field_reflection.prepare field_reflection.test_detail_axis_and_limits
+KIT.reflection.detail.axis implemented field_reflection.axis field_reflection.test_detail_axis_and_limits
+KIT.reflection.detail.weight implemented field_reflection.weight field_reflection.test_detail_axis_and_limits
+KIT.reflection.detail.streak implemented field_reflection.streak field_reflection.test_planar_filter_order
+KIT.reflection.detail.planar implemented field_reflection.planar field_reflection.test_planar_filter_order
+KIT.reflection.proxy.prepare implemented field_reflection.proxy,field_reflection.prepareProxy field_reflection.test_proxy_blend_and_ray
+KIT.reflection.proxy.keep implemented field_reflection.keep field_reflection.test_proxy_blend_and_ray
+KIT.reflection.proxy.planarWeight implemented field_reflection.planarWeight field_reflection.test_proxy_blend_and_ray
+KIT.reflection.proxy.reflected implemented field_reflection.reflected field_reflection.test_proxy_blend_and_ray

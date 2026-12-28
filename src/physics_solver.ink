@@ -317,18 +317,34 @@ fn nearby(s:Simulation,distances:List<f64>)->Simulation {
     }
     return Simulation{..s,age:0,near:near.freeze()};
 }
-fn gradient(p:r.Point,e:f64,sdf:fn(r.Point)->f64)->r.Point {
+// A nearby hit may be useful to the caller without requiring projection.
+// Positive infinity is the empty field. NaN and negative infinity are errors.
+fn stencil(p:r.Point,e:f64)->List<r.Point> {
     let a=r.point(e,0f64,0f64);
     let b=r.point(0f64,e,0f64);
     let c=r.point(0f64,0f64,e);
-    return r.point(sdf(r.add(p,a))-sdf(r.sub(p,a)),sdf(r.add(p,b))-sdf(r.sub(p,b)),sdf(r.add(p,c))-sdf(r.sub(p,c)));
+    return [r.add(p,a),r.sub(p,a),r.add(p,b),r.sub(p,b),r.add(p,c),r.sub(p,c)];
 }
-// KIT.xpbd.contactField
-pub fn contactField(p:r.Point,radius:f64,tolerance:f64,fallback:r.Point,sdf:fn(r.Point)->f64)->Option<xp.Contact> {
+fn signed(d:f64)->Bool {return is_finite(d) || d>0f64;}
+pub fn fieldHit(p:r.Point,radius:f64,tolerance:f64,fallback:r.Point,sdf:fn(r.Point)->f64)->Result<Option<xp.Contact>,String> {
     let d=sdf(p);
-    if d>radius+tolerance {return None;}
-    let diff=gradient(p,r.max(0.0001f64,radius*0.01f64),sdf);
-    return Some(xp.hit(p,d,diff,fallback));
+    if !signed(d) {return Err("Contact field must return a signed distance");}
+    if d>radius+tolerance {return Ok(None);}
+    let values=stencil(p,r.max(0.0001f64,radius*0.01f64)).map(sdf);
+    if !foldl(values,true,fn(v)=>fn(ok)=>ok && signed(v)) {return Err("Invalid gradient distance");}
+    let gradient=r.point(slope(values,0),slope(values,2),slope(values,4));
+    return Ok(Some(xp.hit(p,d,gradient,fallback)));
+}
+pub fn contactField(p:r.Point,radius:f64,tolerance:f64,fallback:r.Point,sdf:fn(r.Point)->f64)->Option<xp.Contact> {
+    return fieldHit(p,radius,tolerance,fallback,sdf).fold(fn(v)=>v,fn(e)=>None);
+}
+pub fn projectContact(p:r.Point,previous:r.Point,radius:f64,tolerance:f64,friction:f64,fallback:r.Point,
+    sdf:fn(r.Point)->f64)->Result<Option<r.Point>,String> {
+    let hit=fieldHit(p,radius,tolerance,fallback,sdf)?;
+    let q:Option<r.Point>=hit.fold(fn(h)=>if h.distance<radius {
+        Some(xp.project(p,previous,h.normal,radius-h.distance,friction))
+    } else {None},fn(u)=>None);
+    return Ok(q);
 }
 pub fn contact(p:r.Point,previous:r.Point,radius:f64,friction:f64,fallback:r.Point,sdf:fn(r.Point)->f64)->r.Point {
     let hit=contactField(p,radius,0f64,fallback,sdf);
@@ -471,3 +487,37 @@ pub fn stepField(s:Simulation,seconds:f64,time:f64,d:Drive,sdf:fn(r.Point)->f64)
     };
 }
 fn resolved(moved:Simulation,h:f64)->Simulation {return finish(moved,moved.motion.positions,h);}
+
+// Spatial wind is evaluated at each current face center or dragged point,
+// after moving the pins. As in stepFieldWith, recover velocity only once.
+record WindSite {at:r.Point,active:Bool,}
+record WindSites {probes:List<WindSite>,faces:u32,}
+fn windSites(s:Simulation)->WindSites {
+    let x=s.motion.positions;
+    let flags=s.motion.broken;
+    let faces=s.net.faces.map(fn(f)=>WindSite{at:center(x,f),active:!guarded(f.guards,flags)});
+    let points=s.net.points.map_indexed(fn(i)=>fn(p)=>WindSite{at:x.at_or(i,p.rest),active:p.weight!=0f64 && p.drag!=0f64});
+    return WindSites{probes:faces.concat(points),faces:length(faces)};
+}
+fn completeWind(s:Simulation,h:xp.Step,d:Drive,sites:WindSites,values:List<r.Point>)->Simulation {
+    let air=Air{faces:values.take(sites.faces),points:values.drop(sites.faces)};
+    return resolved(predict(s,h,d,air),h.h);
+}
+pub fn stepWind(s:Simulation,seconds:f64,time:f64,d:Drive,wind:fn(r.Point,f64)->r.Point)->Simulation {
+    if seconds<=0f64 {return s;}
+    let h=xp.timestep(seconds,s.options.substeps,s.options.fixed,s.options.damp);
+    var q:Simulation=start(s,d,h.h);
+    for t in times(h,time,s.options.substeps) {
+        let a=driven(q,d,h.h);
+        let sites=windSites(a);
+        let values=sites.probes.map(fn(p)=>if p.active {wind(p.at,t)} else {r.zero()});
+        q=completeWind(a,h,d,sites,values);
+    }
+    return q;
+}
+
+// ku-motion.fromFlow clears the output vector between calls. Ink fields
+// return that vector by value, including when they fill only one component.
+pub fn fromFlow(p:r.Point,time:f64,flow:fn(f64,f64,f64,f64,r.Point)->r.Point)->r.Point {
+    return flow(p.x,p.y,p.z,time,r.zero());
+}
