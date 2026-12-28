@@ -1,5 +1,7 @@
 module Studio.SceneMeshesTests;
 import "../src/scene_meshes.ink" as s;
+import "../src/scene_mesh_query.ink" as q;
+import "../src/scene_layers.ink" as layers;
 import "../src/scene_mesh.ink" as mesh;
 import "../src/sprite_surface.ink" as sprite;
 import "../src/portmesh_core.ink" as core;
@@ -21,9 +23,9 @@ fn draw()->Result<Bool,String> {
     let m=s.create(fixture())?;
     let a=s.layer(m).surface;
     let p=s.trianglePigment(m,0)?;
-    let q=s.trianglePigment(m,1)?;
+    let other=s.trianglePigment(m,1)?;
     return Ok(a.atlas.image.width==2 && a.atlas.image.height==3 && p.color==1518915 && p.material=="B" &&
-        q.color==4469538 && q.material=="A" && s.sourceTriangle(m,0)==Some(1) && s.sourceTriangle(m,1)==Some(0) &&
+        other.color==4469538 && other.material=="A" && s.sourceTriangle(m,0)==Some(1) && s.sourceTriangle(m,1)==Some(0) &&
         s.sourceTriangle(m,2)==None && a.vertices.map(fn(x)=>f64_from_f32(x))==[
             0f64,1f64,0f64,0.5f64,2.5f64,1f64,0f64,0f64,0.5f64,2.5f64,1f64,1f64,0f64,0.5f64,2.5f64,
             0f64,0f64,0f64,0.5f64,0.5f64,1f64,0f64,0f64,1.5f64,0.5f64,0f64,1f64,0f64,0.5f64,1.5f64]);
@@ -58,6 +60,7 @@ fn deformed()->Result<Bool,String> {
     let n=s.layer(live).cornerNormals;
     return Ok(s.revision(m)==0f64 && s.revision(live)==1f64 && s.revision(again.mesh)==2f64 &&
         live.positions==[0f64,0f64,0f64,1f64,0f64,2f64,0f64,1f64,0f64,1f64,1f64,3f64] &&
+        s.geometry(live).positions==live.positions && s.geometry(live).indices==m.indices &&
         live.positions==again.mesh.positions && s.bounds(live).max==r.point(1f64,1f64,3f64) &&
         s.bounds(m).max.z==0f64 && live.layer.surface.geometry.revision==1f64 &&
         n.take(3)==[-0.9045340418815613f64,-0.30151134729385376f64,0.30151134729385376f64] &&
@@ -149,3 +152,107 @@ fn wrapped()->Result<Bool,String> {
         retained.layer.tileWraps==[s.Range{first:3,end:6,mapping:s.Mapping{u:u,v:v}}]);
 }
 fn test_wrapped_triangle_pigment_and_region_fit()->Bool {return wrapped()==Ok(true);}
+fn limited()->Result<Bool,String> {
+    let m=s.create(fixture())?;
+    let chart=s.layoutAnchors(m,0)?;
+    let full=s.Rect{min:core.UV{x:0f64,y:0f64},max:core.UV{x:1f64,y:1f64}};
+    let clip=s.Rect{min:core.UV{x:0.25f64,y:0.25f64},max:core.UV{x:0.75f64,y:0.75f64}};
+    let opts=s.Filter{..s.unrestricted(),material:Some("B"),limit:Some(clip)};
+    let b=s.clipUV(m,chart,full,opts)?;
+    return Ok(b.uvs==[0.75f64,0.25f64,0.25f64,0.75f64,0.25f64,0.25f64] &&
+        s.clipUV(m,chart,s.Rect{..full,max:full.min},opts).fold(fn(v)=>false,fn(e)=>true));
+}
+fn test_clip_limit_preserves_brush_scale()->Bool {return limited()==Ok(true);}
+fn cutoff()->Result<Bool,String> {
+    let src=fixture().source;
+    let paint=s.Material{id:"solo",color:8405056,width:2,height:1,pixels:[3952827263,3952827264],alphaCutoff:0.5f64};
+    let m=s.create(s.input("same",mesh.Mesh{..src,tmat:[]},[paint]))?;
+    let a=s.trianglePigment(m,0)?;
+    let b=s.trianglePigment(m,1)?;
+    let rule=s.Wrap{rect:sprite.whole(2,1),u:0,v:0,repeats:core.UV{x:1f64,y:1f64},offset:core.UV{x:0f64,y:0f64}};
+    let live=s.bindTileWraps(m,[rule],[Some(0),Some(0)])?;
+    return Ok(a.color==0 && b.color==7743255 && length(live.layer.tileWraps)==1 &&
+        live.layer.tileWraps.map(fn(row)=>row.end)==[6] && live.layer.tileWraps.map(fn(row)=>row.mapping.v.scale)==[0f64]);
+}
+fn test_mask_cutoff_tint_and_coalesced_wrap()->Bool {return cutoff()==Ok(true);}
+
+// scene-meshes.js intersect, rayQuery and projector on the same two
+// source triangles. The second material packs first and draws last.
+fn ray(x:f64,y:f64)->q.Ray {
+    return q.Ray{origin:r.point(x,y,4f64),direction:r.point(0f64,0f64,-1f64),maxDistance:10f64};
+}
+fn aimed(m:s.SceneMesh)->Result<Bool,String> {
+    let stamp=q.Stamp{at:r.point(0.5f64,0.5f64,0f64),normal:r.point(0f64,0f64,1f64),up:r.point(0f64,1f64,0f64),
+        size:core.UV{x:1f64,y:1f64},depth:1f64,minFacing:0.25f64,face:Some("right")};
+    let plane=q.projector(m,stamp)?;
+    let p=r.point(0.2f64,0.2f64,0f64);
+    let hidden=q.projector(m,q.Stamp{..stamp,face:Some("left")})?;
+    return Ok(q.project(hidden,p)==None && q.project(plane,p).fold(fn(h)=>h.point==p && h.distance==1f64 &&
+        h.pigment==None && h.root==Some(s.Root{vertices:[0,1,2],weights:r.point(0.6000000000000001f64,0.2f64,0.2f64)}) &&
+        h.shadingNormal.fold(fn(v)=>v.x==0.45765238630669036f64,fn(u)=>false),fn(u)=>false));
+}
+fn picking()->Result<Bool,String> {
+    let m=s.create(s.Input{..fixture(),faces:["right","left"]})?;
+    let rig=bind(m)?;
+    let live=s.poseSkin(rig,bones(),None)?;
+    let stamp=aimed(live.mesh)?;
+    return Ok(stamp && traced(live.mesh));
+}
+fn traced(m:s.SceneMesh)->Bool {
+    return checkHit(q.trace(q.rayQuery(m),ray(0.2f64,0.2f64),fn(h)=>true));
+}
+fn checkHit(hit:Option<q.Hit>)->Bool {
+    return hit.fold(fn(h)=>h.triangle==0 && h.distance==3.6f64 && h.pigment==Some(1518915) &&
+        h.restPosition==r.point(0.2f64,0.2f64,0f64) && h.shadingNormal.fold(fn(n)=>n.x== -0.7540608642526101f64,fn(u)=>false),fn(u)=>false);
+}
+fn test_project_rest_then_pick_posed_normals()->Bool {return picking()==Ok(true);}
+fn blendMesh()->Result<s.SceneMesh,String> {
+    let rule=s.Settings{..s.defaults(),alphaMode:"blend",sidedness:"front"};
+    let b=s.Material{id:"B",width:2,height:2,pixels:[388842368,574115520,0,0],color:16777215,alphaCutoff:0.5f64};
+    let m=s.create(s.Input{..fixture(),materials:[s.solid("A",4469538),b],faces:["right","left"],settings:[None,Some(rule)]})?;
+    let wrap=s.Wrap{rect:sprite.whole(2,2),u:2,v:3,repeats:core.UV{x:2f64,y:1f64},offset:core.UV{x:0f64,y:0f64}};
+    return s.bindFaces(m,[wrap],[s.FaceRule{face:"right",rule:0}]);
+}
+fn ignoreBlend(m:s.SceneMesh,front:q.Ray,opt:q.Options)->Bool {return q.intersect(m,front,opt,fn(h)=>h.solid)==None;}
+fn blending()->Result<Bool,String> {
+    let m=blendMesh()?;
+    let opt=q.Options{..q.options(),pigment:true};
+    let front=ray(0.3f64,0.1f64);
+    let back=q.Ray{origin:r.point(0.3f64,0.1f64,-1f64),direction:r.point(0f64,0f64,1f64),maxDistance:1f64};
+    let hit=q.pick(m,front,opt);
+    let tie=q.pick(m,ray(0.5f64,0.5f64),opt);
+    return Ok(hit.fold(fn(h)=>h.alpha==0.7529411764705882f64 && !h.solid && h.pigment==Some(2242638) &&
+        h.target.material=="B" && h.triangle==0,fn(u)=>false) &&
+        tie.fold(fn(h)=>h.triangle==1 && h.target.material=="A" && h.solid && h.pigment==Some(4469538),fn(u)=>false) &&
+        q.pick(m,back,opt)==None && ignoreBlend(m,front,opt) &&
+        q.pick(m,front,q.Options{..opt,candidates:Some([1])})==None);
+}
+fn test_retained_wrap_alpha_pick_and_slot_tie()->Bool {return blending()==Ok(true);}
+fn transfer()->Result<Bool,String> {
+    let m=blendMesh()?;
+    let a=s.upload(m,7,0,None)?;
+    let n=s.pose(m,m.rest)?;
+    let b=s.upload(n,7,0,Some(a.next))?;
+    let c=s.upload(n,7,0,Some(b.next))?;
+    let l=layers.Mesh{id:"M",geometry:fixture().source,atlas:n.layer.surface.atlas};
+    let colors=layers.palette(layers.Layers{meshes:[l],surfaces:[]},0);
+    return Ok(a.replace && !b.replace && b.geometry.map(fn(w)=>w.words)==[30] && b.normals.map(fn(w)=>w.words)==[18] &&
+        length(b.pixels)==0 && length(c.geometry)==0 && length(c.normals)==0 &&
+        length(colors)==3 && foldl(colors,false,fn(color)=>fn(found)=>found||color==2242638));
+}
+fn test_atlas_byte_order_and_pose_uploads()->Bool {return transfer()==Ok(true);}
+fn proxy()->Result<Bool,String> {
+    let src=s.Geometry{positions:[0f64,0f64,0f64,1f64,0f64,0f64,0f64,1f64,0f64],indices:[0,1,2]};
+    let m=s.depthProxy("leaf","leaf",src)?;
+    let a=s.Proxy{key:5,mesh:m};
+    let def=s.Definition{enabled:true,meshes:[a],tolerance:None};
+    let result=s.proxyPlan(true,Some(def),None,[a],[])?;
+    let distinct=s.proxyPlan(true,Some(def),Some(0f64),[],[s.Proxy{..a,key:6}])?;
+    return Ok(s.geometry(m)==src && m.layer.surface.vertices.map(fn(v)=>f64_from_f32(v))==[
+        0f64,0f64,0f64,0.5f64,0.5f64,1f64,0f64,0f64,0.5f64,0.5f64,0f64,1f64,0f64,0.5f64,0.5f64] &&
+        result.fold(fn(v)=>v.tolerance==0.03f64 && length(v.meshes)==1,fn(u)=>false) &&
+        distinct.fold(fn(v)=>v.tolerance==0f64 && length(v.meshes)==2,fn(u)=>false) &&
+        s.proxyPlan(false,Some(def),Some(-1f64),[],[])==Ok(None) &&
+        s.proxyPlan(true,Some(def),Some(-1f64),[],[]).fold(fn(v)=>false,fn(e)=>true));
+}
+fn test_depth_proxy_geometry_and_retained_identity()->Bool {return proxy()==Ok(true);}

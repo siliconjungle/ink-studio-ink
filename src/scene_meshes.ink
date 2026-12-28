@@ -8,24 +8,40 @@ import "portmesh_core.ink" as core;
 import "sprite_surface.ink" as sprite;
 import "rig.ink" as r;
 import "scene_shapes.ink" as shapes;
+import "scene_layers.ink" as layersApi;
 
 // scene-meshes.js. Materials are in source slot order, regions are
 // shelf-packed in descending height order, vertices in material draw order.
-// Top-down texture words are RRGGBBAA. Empty pixels denote a solid tint.
+// Top-down source words are RRGGBBAA. The shared sprite atlas stores
+// ABGR words (RGBA bytes in memory). Empty pixels denote a solid tint.
 record Material {id:String,color:u32,width:u32,height:u32,pixels:List<u32>,alphaCutoff:f64,}
 pub fn solid(id:String,color:u32)->Material {
     return Material{id:id,color:color,width:1,height:1,pixels:[],alphaCutoff:0.5f64};
 }
+record Settings {
+    lighting:String,emissiveGain:f64,alphaMode:String,alphaCutoff:f64,
+    sidedness:String,minFilter:String,magFilter:String,
+}
+pub fn defaults()->Settings {
+    return Settings{lighting:"lit",emissiveGain:0f64,alphaMode:"mask",alphaCutoff:0.5f64,sidedness:"double",
+        minFilter:"nearest",magFilter:"nearest"};
+}
+fn filterMode(mode:String)->Bool {return mode=="nearest"||mode=="linear";}
+fn validSettings(a:Settings)->Bool {
+    return (a.lighting=="lit"||a.lighting=="unlit") && a.emissiveGain>=0f64 && a.emissiveGain<=64f64 &&
+        (a.alphaMode=="mask"||a.alphaMode=="opaque"||a.alphaMode=="blend") && unit(a.alphaCutoff) &&
+        (a.sidedness=="front"||a.sidedness=="double") && filterMode(a.minFilter) && filterMode(a.magFilter);
+}
 record Layout {set:u32,uvs:List<f64>,}
 record Input {
     id:String,objectId:String,partId:Option<String>,source:mesh.Mesh,materials:List<Material>,
-    layouts:List<Layout>,bindings:List<io.Binding>,
+    layouts:List<Layout>,bindings:List<io.Binding>,settings:List<Option<Settings>>,faces:List<String>,
 }
 pub fn input(id:String,source:mesh.Mesh,materials:List<Material>)->Input {
-    return Input{id:id,objectId:id,partId:None,source:source,materials:materials,layouts:[],bindings:[]};
+    return Input{id:id,objectId:id,partId:None,source:source,materials:materials,layouts:[],bindings:[],settings:[],faces:[]};
 }
 record Layer {surface:sprite.Mesh,cornerNormals:List<f64>,groups:List<core.DrawGroup>,regions:List<sprite.Rect>,
-    sceneMeshId:String,objectId:String,partId:Option<String>,tileWraps:List<Range>,}
+    sceneMeshId:String,objectId:String,partId:Option<String>,tileWraps:List<Range>,settings:List<Option<Settings>>,featureFaces:List<String>,}
 record SceneMesh {
     id:String,objectId:String,partId:Option<String>,vertices:u32,triangles:u32,
     rest:List<f64>,positions:List<f64>,indices:List<u32>,normals:List<f64>,
@@ -129,20 +145,25 @@ fn pack(plan:core.DrawPlan,materials:List<Material>)->Packing {
 fn rgb(word:u32)->r.Point {
     return r.point(f64_from_u32(wrapping_shr(word,16)&255),f64_from_u32(wrapping_shr(word,8)&255),f64_from_u32(word&255));
 }
-fn paint(m:Material,i:u32)->u32 {
+fn abgr(p:u32)->u32 {
+    return (p&255)*16777216+(p&65280)*256+(wrapping_shr(p,8)&65280)+wrapping_shr(p,24);
+}
+fn paint(m:Material,i:u32,rawAlpha:Bool)->u32 {
     if length(m.pixels)==0 {return m.color*256+255;}
     let p=m.pixels.at_or(i,0);
     let value=core.shadeTexel(rgb(wrapping_shr(p,8)),f64_from_u32(p&255),rgb(m.color),false,false,m.alphaCutoff);
+    if rawAlpha {return math.unsigned(value.ink)*256+(p&255);}
     return if value.visible {math.unsigned(value.ink)*256+255} else {0};
 }
-fn atlas(layout:Packing,materials:List<Material>)->sprite.Atlas {
+fn atlas(layout:Packing,materials:List<Material>,settings:List<Option<Settings>>)->sprite.Atlas {
     var pixels:Buffer<u32>=buffer_fill(layout.width*layout.height,0);
     var slot:u32=0;
     for region in layout.regions {
         let m=materials.at_or(slot,solid("",0));
+        let raw=settings.at_or(slot,None)!=None;
         for y in profile.indices(region.height) {
             for x in profile.indices(region.width) {
-                pixels=pixels.set((region.y+y)*layout.width+region.x+x,paint(m,y*region.width+x));
+                pixels=pixels.set((region.y+y)*layout.width+region.x+x,abgr(paint(m,y*region.width+x,raw)));
             }
         }
         slot=slot+1;
@@ -182,10 +203,11 @@ fn build(a:Input,pos:List<f64>,slots:List<u32>,layouts:List<Layout>,normals:List
     let ids=gather(a.source.tri,plan.draw);
     let uv=coords(layouts,resolve(a.bindings,"pigment"));
     let vertices=drawVertices(pos,uv,ids,plan,packing.regions);
-    let surface=sprite.Mesh{atlas:atlas(packing,a.materials),vertices:vertices,normalPixels:[],geometry:sprite.freshGeometry()};
+    let surface=sprite.Mesh{atlas:atlas(packing,a.materials,a.settings),vertices:vertices,normalPixels:[],geometry:sprite.freshGeometry()};
     let corners=if length(normals)==0 {normals} else {mesh.flatten(ids.map(fn(i)=>mesh.point(normals,i)))};
     let layer=Layer{surface:surface,cornerNormals:corners,groups:plan.groups,regions:packing.regions,
-        sceneMeshId:a.id,objectId:a.objectId,partId:a.partId,tileWraps:[]};
+        sceneMeshId:a.id,objectId:a.objectId,partId:a.partId,tileWraps:[],settings:a.settings,
+        featureFaces:if length(a.faces)==0 {a.faces} else {plan.draw.map(fn(f)=>a.faces.at_or(f,""))}};
     return Ok(SceneMesh{id:a.id,objectId:a.objectId,partId:a.partId,vertices:quot_or(length(pos),3,0),triangles:length(slots),
         rest:pos,positions:pos,indices:a.source.tri,normals:normals,materials:a.materials.map(fn(m)=>m.id),slots:slots,
         layouts:layouts,bindings:a.bindings,draw:plan.draw,sourceToDraw:plan.source,drawIndices:ids,layer:layer,state:core.PoseState{bounds:box(pos),revision:0f64}});
@@ -196,6 +218,11 @@ pub fn create(a:Input)->Result<SceneMesh,String> {
     let pos=positionsOf(a.source.pos,count)?;
     let n=quot_or(count,3,0);
     let slots=faces(a,n)?;
+    if length(a.faces)!=0 && length(a.faces)!=length(slots) {return Err("Expected source face names");}
+    if length(a.settings)!=0 && (length(a.settings)!=length(a.materials) ||
+        !foldl(a.settings,true,fn(rule)=>fn(ok)=>ok&&rule.fold(fn(v)=>validSettings(v),fn(u)=>true))) {
+        return Err("Invalid tileset settings");
+    }
     let layouts=charts(a,n)?;
     let normals=normalRows(a.source.normals,count)?;
     let plan=core.drawPlan(a.materials.map(fn(m)=>core.Tile{width:f64_from_u32(m.width),height:f64_from_u32(m.height),mips:false}),slots);
@@ -246,15 +273,19 @@ fn centroid(data:List<f64>,ids:List<u32>,i:u32,k:u32)->f64 {
 pub fn trianglePigment(m:SceneMesh,triangle:u32)->Result<Pigment,String> {
     if triangle>=m.triangles {return Err("Expected a triangle on the mesh");}
     let slot=m.slots.at_or(triangle,0);
-    let region=m.layer.regions.at_or(slot,sprite.whole(0,0));
     let data=coords(m.layouts,resolve(m.bindings,"pigment"));
     let u=centroid(data,m.indices,triangle*3,0);
     let v=centroid(data,m.indices,triangle*3,1);
+    return Ok(Pigment{material:m.materials.at_or(slot,""),color:layersApi.hex(texel(m,triangle,u,v))});
+}
+pub fn texel(m:SceneMesh,triangle:u32,u:f64,v:f64)->u32 {
+    let slot=m.slots.at_or(triangle,0);
+    let region=m.layer.regions.at_or(slot,sprite.whole(0,0));
     let wrap=wrapAt(m.layer.tileWraps,3*m.sourceToDraw.at_or(triangle,0));
     let x=address(core.atlas(f64_from_u32(region.x),f64_from_u32(region.width),u),wrap,false);
     let y=address(core.atlas(f64_from_u32(region.y),f64_from_u32(region.height),v),wrap,true);
     let image=m.layer.surface.atlas.image;
-    return Ok(Pigment{material:m.materials.at_or(slot,""),color:wrapping_shr(image.pixels.at_or(y*image.width+x,0),8)});
+    return image.pixels.at_or(y*image.width+x,0);
 }
 
 // Retain rest positions and charts even on repeated poses. Normals are
@@ -453,12 +484,13 @@ fn fan(poly:List<Corner>,base:u32)->List<u32> {
 record Filter {material:Option<String>,face:Option<String>,featureFaces:List<String>,limit:Option<Rect>,}
 pub fn unrestricted()->Filter {return Filter{material:None,face:None,featureFaces:[],limit:None};}
 fn scope(m:SceneMesh,filter:Filter)->Result<List<Bool>,String> {
+    let faces=if length(filter.featureFaces)==0 {m.layer.featureFaces} else {filter.featureFaces};
     let target=filter.face.fold(fn(s)=>s,fn(u)=>"");
     if target=="" && filter.face==None {return Ok(buffer_fill(m.triangles,true).freeze());}
     var active:Buffer<Bool>=buffer_fill(m.triangles,false);
     var count:u32=0;
     for i in profile.indices(m.triangles) {
-        if i<length(filter.featureFaces)&&filter.featureFaces.at_or(i,"")==target {
+        if i<length(faces)&&faces.at_or(i,"")==target {
             active=active.set(m.draw.at_or(i,0),true);
             count=count+1;
         }
@@ -567,3 +599,56 @@ fn address(p:f64,w:Option<Mapping>,y:Bool)->u32 {
     return math.unsigned(w.fold(fn(m)=>sampleAxis(p,if y {m.v} else {m.u}),fn(u)=>floor(p)));
 }
 fn sampleAxis(p:f64,a:Axis)->f64 {return core.sampleTile(p,a.start,a.size,a.scale,a.phase,f64_from_u32(a.mode));}
+
+// Multiple face names may refer to a single wrap rule. Resolve names
+// after draw sorting, preserving rule identity for adjacent ranges.
+record FaceRule {face:String,rule:u32,}
+pub fn bindFaces(m:SceneMesh,rules:List<Wrap>,byFace:List<FaceRule>)->Result<SceneMesh,String> {
+    if length(m.layer.featureFaces)!=m.triangles {return Err("Expected retained feature faces");}
+    let missing:Option<u32>=None;
+    let refs=m.layer.featureFaces.map(fn(id)=>foldl(byFace,missing,fn(pair)=>fn(prev)=>
+        if pair.face==id {Some(pair.rule)} else {prev}));
+    return bindTileWraps(m,rules,refs);
+}
+
+// The sprite transfer planner tracks vertex and corner-normal streams
+// independently. A retained mesh pose updates both at the same revision.
+pub fn upload(m:SceneMesh,surface:u64,cycle:u64,prior:Option<sprite.Resident>)->Result<sprite.Plan,String> {
+    let count=length(m.drawIndices);
+    let c=sprite.Channels{..sprite.channels(surface),cycle:cycle,normalWords:length(m.layer.cornerNormals),
+        playerCorners:count,actors:Some([sprite.Range{first:0,count:count}]),travelerRevision:revision(m)};
+    return sprite.refresh(m.layer.surface,c,prior);
+}
+
+record Geometry {positions:List<f64>,indices:List<u32>,}
+pub fn geometry(m:SceneMesh)->Geometry {return Geometry{positions:m.positions,indices:m.indices};}
+pub fn depthProxy(id:String,objectId:String,g:Geometry)->Result<SceneMesh,String> {
+    let data=mesh.source(g.positions,g.indices);
+    let count=quot_or(length(g.positions),3,0);
+    if count>750000 {return Err("Proxy exceeds vertex budget");}
+    let raw=mesh.Mesh{..data,uvs:buffer_fill(count*2,0f64).freeze()};
+    return create(Input{..input(id,raw,[solid("proxy",16777215)]),objectId:objectId});
+}
+// Keys carry the source object identity across authored, derived and
+// retained lists. Distinct assets can share an ID between those lists.
+record Proxy {key:u64,mesh:SceneMesh,}
+record Definition {enabled:Bool,meshes:List<Proxy>,tolerance:Option<f64>,}
+record Plan {meshes:List<SceneMesh>,tolerance:f64,}
+pub fn proxyPlan(enabled:Bool,definition:Option<Definition>,override:Option<f64>,derived:List<Proxy>,retained:List<Proxy>)->Result<Option<Plan>,String> {
+    if !enabled || definition.fold(fn(d)=>!d.enabled,fn(u)=>false) {return Ok(None);}
+    if definition==None&&length(derived)==0&&length(retained)==0 {return Ok(None);}
+    let def=definition.fold(fn(d)=>d,fn(u)=>Definition{enabled:true,meshes:[],tolerance:None});
+    let tolerance=override.fold(fn(v)=>v,fn(u)=>def.tolerance.fold(fn(v)=>v,fn(v)=>0.03f64));
+    if !is_finite(tolerance)||tolerance<0f64 {return Err("Invalid proxy depth tolerance");}
+    let checked=listMeshes(def.meshes.map(fn(v)=>v.mesh),true,[])?;
+    if length(checked)+length(derived)+length(retained)==0 {return Ok(None);}
+    var seen:Map<u64,Bool>=Map.empty();
+    var out:Buffer<SceneMesh>=Buffer.empty();
+    for row in def.meshes.concat(derived).concat(retained) {
+        if !seen.get_or(row.key,false) {
+            seen=seen.set(row.key,true);
+            out=out.push(row.mesh);
+        }
+    }
+    return Ok(Some(Plan{meshes:out.freeze(),tolerance:tolerance}));
+}
