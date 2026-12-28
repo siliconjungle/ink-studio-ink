@@ -1,4 +1,6 @@
 module StudioAnimationBlocking;
+import "animation_clip.ink" as clip;
+import "animation_timing.ink" as timing;
 import "animation_raised.ink" as raised;
 import "animation_events.ink" as events;
 
@@ -127,4 +129,89 @@ pub fn held(times:List<f64>,t:f64)->f64 {
     let bounds=Range{lo:0,hi:length(times)};
     let found=repeat_until(32,bounds,fn(s)=>s.lo>=s.hi,fn(i)=>fn(s)=>narrow(times,t,s));
     return if found.lo==0 {0f64} else {times.at_or(found.lo-1,0f64)};
+}
+
+// Resolve the story poses once. Each intervening key uses its own bias
+// between those same poses, regardless of other breakdowns in the span.
+record Asset {id:String,name:String,values:List<clip.Value>,}
+record Landmark {time:f64,pose:Option<String>,bias:Option<f64>,name:Option<String>,ease:String,}
+record Frame {key:Landmark,label:String,values:List<clip.Value>,}
+record Story {motion:clip.Clip,stepped:clip.Clip,markers:List<Landmark>,}
+record Hold {source:clip.Clip,stops:List<f64>,}
+pub fn storyPose(time:f64,id:String)->Landmark {
+    return Landmark{time:time,pose:Some(id),bias:None,name:None,ease:"smooth"};
+}
+pub fn breakdown(time:f64,bias:f64)->Landmark {
+    return Landmark{..storyPose(time,""),pose:None,bias:Some(bias)};
+}
+fn acceptable(v:clip.Value)->Bool {
+    let n=length(v.v);
+    return events.identifier(v.channel)&&valid(v.channel,n,n!=1)&&foldl(v.v,true,fn(x)=>fn(ok)=>ok&&is_finite(x));
+}
+fn resolve(shelf:List<Asset>,key:Landmark)->Frame {
+    let found=shelf.filter(fn(v)=>key.pose==Some(v.id));
+    let asset=found.at_or(0,Asset{id:"",name:"Breakdown",values:[]});
+    let label=key.name.fold(fn(s)=>s,fn(unit)=>asset.name);
+    let good=key.bias.fold(fn(w)=>key.pose==None&&w>=0f64&&w<=1f64,
+        fn(unit)=>length(found)==1&&events.identifier(asset.id)&&events.nonblank(asset.name));
+    let ok=good&&events.nonblank(label)&&events.easing(key.ease)&&is_finite(key.time)&&key.time>=0f64&&
+        foldl(asset.values,true,fn(v)=>fn(b)=>b&&acceptable(v));
+    return Frame{key:Landmark{..key,name:Some(label)},label:if ok {label} else {""},values:asset.values};
+}
+fn channelValue(frame:Frame,v:clip.Value)->Value {
+    let row=clip.get(frame.values,v.part,v.channel,[]);
+    let kind:u32=if length(row)==0 {0} else {if length(row)==1 {1} else {2}};
+    return Value{kind:kind,values:row};
+}
+fn compileTrack(frames:List<Frame>,segments:List<Segment>,v:clip.Value)->clip.Track {
+    let fallback=Frame{key:storyPose(0f64,""),label:"",values:[]};
+    let raw=frames.map(fn(f)=>channelValue(f,v));
+    let blank=Value{kind:0,values:[]};
+    var values:Buffer<Value>=Buffer.empty();
+    var ok:Bool=true;
+    for span in segments {
+        let a=raw.at_or(span.left,blank);
+        let b=raw.at_or(span.right,blank);
+        let w=frames.at_or(values.len(),fallback).key.bias.fold(fn(x)=>x,fn(unit)=>0f64);
+        let mix=between(v.channel,a,b,w);
+        ok=ok&&mix.valid;
+        let kind:u32=if mix.vector {2} else {1};
+        let missing=a.kind==0&&b.kind==0;
+        values=values.push(if span.left==span.right||missing {a} else {Value{kind:kind,values:mix.values}});
+    }
+    let channel=track(v.channel,values.freeze());
+    let keys=frames.map_indexed(fn(i)=>fn(f)=>timing.Key{at:f.key.time,value:channel.values.at_or(i,[]),curve:f.key.ease,bezier:[]});
+    return clip.Track{part:v.part,channel:v.channel,keys:if ok&&channel.valid {keys} else {[]}};
+}
+fn stepTrack(t:clip.Track)->clip.Track {
+    return clip.Track{..t,keys:t.keys.map(fn(k)=>timing.Key{..k,curve:"step"})};
+}
+pub fn create(shelf:List<Asset>,keys:List<Landmark>,duration:Option<f64>,fps:f64)->Result<Story,String> {
+    if length(keys)==0||!is_finite(fps)||fps<=0f64 {return Err("Invalid blocking keys or rate");}
+    let p=plan(keys.map(fn(k)=>Marker{time:k.time,pose:k.pose!=None}));
+    if !p.valid {return Err("Duplicate time or unbounded breakdown");}
+    let frames=p.markers.map(fn(s)=>resolve(shelf,keys.at_or(s.id,storyPose(0f64,""))));
+    var channels:List<clip.Value>=[];
+    var end:f64=0f64;
+    var ok:Bool=true;
+    for f in frames {
+        end=f.key.time;
+        ok=ok&&f.label!="";
+        for v in f.values {channels=clip.put(channels,v);}
+    }
+    let last=end;
+    let dur=duration.fold(fn(x)=>x,fn(unit)=>if last>0f64 {last} else {1f64});
+    if !ok||!is_finite(dur)||dur<=0f64||dur<end {return Err("Invalid pose, landmark or duration");}
+    let tracks=channels.map(fn(v)=>compileTrack(frames,p.markers,v));
+    if !foldl(tracks,true,fn(t)=>fn(b)=>b&&length(t.keys)>0) {return Err("Inconsistent channel widths");}
+    let motion=clip.Clip{..clip.clip("",dur,false,tracks),fps:fps};
+    return Ok(Story{motion:motion,stepped:clip.Clip{..motion,tracks:tracks.map(fn(t)=>stepTrack(t))},markers:frames.map(fn(f)=>f.key)});
+}
+pub fn heldClip(c:clip.Clip)->Hold {
+    var raw:Buffer<f64>=Buffer.empty();
+    for t in c.tracks {for k in t.keys {raw=raw.push(k.at);}}
+    return Hold{source:c,stops:times(raw.freeze())};
+}
+pub fn sample(h:Hold,time:f64,out:List<clip.Value>)->List<clip.Value> {
+    return clip.sampleInto(h.source,held(h.stops,time),out,true,false);
 }

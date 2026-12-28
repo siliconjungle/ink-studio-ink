@@ -1,6 +1,8 @@
 module Studio.RenderEffectRamp;
 
 import "rig.ink" as r;
+import "geometry_math.ink" as geometry;
+import "js_number.ink" as number;
 import "render_stage_curves.ink" as curves;
 import "render_color_stages.ink" as stages;
 import "surface_look.ink" as look;
@@ -90,4 +92,20 @@ pub fn response(q:Ramp,level:f64)->Response {
 pub fn shine(q:Ramp,level:f64)->Response {
     let tint=response(q,level);
     return if q.amount==None {Response{..tint,amount:level}} else {tint};
+}
+fn optional(m:List<j.Member>,p:look.Palette)->Result<Option<Ramp>,String> {
+    if look.disabled(m,"lightingRamp") {return Ok(None);}
+    let result=prepare(v.get(m,"lightingRamp"),p)?;
+    return Ok(Some(result));
+}
+// Only diffuse lighting substitutes full opacity when the authored ramp
+// omits an amount curve. Other layers keep their model response.
+fn highlight(stops:Option<Ramp>,rgb:r.Point,t:f64)->Response {
+    if stops==None {return Response{rgb:rgb,amount:t};}
+    return stops.fold(fn(path)=>shine(path,r.sat(t)),fn(e)=>Response{rgb:rgb,amount:t});
+}
+fn mix(before:r.Point,tint:Response,strength:f64,steps:f64)->r.Point {
+    let weight=r.sat(strength*tint.amount);
+    let amount=if steps>1f64 {number.round(steps*weight)/steps} else {weight};
+    return geometry.lerp(before,tint.rgb,amount);
 }

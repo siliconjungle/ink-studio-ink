@@ -13,14 +13,7 @@ import "render_stage_settings.ink" as settings;
 // Scene renderStages before optional driver expansion. A resolved asset
 // can bind multiple rules to the same input row. The standalone scene
 // path below uses a single neutral row, preserving explicit stack amounts.
-fn clause(row:json.Member)->art.Clause {
-    let name=v.text(row.value);
-    if name!="" {return art.text(row.key,name);}
-    return art.id(row.key,v.number(row.value));
-}
-fn selector(raw:json.Json)->art.Rule {
-    return art.Rule{fields:v.fields(raw).map(fn(row)=>clause(row))};
-}
+fn selector(raw:json.Json)->art.Rule {return art.selector(raw);}
 pub fn bind(raw:json.Json,binding:u32)->Result<driver.Entry,String> {
     let m=v.fields(raw);
     if !v.only(m,["stage","stack","palette","mask","order","weight","assetId","select"]) ||

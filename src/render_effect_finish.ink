@@ -130,11 +130,6 @@ fn widths(m:List<j.Member>)->Result<fx.UV,String> {
     if length(pair)!=2 || !is_finite(a) || !is_finite(b) {return Err("Expected one roughness or an along/across pair");}
     return Ok(fx.UV{u:positive(a),v:positive(b)});
 }
-fn ramp(m:List<j.Member>,p:look.Palette)->Result<Option<ramps.Ramp>,String> {
-    if look.disabled(m,"lightingRamp") {return Ok(None);}
-    let result=ramps.prepare(v.get(m,"lightingRamp"),p)?;
-    return Ok(Some(result));
-}
 fn valid(g:Gloss)->Bool {
     return supported(g.kind) && is_finite(g.sine) && is_finite(g.cosine) && is_finite(g.scale) &&
         is_finite(g.figure) && is_finite(g.shift) && is_finite(g.power) && is_finite(g.steps) && is_finite(g.directional);
@@ -142,7 +137,7 @@ fn valid(g:Gloss)->Bool {
 pub fn prepare(m:List<j.Member>,p:look.Palette,steps:f64)->Result<Gloss,String> {
     let raw=j.lookup(m,"color").fold(fn(a)=>a,fn(e)=>j.text("#ffffff"));
     let c=ramps.pigment(p,raw)?;
-    let stops=ramp(m,p)?;
+    let stops=ramps.optional(m,p)?;
     let angle=look.value(m,"rotation",0f64);
     let w=widths(m)?;
     let g=Gloss{kind:v.text(v.get(m,"type")),color:c,ramp:stops,cosine:math.cos(angle),sine:math.sin(angle),
@@ -170,13 +165,7 @@ fn level(g:Gloss,f:Face)->f64 {
     let hb=r.dot(f.half,f.side)*g.cosine-r.dot(f.half,f.tangent)*g.sine;
     return core.specularResponse(nt,ht,hb,nl,visibility,false,0f64,g.u,g.v);
 }
-fn response(g:Gloss,t:f64)->ramps.Response {
-    if g.ramp==None {return ramps.Response{rgb:g.color,amount:t};}
-    return g.ramp.fold(fn(path)=>ramps.shine(path,r.sat(t)),fn(e)=>ramps.Response{rgb:g.color,amount:t});
-}
 pub fn apply(g:Gloss,f:Face,before:r.Point,strength:f64)->r.Point {
-    let tint=response(g,level(g,f));
-    let weight=r.sat(strength*tint.amount);
-    let amount=if g.steps>1f64 {number.round(g.steps*weight)/g.steps} else {weight};
-    return geometry.lerp(before,tint.rgb,amount);
+    let tint=ramps.highlight(g.ramp,g.color,level(g,f));
+    return ramps.mix(before,tint,strength,g.steps);
 }

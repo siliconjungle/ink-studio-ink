@@ -3,7 +3,7 @@ module Studio.RenderEffectLighting;
 import "rig.ink" as r;
 import "geometry_math.ink" as geometry;
 import "js_math.ink" as math;
-import "js_number.ink" as number;
+import "render_effect_environment.ink" as env;
 import "std:json" as j;
 import "pixel_values.ink" as v;
 import "surface_look.ink" as look;
@@ -27,7 +27,7 @@ record Scene {
 record Opacity {facing:f64,grazing:f64,power:f64,}
 record Paint {rgb:r.Point,blend:String,}
 record Diffuse {ramp:ramps.Ramp,wrap:f64,shadow:Bool,steps:f64,}
-enum Kind {Ink(Paint),Light(Diffuse),}
+enum Kind {Ink(Paint),Light(Diffuse),Reflection(env.Environment),}
 record Layer {kind:Kind,strength:f64,material:Bool,}
 record Material {sun:r.Point,profile:views.Profile,opacity:Opacity,base:List<Layer>,lit:List<Layer>,}
 record Prepared {
@@ -93,7 +93,11 @@ fn kind(m:List<j.Member>,p:look.Palette,steps:f64)->Result<Kind,String> {
     let name=v.text(v.get(m,"type"));
     if name=="projected" || name=="tint" {return paint(m,p);}
     if name=="diffuse" {return diffuse(m,p,steps);}
-    return Err("Expected a projected, tint or diffuse surface layer or a supplied shader");
+    if name=="reflection" {
+        let values=env.prepare(m,p,steps)?;
+        return Ok(Kind.Reflection(values));
+    }
+    return Err("Expected a projected, tint, reflection or diffuse surface layer or a supplied shader");
 }
 // Surface order, local color roles, visibility and material/lit separation
 // are shared by the static path and by registered projected programs.
@@ -105,8 +109,9 @@ fn append(prior:List<Job>,raw:j.Json)->Result<List<Job>,String> {
     let strength=look.value(fields,"strength",1f64);
     if strength==0f64 {return Ok(prior);}
     let stage=j.lookup(fields,"stage").fold(fn(a)=>v.text(a),fn(unit)=>"lit");
-    if !is_finite(strength) || (stage!="material" && stage!="lit") {return Err("Invalid surface strength or paint stage");}
-    return Ok(prior.concat([Job{fields:fields,strength:display.clamp(strength),material:stage=="material"}]));
+    let pigment=light.paintType(v.text(v.get(fields,"type")));
+    if !is_finite(strength) || (pigment && stage!="material" && stage!="lit") {return Err("Invalid surface strength or paint stage");}
+    return Ok(prior.concat([Job{fields:fields,strength:display.clamp(strength),material:pigment && light.materialStage(stage)}]));
 }
 fn layers(fields:List<j.Member>,steps:f64)->Result<List<Job>,String> {
     let raw=v.get(fields,"layers");
@@ -186,12 +191,14 @@ fn lighting(before:r.Point,d:Diffuse,t:f64,s:Geometry)->r.Point {
     let nl=light.diffuse(r.dot(s.normal,s.sun),d.wrap);
     let level=light.shadowLevel(nl,0f64,if d.shadow {s.visibility} else {1f64});
     let lit=ramps.response(d.ramp,level);
-    let weight=display.clamp(lit.amount*t);
-    let amount=if d.steps>1f64 {number.round(weight*d.steps)/d.steps} else {weight};
-    return geometry.lerp(before,lit.rgb,amount);
+    return ramps.mix(before,lit,t,d.steps);
 }
 fn layer(before:r.Point,row:Layer,s:Geometry)->r.Point {
-    return match row.kind {Kind.Ink(p)=>tone(before,p,row.strength),Kind.Light(d)=>lighting(before,d,row.strength,s),};
+    return match row.kind {
+        Kind.Ink(p)=>tone(before,p,row.strength),
+        Kind.Light(d)=>lighting(before,d,row.strength,s),
+        Kind.Reflection(e)=>ramps.mix(before,env.reflected(e,s.normal,s.view),row.strength,e.steps),
+    };
 }
 fn applyLayers(input:r.Point,rows:List<Layer>,s:Geometry)->r.Point {
     var out:r.Point=input;

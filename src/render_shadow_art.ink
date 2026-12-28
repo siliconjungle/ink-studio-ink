@@ -3,6 +3,8 @@ module Studio.RenderShadowArt;
 import "lighting_targets.ink" as selectors;
 import "portlens_quality.ink" as quality;
 import "js_number.ink" as number;
+import "std:json" as json;
+import "pixel_values.ink" as rawValues;
 
 // KIT.shadowArt, shadow-art.js and target-selectors.js. String and numeric
 // labels are distinct even when their printed representations coincide.
@@ -15,6 +17,14 @@ record Settings {ramp:Option<List<f64>>,cast:Option<Mask>,receive:Option<Mask>,s
 
 pub fn text(key:String,name:String)->Clause {return Clause{key:key,label:Label.Text(name)};}
 pub fn id(key:String,value:f64)->Clause {return Clause{key:key,label:Label.Id(value)};}
+fn clause(row:json.Member)->Clause {
+    let name=rawValues.text(row.value);
+    if name!="" {return text(row.key,name);}
+    return id(row.key,rawValues.number(row.value));
+}
+pub fn selector(raw:json.Json)->Rule {
+    return Rule{fields:rawValues.fields(raw).map(fn(row)=>clause(row))};
+}
 pub fn mask()->Mask {return Mask{include:None,exclude:None};}
 pub fn detail(pixels:f64)->Detail {
     return Detail{belowPixels:pixels,referenceSize:1f64,strength:1f64,ramp:None};

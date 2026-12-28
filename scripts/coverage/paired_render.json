@@ -262,6 +262,24 @@
       "excerpt": "profile==Err(\"Optical thickness must be between 0.0001 and 1024\")",
       "overlap": "Both reject a material whose optical depth specifies thickness zero and report the offending thickness.",
       "residual": "The comparison is limited to the invalid slab. It does not establish the later fog or water rendering checks."
+    },
+    {
+      "id": "tests/splat-relighting.test.js:48:1",
+      "title": "moving, targeting and removing lamps changes the same baked rows and retains fine texel colors",
+      "assertion": "assert.deepEqual(data, saved)",
+      "candidate": "tests/render_relight_scene.test.ink:test_lamp_removal_moving_away_or_targeting_the_other_plate_keeps_the_original_fine_texels",
+      "excerpt": "state.world.geometry.data==a.plates().data",
+      "overlap": "Both leave the three original plate and marker geometry rows unchanged after moving, deleting and targeting the point lamp. The Ink fixture uses all 48 Float32 words emitted by the original builder.",
+      "residual": "This checks immutable geometry only. Ink compares the fine palette samples and lighting rows separately. Whole-image raster, antialias and CLI presentation are outside the pair."
+    },
+    {
+      "id": "tests/splat-relighting.test.js:73:1",
+      "title": "time of day changes surface illumination independently of scene time",
+      "assertion": "assert.throws(() => KIT.splatRelighting.settings({ lights: { key: { at: [1, 2, 3], color: 'red' } } }), /color/)",
+      "candidate": "tests/render_relight_settings.test.ink:test_the_original_invalid_point_light_name_for_a_color_is_rejected",
+      "excerpt": "l.settings(Some(bad),None)==Err(\"A relight color needs #rrggbb\")",
+      "overlap": "Both reject the named point light at [1,2,3] when its color is the string red instead of a six-digit hex color.",
+      "residual": "The paired assertion is the settings error only. Other Ink tests sample time-dependent lighting at the carrier level."
     }
   ]
 }

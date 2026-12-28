@@ -58,10 +58,7 @@ fn normalize(a:Layer)->List<timing.Key> {
     return order.map(fn(i)=>a.weight.at_or(i,timing.key(0f64,[])));
 }
 fn easing(k:timing.Key)->Bool {
-    let names=["linear","smooth","step","step-start","in-quad","out-quad","in-out-quad",
-        "in-cubic","out-cubic","in-out-cubic","in-sine","out-sine","in-out-sine",
-        "in-expo","out-expo","in-circ","out-circ","out-back","out-elastic","out-bounce","bezier"];
-    let known=foldl(names,false,fn(name)=>fn(hit)=>hit || name==k.curve);
+    let known=events.easing(k.curve);
     if length(k.bezier)==0 {return known;}
     return k.curve=="bezier" && length(k.bezier)==4 && foldl(k.bezier,true,fn(v)=>fn(ok)=>ok && v>=0f64 && v<=1f64);
 }
@@ -84,7 +81,7 @@ pub fn create(duration:f64,layers:List<Layer>)->Result<Stack,String> {
     var ok:Bool=true;
     for a in layers {
         let row=Layer{..a,weight:normalize(a)};
-        ok=ok && a.id!="" && foldl(ids,true,fn(id)=>fn(unique)=>unique && a.id!=id) &&
+        ok=ok && events.identifier(a.id) && foldl(ids,true,fn(id)=>fn(unique)=>unique && a.id!=id) &&
             is_finite(a.source.clip.duration) && mixer.valid(a.interval,duration,a.source.clip.duration) && validWeights(row);
         ids=buffer(ids).push(a.id).freeze();
         let program:Option<clocks.Clock>=if ok {a.clock.fold(fn(spec)=>clocks.fit(spec,a.interval).fold(fn(c)=>Some(c),fn(e)=>None),fn(unit)=>None)} else {None};
@@ -189,4 +186,59 @@ pub fn apply(s:Stack,base:List<clip.Value>,time:f64)->Result<List<clip.Value>,St
     var result:Result<List<clip.Value>,String>=Ok(base);
     for a in s.layers {result=result.fold(fn(v)=>applyOne(v,a,time),fn(e)=>Err(e));}
     return result;
+}
+
+// An authored stack keeps source references and local masks separate from
+// resolved native layers, so edits can clear a mask back to the rig scope.
+record LibraryEntry {id:String,source:Source,}
+record Spec {
+    id:String,label:String,clipId:String,parts:Option<List<u32>>,start:f64,end:f64,first:f64,last:Option<f64>,
+    speed:Option<f64>,loop:Bool,enabled:Bool,weight:f64,curve:Option<List<timing.Key>>,clock:Option<clocks.Spec>,
+}
+record Project {sources:List<LibraryEntry>,parts:Option<List<u32>>,layers:List<Spec>,native:Stack,}
+pub fn spec(id:String,clipId:String,duration:f64)->Spec {
+    return Spec{id:id,label:id,clipId:clipId,parts:None,start:0f64,end:duration,first:0f64,last:None,speed:None,
+        loop:false,enabled:true,weight:1f64,curve:None,clock:None};
+}
+fn unique(ids:List<u32>)->List<u32> {
+    var out:List<u32>=[];
+    for id in ids {if !include(Some(out),id) {out=out.concat([id]);}}
+    return out;
+}
+fn resolve(sources:List<LibraryEntry>,parts:Option<List<u32>>,s:Spec)->Result<Layer,String> {
+    let found=sources.filter(fn(a)=>a.id==s.clipId);
+    if length(found)!=1||!events.identifier(s.clipId)||!events.nonblank(s.label) {return Err("Invalid source or label");}
+    let src=found.at_or(0,LibraryEntry{id:"",source:source(clip.clip("",1f64,false,[]))}).source;
+    let mask:Option<List<u32>>=s.parts.fold(fn(ids)=>Some(unique(ids)),fn(unit)=>parts);
+    if !mask.fold(fn(ids)=>foldl(ids,true,fn(i)=>fn(ok)=>ok&&include(parts,i)),fn(unit)=>true) {return Err("Part outside rig scope");}
+    let last=s.last.fold(fn(v)=>v,fn(unit)=>src.clip.duration);
+    let interval=mixer.Interval{start:s.start,stop:s.end,first:s.first,last:last,speed:s.speed.fold(fn(v)=>v,fn(unit)=>1f64),auto:s.speed==None,loop:s.loop};
+    let weight=s.curve.fold(fn(v)=>v,fn(unit)=>[timing.key(s.start,[s.weight])]);
+    if !foldl(weight,true,fn(k)=>fn(ok)=>ok&&k.at>=s.start&&k.at<=s.end) {return Err("Weight key outside layer interval");}
+    return Ok(Layer{id:s.id,source:src,interval:interval,enabled:s.enabled,parts:mask,weight:weight,clock:s.clock,compiled:None});
+}
+pub fn project(duration:f64,sources:List<LibraryEntry>,specs:List<Spec>,parts:Option<List<u32>>)->Result<Project,String> {
+    if length(specs)>64 {return Err("Too many motion layers");}
+    let scope:Option<List<u32>>=parts.fold(fn(ids)=>Some(unique(ids)),fn(unit)=>None);
+    var native:Buffer<Layer>=Buffer.empty();
+    var error:String="";
+    for s in specs {
+        let item=resolve(sources,scope,s);
+        if error=="" {error=item.fold(fn(v)=>"",fn(e)=>e);}
+        let current=native;
+        native=item.fold(fn(v)=>current.push(v),fn(e)=>current);
+    }
+    if error!="" {return Err(error);}
+    let stack=create(duration,native.freeze())?;
+    return Ok(Project{sources:sources,parts:scope,layers:specs,native:stack});
+}
+pub fn replace(p:Project,id:String,s:Spec)->Result<Project,String> {
+    if !foldl(p.layers,false,fn(a)=>fn(hit)=>hit||a.id==id) {return Err("Unknown motion layer");}
+    let next=p.layers.map(fn(a)=>if a.id==id {Spec{..s,id:id}} else {a});
+    return project(p.native.duration,p.sources,next,p.parts);
+}
+pub fn reorder(p:Project,ids:List<String>)->Result<Project,String> {
+    let stack=arrange(p.native,ids)?;
+    let specs=ids.map(fn(id)=>p.layers.filter(fn(a)=>a.id==id).at_or(0,spec("","",0f64)));
+    return Ok(Project{..p,layers:specs,native:stack});
 }

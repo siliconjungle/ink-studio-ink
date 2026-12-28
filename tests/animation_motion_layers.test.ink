@@ -75,3 +75,23 @@ fn test_invalid_keys_and_mirror()->Bool {
         layers.mix(base(),b,None,0.5f64).fold(fn(v)=>false,fn(err)=>true) &&
         layers.mix(base(),b,Some([1]),0.5f64)==Ok(base());
 }
+
+fn authored()->Result<Bool,String> {
+    let other=clip.Track{..track("pos",[9f64,9f64,9f64]),part:1};
+    let foot=clip.Track{part:0,channel:"rot",keys:[timing.key(0f64,[0f64,170f64,0f64]),timing.key(2f64,[0f64,190f64,0f64])]};
+    let src=layers.source(clip.clip("stride",2f64,true,[foot,other]));
+    let library=[layers.LibraryEntry{id:"stride",source:src}];
+    let walk=layers.Spec{..layers.spec("walk","stride",4f64),start:1f64,end:3f64,loop:true};
+    let p=layers.project(4f64,library,[walk],Some([0,0]))?;
+    let seam=layers.apply(p.native,[],3f64)?;
+    let past=layers.apply(p.native,[],3.01f64)?;
+    let q=layers.replace(p,"walk",layers.Spec{..walk,loop:false})?;
+    let end=layers.apply(q.native,[],3f64)?;
+    return Ok(length(seam)==1&&clip.get(seam,0,"rot",[])==[0f64,170f64,0f64]&&past==[]&&
+        clip.get(end,0,"rot",[])==[0f64,190f64,0f64]&&layers.replace(p,"walk",layers.Spec{..walk,parts:Some([1])})==Err("Part outside rig scope")&&
+        layers.replace(p,"walk",layers.Spec{..walk,curve:Some([timing.key(0f64,[1f64])])})==Err("Weight key outside layer interval"));
+}
+fn test_authored_loop()->Bool {return authored()==Ok(true);}
+fn test_reserved_layer()->Bool {
+    return layers.create(4f64,[layers.Layer{..layer(),id:"constructor"}])==Err("Duplicate or invalid motion layer");
+}
