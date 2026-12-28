@@ -113,6 +113,9 @@ pub fn center(points:List<List<f64>>)->List<f64> {
     return g.scale(total,1f64/f64_from_u32(length(points)));
 }
 pub fn delta(translation:List<f64>,yaw:f64,pivot:List<f64>)->Pose {
+    // An empty pose represents an invalid transform in the typed API.
+    if !is_finite(yaw) || length(translation)!=3 || length(pivot)!=3 ||
+        length(translation.concat(pivot).filter(fn(n)=>!is_finite(n)))!=0 {return Pose{R:[],t:[]};}
     let basis=g.rot([0f64,1f64,0f64],yaw);
     return Pose{R:basis,t:g.add(translation,g.sub(pivot,g.app(basis,pivot)))};
 }

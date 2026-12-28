@@ -273,17 +273,21 @@ record Ending {id:String,status:String,}
 record Script {story:String,entry:String,manual:Bool,steps:List<Stage>,endings:List<Ending>,}
 record Policy {queries:triggers.Plan,stage:Stage,windowTicks:u32,}
 record Program {script:Script,policies:List<Policy>,gates:triggers.Plan,}
-record Resolution {sample:Option<Sample>,objective:String,result:String,tick:u32,reason:String,option:String,event:Option<triggers.Event>,}
+record Actor {system:String,agent:String,generation:u32,}
+record Owner {actor:Actor,sequence:u32,}
+record Resolution {credit:Option<Owner>,sample:Option<Sample>,objective:String,result:String,tick:u32,reason:String,option:String,event:Option<triggers.Event>,}
 record Window {openedAt:u32,elapsedTicks:u32,closedAt:u32,}
 record Current {progress:List<Interval>,stage:String,visit:u32,enteredAt:u32,results:List<Resolution>,window:Window,}
-record Closure {current:Current,branch:String,leftAt:u32,reason:String,by:String,skipped:List<String>,}
+record Proof {mode:String,by:String,}
+record Target {stage:String,outcome:String,}
+record Closure {proof:Option<Proof>,target:Target,current:Current,branch:String,leftAt:u32,reason:String,by:String,skipped:List<String>,}
 record Transition {status:String,since:u32,reason:String,outcome:String,}
 record Flow {
     story:String,source:Option<triggers.Start>,transitions:List<Transition>,trimmed:u32,current:Current,history:List<Closure>,dropped:u32,
 }
 record Command {action:String,stage:String,visit:u32,id:String,value:String,reason:String,}
 record Notice {kind:String,reason:String,id:String,pending:List<String>,}
-record Response {state:Flow,notices:List<Notice>,}
+record Response {credit:Option<Owner>,state:Flow,notices:List<Notice>,}
 record Summary {story:String,status:String,since:u32,reason:String,outcome:String,row:Flow,}
 record ObjectiveInfo {
     progress:Option<Interval>,    story:String,stage:String,visit:u32,objective:String,tick:u32,enteredAt:u32,title:String,required:Bool,
@@ -370,6 +374,25 @@ fn queryPlan(step:Stage,dt:f64,fields:List<String>)->Result<triggers.Plan,String
     }
     return triggers.compile(rules,dt,[],fields);
 }
+record DecisionPolicy {stage:String,mode:String,seconds:f64,windowTicks:u32,}
+fn duration(step:Stage,dt:f64)->u32 {
+    if step.mode!="intervene" {return 0;}
+    let ticks=triggers.ticks(step.seconds,dt,true).fold(fn(v)=>v,fn(issue)=>triggers.maxTick()+1);
+    return choose(ticks==0,1,ticks);
+}
+pub fn compileDecisions(steps:List<Stage>,dt:f64)->Result<List<DecisionPolicy>,String> {
+    var out:List<DecisionPolicy>=[];
+    var ok:Bool=true;
+    for step in steps {
+        if step.mode!="" {
+            let ticks=duration(step,dt);
+            ok=ok && ticks<=triggers.maxTick();
+            out=out.concat([DecisionPolicy{stage:step.id,mode:step.mode,seconds:step.seconds,windowTicks:ticks}]);
+        }
+    }
+    if !ok {return Err("Story intervention duration exceeds the world tick budget");}
+    return Ok(out);
+}
 pub fn compileScript(script:Script,dt:f64,systems:List<String>,registry:Option<triggers.Registry>)->Result<Program,String> {
     return compileWithQueries(script,dt,systems,registry,[]);
 }
@@ -386,14 +409,13 @@ pub fn compileWithQueries(script:Script,dt:f64,systems:List<String>,registry:Opt
     var over:Bool=false;
     var count:u32=0;
     for step in script.steps {
-        let n=triggers.ticks(step.seconds,dt,true).fold(fn(v)=>v,fn(issue)=>triggers.maxTick()+1);
+        let n=duration(step,dt);
         over=over || n>triggers.maxTick();
         count=count+length(step.objectives.filter(fn(o)=>o.evidence!=None || length(o.options)>0 || o.watch!=None));
         let queries=queryPlan(step,dt,fields);
         invalid=invalid || queries.fold(fn(q)=>false,fn(issue)=>true);
         invalid=invalid || !validStep(script,step,systems);
-        let size=choose(step.mode=="intervene" && n==0,1,n);
-        policies=policies.concat([Policy{queries:queries.fold(fn(q)=>q,fn(issue)=>triggers.empty()),stage:orderStage(step),windowTicks:size}]);
+        policies=policies.concat([Policy{queries:queries.fold(fn(q)=>q,fn(issue)=>triggers.empty()),stage:orderStage(step),windowTicks:n}]);
     }
     if invalid {return Err("Invalid story decision or objective");}
     if count>256 {return Err("World story objective evidence budget exceeds 256 rules");}
@@ -401,17 +423,17 @@ pub fn compileWithQueries(script:Script,dt:f64,systems:List<String>,registry:Opt
     let gates=registry.fold(fn(r)=>r.plan,fn(unit)=>triggers.empty());
     return Ok(Program{script:script,policies:policies,gates:gates});
 }
-fn enter(id:String,visit:u32,tick:u32)->Current {
+pub fn enter(id:String,visit:u32,tick:u32)->Current {
     return Current{progress:[],stage:id,visit:visit,enteredAt:tick,results:[],window:Window{openedAt:0,elapsedTicks:0,closedAt:0}};
 }
 pub fn initialFlow(program:Program)->Flow {
     return Flow{story:program.script.story,source:None,transitions:[],trimmed:0,current:enter("",0,0),history:[],dropped:0};
 }
-fn policyFor(program:Program,id:String)->Policy {
+pub fn policyFor(program:Program,id:String)->Policy {
     let none=Stage{id:"",mode:"",seconds:0f64,objectives:[],exits:[]};
     return program.policies.filter(fn(p)=>p.stage.id==id).at_or(0,Policy{queries:triggers.empty(),stage:none,windowTicks:0});
 }
-fn lastTransition(row:Flow)->Transition {
+pub fn lastTransition(row:Flow)->Transition {
     return row.transitions.at_or(choose(length(row.transitions)==0,1,length(row.transitions))-1,
         Transition{status:"",since:0,reason:"",outcome:""});
 }
@@ -453,11 +475,17 @@ pub fn objective(program:Program,row:Flow,id:String,tick:u32)->Result<Query,Stri
     return Ok(Query{status:"ok",reason:"",value:value});
 }
 
-fn blocker(policy:Policy,current:Current)->String {
-    if policy.stage.mode=="autonomous" {return "autonomous-stage";}
-    if policy.stage.mode!="intervene" {return "";}
-    if current.window.openedAt==0 {return "intervention-window-pending";}
-    return choose(current.window.closedAt==0,"","intervention-window-closed");
+pub fn blocker(policy:Policy,current:Current)->String {
+    return stages.playerBlocker(policy.stage.mode,current.window.openedAt!=0,current.window.closedAt!=0);
+}
+pub fn proof(mode:String,by:String)->Option<Proof> {
+    if mode=="" {return None;}
+    return Some(Proof{mode:mode,by:by});
+}
+pub fn targetOf(branch:Exit)->Target {return Target{stage:branch.stage,outcome:branch.outcome};}
+pub fn clearProgress(current:Current)->Current {
+    if length(current.progress)==0 {return current;}
+    return Current{..current,progress:[]};
 }
 fn pendingGoals(step:Stage,b:Exit,current:Current)->List<String> {
     var pending:List<String>=[];
@@ -472,7 +500,7 @@ fn pendingGoals(step:Stage,b:Exit,current:Current)->List<String> {
     }
     return pending;
 }
-fn branchInfo(step:Stage,b:Exit,current:Current,enabled:Bool)->BranchInfo {
+pub fn branchInfo(step:Stage,b:Exit,current:Current,enabled:Bool)->BranchInfo {
     let waiting=pendingGoals(step,b,current);
     return BranchInfo{exit:b,pending:waiting,eligible:length(waiting)==0,selectable:enabled && length(waiting)==0};
 }
@@ -493,7 +521,26 @@ pub fn decision(program:Program,row:Flow)->Option<Decision> {
     let choices=step.objectives.filter(fn(o)=>length(o.options)>0 && resolved(current,o.id)==None);
     let branches=step.exits.map(fn(b)=>branchInfo(step,b,current,enabled));
     return Some(Decision{stage:current.stage,visit:current.visit,mode:step.mode,status:windowStatus(status,policy,current),
-        branches:branches,choices:choices,selectable:enabled,window:current.window,remainingTicks:policy.windowTicks-current.window.elapsedTicks});
+        branches:branches,choices:choices,selectable:enabled,window:current.window,remainingTicks:describeWindow(policy,current.window).remainingTicks});
+}
+record DecisionReport {story:String,lifecycle:String,policies:List<DecisionPolicy>,last:Option<Closure>,current:Option<Decision>,}
+fn decisionReport(p:Program,row:Flow)->DecisionReport {
+    let policies=p.policies.filter(fn(v)=>v.stage.mode!="").map(fn(v)=>DecisionPolicy{stage:v.stage.id,
+        mode:v.stage.mode,seconds:v.stage.seconds,windowTicks:v.windowTicks});
+    var last:Option<Closure>=None;
+    for closed in row.history {if closed.proof!=None {last=Some(closed);}}
+    return DecisionReport{story:row.story,lifecycle:lastTransition(row).status,policies:policies,last:last,current:decision(p,row)};
+}
+pub fn inspectDecisions(programs:List<Program>,rows:List<Flow>,story:String)->Result<List<DecisionReport>,String> {
+    var reports:List<DecisionReport>=[];
+    for p in programs {
+        if (story=="" || p.script.story==story) && length(p.policies.filter(fn(v)=>v.stage.mode!=""))>0 {
+            let row=rows.filter(fn(v)=>v.story==p.script.story).at_or(0,initialFlow(p));
+            reports=reports.concat([decisionReport(p,row)]);
+        }
+    }
+    if story!="" && length(reports)==0 {return Err(string_concat("Unknown story decision ",story));}
+    return Ok(reports);
 }
 fn automatic(policy:Policy,current:Current)->List<Exit> {
     return policy.stage.exits.filter(fn(b)=>b.automatic && length(pendingGoals(policy.stage,b,current))==0).take(1);
@@ -503,7 +550,7 @@ fn emitted(r:Response,item:Notice)->Response {return Response{..r,notices:r.noti
 fn transition(r:Response,to:String,reason:String,outcome:String,tick:u32)->Response {
     let next=Transition{status:to,since:tick,reason:reason,outcome:outcome};
     let overflow:u32=choose(length(r.state.transitions)==64,1,0);
-    let current=if to=="suspended" {Current{..r.state.current,progress:[]}} else {r.state.current};
+    let current=if to=="suspended" {clearProgress(r.state.current)} else {r.state.current};
     let row=Flow{..r.state,current:current,transitions:r.state.transitions.drop(overflow).concat([next]),trimmed:r.state.trimmed+overflow};
     return emitted(Response{..r,state:row},notice("story-transition",reason,to));
 }
@@ -514,7 +561,7 @@ fn activateFlow(program:Program,r:Response,tick:u32,reason:String)->Response {
     let started=emitted(active,notice("story-started","",row.story));
     return emitted(started,notice("story-stage-entered",reason,next.stage));
 }
-fn offer(program:Program,r:Response,starts:List<triggers.Start>,commands:List<Command>,tick:u32)->Response {
+pub fn offer(program:Program,r:Response,starts:List<triggers.Start>,commands:List<Command>,tick:u32)->Response {
     let key=r.state.story;
     let explicit=commands.filter(fn(c)=>c.action=="story-start");
     var source:Option<triggers.Start>=None;
@@ -533,7 +580,8 @@ fn offer(program:Program,r:Response,starts:List<triggers.Start>,commands:List<Co
 }
 fn resolveGoal(r:Response,item:Resolution)->Response {
     let current=r.state.current;
-    let updated=Current{..current,progress:current.progress.filter(fn(v)=>v.objective!=item.objective),results:current.results.concat([item])};
+    let credited=if item.result=="completed" {Resolution{..item,credit:r.credit}} else {item};
+    let updated=Current{..current,progress:current.progress.filter(fn(v)=>v.objective!=item.objective),results:current.results.concat([credited])};
     let row=Flow{..r.state,current:updated};
     return emitted(Response{..r,state:row},notice("story-objective-resolved",item.reason,item.objective));
 }
@@ -555,11 +603,11 @@ fn observe(r:Response,o:Objective,gate:triggers.Gate,probes:List<triggers.Probe>
     let interval=Interval{objective:o.id,since:since,tick:tick};
     if pass && tick-since<gate.window {return track(r,interval);}
     let sample=Sample{probe:probe,interval:if pass && gate.window>0 {Some(interval)} else {None}};
-    let item=Resolution{sample:Some(sample),objective:o.id,result:choose(pass,"completed","failed"),tick:tick,
+    let item=Resolution{credit:None,sample:Some(sample),objective:o.id,result:choose(pass,"completed","failed"),tick:tick,
         reason:choose(pass,"evidence-confirmed","condition-violated"),option:"",event:None};
     return resolveGoal(r,item);
 }
-fn confirmEvents(policy:Policy,r:Response,events:List<triggers.Event>,probes:List<triggers.Probe>,tick:u32)->Response {
+pub fn confirmEvents(policy:Policy,r:Response,events:List<triggers.Event>,probes:List<triggers.Probe>,tick:u32)->Response {
     var next:Response=r;
     for o in policy.stage.objectives {
         if resolved(r.state.current,o.id)==None {
@@ -568,33 +616,45 @@ fn confirmEvents(policy:Policy,r:Response,events:List<triggers.Event>,probes:Lis
             }
             let found=events.filter(fn(e)=>e.id.tick==tick && o.evidence.fold(fn(s)=>triggers.matches(s,e),fn(unit)=>false));
             for event in found.take(1) {
-                let item=Resolution{sample:None,objective:o.id,result:"completed",tick:tick,reason:"evidence-confirmed",option:"",event:Some(event)};
+                let item=Resolution{credit:None,sample:None,objective:o.id,result:"completed",tick:tick,reason:"evidence-confirmed",option:"",event:Some(event)};
                 next=resolveGoal(next,item);
             }
         }
     }
     return next;
 }
-fn advanceWindow(policy:Policy,r:Response,tick:u32)->Response {
-    let current=r.state.current;
-    let window=current.window;
-    if policy.stage.mode!="intervene" || window.closedAt!=0 || current.enteredAt==tick {return r;}
-    if window.openedAt==0 && length(automatic(policy,current))==0 {return r;}
+record WindowChange {window:Window,event:String,}
+record WindowInfo {window:Window,windowTicks:u32,remainingTicks:u32,}
+pub fn describeWindow(policy:Policy,window:Window)->WindowInfo {
+    return WindowInfo{window:window,windowTicks:policy.windowTicks,remainingTicks:policy.windowTicks-window.elapsedTicks};
+}
+pub fn advanceDecision(policy:Policy,window:Window,tick:u32,ready:Bool)->Option<WindowChange> {
+    if window.closedAt!=0 || (window.openedAt==0 && !ready) {return None;}
     let opening=window.openedAt==0;
     let elapsed=choose(opening,0,window.elapsedTicks+1);
-    let closed=elapsed==policy.windowTicks;
+    let closed=!opening && elapsed==policy.windowTicks;
     let w=Window{openedAt:choose(opening,tick,window.openedAt),elapsedTicks:elapsed,closedAt:choose(closed,tick,0)};
-    let row=Flow{..r.state,current:Current{..current,window:w}};
+    let event=choose(opening,"story-decision-opened",choose(closed,"story-decision-elapsed",""));
+    return Some(WindowChange{window:w,event:event});
+}
+fn noteWindow(r:Response,item:WindowChange)->Response {
+    let current=r.state.current;
+    let row=Flow{..r.state,current:Current{..current,window:item.window}};
     let next=Response{..r,state:row};
-    if opening {return emitted(next,notice("story-decision-opened","",current.stage));}
-    if closed {return emitted(next,notice("story-decision-elapsed","",current.stage));}
-    return next;
+    if item.event=="" {return next;}
+    return emitted(next,notice(item.event,"",current.stage));
+}
+fn advanceWindow(policy:Policy,r:Response,tick:u32)->Response {
+    let current=r.state.current;
+    if policy.stage.mode!="intervene" || current.enteredAt==tick {return r;}
+    let ready=current.window.openedAt==0 && length(automatic(policy,current))>0;
+    return advanceDecision(policy,current.window,tick,ready).fold(fn(item)=>noteWindow(r,item),fn(unit)=>r);
 }
 fn closeBranch(policy:Policy,r:Response,b:Exit,reason:String,by:String,tick:u32)->Response {
     let row=r.state;
     let current=row.current;
     let missing=policy.stage.objectives.filter(fn(o)=>resolved(current,o.id)==None);
-    let closure=Closure{current:Current{..current,progress:[]},branch:b.id,leftAt:tick,reason:reason,by:by,skipped:missing.map(fn(o)=>o.id)};
+    let closure=Closure{proof:proof(policy.stage.mode,by),target:targetOf(b),current:clearProgress(current),branch:b.id,leftAt:tick,reason:reason,by:by,skipped:missing.map(fn(o)=>o.id)};
     let limits=route(length(row.history),row.dropped);
     let next=if b.stage=="" {enter("",0,0)} else {enter(b.stage,current.visit+1,tick)};
     let updated=Flow{..row,current:next,history:row.history.drop(limits.remove).concat([closure]),dropped:limits.dropped};
@@ -608,7 +668,7 @@ fn leave(program:Program,r:Response,b:Exit,reason:String,by:String,tick:u32)->Re
     let status=endings.map(fn(e)=>e.status).at_or(0,"completed");
     return transition(next,status,reason,b.outcome,tick);
 }
-fn fallback(program:Program,r:Response,tick:u32)->Response {
+pub fn fallback(program:Program,r:Response,tick:u32)->Response {
     let current=r.state.current;
     if lastTransition(r.state).status!="active" || current.enteredAt==tick {return r;}
     let policy=policyFor(program,current.stage);
@@ -631,7 +691,7 @@ fn space(value:String,i:u32,c:u32)->Bool {
     }
     return (c==194 && b==160) || (c==225 && b==154 && d==128) || (c==227 && b==128 && d==128) || (c==239 && b==187 && d==191);
 }
-fn validReason(reason:String)->Bool {
+pub fn validReason(reason:String)->Bool {
     let bytes=string_byte_len(reason);
     if bytes==0 || bytes>768 {return false;}
     var size:u32=0;
@@ -684,7 +744,7 @@ fn playerGoal(policy:Policy,r:Response,c:Command,tick:u32)->Response {
     if !selected && c.value=="skipped" && length(policy.stage.objectives.filter(fn(o)=>o.id==c.id && o.optional))==0 {
         return reject(r,c,"objective-required");
     }
-    let item=Resolution{sample:None,objective:c.id,result:choose(selected,"completed",c.value),tick:tick,
+    let item=Resolution{credit:None,sample:None,objective:c.id,result:choose(selected,"completed",c.value),tick:tick,
         reason:c.reason,option:choose(selected,c.value,""),event:None};
     return resolveGoal(r,item);
 }
@@ -714,7 +774,7 @@ fn requestTransition(program:Program,r:Response,c:Command,tick:u32)->Response {
     if !allowed {return emitted(r,notice("story-transition-rejected","transition-not-allowed",c.value));}
     return transition(r,c.value,c.reason,"",tick);
 }
-fn runCommand(program:Program,r:Response,c:Command,tick:u32)->Response {
+pub fn runCommand(program:Program,r:Response,c:Command,tick:u32)->Response {
     if c.action=="story-start" || c.action=="story-transition" {return requestTransition(program,r,c,tick);}
     if lastTransition(r.state).status!="active" {return reject(r,c,"story-not-active");}
     let current=r.state.current;
@@ -739,11 +799,122 @@ pub fn advanceScript(program:Program,row:Flow,starts:List<triggers.Start>,events
     return advanceWithQueries(program,row,starts,events,commands,[],tick);
 }
 pub fn advanceWithQueries(program:Program,row:Flow,starts:List<triggers.Start>,events:List<triggers.Event>,commands:List<Command>,probes:List<triggers.Probe>,tick:u32)->Result<Response,String> {
+    return beforeFallback(program,row,starts,events,commands,probes,tick,None).fold(fn(r)=>Ok(fallback(program,r,tick)),fn(e)=>Err(e));
+}
+// Assignment exchange is ordered after player commands and before auto exits.
+pub fn beforeFallback(program:Program,row:Flow,starts:List<triggers.Start>,events:List<triggers.Event>,commands:List<Command>,probes:List<triggers.Probe>,tick:u32,credit:Option<Owner>)->Result<Response,String> {
     if tick==0 || tick>triggers.maxTick() || row.story!=program.script.story {return Err("Invalid story tick or key");}
     let errors=commands.map(fn(c)=>checkAction(program,c)).filter(fn(issue)=>issue!="");
     if length(errors)>0 {return Err(errors.at_or(0,""));}
-    let initialResponse=Response{state:row,notices:[]};
+    let initialResponse=Response{credit:credit,state:row,notices:[]};
     var next:Response=prepare(program,initialResponse,starts,events,commands,probes,tick);
     for c in commands {next=runCommand(program,next,c,tick);}
-    return Ok(fallback(program,next,tick));
+    return Ok(next);
+}
+
+// Recheck the saved intervention and its proof against the authored mode.
+// Suspended ticks may separate openedAt + elapsedTicks from closedAt.
+pub fn validDecision(policy:Policy,current:Current,tick:u32,closed:Bool,saved:Option<Proof>,reason:String)->Bool {
+    let w=current.window;
+    let mode=policy.stage.mode;
+    if w.openedAt==0 {
+        if w.elapsedTicks!=0 || w.closedAt!=0 {return false;}
+    } else {
+        if mode!="intervene" || w.openedAt<=current.enteredAt || w.openedAt>tick ||
+            w.elapsedTicks>policy.windowTicks || w.elapsedTicks>tick-w.openedAt {return false;}
+        if w.elapsedTicks==policy.windowTicks {
+            if w.closedAt<w.openedAt+w.elapsedTicks || w.closedAt>tick {return false;}
+        } else {if w.closedAt!=0 {return false;}}
+    }
+    if !closed || mode=="" {return saved==None;}
+    let by=stages.decisionBy(mode,w.closedAt!=0);
+    return (mode!="intervene" || w.openedAt!=0) && saved==proof(mode,by) &&
+        (by=="player" || reason==choose(by=="fallback","intervention-window-elapsed","automatic-branch-ready"));
+}
+fn validSample(g:triggers.Gate,s:Sample,r:Resolution,entered:u32)->Bool {
+    let passed=r.result=="completed";
+    if s.probe.field!=g.rule.field || triggers.condition(g.rule.source.tests,s.probe.values)!=passed {return false;}
+    if g.window==0 || !passed {return s.interval==None;}
+    return s.interval.fold(fn(v)=>v.objective==r.objective && v.since>entered && v.since<=r.tick &&
+        v.tick==r.tick && r.tick-v.since==g.window,fn(unit)=>false);
+}
+fn validEvent(source:triggers.Source,e:triggers.Event,tick:u32)->Bool {
+    return e.id.tick==tick && e.id.sequence<=9999 && triggers.matches(source,e);
+}
+fn validResult(policy:Policy,o:Objective,r:Resolution,entered:u32)->Bool {
+    if !validReason(r.reason) || r.tick<entered {return false;}
+    let plain=r.event==None && r.sample==None && r.option=="";
+    if r.result=="skipped" {return plain && o.optional;}
+    if r.result!="completed" && !(r.result=="failed" && canFail(o)) {return false;}
+    if length(o.options)>0 {
+        return r.event==None && r.sample==None && triggers.contains(o.options.map(fn(label)=>label.id),r.option);
+    }
+    if o.evidence==None && o.watch==None {return plain;}
+    if r.tick==entered || r.option!="" || r.reason!=choose(r.result=="failed","condition-violated","evidence-confirmed") {return false;}
+    if o.evidence!=None {
+        return r.sample==None && o.evidence.fold(fn(source)=>r.event.fold(fn(e)=>validEvent(source,e,r.tick),fn(unit)=>false),fn(unit)=>false);
+    }
+    let gates=policy.queries.gates.filter(fn(g)=>g.rule.name==o.id);
+    return r.event==None && length(gates.filter(fn(g)=>r.sample.fold(fn(s)=>validSample(g,s,r,entered),fn(unit)=>false)))==1;
+}
+record Attribution {after:u32,owner:Owner,}
+pub fn creditedAt(history:List<Attribution>,tick:u32)->Option<Owner> {
+    var found:Option<Owner>=None;
+    for h in history {if h.after<tick {found=Some(h.owner);}}
+    return found;
+}
+fn validGoals(policy:Policy,c:Current,tick:u32,creditAt:List<Attribution>)->Bool {
+    if !distinct(c.results.map(fn(r)=>r.objective)) || !distinct(c.progress.map(fn(v)=>v.objective)) {return false;}
+    var ok:Bool=true;
+    for r in c.results {
+        let spec=policy.stage.objectives.filter(fn(o)=>o.id==r.objective);
+        let credit:Option<Owner>=if r.result=="completed" {creditedAt(creditAt,r.tick)} else {None};
+        ok=ok && r.tick<=tick && r.credit==credit && length(spec.filter(fn(o)=>validResult(policy,o,r,c.enteredAt)))==1;
+    }
+    for v in c.progress {
+        ok=ok && resolved(c,v.objective)==None && v.since>c.enteredAt && v.since<=v.tick && v.tick<=tick &&
+            length(policy.queries.gates.filter(fn(g)=>g.rule.name==v.objective && v.tick-v.since<g.window))==1;
+    }
+    return ok;
+}
+fn validExitProof(policy:Policy,v:Closure)->Bool {
+    let c=v.current;
+    if length(c.progress)>0 || !validReason(v.reason) || !validDecision(policy,c,v.leftAt,true,v.proof,v.reason) {return false;}
+    let missing=policy.stage.objectives.filter(fn(o)=>resolved(c,o.id)==None);
+    let eligible=policy.stage.exits.filter(fn(b)=>b.id==v.branch && targetOf(b)==v.target &&
+        (v.by=="player" || b.automatic) && length(pendingGoals(policy.stage,b,c))==0);
+    return length(eligible)==1 && v.skipped==missing.map(fn(o)=>o.id) && v.proof==proof(policy.stage.mode,v.by);
+}
+fn validEnding(program:Program,row:Flow)->Bool {
+    let end=lastTransition(row);
+    let statuses=program.script.endings.filter(fn(e)=>e.id==end.outcome && e.status==end.status);
+    let retainedCount=length(row.history);
+    if retainedCount==0 || length(statuses)!=1 {return false;}
+    let final=row.history.drop(retainedCount-1);
+    return row.current==enter("",0,0) && length(final.filter(fn(v)=>v.target.outcome==end.outcome &&
+        v.leftAt==end.since && v.reason==end.reason))==1;
+}
+record Cursor {expected:String,after:u32,index:u32,ended:Bool,ok:Bool,}
+fn follow(program:Program,prior:Cursor,v:Closure,tick:u32,creditAt:List<Attribution>)->Cursor {
+    let c=v.current;
+    let policy=policyFor(program,c.stage);
+    let ok=prior.ok && !prior.ended && c.enteredAt>0 && c.enteredAt<=v.leftAt && v.leftAt<=tick && c.visit==prior.index+1 &&
+        (prior.expected=="" || c.stage==prior.expected) && (prior.after==0 || c.enteredAt==prior.after) &&
+        validExitProof(policy,v) && validGoals(policy,c,v.leftAt,creditAt);
+    return Cursor{expected:v.target.stage,after:v.leftAt,index:prior.index+1,ended:v.target.outcome!="",ok:ok};
+}
+// The surrounding lifecycle validates transitions. This checks the flow
+// from first activation (zero if trimmed), including detached visit history.
+pub fn validateStages(program:Program,row:Flow,tick:u32,activation:u32,creditAt:List<Attribution>)->Bool {
+    if row.story!=program.script.story || !validRoute(length(row.history),row.dropped) || row.dropped>4294967230 {return false;}
+    var cursor:Cursor=Cursor{expected:choose(row.dropped==0,program.script.entry,""),
+        after:choose(row.dropped==0,activation,0),index:row.dropped,ended:false,ok:true};
+    for v in row.history {cursor=follow(program,cursor,v,tick,creditAt);}
+    if !cursor.ok {return false;}
+    if cursor.ended {return validEnding(program,row);}
+    let current=row.current;
+    let active=policyFor(program,current.stage);
+    return active.stage.id!="" && current.visit==cursor.index+1 && lastTransition(row).status!="completed" && current.enteredAt>0 &&
+        current.enteredAt<=tick && (cursor.after==0 || cursor.after==current.enteredAt) && (cursor.expected=="" || cursor.expected==current.stage) &&
+        validDecision(active,current,tick,false,None,"") && validGoals(active,current,tick,creditAt);
 }

@@ -1,6 +1,7 @@
 module StudioGeometryCurve;
 
 import "rig.ink" as r;
+import "portcurve_core.ink" as core;
 import "js_math.ink" as math;
 import "geometry_math.ink" as g;
 
@@ -91,27 +92,14 @@ pub fn trim(pts:List<r.Point>,a:f64,b:f64)->List<r.Point> {
     return section(pts,a,b,g.unsigned(n));
 }
 
-fn reject(h:r.Point,t:r.Point)->r.Point {return r.sub(h,r.scale(t,r.dot(h,t)));}
-fn rotate(n:r.Point,prior:r.Point,t:r.Point)->r.Point {
-    let ax=r.cross(prior,t);
-    let sine=r.magnitude(ax);
-    if sine<=0.000001f64 {return n;}
-    let k=r.unit(ax);
-    let a=math.atan2(sine,r.dot(prior,t));
-    let c=math.cos(a);
-    let turn=r.add(r.scale(n,c),r.scale(r.cross(k,n),math.sin(a)));
-    return r.unit(r.add(turn,r.scale(k,r.dot(k,n)*(1f64-c))));
-}
 fn direction(pts:List<r.Point>,p:r.Point,i:u32,closed:Bool)->r.Point {
     let end=length(pts)-1;
     let next=pts.at_or(i+1,p);
     let prev=pts.at_or(if i>0 {i-1} else {0},p);
-    let diff=if closed && end>0 && (i==0 || i==end) {
-        r.sub(pts.at_or(1,p),pts.at_or(end-1,p))
-    } else {r.sub(next,prev)};
-    if r.magnitude(diff)>=0.000000000001f64 {return r.unit(diff);}
-    let forward=r.sub(next,p);
-    return r.unit(if r.magnitude(forward)>0.000000000001f64 {forward} else {r.sub(p,prev)});
+    if closed && end>0 && (i==0 || i==end) {
+        return core.tangent(pts.at_or(end-1,p),pts.at_or(1,p),prev,p,next);
+    }
+    return core.tangent(prev,next,prev,p,next);
 }
 fn frame(p:r.Point,t:r.Point,n:r.Point,d:f64)->Frame {
     return Frame{p:p,tangent:t,normal:n,binormal:r.cross(t,n),t:d};
@@ -123,10 +111,11 @@ fn closeLoop(items:List<Frame>,first:Frame,last:Frame)->List<Frame> {
     var i:u32=0;
     for q in items {
         if i+1==length(items) {
-            out=out.push(Frame{..first,p:q.p,t:q.t});
+            let seam=core.closeNormal(first.tangent,first.normal,0f64);
+            out=out.push(frame(q.p,first.tangent,seam,q.t));
         } else {
             let angle=a*q.t;
-            let normal=r.unit(r.add(r.scale(q.normal,math.cos(angle)),r.scale(q.binormal,math.sin(angle))));
+            let normal=core.closeNormal(q.tangent,q.normal,angle);
             out=out.push(frame(q.p,q.tangent,normal,q.t));
         }
         i=i+1;
@@ -138,17 +127,13 @@ pub fn transport(pts:List<r.Point>,up:r.Point,closed:Bool)->List<Frame> {
     let route=path(pts);
     let p0=pts.at_or(0,r.zero());
     var lastT:r.Point=direction(pts,p0,0,closed);
-    var normal:r.Point=reject(up,lastT);
-    if r.magnitude(normal)<0.0001f64 {
-        normal=if math.abs(lastT.y)<0.9f64 {yaxis()} else {xaxis()};
-    }
-    normal=r.unit(reject(normal,lastT));
+    var normal:r.Point=core.initial(up,lastT);
     let start=frame(p0,lastT,normal,0f64);
     var out:Buffer<Frame>=Buffer.empty();
     var i:u32=0;
     for p in pts {
         let t=direction(pts,p,i,closed);
-        if i>0 {normal=r.unit(reject(rotate(normal,lastT,t),t));}
+        if i>0 {normal=core.transport(lastT,t,normal);}
         let d=if route.distance>0f64 {route.stations.at_or(i,0f64)/route.distance} else {0f64};
         out=out.push(frame(p,t,normal,d));
         lastT=t;
@@ -206,17 +191,9 @@ pub fn line(a:r.Point,b:r.Point,n:u32)->List<r.Point> {
     return steps(size+1).map(fn(i)=>g.lerp(a,b,fraction(i,size)));
 }
 pub fn arc(c:r.Point,radius:f64,start:f64,end:f64,n:u32,axis:r.Point)->List<r.Point> {
-    let a=r.unit(axis);
-    let u=r.unit(r.cross(a,if math.abs(a.y)>0.9f64 {zaxis()} else {yaxis()}));
-    let v=r.cross(a,u);
+    let basis=core.plane(axis);
     let size=intervals(n,16);
-    var out:Buffer<r.Point>=Buffer.empty();
-    for i in steps(size+1) {
-        let angle=start+(end-start)*fraction(i,size);
-        let p=r.add(c,r.scale(u,radius*math.cos(angle)));
-        out=out.push(r.add(p,r.scale(v,radius*math.sin(angle))));
-    }
-    return out.freeze();
+    return steps(size+1).map(fn(i)=>core.arc(c,basis,radius,core.interval(start,end,f64_from_u32(i),f64_from_u32(size))));
 }
 pub fn circle(c:r.Point,radius:f64,n:u32,axis:r.Point)->List<r.Point> {
     return arc(c,radius,0f64,tau(),intervals(n,24),axis);
@@ -226,17 +203,16 @@ fn radial(c:r.Point,radius:f64,h:f64,t:f64,turns:f64)->r.Point {
     return r.point(c.x+radius*math.cos(a),c.y+h*t,c.z+radius*math.sin(a));
 }
 pub fn helix(c:r.Point,radius:f64,h:f64,turns:f64,n:u32)->List<r.Point> {
-    let size=intervals(n,g.unsigned(r.max(1f64,ceil(math.abs(turns)*16f64))));
-    return steps(size+1).map(fn(i)=>radial(c,radius,h,fraction(i,size),turns));
+    let count=if n==0 {ceil(turns*16f64)} else {f64_from_u32(n)};
+    if count<0f64 || is_nan(count) {return [];}
+    if count==0f64 {return [r.point(math.nan(),math.nan(),math.nan())];}
+    return steps(g.unsigned(count)+1).map(fn(i)=>core.helix(c,radius,h,turns,f64_from_u32(i)/count));
 }
 pub fn spiral(c:r.Point,inner:f64,outer:f64,turns:f64,n:u32)->List<r.Point> {
-    let size=intervals(n,g.unsigned(r.max(1f64,ceil(math.abs(turns)*20f64))));
-    var out:Buffer<r.Point>=Buffer.empty();
-    for i in steps(size+1) {
-        let t=fraction(i,size);
-        out=out.push(radial(c,inner+(outer-inner)*t,0f64,t,turns));
-    }
-    return out.freeze();
+    let count=if n==0 {ceil(turns*20f64)} else {f64_from_u32(n)};
+    if count<0f64 || is_nan(count) {return [];}
+    if count==0f64 {return [r.point(math.nan(),c.y,math.nan())];}
+    return steps(g.unsigned(count)+1).map(fn(i)=>core.spiral(c,inner,outer,turns,f64_from_u32(i)/count));
 }
 pub fn star(c:r.Point,outer:f64,inner:f64,points:u32)->List<r.Point> {
     if points==0 {return [];}
@@ -286,4 +262,45 @@ pub fn spline(pts:List<r.Point>,per:u32)->List<r.Point> {
         for j in divisions {out=out.push(catmull(a,b,c,d,fraction(j,n)));}
     }
     return out.push(pts.at_or(size-1,r.zero())).freeze();
+}
+
+// kp-curve.place resamples before orienting each copy. Its placement
+// matrix stores T, N, B as rows, unlike the columns of a path frame.
+record Placement {p:r.Point,t:f64,tangent:r.Point,normal:r.Point,binormal:r.Point,matrix:r.Matrix,}
+record Tilt {lo:f64,hi:f64,}
+record Spacing {up:r.Point,from:f64,to:f64,n:u32,gap:f64,roll:f64,seed:f64,tilt:Option<Tilt>,}
+pub fn spacing()->Spacing {
+    return Spacing{up:yaxis(),from:0f64,to:1f64,n:0,gap:0.5f64,roll:0f64,seed:1f64,tilt:None};
+}
+fn copyAt(fr:List<Frame>,t:f64,twist:f64)->Placement {
+    let sections=length(fr)-1;
+    let empty=frame(r.zero(),r.zero(),r.zero(),0f64);
+    let f=t*f64_from_u32(sections);
+    let j=g.unsigned(r.min(f64_from_u32(sections-1),floor(f)));
+    let u=f-f64_from_u32(j);
+    let first=fr.at_or(j,empty);
+    let last=fr.at_or(j+1,empty);
+    let axes=core.orient(first.tangent,last.tangent,first.normal,last.normal,u,twist);
+    return Placement{p:g.lerp(first.p,last.p,u),t:t,tangent:axes.x,normal:axes.y,binormal:axes.z,matrix:axes};
+}
+pub fn place(pts:List<r.Point>,o:Spacing)->List<Placement> {
+    if length(pts)==0 {return [];}
+    let sections=if length(pts)>2 {length(pts)*4} else {8};
+    let fr=frames(resample(pts,sections),o.up);
+    let total=arcLength(pts);
+    let a=o.from*total;
+    let b=o.to*total;
+    let gap=if o.gap==0f64 {0.5f64} else {o.gap};
+    let n=if o.n==0 {g.unsigned(core.placeCount(a,b,gap))} else {o.n};
+    let seed=if o.seed==0f64 {1f64} else {o.seed};
+    var state:f64=seed*9301f64+49297f64;
+    var out:Buffer<Placement>=Buffer.empty();
+    for i in steps(n) {
+        let t=core.position(a,b,f64_from_u32(n),f64_from_u32(i),if total==0f64 {1f64} else {total});
+        state=core.randomStep(state);
+        let draw=state;
+        let twist=o.roll*f64_from_u32(i)+o.tilt.fold(fn(v)=>core.tilt(v.lo,v.hi,draw),fn(e)=>0f64);
+        out=out.push(copyAt(fr,t,twist));
+    }
+    return out.freeze();
 }

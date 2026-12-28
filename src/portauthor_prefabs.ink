@@ -98,6 +98,8 @@ pub fn authored(translation:List<f64>,rotation:List<f64>,scale:f64,pivot:List<f6
     return frame(basis,scale,position);
 }
 pub fn origin(translation:List<f64>,rotation:List<f64>,scale:f64,pivot:List<f64>)->List<f64> {
+    if !validScale(scale) || length(translation)!=3 || length(rotation)!=3 || length(pivot)!=3 ||
+        length(translation.concat(rotation).concat(pivot).filter(fn(n)=>!is_finite(n)))!=0 {return [];}
     let f=authored(translation,rotation,scale,pivot);
     return point(f.basis,f.scale,f.position,[0f64,0f64,0f64]);
 }

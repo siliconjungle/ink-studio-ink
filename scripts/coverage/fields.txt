@@ -76,17 +76,17 @@ KIT.grow.species partial portcurve_growth.speciesExpr1 -
 KIT.grow.rock partial portcurve_growth.rockExpr34 -
 KIT.grow.spread partial portcurve_growth.spreadExpr6 -
 KIT.grow.vine partial portcurve_foliage.blade,portcurve_growth.vineExpr3 -
-KIT.form.crystal partial portcurve_stone.crystalExpr13 -
-KIT.form.cluster partial portcurve_stone.clusterExpr6 -
-KIT.form.columns partial portcurve_stone.columnsExpr22 -
-KIT.form.geode partial portcurve_stone.geodeExpr28 -
-KIT.form.drips partial portcurve_stone.dripsExpr3 -
-KIT.form.flowstone partial portcurve_stone.flowstoneExpr7 -
-KIT.form.icicles partial portcurve_stone.iciclesExpr1 -
-KIT.form.steps partial portcurve_stone.stepsExpr4 -
-KIT.form.fence partial portcurve_stone.fenceExpr7 -
-KIT.form.mud partial portcurve_stone.mudExpr3 -
-KIT.form.pebbles partial portcurve_stone.pebblesExpr8 -
+KIT.form.crystal implemented form_stone.crystal,form_stone.distance,form_stone.samples,form_stone.core,form_stone.born form_stone.test_crystal_chips_light_and_growth,form_stone.test_crystal_clipped_faces_and_bound
+KIT.form.cluster implemented form_stone.cluster form_stone.test_cluster_keeps_the_seed_stream_after_random_chips
+KIT.form.columns implemented form_terrain.columns,form_terrain.selectedColumns,form_terrain.columnDistance,form_terrain.columnSamples form_terrain.test_basalt_neighbours_seams_and_exposed_samples,form_terrain.test_column_selector_replaces_radius_and_top
+KIT.form.geode partial form_stone.geode,form_stone.shellDistance,form_stone.shellSamples,form_stone.band,form_stone.liningSamples form_stone.test_geode_cut_and_inward_lining,form_stone.test_geode_hollow_and_banded_break_samples,form_stone.test_cut_geode_stamps_all_three_chip_variants
+KIT.form.drips partial form_cave.drips,form_cave.coneSamples,form_cave.radius,form_cave.growth form_cave.test_drips_pair_and_join,form_cave.test_drip_profile_and_growth_front,form_cave.test_drips_reject_close_sites_and_open_sky
+KIT.form.flowstone implemented form_cave.flowstone,form_cave.thickness,form_cave.flowSamples form_cave.test_flowstone_fans_from_source_and_stops_at_boundary,form_cave.test_flowstone_samples_only_active_folds
+KIT.form.icicles implemented form_cave.icicles,form_cave.underside,form_cave.iceSamples form_cave.test_icicles_require_an_edge_and_attach_below_the_shelf
+KIT.form.steps implemented form_terrain.steps,form_terrain.samples,form_terrain.distance form_terrain.test_step_nose_and_last_depth
+KIT.form.fence implemented form_terrain.fence,form_terrain.tube form_terrain.test_fence_lean_breaks_sag_and_tube
+KIT.form.mud implemented form_terrain.mud form_terrain.test_mud_curl_and_fissure
+KIT.form.pebbles implemented form_cave.pebbles,form_cave.pebbleModel form_cave.test_stream_sorting_sink_and_orientation,form_cave.test_pebble_model_follows_surface_normal
 KIT.form.pipeRadii implemented portcurve_shared.pipe -
 KIT.form.colonize partial portcurve_forms.colonizeExpr3 -
 KIT.form.ribbed partial portcurve_forms.ribbedExpr9 -
@@ -127,18 +127,22 @@ KIT.ecology.atlasPoints partial portsky_ecology.texel,portsky_ecology.triangle,p
 KIT.ecology.bind partial portsky_ecology.shade,portsky_ecology.revisions -
 KIT.ecology.atlasUpdates partial portsky_ecology.revisions,portsky_ecology.revision -
 
-KIT.skyEnvironment.airTransmission implemented portsky_core.transmission,portsky_raised.airTransmission -
-KIT.skyEnvironment.compile partial portsky_core.sunEdge,portsky_core.right,portsky_core.up -
-KIT.skyEnvironment.aerial partial portsky_core.aerialActive -
-KIT.skyEnvironment.scattering partial portsky_core.horizon,portsky_core.gradient,portsky_core.sunlight -
-KIT.skyEnvironment.shade partial portsky_core.gradient,portsky_core.sunlight,portsky_core.splat -
-KIT.skyEnvironment.forReflection partial portsky_core.reflectPalette -
+# Resolved typed frames support external band/ramp/field samplers and celestial poses.
+# Full-profile transitions only. Named sequences and sparse channel schedules remain open.
+KIT.skyEnvironment.airTransmission implemented portsky_core.transmission,portsky_raised.airTransmission sky_environment.test_aerial_override_and_transmission
+KIT.skyEnvironment.compile partial sky_environment.compile,sky_environment.sample,sky_environment.frame sky_environment.test_interrupted_weather_capture_and_seek,sky_environment.test_weather_profile_linear_light_and_wrap
+KIT.skyEnvironment.aerial implemented sky_environment.aerial sky_environment.test_aerial_override_and_transmission
+KIT.skyEnvironment.scattering implemented sky_environment.scattering,sky_environment.scatteringWith sky_environment.test_scattering_below_horizon,sky_environment.test_meadow_disk_and_scattered_glow,sky_environment.test_unpainted_band_preserves_scattering
+KIT.skyEnvironment.shade implemented sky_environment.shade,sky_environment.shadeWith sky_environment.test_meadow_disk_and_scattered_glow,sky_environment.test_reflection_keeps_ramp_and_splat,sky_environment.test_replacement_sun_horizon_and_eclipse,sky_environment.test_unpainted_band_preserves_scattering
+KIT.skyEnvironment.forReflection implemented sky_environment.forReflection sky_environment.test_reflection_keeps_ramp_and_splat
+KIT.skyEnvironment.withCelestials implemented sky_environment.withCelestials,sky_environment.celestials sky_environment.test_replacement_sun_horizon_and_eclipse,sky_environment.test_visible_disk_without_backdrop
 KIT.clouds.dim implemented portlens_integrate.dim -
 KIT.clouds.recipe partial portsky_cloud.bakeGrid,portsky_cloud_raised.layered -
 KIT.clouds.compile partial portsky_cloud.density,portsky_cloud.lit,portsky_cloud.integrateSample,portsky_cloud.composite -
 KIT.clouds.asset partial portsky_cloud.tiles,portsky_cloud.tileOrigin,portsky_cloud.uv,portsky_cloud.taps -
-KIT.weather.fall partial portsky_core.speed,portsky_core.sway,portsky_core.rain,portsky_core.leaf -
-KIT.weather.lightning partial portsky_core.flash,portsky_core.stepSize -
+# Builder rows and the precipitation range are returned together in the typed batch.
+KIT.weather.fall implemented weather_fall.fall weather_fall.test_slanted_rain_and_rejections,weather_fall.test_leaf_orientation,weather_fall.test_snow_range_and_sway,weather_fall.test_profile_and_spatial_rain,weather_fall.test_wind_flag_for_profile_rain,weather_fall.test_appended_rain_range
+KIT.weather.lightning implemented weather_lightning.compile,weather_lightning.eventsBetween,weather_lightning.frame,weather_lightning.light,weather_lightning.sky weather_lightning.test_cue_boundaries_and_expiry,weather_lightning.test_sky_reflection_and_surface_energy,weather_lightning.test_ambiguous_and_disabled_cues
 KIT.weather.exposure partial portsky_core.zone,portsky_core.clip,portsky_core.quadrature -
 KIT.weather.tracks.compile partial portsky_weather.rising,portsky_weather.between,portsky_weather.select -
 

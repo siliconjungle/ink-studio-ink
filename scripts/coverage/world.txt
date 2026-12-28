@@ -115,18 +115,20 @@ KIT.world.fields.bounds partial portworld_core.ordered,portsocial_facts.point -
 KIT.world.fields.regions partial portsocial_sediment.region -
 KIT.world.gravity.normalize partial portworld_state.gravity_axis,portworld_state.up_axis -
 
-# Fatigue and plasticity. The normal helper returns the changed axis.
-KIT.world.durability.damage implemented portworld_core.damage -
-# The caller selects the bend axis and handles a body without bend data before sampling the offset.
-KIT.world.durability.bendPoint partial portworld_core.offset,portworld_core.bend -
-KIT.world.durability.unbendPoint partial portworld_core.offset,portworld_core.bend -
-KIT.world.durability.unbendNormal partial portworld_core.normal -
-KIT.world.durability.physicalAt partial portworld_core.along,portworld_core.offset,portworld_core.bend,portworld_core.physical -
-KIT.world.durability.beamInitial partial portworld_core.tracker -
-KIT.world.durability.beam partial portworld_core.local_load,portworld_core.beam_stress,portworld_core.cycle,portworld_core.damage,portworld_core.creep,portworld_core.offsets -
-KIT.world.durability.jointInitial partial portworld_core.tracker -
-KIT.world.durability.joint partial portworld_core.stress,portworld_core.stable,portworld_core.cycle,portworld_core.joint -
-KIT.world.durability.fragment partial portworld_core.offset,portworld_core.child_offset,portworld_core.fragment -
+# Beam and joint wear, local bend geometry and saved state checks.
+KIT.world.durability.damage implemented world_durability.damage world_durability.test_repeated_load_yields_without_fictitious_cycles
+KIT.world.durability.bendPoint implemented world_durability.bendPoint world_durability.test_fragment_keeps_rotation_induced_velocity
+KIT.world.durability.unbendPoint implemented world_durability.unbendPoint world_durability.test_fragment_keeps_rotation_induced_velocity
+KIT.world.durability.unbendNormal implemented world_durability.unbendNormal world_durability.test_fragment_keeps_rotation_induced_velocity
+KIT.world.durability.physicalAt implemented world_durability.physicalAt world_durability.test_repeated_load_yields_without_fictitious_cycles
+KIT.world.durability.beamInitial implemented world_durability.beamInitial world_durability.test_repeated_load_yields_without_fictitious_cycles
+KIT.world.durability.beamValidate implemented world_durability.beamValidate world_durability.test_save_validation
+KIT.world.durability.beam implemented world_durability.beam world_durability.test_repeated_load_yields_without_fictitious_cycles,world_durability.test_rotated_cantilever_caps_creep_and_uses_the_fixed_end
+KIT.world.durability.jointInitial implemented world_durability.jointInitial world_durability.test_joint_reversal_and_backlash
+KIT.world.durability.jointValidate implemented world_durability.jointValidate world_durability.test_joint_reversal_and_backlash
+KIT.world.durability.joint implemented world_durability.joint world_durability.test_joint_reversal_and_backlash
+KIT.world.durability.fragment implemented world_durability.fragment world_durability.test_fragment_keeps_rotation_induced_velocity
+KIT.world.durability.validateBend implemented world_durability.validateBend world_durability.test_save_validation
 
 # Signal analysis. The silent centered trace uses an empty buffer in Ink.
 # Measurements also need channel selection, input checks and evidence wrapping.
@@ -162,8 +164,9 @@ KIT.world.rates.zero partial portsocial_core.zero -
 KIT.world.rates.scale partial portsocial_core.multiply -
 KIT.world.rates.add partial portsocial_core.eventBudget,portsocial_core.plus -
 KIT.world.rates.policy partial portsocial_core.sampling -
-KIT.world.timedEvents.at partial portsocial_core.timestamp,portsocial_core.sampleIndex -
-KIT.world.timedEvents.withinTime partial portsocial_core.fraction,portsocial_core.interpolate -
+KIT.world.timedEvents.at implemented world_timed_events.at world_timed_events.test_time_validation_and_exact_endpoints
+KIT.world.timedEvents.withinTime implemented world_timed_events.withinTime world_timed_events.test_time_validation_and_exact_endpoints
+KIT.world.timedEvents.within implemented world_timed_events.within world_timed_events.test_delays_preserve_occurrence_coordinates_and_pending
 KIT.world.committedEvents.eventId implemented portworld_core.parse_event -
 KIT.world.committedEvents.tickOf implemented portworld_core.parse_event -
 KIT.world.committedEvents.branchAt partial portworld_core.branch -
@@ -172,20 +175,31 @@ KIT.world.committedEvents.stream partial portworld_core.lineage -
 # Story execution. Rows exposing one decision, index or gate do not imply
 # document-level compilation, caller dispatch, or event publication.
 KIT.world.query.condition partial portsocial_story.condition,portsocial_story.predicate,portworld_state.compare,portworld_state.logical -
-KIT.world.storyCommitments.pass partial portsocial_story.pass -
-KIT.world.storyCommitments.blocked partial portsocial_story.blocked -
-KIT.world.storyCommitments.attempt partial portsocial_story.actorCheck,portsocial_story.decision,portsocial_story.callback -
-KIT.world.storyCommitments.reasons partial portsocial_story.blockers -
-KIT.world.storyCommitments.releases partial portsocial_story.releases -
-KIT.world.storyCommitments.valid partial portsocial_story.reportTime,portsocial_story.validChecks,portsocial_story.term -
-KIT.world.storyCommitments.validCallbacks partial portsocial_story.callbacks -
-KIT.world.storyHandoffs.pending implemented portsocial_story.pending -
-KIT.world.storyHandoffs.blockers partial portsocial_story.blockers -
-KIT.world.storyHandoffs.request partial portsocial_story.requestGate,portsocial_story.stage -
-KIT.world.storyHandoffs.cancel partial portsocial_story.cancel -
-KIT.world.storyHandoffs.attempt partial portsocial_story.attemptGate,portsocial_story.incomplete,portsocial_story.sameActor -
-KIT.world.storyHandoffs.creditAt partial portsocial_story.credit -
-KIT.world.storyHandoffs.valid partial portsocial_story.chain,portsocial_story.handoffDecision,portsocial_story.validChecks -
+# Assignment proposals use typed order fields, registered task lists and
+# caller-provided roster and callback snapshots. Native order validators,
+# arbitrary payloads and multi-story scheduling are outside this interface.
+KIT.world.storyCommitments.pass implemented story_assignments.pass story_assignments.test_dispatch_refusal_and_replaced_actor_do_not_activate
+KIT.world.storyCommitments.blocked implemented story_assignments.blocked story_assignments.test_dispatch_refusal_and_replaced_actor_do_not_activate
+KIT.world.storyCommitments.checkProposal partial story_assignments.checkProposal story_assignments.test_roster_board_callback_and_stage_link_validation
+KIT.world.storyCommitments.compile partial story_assignments.compile story_assignments.test_roster_board_callback_and_stage_link_validation
+KIT.world.storyCommitments.attempt partial story_assignments.attempt,story_assignments.advance story_assignments.test_commitment_checks_order_and_refusal_precedence,story_assignments.test_dispatch_refusal_and_replaced_actor_do_not_activate,story_assignments.test_activation_waits_for_roster_and_preserves_original_request
+KIT.world.storyCommitments.reasons implemented story_assignments.reasons story_assignments.test_commitment_checks_order_and_refusal_precedence
+KIT.world.storyCommitments.releases implemented story_assignments.releases story_assignments.test_inspection_and_next_tick_release_of_current_owner
+KIT.world.storyCommitments.valid partial story_assignments.valid,story_assignments.validState story_assignments.test_transfer_chain_rejects_wrong_owner_release_or_reassigned_past_work,story_assignments.test_activation_waits_for_roster_and_preserves_original_request
+KIT.world.storyCommitments.validCallbacks partial story_assignments.validCallbacks story_assignments.test_callback_unavailable_skipped_and_matched_proofs
+KIT.world.storyCommitments.inspect partial story_assignments.inspect story_assignments.test_inspection_and_next_tick_release_of_current_owner
+KIT.world.storyHandoffs.compile partial story_assignments.compile story_assignments.test_roster_board_callback_and_stage_link_validation
+KIT.world.storyHandoffs.revision implemented story_assignments.revision story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.assignment implemented story_assignments.assignment story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.pending implemented story_assignments.pending story_assignments.test_request_revision_pending_cancellation_and_actor_identity
+KIT.world.storyHandoffs.blockers implemented story_assignments.reasons story_assignments.test_handoff_rejects_same_actor_and_cancels_on_changed_visit
+KIT.world.storyHandoffs.request implemented story_assignments.request story_assignments.test_request_revision_pending_cancellation_and_actor_identity,story_assignments.test_handoff_rejects_same_actor_and_cancels_on_changed_visit,story_assignments.test_handoff_limit_and_first_guard_are_independent_of_proposal_stage
+KIT.world.storyHandoffs.update implemented story_assignments.update story_assignments.test_handoff_rejects_same_actor_and_cancels_on_changed_visit,story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.cancel implemented story_assignments.cancel story_assignments.test_request_revision_pending_cancellation_and_actor_identity,story_assignments.test_close_cancels_pending_exchange_before_terminal_notice
+KIT.world.storyHandoffs.attempt partial story_assignments.handoff,story_assignments.advance story_assignments.test_handoff_rejects_same_actor_and_cancels_on_changed_visit,story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.creditAt implemented story_assignments.creditAt story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.valid partial story_assignments.validHandoffs,story_assignments.validState story_assignments.test_transfer_chain_rejects_wrong_owner_release_or_reassigned_past_work,story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyHandoffs.inspect partial story_assignments.assignments story_assignments.test_inspection_and_next_tick_release_of_current_owner
 KIT.world.storyChildren.gate partial portsocial_story.childGate -
 KIT.world.storyChildren.opened partial portsocial_story.childOpened -
 KIT.world.storyChildren.result partial portsocial_story.terminal -
@@ -196,21 +210,24 @@ KIT.world.storyBeats.initial implemented portsocial_story.beat -
 KIT.world.storyBeats.controlled partial portsocial_story.controlled -
 KIT.world.storyBeats.step partial portsocial_story.beatTime,portsocial_story.beatResult -
 KIT.world.storyBeats.valid partial portsocial_story.elapsed,portsocial_story.controlled -
-KIT.world.storyDecisions.compile partial story_triggers.ticks,portsocial_story.duration -
-KIT.world.storyDecisions.playerBlocker implemented portsocial_story.playerBlocker -
-# Always constructs a proof, including when the original would omit it for a missing policy.
-KIT.world.storyDecisions.proof partial portsocial_story.proof -
-KIT.world.storyDecisions.advance partial portsocial_story.openWindow,portsocial_story.advanceWindow -
-KIT.world.storyDecisions.describeWindow partial portsocial_story.remaining -
-KIT.world.storyDecisions.inspect partial portsocial_story.decisionStatus -
-KIT.world.storyDecisions.valid partial portsocial_story.elapsed,portsocial_story.decisionBy -
-KIT.world.storyStages.initial partial portsocial_story.visit -
-KIT.world.storyStages.targetOf partial portsocial_story.targetStage,portsocial_story.targetOutcome -
-KIT.world.storyStages.checkAction partial portsocial_story.action -
-KIT.world.storyStages.eligibility partial portsocial_story.missing,portsocial_story.childGate -
-KIT.world.storyStages.advance partial portsocial_story.stale,portsocial_story.objective,portsocial_story.advanceRoute,story_lifecycle.route story_lifecycle.test_validation_and_bounded_route
-KIT.world.storyStages.confirm partial portsocial_story.change -
-KIT.world.storyStages.validate partial portsocial_story.visits,story_lifecycle.validRoute story_lifecycle.test_validation_and_bounded_route
+# Decisions include intervention windows and persisted player or fallback proofs.
+# Stages cover event and scalar-state objectives. Child arc gating, authored
+# beat state and unstructured objective receipts remain outside this flow.
+KIT.world.storyDecisions.compile implemented story_lifecycle.compileDecisions story_decisions.test_decision_policy_compilation_and_closed_visit_report
+KIT.world.storyDecisions.playerBlocker implemented story_lifecycle.blocker story_decisions.test_window_description_and_rejection_of_stale_proofs,story_decisions.test_elapsed_window_rejects_last_command_then_fails_story
+KIT.world.storyDecisions.proof implemented story_lifecycle.proof story_decisions.test_visit_validation_rechecks_policy_proof_target_and_omissions
+KIT.world.storyDecisions.advance implemented story_lifecycle.advanceDecision story_decisions.test_suspended_window_consumes_only_active_ticks,story_decisions.test_window_description_and_rejection_of_stale_proofs
+KIT.world.storyDecisions.describeWindow implemented story_lifecycle.describeWindow story_decisions.test_window_description_and_rejection_of_stale_proofs
+KIT.world.storyDecisions.inspect partial story_lifecycle.inspectDecisions,story_lifecycle.decision story_decisions.test_decision_policy_compilation_and_closed_visit_report,story_decisions.test_confirmed_event_opens_intervention_before_player_choices
+KIT.world.storyDecisions.valid implemented story_lifecycle.validDecision story_decisions.test_window_description_and_rejection_of_stale_proofs,story_decisions.test_visit_validation_rechecks_policy_proof_target_and_omissions
+KIT.world.storyStages.initial partial story_lifecycle.enter,story_lifecycle.initialFlow story_decisions.test_window_description_and_rejection_of_stale_proofs,story_decisions.test_registered_activation_and_objective_lookup
+KIT.world.storyStages.targetOf implemented story_lifecycle.targetOf story_decisions.test_visit_validation_rechecks_policy_proof_target_and_omissions
+KIT.world.storyStages.checkAction partial story_lifecycle.checkAction story_decisions.test_invalid_policies_options_and_handwritten_evidence_are_rejected
+KIT.world.storyStages.eligibility partial story_lifecycle.branchInfo story_decisions.test_confirmed_event_opens_intervention_before_player_choices
+KIT.world.storyStages.advance partial story_lifecycle.runCommand,story_lifecycle.advanceWithQueries,story_lifecycle.fallback story_decisions.test_manual_offer_required_objective_and_stale_loop_visit,story_decisions.test_player_selection_ends_story_and_preserves_choice_receipt,story_assignments.test_deferred_handoff_is_credited_only_after_exchange_tick
+KIT.world.storyStages.confirm partial story_lifecycle.confirmEvents story_decisions.test_missing_probe_clears_progress_and_hold_restarts_at_four,story_decisions.test_violated_protection_uses_failed_branch_and_sample_without_interval
+KIT.world.storyStages.clearProgress implemented story_lifecycle.clearProgress story_decisions.test_stage_validation_rechecks_intervals_and_nested_event_samples
+KIT.world.storyStages.validate partial story_lifecycle.validateStages story_decisions.test_stage_validation_rechecks_intervals_and_nested_event_samples,story_decisions.test_visit_validation_rechecks_policy_proof_target_and_omissions,story_assignments.test_transfer_chain_rejects_wrong_owner_release_or_reassigned_past_work
 KIT.world.storyDeadlines.advance partial portsocial_story.open,portsocial_story.charge,portsocial_story.expiry -
 KIT.world.storyDeadlines.transition partial portsocial_story.clockTransition -
 KIT.world.storyDeadlines.valid partial portsocial_story.retained -
@@ -232,15 +249,16 @@ KIT.world.forecast.runAsync partial portworld_scene.forecast_ticks,portworld_sce
 KIT.world.forecast.commands partial portworld_core.forecast_window,portworld_core.commands,portworld_core.ghosts,portworld_core.world_marker,portworld_core.pixel_marker -
 KIT.world.spatialFields.matches partial portsocial_spatial.category,portsocial_spatial.finite -
 
-# Causal references and traversal. Lookup and projection onto event streams
-# are separate from the bounded walk.
-KIT.world.causality.savedReference implemented portworld_core.saved -
-KIT.world.causality.policy partial portworld_core.retention_limit -
-KIT.world.causality.initial partial portworld_core.delay_refs -
-KIT.world.causality.begin partial portworld_core.refs,portworld_core.earlier_refs,portworld_core.retention,portworld_core.ring_index -
-KIT.world.causality.validate partial portworld_core.valid_reference,portworld_core.valid_node -
-KIT.world.causality.walk partial portworld_core.walk -
-KIT.world.causality.trace partial portworld_core.trace_limits,portworld_core.trace_match,portworld_core.trace_root,portworld_core.walk -
+# Initial defaults compare typed JSON representations. Tick processing covers
+# explicit causes and delay shifts, without scheduler scopes or balance hooks.
+# Trace receives prepared port aliases and has no world query envelope.
+KIT.world.causality.savedReference implemented world_causality.savedReference world_causality.test_policy_and_saved_reference_bounds
+KIT.world.causality.policy implemented world_causality.policy world_causality.test_policy_and_saved_reference_bounds
+KIT.world.causality.initial partial world_causality.initial world_causality.test_initial_delayed_defaults_survive_retention
+KIT.world.causality.begin partial world_causality.begin,world_causality.add,world_causality.manual,world_causality.action,world_causality.finish world_causality.test_command_to_event_delay_and_deduplication,world_causality.test_reject_invalid_forward_or_incomplete_checkpoint,world_causality.test_single_tick_retention_and_fan_in
+KIT.world.causality.validate implemented world_causality.validate world_causality.test_initial_delayed_defaults_survive_retention,world_causality.test_reject_invalid_forward_or_incomplete_checkpoint
+KIT.world.causality.walk implemented world_causality.walk world_causality.test_walk_keeps_shared_edges_and_only_one_gap_per_cause
+KIT.world.causality.trace partial world_causality.trace world_causality.test_branch_trace_alias_and_entity_filters
 
 # Source also documents these solver routes apart from directSolvers.
 KIT.world.solvers.dense partial portsocial_direct.solve,portworld_core.dense -
@@ -347,7 +365,6 @@ KIT.world.sediment.create partial portsocial_sediment.bedrock,portsocial_sedimen
 KIT.world.fieldCoupling.relays partial portworld_physics.relay_check,portworld_physics.affected -
 KIT.world.atmosphere.options partial portworld_physics.atmosphere_options -
 KIT.world.atmosphere.upRes partial portworld_physics.phases,portworld_physics.brick_key,portworld_physics.refine,portworld_physics.mass,portworld_physics.fine_grid,portworld_physics.cell_field -
-KIT.world.storyCommitments.checkProposal partial portsocial_story.roster -
 
 # Signal propagation. sound calculates apparent position unconditionally.
 KIT.world.audioPropagation.medium partial portworld_physics.medium -
@@ -393,11 +410,12 @@ KIT.world.aggregateLogistics partial portworld_physics.closed_routes,portworld_p
 
 # Typed material coefficients, timing stamps and event grouping.
 KIT.world.materials.profile partial portauthor_catalog.profile -
-KIT.world.durability.checkStructure partial portworld_core.structural -
-KIT.world.durability.checkWear partial portworld_core.structural -
-KIT.world.timedEvents.timeOf partial portworld_core.stamp -
-KIT.world.timedEvents.select partial portsocial_core.near -
-KIT.world.timedEvents.boundaries partial portsocial_core.near,portsocial_core.clampTime -
+KIT.world.durability.checkStructure implemented world_durability.checkStructure world_durability.test_structure_defaults_and_limits
+KIT.world.durability.checkWear implemented world_durability.checkWear world_durability.test_joint_reversal_and_backlash
+KIT.world.timedEvents.timeOf implemented world_timed_events.timeOf world_timed_events.test_time_validation_and_exact_endpoints
+KIT.world.timedEvents.delivery implemented world_timed_events.delivery world_timed_events.test_delays_preserve_occurrence_coordinates_and_pending
+KIT.world.timedEvents.select implemented world_timed_events.select world_timed_events.test_delays_preserve_occurrence_coordinates_and_pending
+KIT.world.timedEvents.boundaries implemented world_timed_events.boundaries world_timed_events.test_stable_ties_clamping_and_near_boundary,world_timed_events.test_budget_counts_boundaries_instead_of_events
 KIT.world.binauralProfile.compile partial portworld_scene.binaural_budget,portworld_scene.ear,portworld_scene.audible,portworld_scene.binaural_axis,portworld_scene.coincident -
 KIT.world.binauralProfile.describe partial portworld_scene.description -
 

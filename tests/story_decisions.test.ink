@@ -43,7 +43,7 @@ fn west()->life.Command {return life.Command{..chooseHome(),action:"story-select
 fn move(p:life.Program,row:life.Flow,tick:u32,commands:List<life.Command>)->life.Response {
     let item=event(choose(tick==1,"jump",choose(tick==3,"land","wait")),tick);
     let starts=t.advance(p.gates,t.initial(p.gates,[]),[item],tick,[]).starts;
-    return life.advanceScript(p,row,starts,[item],commands,tick).fold(fn(r)=>r,fn(e)=>life.Response{state:life.initialFlow(p),notices:[]});
+    return life.advanceScript(p,row,starts,[item],commands,tick).fold(fn(r)=>r,fn(e)=>life.Response{credit:None,state:life.initialFlow(p),notices:[]});
 }
 fn opening(p:life.Program)->life.Response {
     let start=move(p,life.initialFlow(p),1,[]);
@@ -75,7 +75,7 @@ fn openDecision(d:life.Decision)->Bool {
 fn test_confirmed_event_opens_intervention_before_player_choices()->Bool {
     let p=program(script(flight()));
     let opened=opening(p);
-    let item=life.Resolution{sample:None,objective:"land",result:"completed",reason:"evidence-confirmed",tick:3,option:"",event:Some(event("land",3))};
+    let item=life.Resolution{credit:None,sample:None,objective:"land",result:"completed",reason:"evidence-confirmed",tick:3,option:"",event:Some(event("land",3))};
     let completed=life.ObjectiveInfo{progress:None,story:"book/k",stage:"flight",visit:1,objective:"land",tick:3,enteredAt:1,
         title:"Landing",required:true,status:"completed",kind:"",result:Some(item)};
     return kinds(opened)==["story-objective-resolved","story-decision-opened"] &&
@@ -87,7 +87,7 @@ fn test_player_selection_ends_story_and_preserves_choice_receipt()->Bool {
     let p=program(script(flight()));
     let picked=move(p,opening(p).state,4,[west(),chooseHome()]);
     let summary=life.Summary{story:"book/k",status:"completed",since:4,reason:"pilot",outcome:"home",row:picked.state};
-    let selected=life.Resolution{sample:None,objective:"path",result:"completed",tick:4,reason:"pilot",option:"west",event:None};
+    let selected=life.Resolution{credit:None,sample:None,objective:"path",result:"completed",tick:4,reason:"pilot",option:"west",event:None};
     return kinds(picked)==["story-objective-resolved","story-branch-chosen","story-transition"] &&
         life.inspect(picked.state)==Some(summary) && picked.state.history.map(fn(h)=>h.by)==["player"] &&
         picked.state.history.map(fn(h)=>h.current.results.drop(1))==[[selected]] &&
@@ -178,7 +178,7 @@ fn test_violated_protection_uses_failed_branch_and_sample_without_interval()->Bo
     let gap=observe(p,observe(p,start,2,2f64),3,-1f64);
     let failed=observe(p,gap,4,0f64);
     let value=t.Probe{field:"world/transfers",values:[t.number("/tick",0f64)]};
-    let violation=life.Resolution{sample:Some(life.Sample{probe:value,interval:None}),objective:"safe",result:"failed",
+    let violation=life.Resolution{credit:None,sample:Some(life.Sample{probe:value,interval:None}),objective:"safe",result:"failed",
         tick:4,reason:"condition-violated",option:"",event:None};
     return life.compileScript(guard(),0.1f64,[],registry()).fold(fn(v)=>false,fn(e)=>true) &&
         failed.history.map(fn(h)=>h.branch)==["a"] && failed.history.map(fn(h)=>h.current.results)==[[violation]] &&
@@ -207,4 +207,60 @@ fn test_manual_offer_required_objective_and_stale_loop_visit()->Bool {
         reasons(result)==["pilot","objective-already-resolved","pilot","pilot","stale-stage-visit"] &&
         result.state.current.visit==2 && result.state.current.results==[] && result.state.current.enteredAt==4 &&
         life.inspect(result.state).fold(fn(v)=>v.status=="active" && v.since==2 && v.reason=="depart",fn(unit)=>false);
+}
+
+fn valid(p:life.Program,row:life.Flow,tick:u32)->Bool {
+    return life.validateStages(p,row,tick,1,[]);
+}
+fn test_visit_validation_rechecks_policy_proof_target_and_omissions()->Bool {
+    let p=program(script(flight()));
+    let idle=move(p,opening(p).state,4,[]);
+    let row=move(p,idle.state,5,[]).state;
+    let forgedProof=row.history.map(fn(v)=>life.Closure{..v,proof:life.proof("intervene","player")});
+    let forgedTarget=row.history.map(fn(v)=>life.Closure{..v,target:life.targetOf(home())});
+    let forgedSkipped=row.history.map(fn(v)=>life.Closure{..v,skipped:[]});
+    return life.proof("","player")==None && valid(p,idle.state,4) && valid(p,row,5) &&
+        !valid(p,life.Flow{..row,history:forgedProof},5) && !valid(p,life.Flow{..row,history:forgedTarget},5) &&
+        !valid(p,life.Flow{..row,history:forgedSkipped},5);
+}
+fn test_stage_validation_rechecks_intervals_and_nested_event_samples()->Bool {
+    let p=program(script(flight()));
+    let row=opening(p).state;
+    let forged=row.current.results.map(fn(r)=>life.Resolution{..r,event:Some(event("jump",3))});
+    let invalidCurrent=life.Current{..row.current,results:forged};
+    let q=protection();
+    let tracking=observe(q,move(q,life.initialFlow(q),1,[]).state,2,2f64);
+    let continued=observe(q,tracking,3,3f64);
+    let complete=observe(q,continued,4,4f64);
+    let wrong=life.Current{..tracking.current,progress:[life.Interval{objective:"safe",since:1,tick:2}]};
+    return valid(p,row,3) && !valid(p,life.Flow{..row,current:invalidCurrent},3) &&
+        valid(q,tracking,2) && valid(q,complete,4) && !valid(q,life.Flow{..tracking,current:wrong},2) &&
+        life.clearProgress(tracking.current).progress==[];
+}
+fn test_window_description_and_rejection_of_stale_proofs()->Bool {
+    let p=program(script(flight()));
+    let policy=life.policyFor(p,"flight");
+    let current=opening(p).state.current;
+    let info=life.describeWindow(policy,current.window);
+    let tooLate=life.Current{..current,window:life.Window{openedAt:3,elapsedTicks:2,closedAt:4}};
+    let closed=life.Window{openedAt:3,elapsedTicks:2,closedAt:5};
+    return info.windowTicks==2 && info.remainingTicks==2 && life.blocker(policy,current)=="" &&
+        life.advanceDecision(policy,closed,6,true)==None && life.enter("flight",1,1).visit==1 &&
+        !life.validDecision(policy,tooLate,5,true,life.proof("intervene","fallback"),"intervention-window-elapsed") &&
+        !life.validDecision(policy,current,3,false,life.proof("intervene","player"),"");
+}
+
+fn test_decision_policy_compilation_and_closed_visit_report()->Bool {
+    let p=program(script(flight()));
+    let policies=[life.DecisionPolicy{stage:"flight",mode:"intervene",seconds:0.15f64,windowTicks:2}];
+    let idle=move(p,opening(p).state,4,[]);
+    let ended=move(p,idle.state,5,[chooseHome()]).state;
+    let report=life.inspectDecisions([p],[ended],"book/k");
+    let huge=life.Stage{..flight(),seconds:1000001f64};
+    let absent=life.Stage{..flight(),id:"lobby",mode:"",seconds:0f64};
+    return life.compileDecisions([absent,flight()],0.1f64)==Ok(policies) &&
+        life.compileDecisions([huge],0.1f64)==Err("Story intervention duration exceeds the world tick budget") &&
+        life.inspectDecisions([p],[],"book/z")==Err("Unknown story decision book/z") &&
+        report.fold(fn(rows)=>rows.map(fn(v)=>v.policies)==[policies] && rows.map(fn(v)=>v.lifecycle)==["failed"] &&
+            rows.map(fn(v)=>v.current)==[None] && rows.map(fn(v)=>v.last.fold(fn(c)=>c.by,fn(unit)=>""))==["fallback"],fn(e)=>false);
 }

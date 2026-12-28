@@ -145,3 +145,31 @@ fn test_stationary_and_empty()->Bool {
         c.sampleSection(path,1f64,0f64,2)==Ok([p,p,p]) && c.spline([p],2)==[p,p,p] &&
         c.spline([p,p],2)==[p,p,p];
 }
+
+// kp-curve.js uses ceil(turns * density) without abs or a minimum.
+// Explicit intervals still trace the reverse winding for negative turns.
+fn test_signed_turns_and_zero_intervals()->Bool {
+    let p=r.point(1f64,2f64,3f64);
+    let helix=c.helix(p,1f64,2f64,0f64,0);
+    let spiral=c.spiral(p,1f64,2f64,-0.01f64,0);
+    let h=get(helix,0);
+    let s=get(spiral,0);
+    return length(c.helix(p,1f64,2f64,-1f64,0))==0 && length(c.spiral(p,1f64,2f64,-1f64,0))==0 &&
+        length(helix)==1 && is_nan(h.x) && is_nan(h.y) && is_nan(h.z) &&
+        length(spiral)==1 && is_nan(s.x) && s.y==2f64 && is_nan(s.z) &&
+        near(get(c.helix(p,1f64,2f64,-1f64,4),1),r.point(1f64,2.5f64,2f64)) &&
+        near(get(c.spiral(p,1f64,2f64,-1f64,4),1),r.point(1f64,2f64,1.75f64));
+}
+fn test_seeded_placement()->Bool {
+    let pts=[r.zero(),r.point(3f64,0f64,0f64),r.point(3f64,4f64,0f64)];
+    let o=c.Spacing{..c.spacing(),n:3,roll:0.3f64,tilt:Some(c.Tilt{lo: -0.2f64,hi:0.4f64}),seed:23f64};
+    let copies=c.place(pts,o);
+    return length(copies)==3 && length(c.place(pts,c.spacing()))==15 &&
+        foldl(copies,true,fn(a)=>fn(ok)=>ok && a.matrix==r.axes(a.tangent,a.normal,a.binormal) &&
+            (a.t!=0.5f64 || (near(a.p,r.point(3f64,0.5f64,0f64)) &&
+                near(a.tangent,r.point(0.07669649888473673f64,0.9970544855015816f64,0f64)) &&
+                near(a.normal,r.point(-0.9445542879958579f64,0.07265802215352724f64,0.3202155662134108f64)) &&
+                near(a.binormal,r.point(0.31927236662050995f64,-0.024559412816962202f64,0.9473447055610881f64))))) &&
+        copies.map(fn(a)=>a.t)==[0f64,0.5f64,1f64] &&
+        c.place(pts,c.Spacing{..o,n:1,from:0.75f64,to:0.25f64}).map(fn(a)=>a.t)==[0.5f64];
+}
