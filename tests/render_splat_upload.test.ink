@@ -123,3 +123,55 @@ fn test_competing_draws()->Bool {
         u.shares([3,1,4],30)==[3,1,4] && u.shares([0,1,0,2],1)==[0,0,0,1] &&
         u.shares([],1)==[] && u.shares([2,4],0)==[0,0];
 }
+
+// ee23e527e767bd90a47edc8a817c6774dbfd7a83 rendering/splats.js.
+// Replay each recorded texSubImage2D into a Float32Array filled with -9.
+// In the submitted interval word i is i/4, except for opacity at lane 3.
+fn lane(i:u32)->f32 {
+    if rem_or(i,16,0)==3 {return if i==8195 {0.0} else {1.0};}
+    return f32_from_f64(f64_from_u32(i)*0.25f64);
+}
+fn residentSource(slots:u32,first:u32,last:u32)->List<f32> {
+    let initial:Buffer<f32>=buffer_fill(slots*16,3.0);
+    let words=repeat_until(16*(last-first),initial,fn(v)=>false,
+        fn(i)=>fn(v)=>v.set(16*first+i,lane(16*first+i)));
+    return words.freeze();
+}
+fn test_actor_crosses_512_without_clobbering_either_neighbor()->Bool {
+    let src=residentSource(515,511,514);
+    let s=u.upload512(buffer_fill(8240,-9.0),src,511,514);
+    let a=s.texture.freeze();
+    return s.error=="" && s.writes==[transfer(2044,0,4,1,8176,0),transfer(0,1,8,1,8192,0)] &&
+        a.at_or(8175,0.0)== -9.0 && a.at_or(8176,0.0)==2044.0 && a.at_or(8195,1.0)==0.0 &&
+        a.at_or(8223,0.0)==2055.75 && a.at_or(8224,0.0)== -9.0;
+}
+fn test_three_rectangles_preserve_all_packed_attributes()->Bool {
+    let src=residentSource(14,2,13);
+    let s=u.upload(buffer_fill(224,-9.0),src,2,13,3);
+    let a=s.texture.freeze();
+    let writes=[transfer(8,0,4,1,32,0),transfer(0,1,12,3,48,0),transfer(0,4,4,1,192,0)];
+    return s.error=="" && s.writes==writes && a.drop(32).take(176)==src.drop(32).take(176) &&
+        a.at_or(31,0.0)== -9.0 && a.at_or(32,0.0)==8.0 && a.at_or(207,0.0)==51.75 && a.at_or(208,0.0)== -9.0;
+}
+fn test_empty_and_rejected_uploads_leave_resident_rows_untouched()->Bool {
+    let src=residentSource(2,0,2);
+    let empty=u.upload(buffer_fill(16,-9.0),src,2,2,3);
+    let missing=u.upload(empty.texture,src,0,2,3);
+    let width=u.upload(missing.texture,src,0,1,0);
+    let past=u.upload512(width.texture,src,0,3);
+    return empty.error=="" && empty.writes==[] && missing.error=="Splat destination too small" &&
+        width.error=="Invalid splat texture range" && past.error==width.error &&
+        past.texture.freeze()==buffer_fill(16,-9.0).freeze();
+}
+fn test_submit_clears_only_padding_and_rejects_a_stale_tail_atomically()->Bool {
+    let src=residentSource(2,0,2);
+    let a=transfer(0,0,4,1,0,0);
+    let stale=transfer(4,0,8,1,16,0);
+    let partial=transfer(4,0,8,1,16,16);
+    let failed=u.submitPlan(buffer_fill(64,-9.0),src,[a,stale]);
+    let ok=u.submitPlan(failed.texture,src,[partial]);
+    let dst=ok.texture.freeze();
+    return failed.error=="Invalid splat upload plan" && failed.writes==[] && ok.error=="" &&
+        dst.take(16)==buffer_fill(16,-9.0).freeze() && dst.drop(16).take(16)==src.drop(16) &&
+        dst.drop(32).take(16)==buffer_fill(16,0.0).freeze() && dst.drop(48)==buffer_fill(16,-9.0).freeze();
+}

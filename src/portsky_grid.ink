@@ -77,30 +77,33 @@ pub fn region(p:g.Shape_local_0,x:f64,y:f64,w:f64,h:f64)->Region {
     let halves=if p.kind==1f64 {2f64} else {1f64};
     return Region{x:x,y:y,right:x+w,bottom:y+h,i:i,j:j,rows:rows,halves:halves,count:(ceil(b.x1)+2f64-i+1f64)*rows*halves};
 }
-fn indices(size:u32)->List<u32> {return buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(v)=>i);}
+pub fn candidate(p:g.Shape_local_0,b:Region,k:f64)->Option<Cell> {
+    let row=floor(k/b.halves);
+    let column=floor(row/b.rows);
+    let i=b.i+column;
+    let j=b.j+(row-column*b.rows);
+    let half=k-row*b.halves;
+    let polygon=vertices(p,i,j,half);
+    let bounds=box(polygon);
+    if bounds.x1<b.x||bounds.x0>b.right||bounds.y1<b.y||bounds.y0>b.bottom {return None;}
+    return Some(Cell{address:[i,j,half],center:[bounds.cx,bounds.cy],vertices:polygon,edge:0f64});
+}
+fn append(out:Buffer<Cell>,item:Option<Cell>)->Buffer<Cell> {
+    return match item {Some(c)=>out.push(c),None=>out,};
+}
 pub fn enumerate(p:g.Shape_local_0,b:Region,first:f64,count:u32)->List<Cell> {
-    var out:Buffer<Cell>=Buffer.empty();
-    for index in indices(count) {
-        let k=first+f64_from_u32(index);
-        let row=floor(k/b.halves);
-        let column=floor(row/b.rows);
-        let i=b.i+column;
-        let j=b.j+(row-column*b.rows);
-        let half=k-row*b.halves;
-        let polygon=vertices(p,i,j,half);
-        let bounds=box(polygon);
-        if bounds.x1>=b.x&&bounds.x0<=b.right&&bounds.y1>=b.y&&bounds.y0<=b.bottom {
-            out=out.push(Cell{address:[i,j,half],center:[bounds.cx,bounds.cy],vertices:polygon,edge:0f64});
-        }
-    }
+    let start:Buffer<Cell>=Buffer.empty();
+    let out=repeat_until(count,start,fn(s)=>false,fn(i)=>fn(s)=>append(s,candidate(p,b,first+f64_from_u32(i))));
     return out.freeze();
 }
-fn source(p:g.Shape_local_0,w:f64,h:f64,k:f64)->f64 {
+pub fn source(p:g.Shape_local_0,w:f64,h:f64,k:f64)->f64 {
     let y=floor(k/w);
     let a=g.locate(p,k-y*w+0.5f64,y+0.5f64);
     if a.edge<p.gap {return -1f64;}
     return m.max(0f64,m.min(h-1f64,floor(a.y)))*w+m.max(0f64,m.min(w-1f64,floor(a.x)));
 }
 pub fn sources(p:g.Shape_local_0,w:f64,h:f64,first:f64,count:u32)->List<f64> {
-    return indices(count).map(fn(i)=>source(p,w,h,first+f64_from_u32(i)));
+    let start:Buffer<f64>=Buffer.empty();
+    let out=repeat_until(count,start,fn(s)=>false,fn(i)=>fn(s)=>s.push(source(p,w,h,first+f64_from_u32(i))));
+    return out.freeze();
 }

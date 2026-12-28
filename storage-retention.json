@@ -4040,6 +4040,86 @@
     {
       "path": "tests/render_shadow_art.test.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/check_pixel_document.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/compare_pixel_document.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/paired_checks.json",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/coverage/paired_render.json",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/paired_checks.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "scripts/test_paired_checks.py",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_edge_pixels.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_grid.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_light_atlas.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_outputs.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_stage_pixels.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/splat_interaction.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/pixel_document.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_edge.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_grid.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_light_atlas.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_outputs.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_paired.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_stage_pixels.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/splat_interaction.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []

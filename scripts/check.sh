@@ -24,6 +24,7 @@ case "${1:-}" in
     *) echo 'Usage: scripts/check.sh [--sources]' >&2; exit 2 ;;
 esac
 for file in tests/*.test.ink; do "$ink" test "$file"; done
+python3 -B scripts/check_pixel_document.py --ink "$ink"
 scratch=$(mktemp -d)
 trap 'rm -r -- "$scratch"' EXIT
 printf '[]\n' > "$scratch/no-args.json"

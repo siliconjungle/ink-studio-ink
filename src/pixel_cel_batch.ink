@@ -55,7 +55,8 @@ fn object(raw: json.Json, keys: List<String>, message: String) -> Result<List<js
 fn text_in(fields: List<json.Member>, key: String) -> String { return value.text(value.get(fields, key)); }
 fn cel_name(id: String) -> Bool {
     return string_find(id, "/", 0).fold(fn(p) =>
-        brush.stable_id(slice(id, 0, p)) && brush.stable_id(slice(id, p + 1, string_byte_len(id))),
+        string_slice(id, 0, p).fold(fn(part) => brush.stable_id(part), fn(unit) => false) &&
+        string_slice(id, p + 1, string_byte_len(id)).fold(fn(part) => brush.stable_id(part), fn(unit) => false),
         fn(unit) => brush.stable_id(id));
 }
 fn distinct(rows: List<String>, cel: Bool) -> Bool {

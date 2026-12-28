@@ -59,16 +59,17 @@ fn transfer(rect:splats.Rectangle,words:u32)->Transfer {
     let read=if left<size {left} else {size};
     return Transfer{rect:rect,read:read,zeros:size-read};
 }
+fn validRectangle(q:splats.Rectangle)->Bool {
+    return q.x<2048 && q.width>0 && q.width<=2048-q.x && ((q.x|q.width)&3)==0 &&
+        q.height>0 && q.y<524287 && q.height<=524287-q.y &&
+        (q.height==1 || q.width==2048) && q.offset==q.y*8192+q.x*4;
+}
 // Only padded transfers need staging on a renderer with source offsets.
 // Explicitly request the contiguous payload for other consumers. Validate
 // coordinates before computing products or allocating a padded suffix.
 pub fn payload(data:List<f32>,t:Transfer)->Result<List<f32>,String> {
     let q=t.rect;
-    if q.x>=2048 || q.width==0 || q.width>2048-q.x || ((q.x|q.width)&3)!=0 ||
-        q.height==0 || q.y>=524287 || q.height>524287-q.y ||
-        (q.height>1 && q.width!=2048) || q.offset!=q.y*8192+q.x*4 {
-        return Err("Invalid splat transfer rectangle");
-    }
+    if !validRectangle(q) {return Err("Invalid splat transfer rectangle");}
     if (length(data)&15)!=0 || transfer(q,length(data))!=t {
         return Err("Splat transfer no longer matches source");
     }
@@ -77,6 +78,52 @@ pub fn payload(data:List<f32>,t:Transfer)->Result<List<f32>,String> {
     if t.zeros==0 {return Ok(part);}
     let suffix:Buffer<f32>=buffer_fill(t.zeros,0.0);
     return Ok(part.concat(suffix.freeze()));
+}
+
+// KIT.rendering.splats.upload. A native texture has the same row layout
+// as the source. Only a full-width rectangle spans multiple rows, so
+// each write is contiguous even for non-power-of-two row widths.
+record Submission {texture:Buffer<f32>,writes:List<Transfer>,error:String,}
+fn rejected(texture:Buffer<f32>,error:String)->Submission {
+    return Submission{texture:texture,writes:[],error:error};
+}
+fn submit(texture:Buffer<f32>,data:List<f32>,writes:List<Transfer>)->Submission {
+    var out:Buffer<f32>=texture;
+    for t in writes {
+        let at=t.rect.offset;
+        out=repeat_until(t.read,out,fn(b)=>false,fn(i)=>fn(b)=>b.set(at+i,data.at_or(at+i,0.0)));
+        out=repeat_until(t.zeros,out,fn(b)=>false,fn(i)=>fn(b)=>b.set(at+t.read+i,0.0));
+    }
+    return Submission{texture:out,writes:writes,error:""};
+}
+pub fn upload(texture:Buffer<f32>,data:List<f32>,first:u32,last:u32,rowWidth:u32)->Submission {
+    let plan=splats.upload(length(data),first,last,rowWidth);
+    if !plan.valid {return rejected(texture,"Invalid splat texture range");}
+    if first<last && last>wrapping_shr(texture.len(),4) {
+        return rejected(texture,"Splat destination too small");
+    }
+    let words=length(data);
+    return submit(texture,data,plan.rectangles.map(fn(q)=>transfer(q,words)));
+}
+pub fn upload512(texture:Buffer<f32>,data:List<f32>,first:u32,last:u32)->Submission {
+    return upload(texture,data,first,last,512);
+}
+
+// Execute a full, dirty or owned-row plan in the standard 512-slot
+// layout. Validate the entire list before touching resident data. An
+// outdated plan must not partially update a neighboring actor or leave
+// old data in the padded suffix.
+pub fn submitPlan(texture:Buffer<f32>,data:List<f32>,writes:List<Transfer>)->Submission {
+    let limit=texture.len();
+    let words=length(data);
+    var valid:Bool=(words&15)==0;
+    for t in writes {
+        let q=t.rect;
+        valid=valid && validRectangle(q) && transfer(q,words)==t &&
+            q.offset<=limit && q.width*q.height*4<=limit-q.offset;
+    }
+    if !valid {return rejected(texture,"Invalid splat upload plan");}
+    return submit(texture,data,writes);
 }
 fn append(out:Buffer<Transfer>,l:Layout,first:u32,last:u32)->Buffer<Transfer> {
     let rects=splats.upload512(l.rows*8192,first,last);

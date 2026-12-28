@@ -1,0 +1,123 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/realtime-rendering.test.js:45:1",
+      "title": "reciprocal visibility accepts cached work without carrying light across jobs",
+      "assertion": "assert.throws(() => lightField.solve(new Int8Array(36), 6), /grid/)",
+      "candidate": "tests/render_paired.test.ink:test_non_power_of_two_light_side",
+      "excerpt": "field.solve(mask.freeze(),6).fold(fn(v)=>false,fn(e)=>true)",
+      "overlap": "A zeroed 6 by 6 mask fails the power-of-two side requirement in both solvers.",
+      "residual": "The Ink assertion checks rejection only. The original also opens a wall, reuses a work cache, checks for stale light and checks the error message."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:63:1",
+      "title": "chamfer distances include corners and bank light fades in world units",
+      "assertion": "assert.deepEqual(d, Float32Array.of(0, 0.5, 0.5, Math.SQRT1_2))",
+      "candidate": "tests/render_paired.test.ink:test_chamfer_diagonal_distance",
+      "excerpt": "d==[0f64,0.5f64,0.5f64,0.7071067690849304f64]",
+      "overlap": "Both compare all four chamfer distances for a single marked corner and a 0.5-unit cell. The diagonal is the Float32 value of √0.5.",
+      "residual": "The larger patch, bank attenuation, zero-decay run and out-of-range patch check are separate."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:78:1",
+      "title": "a wall shadows a source at the same elevation, and lifting the wall frees it",
+      "assertion": "assert.throws(() => lightField.bake({ ...room, blockers: [{ ...wall, base: 9 }] }), /blocker/)",
+      "candidate": "tests/render_paired.test.ink:test_room_rejects_a_wall_with_inverted_heights",
+      "excerpt": "field.bake(0.2f64,[lamp],[wall],None).fold(fn(v)=>false,fn(e)=>true)",
+      "overlap": "The same lamp, wall and 0.2-unit sample step reject a blocker whose base is 9 and top is 2.",
+      "residual": "Only the inverted wall is paired. The illuminated and shadowed samples, raised wall and other invalid inputs remain outside this assertion."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:188:1",
+      "title": "directional shadow bounds cull in light space and coalesce adjacent vertex spans",
+      "assertion": "assert.deepEqual(spans, [0, 12])",
+      "candidate": "tests/render_paired.test.ink:test_neighbouring_shadow_ranges_and_forced_outside_box",
+      "excerpt": "shadow.runs([a,b,c],v,[])==[0,12]",
+      "overlap": "The overhead light coalesces the two adjacent six-vertex spans and culls the box at x=6, yielding first 0 and count 12.",
+      "residual": "The Ink result is a value. JavaScript also checks array reuse, near-texel changes to the basis, invalid inputs and receiver shader text."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:212:1",
+      "title": "wrapping contact masks retain all 24 bits, accept negative coordinates and clear stale contacts",
+      "assertion": "assert.equal(cells[15 * 4 + 1] & cells[1 * 4 + 2], 0xffffff)",
+      "candidate": "tests/render_paired.test.ink:test_twelve_wrapped_contacts_retain_twenty_four_bits",
+      "excerpt": "(x&z)==0xffffff",
+      "overlap": "Both intersect the same two storage entries after twelve bodies and twelve pins at x=−0.1, z=3. All 24 bits survive wrapping.",
+      "residual": "This term does not check clearing the next frame, capacity errors or the shader source."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:235:1",
+      "title": "paint mips round once, preserve all four channels and never cross packed chart boundaries",
+      "assertion": "assert.deepEqual([...small.slice(0, 4)], [3, 244, 18, 140])",
+      "candidate": "tests/render_paired.test.ink:test_eight_square_paint_and_two_auxiliary_charts",
+      "excerpt": "small.at_or(0,0)==0x8c12f403",
+      "overlap": "The first four-by-four reduction of the original 8-square paint chart yields bytes [3,244,18,140]. Ink packs red first in word 0x8c12f403.",
+      "residual": "The remaining two charts and identity level have additional terms. The original also rejects zero and oversize scales."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:254:1",
+      "title": "partial splat writes honour the host row width and leave both neighbours alone",
+      "assertion": "assert.deepEqual(writes, [\n    [12, 0, 8, 1, 48],\n    [0, 1, 20, 3, 80],\n    [0, 4, 4, 1, 320]\n  ])",
+      "candidate": "tests/render_paired.test.ink:test_partial_upload_on_five_splats_per_row",
+      "excerpt": "writes==[rectangle(12,0,8,1,48),rectangle(0,1,20,3,80),rectangle(0,4,4,1,320)]",
+      "overlap": "A width of five splats and the interval [3,21) produce the same three rectangles including float offsets 48, 80 and 320.",
+      "residual": "Ink checks the submitted records and adjacent memory. The JavaScript check also observes the original array object, an empty interval and rejected ranges."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:344:1",
+      "title": "frame budgets ignore isolated stalls, respond to sustained load and recover",
+      "assertion": "assert.equal(p.pixels, 500)",
+      "candidate": "tests/render_paired.test.ink:test_two_budgets_after_a_stall_sustained_load_and_recovery",
+      "excerpt": "pacing.pixels(b)==500f64",
+      "overlap": "After 150 regular frames, a 90 ms stall, 100 regular frames and 120 frames at 32 ms, both controllers select the 500-pixel budget.",
+      "residual": "The original mutates its input array to test ownership and checks invalid ordering. The recovery budget is a separate Ink term."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:364:1",
+      "title": "spatial colour masks match clamped trilinear sampling and preserve unrelated probes",
+      "assertion": "assert.deepEqual(probe('spatial-grade', [1, 1, 1]).value, { sun: 0.5, mist: 0.5 })",
+      "candidate": "tests/render_paired.test.ink:test_center_of_the_sun_and_mist_volume",
+      "excerpt": "a.reply.value.map(fn(v)=>v.amount)==[0.5f64,0.5f64]",
+      "overlap": "Both sample the same two-channel 2 by 2 by 2 volume at [1,1,1]. Sun and mist each yield 0.5. The next Ink term checks their names and order.",
+      "residual": "The corner, out-of-range sample, inverted mask, unrelated probe and invalid field are separate."
+    },
+    {
+      "id": "tests/realtime-rendering.test.js:429:1",
+      "title": "volume lighting counts solid splats, skips air, and releases its targets without taking the host program",
+      "assertion": "assert.equal(light.volume.base[0], 96)",
+      "candidate": "tests/render_paired.test.ink:test_air_and_skipped_rows_do_not_enter_the_solid_volume",
+      "excerpt": "(words.at_or(0,0)&255)==96",
+      "overlap": "With one solid, one AIR row and a skipped third row, both produce 96 in the first base voxel. Ink reads the low byte of the first packed word.",
+      "residual": "The original additionally checks the sum over the base, mist demand, program ownership, reset and disposal. The Ink fixture uses the same caster geometry with mist disabled."
+    },
+    {
+      "id": "tests/render-grid.test.js:56:1",
+      "title": "grid settings are immutable, reject invalid input, and bound allocation and enumeration",
+      "assertion": "assert.throws(() => R.dimensions(R.prepare({ maxPixels: 12 }), 4, 4))",
+      "candidate": "tests/render_paired.test.ink:test_pixel_budget_before_frame_allocation",
+      "excerpt": "cost== -1f64",
+      "overlap": "Both reject a 4 by 4 frame after preparing a grid with maxPixels set to 12. The Ink test distinguishes setup failure from the dimension rejection.",
+      "residual": "The original registration also covers immutability, malformed settings, disabled queries, enumeration and cross-host serialization."
+    },
+    {
+      "id": "tests/shadow-art.test.js:45:1",
+      "title": "casting and receiving can be masked independently of the visible sculpt",
+      "assertion": "assert.throws(() => KIT.shadowArt.prepare({ ramp: [.6, .1, 1] }), /ramp/)",
+      "candidate": "tests/render_paired.test.ink:test_decreasing_shadow_ramp_is_invalid",
+      "excerpt": "art.prepare(Some(bad)).fold(fn(v)=>false,fn(e)=>true)",
+      "overlap": "Both reject the decreasing three-stop shadow ramp [0.6,0.1,1].",
+      "residual": "This checks the failed preparation. Sculpt shading, caster and receiver masks, distances and other invalid settings remain separate."
+    },
+    {
+      "id": "tests/splat-interaction-detail.test.js:5:1",
+      "title": "interaction density shares representatives within a surface and preserves exceptional samples",
+      "assertion": "assert.deepEqual([...level.indices], [1,3,4,5,6,7,8,9,10])",
+      "candidate": "tests/splat_interaction.test.ink:test_pinned_wall_surface_and_exceptions",
+      "excerpt": "d.plan.indices==[1,3,4,5,6,7,8,9,10]",
+      "overlap": "Both compile the same eleven surface samples in 0.25-unit cells and compare all nine retained indices in order, including exceptions.",
+      "residual": "This pair addresses retained indices. Other terms or tests cover representative links, scale, hidden and edited members, protected owners and invalid cell size."
+    }
+  ]
+}

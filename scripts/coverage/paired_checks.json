@@ -1,0 +1,87 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/quaternion.test.js:3:1",
+      "title": "quaternion matrices, composition and vector rotation match existing matrix conventions",
+      "assertion": "vec(Q.rotate(q,[1,2,3]),M.app(matrix,[1,2,3]))",
+      "candidate": "tests/reference_quats.test.ink:test_rotate",
+      "excerpt": "point(q.rotate(a(),r.point(3f64,-5f64,2f64)),-1.4666666666666663f64,-4.733333333333333f64,3.6666666666666665f64)",
+      "overlap": "Both compare all three coordinates of a vector rotated by an oblique quaternion. Ink uses the pinned numerical result.",
+      "residual": "The Ink input is a nonunit quaternion and a different vector. No sweep over 40 axes, matrix composition or tiny-axis case here."
+    },
+    {
+      "id": "tests/quaternion.test.js:7:1",
+      "title": "SLERP handles antipodes, tiny angles, 180 degrees and the shortest rotation seam",
+      "assertion": "vec(Q.slerp(Q.id(),end,-1),Q.id())",
+      "candidate": "tests/reference_quats.test.ink:test_slerp",
+      "excerpt": "same(q.slerp(a(),b(),-1f64),normalizedA()) && same(q.slerp(a(),b(),2f64),alignedB())",
+      "overlap": "SLERP clamps negative time to the normalized first rotation. The Ink test also checks sign alignment above one.",
+      "residual": "The endpoints differ. This does not compare the 170° seam, tiny-angle or uniform half-turn sequence."
+    },
+    {
+      "id": "tests/quaternion.test.js:12:1",
+      "title": "SQUAD rotation splines preserve keys and angular velocity at interior and periodic seams",
+      "assertion": "near(Q.angle(ring.sample(-.01),ring.sample(.99)),0,5e-8)",
+      "candidate": "tests/reference_quats.test.ink:test_spline",
+      "excerpt": "same(q.sample(cycle,-0.125f64),xyzw(0.3094808308968459f64,0.07670077264753929f64,0.09364757136106047f64,0.9431695177224736f64))",
+      "overlap": "Negative time samples the final segment of a closed SQUAD loop. Ink compares a pinned wrapped value.",
+      "residual": "Three mixed-axis keys replace four axial keys. No velocity continuity, snapshot or exact -.01/.99 comparison."
+    },
+    {
+      "id": "tests/quaternion.test.js:21:1",
+      "title": "invalid rotations and spline budgets fail explicitly",
+      "assertion": "assert.throws(()=>Q.spline([Q.id(),Q.id()],{closed:true}))",
+      "candidate": "tests/reference_quats.test.ink:test_spline_validation",
+      "excerpt": "q.checkedSpline([a(),b()],true,true)==Err(countError)",
+      "overlap": "Both reject exactly two valid keys for a closed rotation spline.",
+      "residual": "Ink returns a typed error for two distinct keys. Other malformed inputs and JavaScript exception behavior are outside the pair."
+    },
+    {
+      "id": "tests/curve-families.test.js:40:1",
+      "title": "closed frame transport is orthonormal and meets exactly at every seam",
+      "assertion": "assert.deepEqual(frames[0].N,frames.at(-1).N)",
+      "candidate": "tests/geometry_curve.test.ink:test_open_and_closed_frames_distribute_twist_by_distance",
+      "excerpt": "start.normal==end.normal && start.tangent==end.tangent && start.binormal==end.binormal",
+      "overlap": "The transported normal vector at the repeated endpoint equals the first exactly. Both suites also compare tangent and binormal.",
+      "residual": "Ink uses one nonplanar polygon and a different up vector. The four analytic families and per-frame orthonormality remain open."
+    },
+    {
+      "id": "tests/curve-splats.test.js:153:1",
+      "title": "fine strands transition to one selectable pigment shape without double opacity",
+      "assertion": "assert.equal(mid.renderStats.curveLod.blendingGroups,1)",
+      "candidate": "tests/animation_curve_lod.test.ink:test_coverage_guards",
+      "excerpt": "active.fold(fn(a)=>a.stats.blending==1f64 && length(a.marks)==3,fn(err)=>false)",
+      "overlap": "A single group in the transition range contributes precisely one blending group.",
+      "residual": "Ink checks coverage decisions for synthetic rows. Renderer statistics, color, opacity, selection and disabled LOD output still need comparison."
+    },
+    {
+      "id": "tests/layer-clocks.test.js:8:1",
+      "title": "each authored clock accumulates its own rate, holds, restarts and rejoins its parent",
+      "assertion": "assert.throws(() => A.compileClock({ cues: [\n    { time: .25, rate: 0 }, { time: { numerator: 1, denominator: 4 }, rate: 1 }\n  ] }), /unique/)",
+      "candidate": "tests/animation_clock.test.ink:test_exact_fit",
+      "excerpt": "c.fit(duplicate,a).fold(fn(clock)=>false,fn(e)=>true)",
+      "overlap": "The clock rejects duplicate cue times at one instant.",
+      "residual": "Ink repeats one typed cue. JS checks equivalent decimal and rational times and a specific error. The rate and seek sequence remains open."
+    },
+    {
+      "id": "tests/layer-clocks.test.js:84:1",
+      "title": "pose layers share cue semantics while weights stay on shot time",
+      "assertion": "assert.equal(fitted.at(3)[0].sourceTime, 0)",
+      "candidate": "tests/animation_clock.test.ink:test_exact_fit",
+      "excerpt": "c.fit(s,a).fold(fn(clock)=>tc.compare(c.sample(clock,c.read(3f64)).value,c.read(0.1f64))==0f64,fn(e)=>false)",
+      "overlap": "An automatically fitted looping source wraps exactly to its first time at shot time 3.",
+      "residual": "Ink tests a trimmed 0.1 to 0.3 interval directly. Layer application, editing, weight interpolation and authored seeks are unpaired."
+    },
+    {
+      "id": "tests/solver-steps.test.js:39:1",
+      "title": "soft-body rotations match column-wise shape matching without modifying the seed",
+      "assertion": "assert.deepEqual(Array.from(M.turnOf(a, seed, 4)), Array.from(reference(a, seed)))",
+      "candidate": "tests/reference_matrix.test.ink:test_turn_from_quarter_guess",
+      "excerpt": "sameRows(g.turnOf(a(),quarter(),1),expected)",
+      "overlap": "The column-wise shape rotation update from a nonidentity seed is checked against expected matrix rows.",
+      "residual": "Ink uses one iteration, different data and a numerical tolerance. Four-step equality, array storage variants and seed mutation remain untested by this pair."
+    }
+  ]
+}

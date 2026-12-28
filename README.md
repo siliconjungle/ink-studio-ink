@@ -33,6 +33,8 @@ python3 -B scripts/coverage.py --original ../ink-studio --prefix KIT.world --gap
 python3 -B scripts/api_reach.py --original ../ink-studio --gaps
 python3 -B scripts/test_reach.py
 python3 -B scripts/original_checks.py --original ../ink-studio
+python3 -B scripts/paired_checks.py --original ../ink-studio
+python3 -B scripts/check_pixel_document.py --ink "${INK:-ink}"
 ```
 
 Each command accepts `--json` for the full checklist. Use the same revision and selection on both runs. Compare individual rows so new tests, newly mapped code and newly implemented behavior can be distinguished.
@@ -44,6 +46,8 @@ Each command accepts `--json` for the full checklist. Use the same revision and 
 | Named tests | The API reach check follows direct calls and helper functions from a named Ink test to each listed implementation. | Verify the assertions and run the tests. A static call path can include a branch the test never takes. |
 | Source reach | Each source counts once per group of test imports, including transitive imports and separate shader fixtures. | Inspect sources the tests never import and check the compiled shader output. |
 | Original behavior | The original check inventory lists Node registrations, expanded tables, conditional skips and separate CLI self-check sites. | Run equivalent inputs against the original and Ink. Compare observable results before marking a behavior verified. |
+| Assertion pairs | Each entry in `scripts/coverage/paired_*.json` links one original registration to an Ink assertion. The checker verifies locations and records what remains different. | Pairing is a source review. Record actual execution separately. |
+| Pixel document | The state replay calls every public query and change through the Ink CLI and checks visible results, snapshots, version increments and rejected edits. | Inspect missing actions and failed checks. This measures the Ink API and its protocol. An original editor comparison is a separate check. |
 
 An API row can have many tests and one test can cover several operations. Keep the pass rate for the Ink tests separate from API coverage, game usage and visual comparisons. Store only code and required fixtures in Git. Discard local generated reports after comparing the runs.
 

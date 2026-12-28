@@ -4,16 +4,26 @@ import "js_math.ink" as numeric;
 import "js_number.ink" as number;
 record Shape_locate_1 {x:f64,y:f64,edge:f64,i:f64,j:f64,half:f64,}
 record Shape_local_0 {kind:f64,size:f64,origin:List<f64>,cos:f64,sin:f64,aspect:f64,gap:f64,}
-pub fn local(web_local_0:Shape_local_0,web_local_1:f64,web_local_2:f64)->List<f64> {
-let web_local_3:f64=sqrt(f64_from_bits(4613937818241073152));
-let web_local_4:f64=number.subtract(web_local_1,vectors.atNumber((web_local_0).origin,0));
-let web_local_5:f64=number.subtract(web_local_2,vectors.atNumber((web_local_0).origin,1));
-return [number.divide(number.add(number.multiply((web_local_0).cos,web_local_4),number.multiply((web_local_0).sin,web_local_5)),(web_local_0).size),number.divide(number.add(number.multiply(number.negate((web_local_0).sin),web_local_4),number.multiply((web_local_0).cos,web_local_5)),number.multiply((web_local_0).size,(web_local_0).aspect))];
+// Coordinate records stay scalar while resolving a frame. Only callers
+// requesting a coordinate list (polygon and query paths) allocate one.
+record Pair {x:f64,y:f64,}
+fn toLocal(p:Shape_local_0,x:f64,y:f64)->Pair {
+    let ax=x-vectors.atNumber(p.origin,0);
+    let ay=y-vectors.atNumber(p.origin,1);
+    return Pair{x:(p.cos*ax+p.sin*ay)/p.size,y:(-p.sin*ax+p.cos*ay)/(p.size*p.aspect)};
+}
+pub fn local(p:Shape_local_0,x:f64,y:f64)->List<f64> {
+    let q=toLocal(p,x,y);
+    return [q.x,q.y];
 }
 record Shape_world_0 {kind:f64,size:f64,origin:List<f64>,cos:f64,sin:f64,aspect:f64,gap:f64,}
-pub fn world(web_local_0:Shape_world_0,web_local_1:f64,web_local_2:f64)->List<f64> {
-let web_local_3:f64=sqrt(f64_from_bits(4613937818241073152));
-return [number.add(vectors.atNumber((web_local_0).origin,0),number.multiply((web_local_0).size,number.subtract(number.multiply((web_local_0).cos,web_local_1),number.multiply(number.multiply((web_local_0).sin,web_local_2),(web_local_0).aspect)))),number.add(vectors.atNumber((web_local_0).origin,1),number.multiply((web_local_0).size,number.add(number.multiply((web_local_0).sin,web_local_1),number.multiply(number.multiply((web_local_0).cos,web_local_2),(web_local_0).aspect))))];
+fn toWorld(p:Shape_world_0,x:f64,y:f64)->Pair {
+    return Pair{x:vectors.atNumber(p.origin,0)+p.size*(p.cos*x-p.sin*y*p.aspect),
+        y:vectors.atNumber(p.origin,1)+p.size*(p.sin*x+p.cos*y*p.aspect)};
+}
+pub fn world(p:Shape_world_0,x:f64,y:f64)->List<f64> {
+    let q=toWorld(p,x,y);
+    return [q.x,q.y];
 }
 pub fn piece0(web_local_0:f64,web_local_1:f64)->Shape_locate_1 {
 let web_local_2:f64=sqrt(f64_from_bits(4613937818241073152));
@@ -66,10 +76,9 @@ let web_local_10:f64=number.subtract(f64_from_bits(4607182418800017408),numeric.
 return Shape_locate_1{x:web_local_8,y:web_local_9,edge:numeric.max(f64_from_bits(0),web_local_10),i:web_local_6,j:web_local_7,half:web_local_3};
 }
 pub fn locate(p:Shape_local_0,x:f64,y:f64)->Shape_locate_1 {
-let q=local(p,x,y);
-let a=q.at_or(0,0f64);
-let b=q.at_or(1,0f64);
-let c=if p.kind==0f64 {piece0(a,b)} else {if p.kind==1f64 {piece1(a,b)} else {piece2(a,b)}};
-let w=world(Shape_world_0{kind:p.kind,size:p.size,origin:p.origin,cos:p.cos,sin:p.sin,aspect:p.aspect,gap:p.gap},c.x,c.y);
-return Shape_locate_1{x:w.at_or(0,0f64),y:w.at_or(1,0f64),edge:c.edge,i:c.i,j:c.j,half:c.half};
+    let q=toLocal(p,x,y);
+    let c=if p.kind==0f64 {piece0(q.x,q.y)} else {if p.kind==1f64 {piece1(q.x,q.y)} else {piece2(q.x,q.y)}};
+    let plan=Shape_world_0{kind:p.kind,size:p.size,origin:p.origin,cos:p.cos,sin:p.sin,aspect:p.aspect,gap:p.gap};
+    let w=toWorld(plan,c.x,c.y);
+    return Shape_locate_1{..c,x:w.x,y:w.y};
 }

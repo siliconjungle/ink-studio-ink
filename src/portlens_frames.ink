@@ -58,30 +58,34 @@ pub fn ownerId(names:List<String>,owner:String)->f64 {
     return found;
 }
 record Sample {id:f64,z:f64,u:f64,v:f64,}
+// A single row of the depth, UV or position output. Apply this directly to
+// aligned planes when constructing an intermediate Sample list is costly.
+pub fn rasterValue(item:Sample,index:f64,width:f64,mode:u32,c:Camera,miss:f64)->r.Point {
+    let hit=item.id!=0f64;
+    if mode==0 {return r.point(if hit {item.z} else {miss},0f64,0f64);}
+    if mode==1 {return r.point(item.u,item.v,if hit {1f64} else {0f64});}
+    if !hit {return r.point(miss,miss,miss);}
+    let y=floor(index/width);
+    return position(c,index-width*y,y,item.z);
+}
+fn writeValue(out:Buffer<f64>,p:r.Point,mode:u32)->Buffer<f64> {
+    if mode==0 {return out.push(p.x);}
+    return out.push(p.x).push(p.y).push(p.z);
+}
 pub fn raster(items:List<Sample>,start:f64,width:f64,mode:u32,c:Camera,miss:f64)->List<f64> {
     var out:Buffer<f64>=Buffer.empty();
     var index:f64=start;
     for item in items {
-        let hit=item.id!=0f64;
-        if mode==0 {
-            out=out.push(if hit {item.z} else {miss});
-        } else {
-            if mode==1 {
-                out=out.push(item.u).push(item.v).push(if hit {1f64} else {0f64});
-            } else {
-                let y=floor(index/width);
-                let p=if hit {position(c,index-width*y,y,item.z)} else {r.point(miss,miss,miss)};
-                out=out.push(p.x).push(p.y).push(p.z);
-            }
-        }
+        out=writeValue(out,rasterValue(item,index,width,mode,c,miss),mode);
         index=index+1f64;
     }
     return out.freeze();
 }
+pub fn maskValue(id:f64,owner:f64)->u32 {
+    return if (owner==0f64 && id!=0f64) || (owner!=0f64 && id==owner) {255} else {0};
+}
 pub fn mask(ids:List<f64>,owner:f64)->List<f64> {
-    var out:Buffer<f64>=Buffer.empty();
-    for id in ids {out=out.push(if (owner==0f64 && id!=0f64) || (owner!=0f64 && id==owner) {255f64} else {0f64});}
-    return out.freeze();
+    return ids.map(fn(id)=>f64_from_u32(maskValue(id,owner)));
 }
 
 record Pose {target:r.Point,yaw:f64,pitch:f64,dist:f64,fov:f64,}

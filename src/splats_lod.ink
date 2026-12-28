@@ -66,6 +66,7 @@ fn hash(values:List<f64>)->u32 {
     return h;
 }
 fn same(a:List<f64>,b:List<f64>)->Bool {
+    if length(a)!=length(b) {return false;}
     var i:u32=0;
     var ok:Bool=true;
     for v in a {
@@ -111,46 +112,50 @@ fn eligible(row:Input)->Bool {
     return (n.uint32(row.style)&2048)==0&&(n.uint32(n.round(row.flags))&15)==0;
 }
 record Groups {ids:List<u32>,rows:List<Group>,}
-fn group(rows:List<Input>,unit:f64)->Groups {
-    var ids:Buffer<u32>=Buffer.empty();
-    var sums:Buffer<Group>=Buffer.empty();
-    var table:Map<u32,List<Key>>=Map.empty();
-    var count:u32=0;
-    for row in rows {
-        var id:u32=0;
-        if eligible(row) {
-            let values=key(row,unit);
-            let h=hash(values);
-            let bucket=table.get_or(h,[]);
-            for item in bucket {if same(item.values,values) {id=item.id;}}
-            if id==0 {
-                count=count+1;
-                id=count;
-                table=table.set(h,bucket.concat([Key{values:values,id:id}]));
-                sums=sums.push(empty());
-            }
-            let q=sums.at_or(id-1,empty());
-            sums=sums.set(id-1,Group{sum:m.add(q.sum,row.p),square:q.square+m.dot(row.p,row.p),count:q.count+1f64});
-        }
-        ids=ids.push(id);
+// A packed world may contain millions of marks. Keep group and sample
+// indices across passes, not another copy of all decoded row attributes.
+record Accumulator {ids:Buffer<u32>,sums:Buffer<Group>,table:Map<u32,List<Key>>,count:u32,}
+fn insert(s:Accumulator,row:Input,unit:f64)->Accumulator {
+    if !eligible(row) {return Accumulator{ids:s.ids.push(0),sums:s.sums,table:s.table,count:s.count};}
+    let values=key(row,unit);
+    let h=hash(values);
+    let bucket=s.table.get_or(h,[]);
+    var id:u32=0;
+    for item in bucket {if same(item.values,values) {id=item.id;}}
+    let square=m.dot(row.p,row.p);
+    if id==0 {
+        let slot=s.count+1;
+        let entry=Key{values:values,id:slot};
+        let first=Group{sum:row.p,square:square,count:1f64};
+        return Accumulator{ids:s.ids.push(slot),sums:s.sums.push(first),
+            table:s.table.set(h,bucket.concat([entry])),count:slot};
     }
-    return Groups{ids:ids.freeze(),rows:sums.freeze()};
+    let q=s.sums.at_or(id-1,empty());
+    let next=Group{sum:m.add(q.sum,row.p),square:q.square+square,count:q.count+1f64};
+    return Accumulator{ids:s.ids.push(id),sums:s.sums.set(id-1,next),table:s.table,count:s.count};
 }
+fn group(count:u32,unit:f64,read:fn(u32)->Input)->Groups {
+    let start=Accumulator{ids:Buffer.empty(),sums:Buffer.empty(),table:Map.empty(),count:0};
+    let s=repeat_until(count,start,fn(a)=>false,fn(i)=>fn(a)=>insert(a,read(i),unit));
+    return Groups{ids:s.ids.freeze(),rows:s.sums.freeze()};
+}
+record Measure {point:r.Point,variance:f64,}
 record Pick {best:f64,sample:u32,variance:f64,}
 fn none()->Pick {return Pick{best:f64_from_bits(9218868437227405312),sample:0,variance:0f64};}
 fn center(g:Group)->r.Point {return r.point(g.sum.x/g.count,g.sum.y/g.count,g.sum.z/g.count);}
-fn nearest(rows:List<Input>,groups:Groups)->List<Pick> {
+fn nearest(groups:Groups,read:fn(u32)->Measure)->List<Pick> {
     var picks:Buffer<Pick>=buffer_fill(length(groups.rows),none());
     var i:u32=0;
-    for row in rows {
-        let id=groups.ids.at_or(i,0);
+    for id in groups.ids {
         if id>0 {
             let g=groups.rows.at_or(id-1,empty());
-            let d=m.sub(row.p,center(g));
-            let dist=m.dot(d,d);
-            if dist<picks.at_or(id-1,none()).best {
-                let v=row.variance;
-                picks=picks.set(id-1,Pick{best:dist,sample:i,variance:v.at_or(0,0f64)+v.at_or(1,0f64)+v.at_or(2,0f64)});
+            if g.count>1f64 {
+                let row=read(i);
+                let d=m.sub(row.point,center(g));
+                let dist=m.dot(d,d);
+                if dist<picks.at_or(id-1,none()).best {
+                    picks=picks.set(id-1,Pick{best:dist,sample:i,variance:row.variance});
+                }
             }
         }
         i=i+1;
@@ -172,12 +177,15 @@ fn assign(i:u32,id:u32,groups:Groups,picks:List<Pick>)->Assignment {
     if g.count<=1f64||pick.variance<=0f64 {return fallback;}
     return Assignment{j:pick.sample,code:if i==pick.sample {scale(g,pick)} else {0f64}};
 }
-pub fn compile(rows:List<Input>,cell:f64)->Level {
-    let groups=group(rows,1f64/cell);
-    let picks=nearest(rows,groups);
+pub fn compileRows(count:u32,cell:f64,read:fn(u32)->Input,measure:fn(u32)->Measure)->Level {
+    let groups=group(count,1f64/cell,read);
+    let picks=nearest(groups,measure);
+    return finish(groups,picks,count);
+}
+fn finish(groups:Groups,picks:List<Pick>,count:u32)->Level {
     var indices:Buffer<u32>=Buffer.empty();
     var reps:Buffer<u32>=Buffer.empty();
-    var next:Buffer<f64>=buffer_fill(length(rows),-1f64);
+    var next:Buffer<f64>=buffer_fill(count,-1f64);
     var scales:Buffer<f64>=Buffer.empty();
     var i:u32=0;
     for id in groups.ids {
@@ -195,26 +203,45 @@ pub fn compile(rows:List<Input>,cell:f64)->Level {
     }
     return Level{indices:indices.freeze(),representative:reps.freeze(),next:next.freeze(),scale:scales.freeze()};
 }
+fn blank()->Input {
+    return Input{p:r.zero(),normal:r.zero(),alpha:0f64,flags:0f64,variance:[],style:0f64,fine:0f64,locked:true,labels:[]};
+}
+fn measurement(row:Input)->Measure {
+    let v=row.variance;
+    return Measure{point:row.p,variance:v.at_or(0,0f64)+v.at_or(1,0f64)+v.at_or(2,0f64)};
+}
+pub fn compile(rows:List<Input>,cell:f64)->Level {
+    return compileRows(length(rows),cell,fn(i)=>rows.at_or(i,blank()),fn(i)=>measurement(rows.at_or(i,blank())));
+}
 record Restore {representatives:List<u32>,extras:List<u32>,}
-pub fn restore(reps:List<u32>,next:List<f64>,changed:List<f64>)->Restore {
-    var selected:Buffer<u32>=Buffer.empty();
-    var extras:Buffer<u32>=Buffer.empty();
-    var seen:Map<u32,u32>=Map.empty();
-    for value in changed {
-        if value>=0f64&&value<f64_from_u32(length(reps))&&value==floor(value) {
-            let sample=reps.at_or(n.uint32(value),0);
-            if next.at_or(sample,-1f64)>=0f64&&seen.get_or(sample,0)==0 {
-                selected=selected.push(sample);
-                seen=seen.set(sample,1);
-            }
+record Selection {selected:Buffer<u32>,seen:Map<u32,u32>,}
+fn selectRows(s:Selection,reps:List<u32>,next:List<f64>,ids:List<u32>)->Selection {
+    var selected:Buffer<u32>=s.selected;
+    var seen:Map<u32,u32>=s.seen;
+    for i in ids {
+        let sample=reps.at_or(i,length(next));
+        if next.at_or(sample,-1f64)>=0f64 && seen.get_or(sample,0)==0 {
+            selected=selected.push(sample);
+            seen=seen.set(sample,1);
         }
     }
-    var i:u32=0;
-    for sample in reps {
-        if i!=sample&&seen.get_or(sample,0)!=0 {extras=extras.push(i);}
-        i=i+1;
-    }
-    return Restore{representatives:selected.freeze(),extras:extras.freeze()};
+    return Selection{selected:selected,seen:seen};
+}
+// KIT.splatInteractionDetail.restore visits edited groups first. The
+// hidden list identifies dirty groups. Actual visibility is sampled for
+// each member, including members whose visibility changed again.
+pub fn restoreVisible(reps:List<u32>,next:List<f64>,edited:List<u32>,hidden:List<u32>,isHidden:fn(u32)->Bool)->Restore {
+    let start=Selection{selected:Buffer.empty(),seen:Map.empty()};
+    let marked=selectRows(start,reps,next,edited);
+    let affected=selectRows(marked,reps,next,hidden);
+    let picked=affected.selected.freeze();
+    let members=visit(next,picked).filter(fn(i)=>!isHidden(i)).sort();
+    return Restore{representatives:picked,extras:members};
+}
+pub fn restore(reps:List<u32>,next:List<f64>,changed:List<f64>)->Restore {
+    let size=f64_from_u32(length(reps));
+    let edited=changed.filter(fn(v)=>v>=0f64 && v<size && floor(v)==v).map(fn(v)=>n.uint32(v));
+    return restoreVisible(reps,next,edited,[],fn(i)=>false);
 }
 record Walk {cursor:f64,order:Buffer<u32>,}
 fn follow(next:List<f64>,s:Walk)->Walk {

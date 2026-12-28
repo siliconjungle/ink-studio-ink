@@ -668,16 +668,21 @@ fn pixelMasks(s:Stages,cam:Camera,p:Pixel)->List<f64> {
     let v=(f64_from_u32(p.y)+0.5f64)/f64_from_u32(s.height);
     return worldLookPoint(cam,u,v,p.depth).fold(fn(at)=>masks(s.frame,at),fn(unit)=>[]);
 }
-fn tile(x:Axis,y:Axis,z:u32,texels:List<RGB>)->RGB {
-    let a=blend(texels.at_or(lutIndex(0,x.lo,y.lo,z),black()),texels.at_or(lutIndex(0,x.hi,y.lo,z),black()),x.t);
-    let b=blend(texels.at_or(lutIndex(0,x.lo,y.hi,z),black()),texels.at_or(lutIndex(0,x.hi,y.hi,z),black()),x.t);
+fn tile(x:Axis,y:Axis,z:u32,read:fn(u32)->RGB)->RGB {
+    let a=blend(read(lutIndex(0,x.lo,y.lo,z)),read(lutIndex(0,x.hi,y.lo,z)),x.t);
+    let b=blend(read(lutIndex(0,x.lo,y.hi,z)),read(lutIndex(0,x.hi,y.hi,z)),x.t);
     return blend(a,b,y.t);
 }
-pub fn sampleLookup(c:RGB,texels:List<RGB>)->RGB {
+// Interpolate at native lookup precision. Resident RGBA8 and three-word
+// half-rounded pages can be sampled without expanding to a second RGB list.
+pub fn sampleWith(c:RGB,read:fn(u32)->RGB)->RGB {
     let x=axis(c.r);
     let y=axis(c.g);
     let z=axis(c.b);
-    return blend(tile(x,y,z.lo,texels),tile(x,y,z.hi,texels),z.t);
+    return blend(tile(x,y,z.lo,read),tile(x,y,z.hi,read),z.t);
+}
+pub fn sampleLookup(c:RGB,texels:List<RGB>)->RGB {
+    return sampleWith(c,fn(i)=>texels.at_or(i,black()));
 }
 record Destination {direct:Bool,source:Address,}
 // Grade before the NEAREST blit. Resolve output coordinates before

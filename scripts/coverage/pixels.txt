@@ -77,12 +77,14 @@ KIT.pixelLayerStack.validOffset implemented portpixel_layers.valid_offset -
 KIT.pixelLayerStack.prepare partial portpixel_layers.tree -
 # The document path composes an authored frame. It takes the frame and
 # layer scope in place of the original callback and optional trace.
-KIT.pixelLayerStack.compose partial portpixel_layers.program,portpixel_layers.execute,portpixel_layers.overlay,pixel_document.rasterize_pixel_frame -
+# Named evidence covers the pure document raster. The stateful editor
+# has its own action replay in scripts/check_pixel_document.py.
+KIT.pixelLayerStack.compose partial portpixel_layers.program,portpixel_layers.execute,portpixel_layers.overlay,pixel_document.rasterize_pixel_frame pixel_document.test_two_cels_retain_palette_identity_and_opacity
 KIT.pixelLayerStack.inspect partial portpixel_layers.observe,portpixel_layers.contributors -
 KIT.pixelLayerStack.mergePlan partial portpixel_layers.merge -
 KIT.pixelLayerStack.bake partial portpixel_layers.bake -
 # The live editor returns a width, height and packed RGBA words.
-KIT.pixelLayerStack.image partial portpixel_layers.colors,portpixel_layers.opacity,pixel_document.rasterize_pixel_editor -
+KIT.pixelLayerStack.image partial portpixel_layers.colors,portpixel_layers.opacity,pixel_document.rasterize_pixel_editor,pixel_document.rasterize_pixel_frame pixel_document.test_two_cels_retain_palette_identity_and_opacity
 KIT.pixelPaintTools.dimensions implemented portpixel_paint.dimensions -
 KIT.pixelPaintTools.drawingGrid partial portpixel_paint.axis,portpixel_paint.quantize,portpixel_paint.oriented,portpixel_paint.copies -
 KIT.pixelPaintTools.visit partial portpixel_paint.expand,portpixel_paint.lift -
@@ -103,7 +105,7 @@ KIT.pixelSelections.combine partial portpixel_select.merge -
 KIT.pixelSelections.modify partial portpixel_select.modify -
 # The raster evaluator supports nested queries, saved masks and swatches.
 # Projected semantic selection callbacks still require an external source.
-KIT.pixelSelections.mask partial portpixel_select.marquee,portpixel_select.lasso,portpixel_select.cluster,portpixel_select.wand,pixel_document.select_pixel_words_from_raster -
+KIT.pixelSelections.mask partial portpixel_select.marquee,portpixel_select.lasso,portpixel_select.cluster,portpixel_select.wand,pixel_document.select_pixel_words_from_raster,pixel_document.select_pixel_indices,pixel_document.select_pixel_words pixel_document.test_swatch_ignores_invisible_rust_and_the_same_rgb_alias,pixel_document.test_wand_distinguishes_composite_cel_and_nearby_colours,pixel_document.test_marquee_words_and_selection_limits
 KIT.pixelSelections.pixels implemented portpixel_select.pixels -
 KIT.pixelStamps.paint partial portpixel_stamp.paint -
 KIT.pixelStamps.image partial portpixel_stamp.rgba,portpixel_stamp.visible -
@@ -306,7 +308,7 @@ KIT.pixelBrushes.resolvePalette partial portpixel_swatch.resolve -
 KIT.pixelCanvasTransforms.extent implemented portpixel_canvas.include,portpixel_canvas.rect -
 KIT.pixelCraft.backgroundMask partial portpixel_raised.lumOf,portpixel_flood.connected -
 KIT.pixelLayerStack.descendants partial portpixel_layers.order -
-KIT.pixelSelections.swatch partial portpixel_select.visible -
+KIT.pixelSelections.swatch partial portpixel_select.visible,pixel_document.select_pixel_words_from_raster pixel_document.test_swatch_ignores_invisible_rust_and_the_same_rgb_alias
 KIT.pixelStamps.layout implemented portpixel_stamp.layout -
 KIT.pixelStamps.clip partial portpixel_presets.swatches -
 KIT.pixelStamps.prepare partial portpixel_clock.plan,portpixel_clock.at -

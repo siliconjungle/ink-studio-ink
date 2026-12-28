@@ -1,9 +1,8 @@
 module Studio.EdgeAntialias;
 import "std:render" as render;
 
-// KIT.rendering.edgeAntialias.create. The host allocates the full-size
-// target and handles resize/disposal. Keep any additional bindings in
-// their original order around the fragment-only colour source.
+// KIT.rendering.edgeAntialias.create. Keep additional bindings in their
+// original order around the fragment-only color source.
 record Stage {target:render.Texture,present:render.Pass,}
 pub fn create(name:String,slot:u32,vertex:String,fragment:String,before:List<render.Binding>,after:List<render.Binding>)->Stage {
     let source=render.Binding{slot:slot,source:name,resource:render.Resource.FloatTexture,vertex:false,fragment:true};
@@ -12,6 +11,36 @@ pub fn create(name:String,slot:u32,vertex:String,fragment:String,before:List<ren
         attachments:[render.clear("surface",0x000000ff)],bindings:before.concat([source]).concat(after),
         draw:render.direct(3,1)};
     return Stage{target:image,present:pass};
+}
+
+// The native presentation pass owns only its color target. A successful
+// resize or an incomplete target is remembered until the size changes.
+// A zero-size request bypasses the pass without invalidating old storage.
+record Resident {stage:Stage,width:u32,height:u32,complete:Bool,}
+record Target {next:Resident,attachment:Option<render.Texture>,allocate:Bool,resize:Bool,}
+record Disposal {next:Resident,release:Option<render.Texture>,}
+
+pub fn retain(stage:Stage)->Resident {
+    return Resident{stage:stage,width:0,height:0,complete:false};
+}
+pub fn target(s:Resident,w:u32,h:u32,supported:fn(u32,u32)->Bool)->Target {
+    if w==0 || h==0 {return Target{next:s,attachment:None,allocate:false,resize:false};}
+    let changeSize=w!=s.width || h!=s.height;
+    let complete=if changeSize {supported(w,h)} else {s.complete};
+    let next=Resident{..s,width:w,height:h,complete:complete};
+    let attachment:Option<render.Texture>=if complete {Some(s.stage.target)} else {None};
+    return Target{next:next,attachment:attachment,allocate:s.width==0,resize:changeSize};
+}
+// Presentation dimensions belong to the destination, independently of
+// the offscreen texture. Submit this pass only for a complete attachment.
+pub fn present(t:Target,w:u32,h:u32)->Option<render.ViewportPass> {
+    if !t.attachment.fold(fn(a)=>true,fn(unit)=>false) {return None;}
+    let viewport=render.Viewport{x:0,y:0,width:w,height:h};
+    return Some(render.with_viewport(t.next.stage.present,Some(viewport)));
+}
+pub fn dispose(s:Resident)->Disposal {
+    let owned:Option<render.Texture>=if s.width>0 {Some(s.stage.target)} else {None};
+    return Disposal{next:retain(s.stage),release:owned};
 }
 
 // Ink Studio rendering/edge-antialias. Work in the actual displayed RGB

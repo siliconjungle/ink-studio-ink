@@ -667,8 +667,12 @@ fn begin_edit(source: json.Json, art: frame.Artwork, named: selection.Named, sco
     return Ok(EditContext { guard: guard, details: details, active: active });
 }
 
-fn apply_color(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
-    input: RgbaInput, frame_id: Option<String>, cel: Option<String>, kind: String, authored: List<List<u32>>, cache: CachedView) -> Result<Edit, fault.Fault> {
+// As with transforms, let palette and selection resolution finish before
+// rendering the modified frame in the checked evaluator.
+record ColorBatch { scope: frame.Scope, ctx: EditContext, changes: Changes, report: Report, }
+
+fn plan_color(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
+    input: RgbaInput, frame_id: Option<String>, cel: Option<String>, kind: String, authored: List<List<u32>>, cache: CachedView) -> Result<ColorBatch, fault.Fault> {
     if kind == "rgba" {
         if !value.only(spec, ["tool", "layer", "pixels"]) || length(input.pixels) == 0 ||
             rem_or(length(input.pixels), 3, 0) != 0 || length(input.pixels) > mask.size(art.grid) * 3 {
@@ -678,7 +682,7 @@ fn apply_color(source: json.Json, art: frame.Artwork, named: selection.Named, sp
         let ctx = begin_edit(source, art, named, scope, None, cache).map_err(fn(issue) => fault.invalid(issue))?;
         let changes = rgba_changes(art, ctx.guard, input, scope.layer)?;
         let report = color_report(art, scope, kind, changes);
-        return finish_edit(source, art, scope, changes, report, ctx);
+        return Ok(ColorBatch { scope: scope, ctx: ctx, changes: changes, report: report });
     }
     let name = value.text(value.get(spec, "selection"));
     if !value.only(spec, ["tool", "layer", "selection", "from", "to"]) || !brush.stable_id(name) {
@@ -695,7 +699,13 @@ fn apply_color(source: json.Json, art: frame.Artwork, named: selection.Named, sp
     let changes = replace_changes(art.grid, ctx.guard, prior, next, scope.layer, order)?;
     let base = color_report(art, scope, kind, changes);
     let report = Report { ..base, selection: Some(name), from: Some(from), to: Some(to) };
-    return finish_edit(source, art, scope, changes, report, ctx);
+    return Ok(ColorBatch { scope: scope, ctx: ctx, changes: changes, report: report });
+}
+
+fn apply_color(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
+    input: RgbaInput, frame_id: Option<String>, cel: Option<String>, kind: String, authored: List<List<u32>>, cache: CachedView) -> Result<Edit, fault.Fault> {
+    let batch = plan_color(source, art, named, spec, input, frame_id, cel, kind, authored, cache)?;
+    return finish_edit(source, art, batch.scope, batch.changes, batch.report, batch.ctx);
 }
 
 fn color_report(art: frame.Artwork, scope: frame.Scope, tool: String, changes: Changes) -> Report {
@@ -770,8 +780,14 @@ fn transform_options(spec: List<json.Member>, paste: Bool) -> Result<TransformSp
         result_id: result_id, raw: value.get(spec, "clipboard"), settings: settings });
 }
 
-fn apply_transform(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
-    packed: transforms.PackedClip, frame_id: Option<String>, cel: Option<String>, paste: Bool, cache: CachedView) -> Result<Edit, fault.Fault> {
+// Finish planning before re-rendering the changed cels. Keeping the matching,
+// placement and protection steps on that call stack exhausted the reference
+// evaluator's expression depth for even a small paste or overlapping move.
+record TransformBatch { scope: frame.Scope, ctx: EditContext, changes: Changes, report: Report,
+    moved: Carry, result: Option<ResultMask>, }
+
+fn plan_transform(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
+    packed: transforms.PackedClip, frame_id: Option<String>, cel: Option<String>, paste: Bool, cache: CachedView) -> Result<TransformBatch, fault.Fault> {
     let decoded = transform_options(spec, paste).map_err(fn(issue) => fault.invalid(issue))?;
     let scope = target(art, spec, frame_id, cel)?;
     let wanted: Result<Option<String>, String> = if paste { Ok(None) }
@@ -787,11 +803,11 @@ fn apply_transform(source: json.Json, art: frame.Artwork, named: selection.Named
     let carry = if options.carrying { plan_carry(art.grid, scope.frame, ctx.active, ctx.guard.selected.words, plan.hits) }
         else { Ok(no_carry()) };
     let moved = carry.map_err(fn(issue) => fault.invalid(issue))?;
-    return commit_transform(source, art, scope, ctx, options, plan, moved);
+    return transform_batch(art, scope, ctx, options, plan, moved);
 }
 
-fn commit_transform(source: json.Json, art: frame.Artwork, scope: frame.Scope, ctx: EditContext,
-    options: TransformSpec, plan: transforms.Plan, moved: Carry) -> Result<Edit, fault.Fault> {
+fn transform_batch(art: frame.Artwork, scope: frame.Scope, ctx: EditContext,
+    options: TransformSpec, plan: transforms.Plan, moved: Carry) -> Result<TransformBatch, fault.Fault> {
     let locked = if length(moved.rows) == 0 { ctx.guard.protected }
         else { locked_pixels(art.grid, ctx.active.filter(fn(row) => !contains_moved(moved, row.id))) };
     let denied: u32 = foldl(plan.writes, 4294967295, fn(row) => fn(found) =>
@@ -809,10 +825,19 @@ fn commit_transform(source: json.Json, art: frame.Artwork, scope: frame.Scope, c
         selectionRuns: if result_id == "" { [] } else { runs(art.grid, mask.indices(plan.mask)) },
         carriedProtection: moved.reports };
     let report = Report { ..base, selection: options.selection, transform: Some(placement) };
-    let pending = if length(moved.rows) == 0 { finish_edit(source, art, scope, changes, report, ctx) }
-        else { finish_carried(source, art, scope, changes, report, ctx, moved) };
+    return Ok(TransformBatch { scope: scope, ctx: ctx, changes: changes, report: report, moved: moved, result: result });
+}
+
+fn apply_transform(source: json.Json, art: frame.Artwork, named: selection.Named, spec: List<json.Member>,
+    packed: transforms.PackedClip, frame_id: Option<String>, cel: Option<String>, paste: Bool, cache: CachedView) -> Result<Edit, fault.Fault> {
+    let batch = plan_transform(source, art, named, spec, packed, frame_id, cel, paste, cache)?;
+    let pending = if length(batch.moved.rows) == 0 {
+        finish_edit(source, art, batch.scope, batch.changes, batch.report, batch.ctx)
+    } else {
+        finish_carried(source, art, batch.scope, batch.changes, batch.report, batch.ctx, batch.moved)
+    };
     let edit = pending?;
-    return Ok(Edit { ..edit, result_mask: result });
+    return Ok(Edit { ..edit, result_mask: batch.result });
 }
 
 record SourceBuild { heads: Buffer<u32>, links: Buffer<u32>, }

@@ -450,7 +450,11 @@ fn validate_timeline_assets(items: List<json.Member>, frames: List<json.Json>, i
     return Ok(());
 }
 
-pub fn open_pixel_document(document: json.Json) -> Result<Opened, String> {
+// Release the header validation stack before descending into slice keys
+// and tile schedules. These share the evaluator budget with frame checks.
+record DocumentHeader { items: List<json.Member>, known: List<Layer>, palette: List<json.Member>, legacy: Bool, }
+
+fn document_header(document: json.Json) -> Result<DocumentHeader, String> {
     let wrong_format = "Expected an Ink pixel-art document, version 1 or 2";
     let items = object(document, wrong_format)?;
     let version = token(field(items, "version"));
@@ -478,10 +482,16 @@ pub fn open_pixel_document(document: json.Json) -> Result<Opened, String> {
         }
     }
     let known = validate_layers(layers, legacy)?;
-    let frames: Result<Unit, String> = if legacy { Ok(()) } else { validate_frames(items, known) };
+    return Ok(DocumentHeader { items: items, known: known, palette: palette, legacy: legacy });
+}
+
+pub fn open_pixel_document(document: json.Json) -> Result<Opened, String> {
+    let header = document_header(document)?;
+    let frames: Result<Unit, String> = if header.legacy { Ok(()) } else { validate_frames(header.items, header.known) };
     let checked: Unit = frames?;
-    if !valid_palette(palette, legacy) { return Err("Pixel palettes need 1–255 RGB swatches keyed by stable ID"); }
-    return Ok(Opened { document: if legacy { upgrade_legacy(items, layers) } else { document }, legacy: legacy });
+    if !valid_palette(header.palette, header.legacy) { return Err("Pixel palettes need 1–255 RGB swatches keyed by stable ID"); }
+    let normalized = if header.legacy { upgrade_legacy(header.items, pair(field(header.items, "layers"))) } else { document };
+    return Ok(Opened { document: normalized, legacy: header.legacy });
 }
 
 pub fn pixel_stamp_plane(slots: List<i32>, alpha: List<u32>, knockouts: List<u32>) -> workshop.Input {
