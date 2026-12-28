@@ -40,6 +40,8 @@ version](src/render_shadow_volume.ink) works without fine derivatives.
 
 ## Library guide
 
+- [One-bit display](src/pixel_one_bit.ink) computes grayscale and binary output. Bake `thresholds` once per pattern and pass the resulting float bits to the shader. Use `rankIndex` with screen pixels, `directionCells` for a perspective camera or `surfaceCells` for a world-space grid. The [GPU fixture](tests/one_bit_samples.ink) checks axis directions, negative coordinates, depth edges and the cutoff across a 32×32 tile.
+
 - [Live surface staging](src/live_surface_stage.ink) shares one sculpted mesh across cameras and reflections. Pass completed jobs to `finish`, then call `present` with the current pose. An empty update clears the slot without uploading vertices.
 - [Particle staging](src/particle_stage.ink) reserves a range in the scene's splat buffer. `rainfall` and `update` advance that range without copying the whole scene. [Burst deformation](src/animation_deform.ink) lets a group of fragments share a launch velocity and retain their individual offsets.
 - [ASCII drawing](src/porttype_ascii.ink) prepares a glyph set once and draws a row or a complete picture with the same character mapping.

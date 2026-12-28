@@ -141,3 +141,34 @@ fn test_contact_field_fallback_and_tangential_friction()->Bool {
     return g.dist(q,r.point(0.15f64,0.17f64,0f64))<1e-12f64 &&
         zero.fold(fn(h)=>h.normal==up && h.point==up,fn(unit)=>false);
 }
+
+// ks-xpbd.js at ee23e527. One moving pin and an actuator constrain a
+// falling point against a ramp. projectBatch and project each write into
+// the Float32 pose before the one velocity recovery at the end.
+fn actuator(time:f64)->p.Drive {
+    let pin=r.point(0.1f64+time*0.25f64,0.16f64,0.1f64);
+    let force=r.point(0.3f64+time,0.2f64-time,0f64);
+    return p.Drive{..p.idle(),pins:[pin],lengths:[0.25f64-0.1f64*time],forces:[force,force]};
+}
+fn adjusted(batch:p.Batch)->List<r.Point> {
+    let q=batch.positions.at_or(1,r.zero());
+    let x=xp.single(q.x+0.002f64*batch.time);
+    return [batch.positions.at_or(0,r.zero()),r.point(x,q.y,q.z+batch.time*0.001f64)];
+}
+fn drivenRamp(s:p.Simulation,time:f64)->p.Simulation {
+    let moved=p.stepFieldWith(s,0.05f64,time,4,fn(m,t)=>actuator(t),fn(point)=>ramp(point),fn(batch)=>adjusted(batch));
+    return moved.fold(fn(q)=>q,fn(e)=>s);
+}
+fn test_actuator_field_and_projector_share_the_velocity_recovery()->Bool {
+    let options=p.Options{..p.defaults(),substeps:4,damp:0.7f64,field:true,substepPins:true,fixed:true};
+    let a=r.point(0.1f64,0.16f64,0.1f64);
+    let b=r.point(0.3f64,0.01f64,0.1f64);
+    let nodes=[p.point(a,1f64,0.03f64),p.point(b,1f64,0.03f64)];
+    let net=p.Net{..p.empty(),points:nodes,pins:[p.pin(0,a)],links:[p.join(nodes,0,1,0.0007f64,0f64)]};
+    let first=drivenRamp(p.sim(net,options),0.05f64);
+    let third=drivenRamp(drivenRamp(first,0.1f64),0.15f64);
+    return first.near==[1] && third.age==2 &&
+        first.motion.positions.at_or(1,r.zero())==r.point(0.29072946310043335f64,0.30419495701789856f64,0.11443323642015457f64) &&
+        third.motion.positions.at_or(1,r.zero())==r.point(0.09343456476926804f64,0.38780131936073303f64,0.11419252306222916f64) &&
+        third.motion.velocities.at_or(1,r.zero())==r.point(-2.57277774810791f64,-3.14176082611084f64,-0.19893109798431396f64);
+}

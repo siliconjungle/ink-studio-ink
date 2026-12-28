@@ -3,7 +3,7 @@ module Studio.JsMath;
 import "js_number.ink" as number;
 import "js_trig.ink" as trig;
 
-pub fn abs(x:f64)->f64 {return f64_from_bits(f64_bits(x) & 9223372036854775807);}
+pub fn abs(x:f64)->f64 {return number.absolute(x);}
 fn nan()->f64 { return f64_from_bits(9221120237041090560); }
 fn infinity()->f64 { return f64_from_bits(9218868437227405312); }
 fn negative(x:f64)->Bool { return f64_bits(x)>=9223372036854775808; }

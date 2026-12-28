@@ -3,7 +3,7 @@ import "js_number.ink" as number;
 
 fn pi()->f64 {return 3.141592653589793f64;}
 fn max(a:f64,b:f64)->f64 {return if a>b {a} else {b};}
-fn abs(x:f64)->f64 { return f64_from_bits(f64_bits(x) & 9223372036854775807); }
+fn abs(x:f64)->f64 { return number.absolute(x); }
 fn unsigned(x:f64)->u32 { return u32_from_f64(x).fold(fn(i)=>i,fn(unit)=>0); }
 fn frac(x:f64)->f64 { return x-floor(x); }
 fn mod(x:f64,period:f64)->f64 { return x-period*floor(x/period); }

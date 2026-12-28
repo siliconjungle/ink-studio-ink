@@ -101,3 +101,42 @@ fn exportCheck()->Result<Bool,String> {
         digest(data.uvs)==440041405 && string_byte_len(obj)==1444 && checksum==955960946);
 }
 fn test_sphere_to_clipped_assembly_obj()->Bool {return exportCheck()==Ok(true);}
+
+// p06-implicit-meshing.js. Missing grid corners exclude cells. Missing
+// midpoint samples instead restore the original linear edge crossing.
+fn scalar(p:r.Point,n:u32)->Option<f64> {
+    if (n==1&&p.x== -1f64)||(n==2&&p.x==0.5f64) {return None;}
+    return Some(r.dot(p,p)-0.6f64);
+}
+fn cube()->space.Box {return space.Box{min:r.point(-1f64,-1f64,-1f64),max:r.point(1f64,1f64,1f64)};}
+fn extract(n:u32,allow:Bool)->Result<a.Triangles,String> {
+    let cfg=a.Sampling{..a.sampling(),resolution:1f64,maxCells:8,edgeRefinements:n,allowMissing:allow};
+    return a.implicitSurface(fn(p)=>scalar(p,n),cube(),cfg);
+}
+fn checkEdges(n:u32,pos:u32,normal:u32)->Bool {
+    return extract(n,true).fold(fn(out)=>digest(m.flatten(out.positions))==pos&&digest(m.flatten(out.normals))==normal,fn(e)=>false);
+}
+fn test_refined_edges_and_linear_baseline()->Bool {
+    return checkEdges(0,2208538425,1409896197)&&checkEdges(4,1992563621,3942745673);
+}
+fn test_missing_samples()->Bool {
+    return checkEdges(1,3900350005,1103690533)&&checkEdges(2,430975315,2253863613)&&
+        extract(2,false)==Err("Implicit mesh field must return finite values")&&
+        extract(13,true)==Err("Implicit mesh extent and sampling budget exceed supported limits");
+}
+
+fn iso(mode:String,budget:u32)->Result<a.Triangles,String> {
+    let cfg=a.Iso{..a.isoOptions(),resolution:Some(1f64),inside:mode,level:0.6f64,maxTriangles:budget,edgeRefinements:4};
+    return a.isosurface(fn(p)=>Some(r.dot(p,p)),cube(),cfg);
+}
+fn oriented()->Result<Bool,String> {
+    let hi=iso("above",24)?;
+    let lo=iso("below",24)?;
+    let mesh=a.fromImplicit(hi,m.tint())?;
+    let first=r.point(0.1746874749660492f64,0.8909061551094055f64,0.419249951839447f64);
+    return Ok(digest(mesh.pos)==510925733 && digest(mesh.normals)==3942745673 && length(mesh.uvs)==144 &&
+        hi.normals.at_or(0,r.zero())==first && lo.normals.at_or(0,r.zero())==r.scale(first,-1f64));
+}
+fn test_field_view_winding_and_triangle_budget()->Bool {
+    return oriented()==Ok(true) && iso("above",23)==Err("Implicit mesh exceeds its triangle budget");
+}

@@ -1,6 +1,7 @@
 module StudioPhysicsContacts;
 import "rig.ink" as r;
 import "geometry_math.ink" as g;
+import "portworld_core.ink" as core;
 
 fn eps()->f64 { return 0.00000001f64; }
 fn minus(p:r.Point)->r.Point { return r.scale(p,-1f64); }
@@ -192,8 +193,9 @@ pub fn response(va:r.Point,vb:r.Point,wa:f64,wb:f64,n:r.Point,depth:f64)->Respon
     let denom=wa+wb;
     let speed=r.dot(r.sub(va,vb),n);
     if denom<=0f64 {return Response{speed:0f64,impulse:0f64,va:va,vb:vb,da:r.zero(),db:r.zero()};}
-    return Response{speed:speed,impulse:speed/denom,
-        va:g.mad(va,n,-speed*wa/denom),vb:g.mad(vb,n,speed*wb/denom),
+    let approaching=if speed>eps() {speed} else {0f64};
+    return Response{speed:speed,impulse:approaching/denom,
+        va:g.mad(va,n,-approaching*wa/denom),vb:g.mad(vb,n,approaching*wb/denom),
         da:r.scale(n,-depth*wa/denom),db:r.scale(n,depth*wb/denom)};
 }
 pub fn floor_time(gap:f64,vy:f64,duration:f64)->f64 {
@@ -218,6 +220,7 @@ pub fn triangle(a:r.Point,b:r.Point,c:r.Point,radius:f64)->Triangle {
 record Seat {hit:Bool,p:r.Point,weights:r.Point,time:f64,gap:f64,}
 fn empty_seat()->Seat {return Seat{hit:false,p:r.zero(),weights:r.zero(),time:0f64,gap:0f64};}
 fn seat(q:Triangle,p:r.Point,time:f64,gap:f64)->Seat {
+    if !q.valid {return empty_seat();}
     let x=p.x-q.a.x;
     let z=p.z-q.a.z;
     let b=(q.v.x*z-q.v.z*x)/q.cross.y;
@@ -231,6 +234,7 @@ fn seat(q:Triangle,p:r.Point,time:f64,gap:f64)->Seat {
 }
 pub fn cloth_column(q:Triangle,x:f64,z:f64)->Seat {return seat(q,r.point(x,0f64,z),0f64,0f64);}
 pub fn cloth_sweep(q:Triangle,start:r.Point,delta:r.Point,radius:f64,skin:f64)->Seat {
+    if !q.valid {return empty_seat();}
     let e=0.0000001f64;
     let gap=r.dot(q.normal,r.sub(start,q.a))-radius;
     let approach= -r.dot(q.normal,delta);
@@ -241,4 +245,199 @@ pub fn cloth_sweep(q:Triangle,start:r.Point,delta:r.Point,radius:f64,skin:f64)->
     }
     if gap>e || gap< -skin*q.normal.y {return empty_seat();}
     return seat(q,start,0f64,gap);
+}
+
+// pu42-world-fabric-contact.js. Face numbers remain stable after a cut.
+// Strands retain their original XPBD link indices, including gaps for bends.
+record Cell {index:u32,a:u32,b:u32,c:u32,live:Bool,}
+record Fabric {
+    id:String,entity:String,material:String,kind:String,support:Bool,radius:f64,
+    points:List<r.Point>,faces:List<Cell>,strands:List<Cell>,water:List<f64>,style:String,look:List<u32>,
+}
+record Hit {
+    hit:Bool,shape:String,entity:String,material:String,face:Bool,index:u32,
+    point:r.Point,normal:r.Point,nodes:List<u32>,weights:List<f64>,time:f64,gap:f64,
+}
+pub fn absent()->Hit {
+    return Hit{hit:false,shape:"",entity:"",material:"",face:false,index:0,point:r.zero(),
+        normal:r.zero(),nodes:[],weights:[],time:0f64,gap:0f64};
+}
+fn panel(s:Fabric,f:Cell)->Triangle {
+    return triangle(s.points.at_or(f.a,r.zero()),s.points.at_or(f.b,r.zero()),s.points.at_or(f.c,r.zero()),s.radius);
+}
+fn seated(s:Fabric,f:Cell,row:Seat,n:r.Point)->Hit {
+    let w=row.weights;
+    return Hit{hit:true,shape:s.id,entity:s.entity,material:s.material,face:true,index:f.index,
+        point:row.p,normal:n,nodes:[f.a,f.b,f.c],weights:[w.x,w.y,w.z],time:row.time,gap:row.gap};
+}
+fn strand(s:Fabric,edge:Cell,origin:r.Point,low:f64)->Hit {
+    let a=s.points.at_or(edge.a,r.zero());
+    let b=s.points.at_or(edge.b,r.zero());
+    let ray=ray_capsule(a,b,s.radius,origin,r.point(0f64,-1f64,0f64),origin.y-low);
+    if !ray.hit || ray.normal.y<0.25f64 {return absent();}
+    let t=segment_at(ray.point,a,b);
+    return Hit{..absent(),hit:true,shape:s.id,entity:s.entity,material:s.material,index:edge.index,
+        point:ray.point,normal:ray.normal,nodes:[edge.a,edge.b],weights:[1f64-t,t]};
+}
+// columns uses localeCompare on the ASCII world identifiers. Punctuation
+// precedes digits, and case only breaks ties after the entire base name.
+fn primary(c:u32)->u32 {
+    if c==95 {return 1;}
+    return if c>=65 && c<=90 {c+32} else {c};
+}
+record Order {rank:u32,tie:u32,}
+fn compareName(a:u32,b:u32,prev:Order)->Order {
+    let x=primary(a);
+    let y=primary(b);
+    if x!=y {return Order{..prev,rank:if x<y {1} else {2}};}
+    if a!=b && prev.tie==0 {return Order{..prev,tie:if a>b {1} else {2}};}
+    return prev;
+}
+fn nameBefore(a:String,b:String)->Bool {
+    let start=Order{rank:0,tie:0};
+    let n=string_byte_len(a);
+    let k=string_byte_len(b);
+    let q=repeat_until(if n<k {n} else {k},start,fn(order)=>order.rank!=0,fn(i)=>fn(order)=>
+        compareName(core.byte_at(a,i),core.byte_at(b,i),order));
+    if q.rank!=0 {return q.rank==1;}
+    return if n==k {q.tie==1} else {n<k};
+}
+fn precedes(a:Hit,b:Hit)->Bool {
+    if a.point.y!=b.point.y {return a.point.y>b.point.y;}
+    if a.shape!=b.shape {return nameBefore(a.shape,b.shape);}
+    return a.index<b.index;
+}
+pub fn insert(rows:List<Hit>,h:Hit)->List<Hit> {
+    if !h.hit {return rows;}
+    var added:Bool=false;
+    var sorted:Buffer<Hit>=Buffer.empty();
+    for row in rows {
+        if !added && precedes(h,row) {sorted=sorted.push(h);added=true;}
+        sorted=sorted.push(row);
+    }
+    if !added {sorted=sorted.push(h);}
+    return sorted.freeze();
+}
+// The spatial query expands the probe by a world-space epsilon before
+// applying a second tolerance to barycentric coordinates.
+fn overlap(a:f64,b:f64,c:f64,lo:f64,hi:f64)->Bool {
+    return min3(a,b,c)<=hi+0.0000001f64 && max3(a,b,c)>=lo-0.0000001f64;
+}
+fn overlaps(q:Triangle,start:r.Point,end:r.Point,skin:f64)->Bool {
+    if !q.valid {return false;}
+    let a=q.a;
+    let b=r.add(a,q.u);
+    let c=r.add(a,q.v);
+    return overlap(a.x,b.x,c.x,r.min(start.x,end.x),r.max(start.x,end.x)) &&
+        overlap(a.z,b.z,c.z,r.min(start.z,end.z),r.max(start.z,end.z)) &&
+        overlap(a.y+q.lift,b.y+q.lift,c.y+q.lift,r.min(start.y,end.y),r.max(start.y,end.y)+skin);
+}
+fn under(rows:List<Hit>,s:Fabric,origin:r.Point,low:f64)->List<Hit> {
+    var hits:List<Hit>=rows;
+    let end=r.point(origin.x,low,origin.z);
+    for f in s.faces {
+        if f.live {
+            let q=panel(s,f);
+            let row=if overlaps(q,origin,end,0f64) {cloth_column(q,origin.x,origin.z)} else {empty_seat()};
+            if row.hit && row.p.y>=low && row.p.y<=origin.y {hits=insert(hits,seated(s,f,row,q.normal));}
+        }
+    }
+    if s.kind=="rope" {
+        for edge in s.strands {if edge.live {hits=insert(hits,strand(s,edge,origin,low));}}
+    }
+    return hits;
+}
+// KIT.world.fabricContact.columns
+pub fn columns(surfaces:List<Fabric>,x:f64,z:f64,low:f64,high:f64,exclude:String)->List<Hit> {
+    var result:List<Hit>=[];
+    let origin=r.point(x,high,z);
+    for s in surfaces {
+        if s.support && s.id!=exclude && s.entity!=exclude {result=under(result,s,origin,low);}
+    }
+    return result;
+}
+fn sooner(best:Hit,found:Hit)->Bool {
+    if !best.hit || best.time!=found.time {return !best.hit || found.time<best.time;}
+    if best.gap!=found.gap {return found.gap<best.gap;}
+    if best.shape!=found.shape {return core.before_name(found.shape,best.shape);}
+    return found.index<best.index;
+}
+fn across(first:Hit,s:Fabric,start:r.Point,delta:r.Point,skin:f64)->Hit {
+    var best:Hit=first;
+    let end=r.add(start,delta);
+    for f in s.faces {
+        if f.live {
+            let q=panel(s,f);
+            let row=if overlaps(q,start,end,skin) {cloth_sweep(q,start,delta,s.radius,skin)} else {empty_seat()};
+            if row.hit {
+                let candidate=seated(s,f,row,minus(q.normal));
+                if sooner(best,candidate) {best=candidate;}
+            }
+        }
+    }
+    return best;
+}
+// A sweep enters the upper side of a panel. An overlap with nonzero
+// skin admits shallow penetration only. Rope columns do not catch crates.
+// KIT.world.fabricContact.sweep
+pub fn sweep(surfaces:List<Fabric>,start:r.Point,delta:r.Point,skin:f64)->Hit {
+    var best:Hit=absent();
+    for s in surfaces {if s.support {best=across(best,s,start,delta,skin);}}
+    return best;
+}
+
+// pu41-world-contact-motion.js, free-body fabric pass. Position and half
+// are the center and half-extents of the world AABB, after rotation.
+// Velocity is the root translation after gravity and drag. Caller supplies
+// the same snapshot of fabric for settling and the remaining travel.
+record Body {id:String,position:r.Point,half:r.Point,velocity:r.Point,angular:r.Point,mass:f64,}
+record Impact {seat:Hit,at:f64,speed:f64,impulse:r.Point,slip:r.Point,settling:Bool,}
+record Passage {body:Body,impacts:List<Impact>,remaining:f64,limited:Bool,}
+fn bottom(body:Body)->r.Point {
+    return r.point(body.position.x,body.position.y-body.half.y,body.position.z);
+}
+fn move(body:Body,seconds:f64)->Body {
+    return Body{..body,position:g.mad(body.position,body.velocity,seconds)};
+}
+fn adjust(path:Passage,h:Hit,dt:f64,settling:Bool)->Passage {
+    let body=path.body;
+    let depth=if settling && h.gap< -eps() {-h.gap} else {0f64};
+    let fixed=response(body.velocity,r.zero(),1f64/body.mass,0f64,h.normal,depth);
+    let next=Body{..body,velocity:fixed.va,position:r.add(body.position,fixed.da)};
+    if fixed.speed<=eps() {return Passage{..path,body:next};}
+    let v=contact_velocity(body.velocity,body.angular,h.point,body.position);
+    let impulse=r.scale(h.normal,fixed.speed*body.mass);
+    let impact=Impact{seat:h,at:if dt>0f64 {1f64-path.remaining/dt} else {0f64},speed:fixed.speed,
+        impulse:impulse,slip:tangent(v,h.normal),settling:settling};
+    return Passage{..path,body:next,impacts:path.impacts.concat([impact])};
+}
+fn cleanup(mesh:List<Fabric>,path:Passage,dt:f64,iterations:u32)->Passage {
+    let skin=r.min(0.12f64,path.body.half.y);
+    return repeat_until(iterations,path,fn(q)=>q.limited,fn(i)=>fn(q)=>settleOnce(mesh,q,dt,skin));
+}
+fn settleOnce(mesh:List<Fabric>,path:Passage,dt:f64,skin:f64)->Passage {
+    let h=sweep(mesh,bottom(path.body),r.zero(),skin);
+    if !h.hit || (h.gap>= -eps() && r.dot(path.body.velocity,h.normal)<=eps()) {
+        return Passage{..path,limited:true};
+    }
+    return adjust(path,h,dt,true);
+}
+pub fn settleFabric(mesh:List<Fabric>,body:Body,iterations:u32)->Passage {
+    let start=Passage{body:body,impacts:[],remaining:0f64,limited:false};
+    let result=cleanup(mesh,start,0f64,iterations);
+    return Passage{..result,limited:false};
+}
+fn travel(mesh:List<Fabric>,path:Passage,dt:f64,iterations:u32)->Passage {
+    let v=path.body.velocity;
+    let h=sweep(mesh,bottom(path.body),r.scale(v,path.remaining),0f64);
+    if !h.hit {return Passage{..path,body:move(path.body,path.remaining),remaining:0f64};}
+    let elapsed=h.time*path.remaining;
+    let at=Passage{..path,body:move(path.body,elapsed),remaining:path.remaining-elapsed};
+    let settled=cleanup(mesh,adjust(at,h,dt,false),dt,iterations);
+    return Passage{..settled,limited:false};
+}
+pub fn sweepFabric(mesh:List<Fabric>,body:Body,dt:f64,iterations:u32)->Passage {
+    let start=Passage{body:body,impacts:[],remaining:dt,limited:false};
+    let result=repeat_until(64,start,fn(q)=>q.remaining<=eps(),fn(i)=>fn(q)=>travel(mesh,q,dt,iterations));
+    return Passage{..result,limited:result.remaining>eps()};
 }

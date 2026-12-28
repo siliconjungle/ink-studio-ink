@@ -42,6 +42,25 @@ pub fn rope_span(a:u32,count:u32,bend:Bool)->Span {
     return Span { a:a,b:a+1,bend:bend && a+2<count,g1:2*a,g2:2*a+2 };
 }
 
+// ku-motion.js. The interleaved stretch IDs, including the last one,
+// determine both the saved tear mask and which bends survive a cut.
+record RopeLink {a:u32,b:u32,compliance:f64,ratio:f64,kind:String,guards:List<u32>,}
+// KIT.xpbd.ropeLinks
+pub fn ropeLinks(count:u32,compliance:f64,tear:f64,bend:f64,guardBends:Bool)->List<RopeLink> {
+    if count<2 {return [];}
+    var result:Buffer<RopeLink>=Buffer.empty();
+    let slots:Buffer<u32>=buffer_fill(count-1,0);
+    for i in slots.freeze().map_indexed(fn(k)=>fn(unused)=>k) {
+        let p=rope_span(i,count,bend!=0f64);
+        result=result.push(RopeLink{a:p.a,b:p.b,compliance:compliance,ratio:tear,kind:"stretch",guards:[]});
+        if p.bend {
+            let guards:List<u32>=if guardBends {[p.g1,p.g2]} else {[]};
+            result=result.push(RopeLink{a:p.a,b:p.b+1,compliance:bend,ratio:0f64,kind:"bend",guards:guards});
+        }
+    }
+    return result.freeze();
+}
+
 record Step { dt:f64, h:f64, h2:f64, damp:f64, }
 pub fn timestep(seconds:f64,steps:u32,fixed:Bool,damp:f64)->Step {
     let dt=if fixed { seconds } else { r.min(seconds,1f64/30f64) };

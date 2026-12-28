@@ -6,6 +6,14 @@ fn subtract(a:f64,b:f64)->f64 { return a-b; }
 fn multiply(a:f64,b:f64)->f64 { return a*b; }
 fn divide(a:f64,b:f64)->f64 { return a/b; }
 fn negate(a:f64)->f64 { return -a; }
+// Taking the sign bit through u64 for every component allocates BigInts on
+// the JavaScript target. Only NaN needs the bit path to preserve its payload.
+pub fn absolute(x:f64)->f64 {
+    if x>0f64 { return x; }
+    if x<0f64 { return -x; }
+    if x==0f64 { return 0f64; }
+    return f64_from_bits(f64_bits(x) & 9223372036854775807);
+}
 fn truthy(a:f64)->Bool { return !is_nan(a) && a!=0f64; }
 fn strict_equal(a:f64,b:f64)->Bool { return a==b; }
 fn same_value(a:f64,b:f64)->Bool {
@@ -68,8 +76,8 @@ fn finite_remainder(a:f64,b:f64)->f64 {
 // Exact binary significand arithmetic avoids the rounded x-trunc(x/y)*y
 // formula, including overflowing quotients and subnormal divisors.
 fn remainder(a:f64,b:f64)->f64 {
-    let x=f64_from_bits(f64_bits(a) & 9223372036854775807);
-    let y=f64_from_bits(f64_bits(b) & 9223372036854775807);
+    let x=absolute(a);
+    let y=absolute(b);
     return if is_nan(a) || is_nan(b) || !is_finite(a) || b==0f64 {f64_from_bits(9221120237041090560)} else {
         if !is_finite(b) || a==0f64 || x<y {a} else {finite_remainder(a,b)}
     };

@@ -1,6 +1,7 @@
 module StudioGeometryMath;
 
 import "rig.ink" as r;
+import "js_number.ink" as number;
 
 // The script API stores three-dimensional vectors and row-major matrices in
 // arrays. Keep the same binary64 values in the rig's native point types.
@@ -9,7 +10,7 @@ pub fn sub(a:r.Point,b:r.Point)->r.Point { return r.sub(a,b); }
 pub fn mul(a:r.Point,s:f64)->r.Point { return r.scale(a,s); }
 pub fn dot(a:r.Point,b:r.Point)->f64 { return r.dot(a,b); }
 pub fn cross(a:r.Point,b:r.Point)->r.Point { return r.cross(a,b); }
-fn abs(x:f64)->f64 { return f64_from_bits(f64_bits(x) & 9223372036854775807); }
+fn abs(x:f64)->f64 { return number.absolute(x); }
 fn unsigned(x:f64)->u32 { return u32_from_f64(x).fold(fn(i)=>i,fn(unit)=>0); }
 fn divide(p:r.Point,k:f64)->r.Point { return r.point(p.x/k,p.y/k,p.z/k); }
 fn largest(a:r.Point)->f64 { return r.max(abs(a.x),r.max(abs(a.y),abs(a.z))); }

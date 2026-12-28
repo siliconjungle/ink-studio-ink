@@ -42,3 +42,4 @@ OUT=$scratch sh scripts/build.sh --shaders
 "$ink" build-render tests/render_sampling.ink frame --graphics tests/render_sampling.ink -o "$scratch/sampling-check"
 "$ink" build-render tests/render_live_surface.ink frame --graphics tests/render_live_surface.ink -o "$scratch/live-surface-check"
 "$ink" build-render tests/spine_samples.ink frame --graphics tests/spine_samples.ink -o "$scratch/spine-check"
+"$ink" build-render tests/one_bit_samples.ink frame --graphics tests/one_bit_samples.ink -o "$scratch/one-bit-check"

@@ -287,6 +287,9 @@ graphics {
     fn stageTriplet(i:u32)->Vec3<f32> {
         return Vec3<f32>(reinterpret<f32>(stageLit[i]),reinterpret<f32>(stageLit[i+1u]),reinterpret<f32>(stageLit[i+2u]));
     }
+    fn stageThreshold(i:u32)->f32 {
+        return reinterpret<f32>(stageLit[i]);
+    }
     fn stageValue(first:u32,i:u32,wide:Bool)->Vec3<f32> {
         if wide {return stageTriplet(first+3u*i);}
         return stageTexel(first+i);

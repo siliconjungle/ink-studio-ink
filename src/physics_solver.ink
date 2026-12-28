@@ -443,15 +443,31 @@ record Instant {time:f64,index:u32,}
 fn moments(h:xp.Step,time:f64,n:u32)->List<Instant> {
     return times(h,time,n).map_indexed(fn(i)=>fn(t)=>Instant{time:t,index:i});
 }
-fn fieldStep(moved:Simulation,sub:u32,h:f64,sdf:fn(r.Point)->f64)->Simulation {
-    let x=field(moved,probes(moved,sub).map(sdf));
-    return finish(moved,x,h);
+fn collideField(moved:Simulation,values:List<f64>)->Simulation {
+    let x=field(moved,values);
+    return Simulation{..moved,motion:Motion{..moved.motion,positions:x}};
+}
+fn collide(moved:Simulation,sub:u32,sdf:fn(r.Point)->f64)->Simulation {
+    return collideField(moved,probes(moved,sub).map(sdf));
+}
+// The field, moving constraints and custom projection share one velocity
+// recovery. Performing separate steps would integrate gravity twice and
+// sample the anchors and the near-field cache at the wrong instants.
+pub fn stepFieldWith(s:Simulation,seconds:f64,time:f64,steps:u32,drive:fn(Motion,f64)->Drive,
+    sdf:fn(r.Point)->f64,project:fn(Batch)->List<r.Point>)->Result<Simulation,String> {
+    if seconds<=0f64 {return Ok(s);}
+    if steps==0 {return Err("XPBD substeps must be a positive integer");}
+    let h=xp.timestep(seconds,steps,s.options.fixed,s.options.damp);
+    let first=begin(s,drive(s.motion,time).pins,h.h,sdf);
+    return Ok(foldl(moments(h,time,steps),first,fn(t)=>fn(q)=>
+        through(collide(solve(q,h,t.time,drive(q.motion,t.time)),t.index,sdf),h.h,t.time,project)));
 }
 pub fn stepField(s:Simulation,seconds:f64,time:f64,d:Drive,sdf:fn(r.Point)->f64)->Simulation {
     let n=s.options.substeps;
     let h=xp.timestep(seconds,n,s.options.fixed,s.options.damp);
     let first=begin(s,d.pins,h.h,sdf);
     return if seconds<=0f64 {s} else {
-        foldl(moments(h,time,n),first,fn(t)=>fn(q)=>fieldStep(solve(q,h,t.time,d),t.index,h.h,sdf))
+        foldl(moments(h,time,n),first,fn(t)=>fn(q)=>resolved(collide(solve(q,h,t.time,d),t.index,sdf),h.h))
     };
 }
+fn resolved(moved:Simulation,h:f64)->Simulation {return finish(moved,moved.motion.positions,h);}

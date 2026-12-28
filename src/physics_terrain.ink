@@ -106,6 +106,33 @@ pub fn periodic(table:Lattice,p:List<f64>,periods:List<f64>)->Sample {
     return foldl(indices(wrapping_shl(1,n)),seed,fn(k)=>fn(old)=>periodic_corner(old,k,table,q));
 }
 
+// p39-noise-fields.js. Keep validation outside the lattice loops. The
+// typed period list distinguishes an unwrapped axis from a zero period.
+record Field {dimension:u32,table:Lattice,periods:List<f64>,}
+fn validSeed(dimension:u32,seed:f64)->Bool {
+    return dimension>=2 && dimension<=4 && is_finite(seed) && seed==floor(seed) && g.abs(seed)<=4294967295f64;
+}
+pub fn simplexField(dimension:u32,seed:f64)->Result<Field,String> {
+    if !validSeed(dimension,seed) {return Err("Noise needs two to four dimensions and a 32-bit seed");}
+    return Ok(Field{dimension:dimension,table:lattice(word(seed),dimension),periods:[]});
+}
+fn validPeriod(p:f64)->Bool {return is_finite(p) && floor(p)==p && p>=1f64 && p<=1000000000f64;}
+// KIT.procedural.fields.periodic
+pub fn periodicField(dimension:u32,seed:f64,periods:List<Option<f64>>)->Result<Field,String> {
+    let f=simplexField(dimension,seed)?;
+    var valid:Bool=length(periods)==dimension;
+    for p in periods {if !p.fold(fn(x)=>validPeriod(x),fn(unit)=>true) {valid=false;}}
+    if !valid {return Err("Periodic lattice needs positive integer periods or null per axis");}
+    return Ok(Field{..f,periods:periods.map(fn(p)=>p.fold(fn(x)=>x,fn(unit)=>0f64))});
+}
+pub fn sample(field:Field,p:List<f64>)->Result<Sample,String> {
+    var valid:Bool=length(p)==field.dimension;
+    for x in p {if !is_finite(x) || g.abs(x)>1000000000000f64 {valid=false;}}
+    if !valid {return Err("Noise needs finite coordinates matching its dimension");}
+    if length(field.periods)==0 {return Ok(simplex(field.table,p));}
+    return Ok(periodic(field.table,p,field.periods));
+}
+
 record Basin { height:f64,raw:f64,distance:f64,wet:Bool,affected:Bool, }
 pub fn basin(h:f64,d:f64,level:f64,shore:f64,depth:f64)->Basin {
     let height=h-r.smooth(-d/shore)*r.max(0f64,h-level+depth);

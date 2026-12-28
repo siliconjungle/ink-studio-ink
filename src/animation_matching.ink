@@ -106,7 +106,9 @@ fn scan(a:Rig,axes:List<f64>,q:Query,foot:u32,speed:f64,goal:Goal,samples:List<S
 }
 pub fn search(a:Rig,index:Index,q:Query)->Match {
     let targets=goals(index,q,a.speedScale);
-    let samples=index.samples.map_indexed(fn(i)=>fn(t)=>sample_cost(t,q.phase,a.lift,i));
+    // KIT.motionMatching searches only planted entries at a new step.
+    let phases=if q.phase==0f64 {[0f64]} else {index.samples};
+    let samples=phases.map_indexed(fn(i)=>fn(t)=>sample_cost(t,q.phase,a.lift,i));
     var best:Winner=Winner{found:false,foot:0,phase:0f64,heading:0f64,velocity:v(0f64,0f64),goal:v(0f64,0f64),score:0f64};
     // All omitted terms are nonnegative. Keep the reference scan order and
     // addition order so exact ties still select the first eligible row.

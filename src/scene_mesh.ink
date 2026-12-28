@@ -7,6 +7,9 @@ import "geometry_interchange.ink" as io;
 import "geometry_spatial.ink" as space;
 import "portscene_core.ink" as graph;
 import "geometry_planes.ink" as planes;
+import "geometry_sites.ink" as sites;
+import "geometry_curve.ink" as curve;
+import "geometry_delaunay.ink" as delaunay;
 import "std:binary64_decimal" as decimal;
 
 // par-geometry-base.js and par-geometry-mesh.js. Flat buffers follow K.mesh.
@@ -298,4 +301,119 @@ pub fn toObj(raw:Mesh)->Result<String,String> {
     let fs=io.faceLines(m.tri,m.tmat).map(fn(row)=>faceLine(m,row));
     let lines=repeat_until(20,vs.concat(fs),fn(rows)=>length(rows)<=1,fn(i)=>fn(rows)=>pairs(rows));
     return Ok(lines.at_or(0,""));
+}
+
+// p48-delaunay.js triangulatePolygon. Preserve the original vertex order
+// and winding, stripping only the explicit closing vertex of each ring.
+record PolygonMesh {points:List<List<f64>>,triangles:List<sites.Triangle>,constraints:List<sites.Edge>,work:sites.Work,}
+record Rings {points:Buffer<List<f64>>,sizes:Buffer<u32>,count:u32,error:String,}
+fn ring(s:Rings,raw:List<List<f64>>)->Rings {
+    if s.error!="" {return s;}
+    let n=length(raw);
+    if n<3||n>6001||!foldl(raw,true,fn(p)=>fn(ok)=>ok&&length(p)==2&&valid(p)) {
+        return Rings{..s,error:"Polygon rings need at least three finite planar points"};
+    }
+    let k=if raw.at_or(0,[])==raw.at_or(n-1,[]) {n-1} else {n};
+    if k<3||s.count+k>6000 {return Rings{..s,error:"Polygon exceeds its point budget"};}
+    let points=foldl(raw.take(k),s.points,fn(p)=>fn(out)=>out.push(p));
+    return Rings{points:points,sizes:s.sizes.push(k),count:s.count+k,error:""};
+}
+pub fn triangulatePolygon(rings:List<List<List<f64>>>,maxChecks:u32,maxFlips:u32)->Result<PolygonMesh,String> {
+    if length(rings)==0||length(rings)>1024 {return Err("Polygon triangulation needs boundary rings");}
+    let initial=Rings{points:Buffer.empty(),sizes:Buffer.empty(),count:0,error:""};
+    let data=foldl(rings,initial,fn(raw)=>fn(s)=>ring(s,raw));
+    if data.error!="" {return Err(data.error);}
+    if maxChecks==0||maxChecks>60000000||maxFlips==0||maxFlips>200000 {
+        return Err("Delaunay needs finite planar points, valid constraint indices and work limits");
+    }
+    let d=sites.Domain{points:data.points.freeze(),maxChecks:maxChecks,maxFlips:maxFlips};
+    let result=delaunay.polygon(d,data.sizes.freeze());
+    if result.work.error!="" {return Err(result.work.error);}
+    return Ok(PolygonMesh{points:d.points,triangles:result.triangles,constraints:result.fixed,work:result.work});
+}
+pub fn triangulate(rings:List<List<List<f64>>>,z:f64,rgb:r.Point)->Result<Mesh,String> {
+    if !scalar(z) {return Err("Invalid triangulation Z coordinate");}
+    let data=triangulatePolygon(rings,16000000,30000)?;
+    if !color(rgb) {return Err("Expected an RGB color in #rrggbb or normalized channels");}
+    let pts=data.points.map(fn(p)=>r.point(p.at_or(0,0f64),p.at_or(1,0f64),z));
+    var ids:Buffer<u32>=Buffer.empty();
+    for t in data.triangles {ids=ids.push(t.a).push(t.b).push(t.c);}
+    return indexed(Mesh{..source(flatten(pts),ids.freeze()),mats:[io.Material{name:"surface",rgb:rgb}]});
+}
+
+// proc.path (par-generate-layout.js). Length is that of the generated
+// curve before resampling. A closed result never repeats the first site.
+record Path {points:List<List<f64>>,closed:Bool,arcLength:f64,}
+record PathOptions {closed:Bool,mode:String,steps:u32,samples:Option<u32>,}
+pub fn pathOptions()->PathOptions {return PathOptions{closed:false,mode:"spline",steps:8,samples:None};}
+fn pathPoints(input:List<r.Point>,o:PathOptions)->List<r.Point> {
+    let n=length(input);
+    let loop=if o.closed {input.concat(input.take(1))} else {input};
+    if o.mode!="spline"||n<=2 {return loop;}
+    if !o.closed {return curve.spline(input,o.steps);}
+    let extended=[input.at_or(n-1,r.zero())].concat(input).concat(input.take(2));
+    let all=curve.spline(extended,o.steps);
+    return profile.indices(n*o.steps+1).map(fn(i)=>all.at_or(o.steps+i,r.zero()));
+}
+fn pathValid(ps:List<List<f64>>,dim:u32,o:PathOptions)->Bool {
+    let n=length(ps);
+    let low:u32=if o.closed {3} else {2};
+    return n>=low&&n<=4096&&(dim==2||dim==3)&&(o.mode=="linear"||o.mode=="spline")&&
+        o.steps>0&&o.steps<=128&&n*o.steps<=100000&&o.samples.fold(fn(k)=>k>=low&&k<=16384,fn(unit)=>true)&&
+        foldl(ps,true,fn(row)=>fn(ok)=>ok&&length(row)==dim&&foldl(row,true,fn(x)=>fn(q)=>q&&is_finite(x)));
+}
+pub fn path(ps:List<List<f64>>,o:PathOptions)->Result<Path,String> {
+    let dim=length(ps.at_or(0,[]));
+    if !pathValid(ps,dim,o) {return Err("Path needs a bounded list of consistently planar or spatial points");}
+    let input=ps.map(fn(v)=>r.point(v.at_or(0,0f64),v.at_or(1,0f64),v.at_or(2,0f64)));
+    let points=pathPoints(input,o);
+    let extent=curve.arcLength(points);
+    if !is_finite(extent)||extent==0f64 {return Err("Path must have finite nonzero length");}
+    let samples=o.samples.fold(fn(k)=>k,fn(unit)=>0);
+    if samples*length(points)>12000000 {return Err("Path resampling exceeds its work budget");}
+    let q=if samples==0 {points} else {curve.resample(points,if o.closed {samples} else {samples-1})};
+    let out=if o.closed {q.take(length(q)-1)} else {q};
+    return Ok(Path{closed:o.closed,points:out.map(fn(p)=>[p.x,p.y,p.z].take(dim)),arcLength:extent});
+}
+
+// par-geometry-scramble.js. Selection order, explicit replay validation
+// and face-local random draws use the same unmodified donor mesh.
+record Selection {faces:Option<List<u32>>,donors:Option<List<u32>>,edits:Option<List<graph.Edit>>,}
+record Limits {maxFaces:u32,amount:f64,lo:f64,hi:f64,seed:u32,bounds:Option<space.Box>,}
+record Changed {value:Mesh,report:graph.Scrambled,}
+pub fn selection()->Selection {return Selection{faces:None,donors:None,edits:None};}
+pub fn limits(maxDisplacement:f64)->Limits {
+    return Limits{maxFaces:128,amount:0.12f64,lo:0f64,hi:maxDisplacement,seed:0,bounds:None};
+}
+fn selected(items:Option<List<u32>>,count:u32,name:String)->Result<graph.Selection,String> {
+    let ids=items.fold(fn(v)=>v,fn(unit)=>[]).sort();
+    if length(ids)>count||!foldl(ids,true,fn(i)=>fn(ok)=>ok&&i<count) {return Err(string_concat("Invalid mesh scramble ",name));}
+    let duplicate=repeat_until(length(ids),false,fn(ok)=>ok,fn(i)=>fn(ok)=>i>0&&ids.at_or(i,0)==ids.at_or(i-1,0));
+    if duplicate {return Err(string_concat("Duplicate mesh scramble ",name));}
+    return Ok(graph.Selection{all:items==None,ids:ids});
+}
+fn redirected(m:Mesh,o:Limits,chosen:Selection,edits:List<graph.Edit>,b:space.Box)->Result<Changed,String> {
+    let n=quot_or(length(m.pos),3,0);
+    let faces=selected(chosen.faces,length(m.tmat),"faces")?;
+    let donors=selected(chosen.donors,n,"donors")?;
+    let points=profile.indices(n).map(fn(i)=>point(m.pos,i));
+    let s=graph.Scramble{points:points,tri:m.tri,lo:o.lo,hi:o.hi};
+    let result=graph.scramble(s,faces,donors,b.min,b.max,chosen.edits!=None,edits,o.maxFaces,o.amount,o.seed);
+    if result.error==1 {return Err("Invalid mesh corner edit or multiple edits on a face");}
+    if result.error==2 {return Err("Corner edit exceeds displacement limits or degenerates the face");}
+    return Ok(Changed{value:Mesh{..m,tri:result.indices},report:result});
+}
+pub fn scrambleIndices(sourceMesh:Mesh,o:Limits,chosen:Selection)->Result<Changed,String> {
+    let edits=chosen.edits.fold(fn(rows)=>rows,fn(unit)=>[]).map(fn(e)=>graph.Edit{..e,valid:e.valid&&e.corner<3});
+    if !(o.amount>=0f64&&o.amount<=1f64&&o.hi>=1e-6f64&&o.hi<=4e6f64&&o.lo>=0f64&&o.lo<=o.hi)||
+        o.maxFaces>4096||length(edits)>o.maxFaces {
+        return Err("Mesh scramble needs a bounded face count, amount and maximum displacement");
+    }
+    let m=indexed(sourceMesh)?;
+    let extent=r.point(1e6f64,1e6f64,1e6f64);
+    let b=o.bounds.fold(fn(q)=>q,fn(unit)=>space.Box{min:r.scale(extent,-1f64),max:extent});
+    if !vector(b.min)||!vector(b.max)||!(b.min.x<b.max.x&&b.min.y<b.max.y&&b.min.z<b.max.z) {
+        return Err("Expected finite increasing XYZ bounds");
+    }
+    return redirected(m,o,chosen,edits,b);
 }
