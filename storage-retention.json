@@ -4192,6 +4192,38 @@
     {
       "path": "tests/render_effect_fixture.ink",
       "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_field_query.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_look_inputs.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "src/render_look_templates.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_driven_fixture.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_field_query.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_look_fixture.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_look_inputs.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
+    },
+    {
+      "path": "tests/render_look_templates.test.ink",
+      "reason": "Versioned Ink Studio source or reproducible validation."
     }
   ],
   "safe_to_remove": []

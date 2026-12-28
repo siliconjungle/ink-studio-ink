@@ -3,6 +3,7 @@ import "splats_effects.ink" as fx;
 import "portpixel_stamp.ink" as stamp;
 import "render_spatial_grade.ink" as spatial;
 import "render_effect_context.ink" as fields;
+import "render_field_query.ink" as queries;
 import "geometry_math.ink" as geometry;
 import "rig.ink" as r;
 
@@ -21,7 +22,7 @@ record Indexed {
 }
 record Query {context:spatial.Context,channel:String,fallback:Option<f64>,}
 record Field {projection:Projection,channel:fields.Channel,}
-enum Source {Color(Texture),Cut(Indexed),Grade(Query),Projected(Field),}
+enum Source {Color(Texture),Cut(Indexed),Grade(Query),Projected(Field),Queried(queries.Query),}
 record Binding {next:fields.Context,source:Source,revision:u32,reused:Bool,}
 fn finite(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
 fn uv(u:f64,v:f64)->fx.UV {return fx.UV{u:u,v:v};}
@@ -132,6 +133,10 @@ fn cut(t:Indexed,p:r.Point)->Option<f64> {
     if t.slots.at_or(i,-1)<0 {return Some(0f64);}
     return Some(f64_from_u32(t.alpha.at_or(i,255))/255f64);
 }
+pub fn queried(q:queries.Query)->Result<Source,String> {
+    if !queries.valid(q) {return Err("Invalid query field, arguments, property path or fallback");}
+    return Ok(Source.Queried(q));
+}
 fn readGrade(q:Query,p:r.Point)->Option<f64> {
     let result=spatial.probe(q.context,spatial.mask(q.channel).field,p).reply;
     if result.status!="ok" {return q.fallback;}
@@ -144,6 +149,12 @@ fn readField(f:Field,p:r.Point)->Option<f64> {
     if !validUV(point) {return None;}
     return Some(fields.sample(f.channel,p,point));
 }
+fn request(s:Source)->Option<queries.Query> {
+    return match s {
+        Source.Queried(q)=>Some(q),
+        Source.Color(t)=>None,Source.Cut(t)=>None,Source.Grade(q)=>None,Source.Projected(f)=>None,
+    };
+}
 pub fn sample(s:Source,p:r.Point,time:f64)->Option<f64> {
     if !finite(p) || !is_finite(time) {return None;}
     return match s {
@@ -151,5 +162,6 @@ pub fn sample(s:Source,p:r.Point,time:f64)->Option<f64> {
         Source.Cut(t)=>cut(t,p),
         Source.Grade(q)=>readGrade(q,p),
         Source.Projected(f)=>readField(f,p),
+        Source.Queried(q)=>q.fallback,
     };
 }

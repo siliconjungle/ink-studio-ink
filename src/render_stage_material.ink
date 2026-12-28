@@ -1,6 +1,7 @@
 module Studio.RenderStageMaterial;
 
 import "render_stage_stack.ink" as look;
+import "render_field_query.ink" as queries;
 import "render_stage_masks.ink" as masks;
 import "render_color_stages.ink" as c;
 import "portlens_stages.ink" as stages;
@@ -82,36 +83,57 @@ fn batch(w:World,b:look.Book,rules:Rules,u:c.Upload)->Result<Batch,String> {
     return Ok(Batch{raw:source,groups:[group(rules.global,u)].concat(sets),book:b});
 }
 fn point(v:c.Point)->r.Point {return r.point(v.x,v.y,v.z);}
-fn coverage(mask:Mask,s:c.Source)->f64 {
+fn firstSample(s:c.Source)->c.Sample {
     let zero=c.Point{x:0f64,y:0f64,z:0f64};
-    let first=s.sample.at_or(0,c.Sample{position:zero,worldPosition:zero,normal:[],time:0f64});
-    let p=if mask.world {point(first.worldPosition)} else {point(first.position)};
-    let reading:Option<f64>=match mask.source {
-        Some(a)=>masks.sample(a,p,first.time),
-        None=>Some(effects.axis(p,mask.axis,mask.offset)),
-    };
+    return s.sample.at_or(0,c.Sample{position:zero,worldPosition:zero,normal:[],time:0f64});
+}
+fn samplePoint(mask:Mask,s:c.Source)->r.Point {
+    let first=firstSample(s);
+    return if mask.world {point(first.worldPosition)} else {point(first.position)};
+}
+fn amount(mask:Mask,reading:Option<f64>)->f64 {
     if reading==None {return 0f64;}
     let value=reading.fold(fn(v)=>v,fn(unit)=>0f64);
     if !is_finite(value) {return 0f64;}
     return effects.coverage(value,mask.lo,mask.hi,mask.mode,mask.invert);
 }
-fn weight(a:Rule,s:c.Source)->f64 {
-    return a.mask.fold(fn(m)=>coverage(m,s),fn(unit)=>1f64);
+fn coverage(mask:Mask,s:c.Source)->f64 {
+    let p=samplePoint(mask,s);
+    let reading:Option<f64>=match mask.source {
+        Some(a)=>masks.sample(a,p,firstSample(s).time),
+        None=>Some(effects.axis(p,mask.axis,mask.offset)),
+    };
+    return amount(mask,reading);
 }
-fn lightRule(a:Rule,s:c.Source)->c.Rule {
-    return c.Rule{id:a.stack.id,weight:a.stack.weight,stackAmount:a.stack.stackAmount,mask:weight(a,s)};
+fn queryAt(m:Mask)->Option<queries.Query> {
+    return m.source.fold(fn(kind)=>masks.request(kind),fn(unit)=>None);
+}
+pub fn coverageWith(mask:Mask,s:c.Source,probe:fn(queries.Address)->queries.Reply)->f64 {
+    return match queryAt(mask) {
+        None=>coverage(mask,s),
+        Some(q)=>amount(mask,queries.answer(q,probe(askAt(q,mask,s)))),
+    };
+}
+record Answer {id:u32,value:f64,}
+fn weight(a:Rule,s:c.Source,answers:List<Answer>)->f64 {
+    var found:Option<f64>=None;
+    for reply in answers {if reply.id==a.stack.id {found=Some(reply.value);}}
+    return found.fold(fn(v)=>v,fn(unit)=>a.mask.fold(fn(m)=>coverage(m,s),fn(empty)=>1f64));
+}
+fn lightRule(a:Rule,s:c.Source,answers:List<Answer>)->c.Rule {
+    return c.Rule{id:a.stack.id,weight:a.stack.weight,stackAmount:a.stack.stackAmount,mask:weight(a,s,answers)};
 }
 fn rgb(v:r.Point)->c.RGB {return c.rgb(v.x,v.y,v.z);}
 fn triple(v:c.RGB)->r.Point {return r.point(v.r,v.g,v.b);}
 // Material operations use the unrounded mask at the authored center.
 // Albedo references are one-based RGB24, unlike the packed splat color.
 // The original linear transfer retains both dimming and highlights.
-fn material(b:look.Book,rules:List<Rule>,s:c.Source)->c.RGB {
+fn material(b:look.Book,rules:List<Rule>,s:c.Source,answers:List<Answer>)->c.RGB {
     let referenced=length(s.albedo)>0;
     let base=if referenced {rgb(stages.unpack(f64_from_u32(s.albedo.at_or(0,0))))} else {s.color};
     var changed:c.RGB=base;
     for a in rules {
-        let strength=stages.amount(a.stack.weight,a.stack.stackAmount,weight(a,s));
+        let strength=stages.amount(a.stack.weight,a.stack.stackAmount,weight(a,s,answers));
         if strength>0f64 {
             changed=c.applyWeight(changed,look.sample(b,a.stack.id,changed),strength);
         }
@@ -121,7 +143,7 @@ fn material(b:look.Book,rules:List<Rule>,s:c.Source)->c.RGB {
     return rgb(stages.repaint(triple(s.color),triple(base),triple(changed)));
 }
 record Cache {colors:Map<u64,c.RGB>,out:Buffer<c.Surface>,}
-fn append(cache:Cache,b:look.Book,slot:u32,g:Group,s:c.Source)->Cache {
+fn append(cache:Cache,b:look.Book,slot:u32,g:Group,s:c.Source,answers:List<Answer>)->Cache {
     // 25-bit reference (0 means absent) and 24-bit packed color. The
     // remaining 15 bits separate sets. Larger set indices bypass caching.
     let painted=length(g.paint)>0;
@@ -129,35 +151,88 @@ fn append(cache:Cache,b:look.Book,slot:u32,g:Group,s:c.Source)->Cache {
     let key=wrapping_shl(word_widen_u32_to_u64(slot),49)|s.cacheKey;
     let known=reusable && cache.colors.contains(key);
     let color=if known {cache.colors.get_or(key,s.color)} else {
-        if painted {material(b,g.paint,s)} else {s.color}
+        if painted {material(b,g.paint,s,answers)} else {s.color}
     };
     let next=if reusable && !known {cache.colors.set(key,color)} else {cache.colors};
-    let shade=g.shade.map(fn(a)=>lightRule(a,s));
+    let shade=g.shade.map(fn(a)=>lightRule(a,s,answers));
     let v=c.Surface{packed:s.packed,painted:painted,paint:color,shade:shade};
     return Cache{colors:next,out:cache.out.push(v)};
 }
-fn resolve(cache:Cache,w:World,b:Batch,i:u32)->Cache {
+// Probe selected query rules only, once at each surface's unanimated
+// center. Pass values, not callbacks, through the color stack and cache.
+record Ask {id:u32,mask:Mask,field:queries.Query,}
+fn add(items:List<Ask>,id:u32,m:Mask)->List<Ask> {
+    return queryAt(m).fold(fn(q)=>items.concat([Ask{id:id,mask:m,field:q}]),fn(unit)=>items);
+}
+fn questions(group:Group)->List<Ask> {
+    if !group.masked {return [];}
+    var out:List<Ask>=[];
+    for a in group.paint.concat(group.shade) {
+        out=a.mask.fold(fn(m)=>add(out,a.stack.id,m),fn(unit)=>out);
+    }
+    return out;
+}
+fn askAt(field:queries.Query,m:Mask,s:c.Source)->queries.Address {
+    let p=samplePoint(m,s);
+    return queries.Address{field:field.field,target:queries.Target.Point(p),args:field.args};
+}
+fn answered(row:Ask,response:queries.Reply)->Answer {
+    return Answer{id:row.id,value:amount(row.mask,queries.answer(row.field,response))};
+}
+record Location {slot:u32,group:Group,source:c.Source,}
+fn locate(w:World,b:Batch,i:u32)->Location {
     let slot=w.owners.at_or(i,0);
     let none=Group{paint:[],shade:[],masked:false};
     let g=b.groups.at_or(slot,b.groups.at_or(0,none));
     let source=c.sourceAt(b.raw,w.pixels,i,w.albedo.at_or(i,0),g.masked);
-    return append(cache,b.book,slot,g,source);
+    return Location{slot:slot,group:g,source:source};
+}
+fn resolve(cache:Cache,b:Batch,l:Location)->Cache {
+    return append(cache,b.book,l.slot,l.group,l.source,[]);
+}
+fn resolveWith(cache:Cache,b:Batch,l:Location,ask:List<List<Ask>>,probe:fn(queries.Address)->queries.Reply)->Cache {
+    let group=ask.at_or(l.slot,ask.at_or(0,[]));
+    if length(group)==0 {return resolve(cache,b,l);}
+    let replies=group.map(fn(a)=>answered(a,probe(askAt(a.field,a.mask,l.source))));
+    return append(cache,b.book,l.slot,l.group,l.source,replies);
 }
 fn rows(w:World,b:Batch)->List<c.Surface> {
     let start=Cache{colors:Map.empty(),out:Buffer.empty()};
-    let built=repeat_until(w.count,start,fn(state)=>false,fn(i)=>fn(state)=>resolve(state,w,b,i));
+    let built=repeat_until(w.count,start,fn(state)=>false,fn(i)=>fn(state)=>resolve(state,b,locate(w,b,i)));
     return built.out.freeze();
 }
 fn hasRules(rules:Rules)->Bool {
     return length(rules.global)>0 || foldl(rules.surfaces,false,fn(groupRules)=>fn(ok)=>ok || length(groupRules)>0);
 }
 fn enabled(u:c.Upload)->Bool {return u.stage=="" || u.stage=="material" || u.stage=="lit";}
-fn emit(w:World,bakes:Batch,u:c.Upload)->c.Upload {
-    return c.Upload{..u,planned:true,surfaces:rows(w,bakes)};
+// Preparing the groups and sampling the fields are separate so the
+// caller can reuse a target plan with different immutable snapshots.
+record Plan {world:World,batch:Option<Batch>,upload:c.Upload,}
+fn idle(w:World,rules:Rules,u:c.Upload)->Plan {
+    let idleUpload=c.Upload{..u,planned:u.planned || hasRules(rules),surfaces:[]};
+    return Plan{world:w,batch:None,upload:idleUpload};
+}
+pub fn prepare(w:World,b:look.Book,rules:Rules,u:c.Upload)->Result<Plan,String> {
+    if !hasRules(rules) || !enabled(u) {return Ok(idle(w,rules,u));}
+    let bakes=batch(w,b,rules,u)?;
+    return Ok(Plan{world:w,batch:Some(bakes),upload:u});
+}
+pub fn emit(plan:Plan)->c.Upload {
+    return match plan.batch {
+        Some(b)=>c.Upload{..plan.upload,planned:true,surfaces:rows(plan.world,b)},
+        None=>plan.upload,
+    };
 }
 pub fn upload(w:World,b:look.Book,rules:Rules,u:c.Upload)->Result<c.Upload,String> {
-    if !hasRules(rules) {return Ok(c.Upload{..u,surfaces:[]});}
-    if !enabled(u) {return Ok(c.Upload{..u,planned:true,surfaces:[]});}
-    let bakes=batch(w,b,rules,u)?;
-    return Ok(emit(w,bakes,u));
+    let plan=prepare(w,b,rules,u)?;
+    return Ok(emit(plan));
+}
+pub fn emitWith(plan:Plan,probe:fn(queries.Address)->queries.Reply)->c.Upload {
+    if plan.batch==None {return plan.upload;}
+    let b=plan.batch.fold(fn(active)=>active,fn(unit)=>Batch{raw:[],groups:[],book:look.book([])});
+    let ask=b.groups.map(fn(g)=>questions(g));
+    let start=Cache{colors:Map.empty(),out:Buffer.empty()};
+    let built=repeat_until(plan.world.count,start,fn(state)=>false,
+        fn(i)=>fn(state)=>resolveWith(state,b,locate(plan.world,b,i),ask,probe));
+    return c.Upload{..plan.upload,planned:true,surfaces:built.out.freeze()};
 }

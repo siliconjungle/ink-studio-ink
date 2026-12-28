@@ -100,12 +100,17 @@ fn plan(w:mat.World,sel:Selection,initial:List<mat.Group>)->Plan {
     let s=repeat_until(w.count,start,fn(t)=>false,fn(i)=>fn(t)=>append(t,sel,initial,row(w,sel,i)));
     return Plan{groups:s.groups.freeze(),slots:s.slots.freeze()};
 }
-pub fn upload(w:mat.World,b:look.Book,rules:mat.Rules,u:c.Upload,sel:Selection)->Result<c.Upload,String> {
+pub fn prepare(w:mat.World,b:look.Book,rules:mat.Rules,u:c.Upload,sel:Selection)->Result<mat.Plan,String> {
     let active=foldl(sel.selectors,false,fn(q)=>fn(yes)=>yes || q!=None);
-    if !active || !mat.enabled(u) || !mat.hasRules(rules) {return mat.upload(w,b,rules,u);}
+    if !active || !mat.enabled(u) || !mat.hasRules(rules) {return mat.prepare(w,b,rules,u);}
     if !valid(sel) {return Err("Invalid target selector or medium name");}
     let initial=mat.batch(w,b,rules,u)?;
     let resolved=plan(w,sel,initial.groups);
     let selected=mat.World{..w,owners:resolved.slots};
-    return Ok(mat.emit(selected,mat.Batch{..initial,groups:resolved.groups},u));
+    let batch=mat.Batch{..initial,groups:resolved.groups};
+    return Ok(mat.Plan{world:selected,batch:Some(batch),upload:u});
+}
+pub fn upload(w:mat.World,b:look.Book,rules:mat.Rules,u:c.Upload,sel:Selection)->Result<c.Upload,String> {
+    let configured=prepare(w,b,rules,u,sel)?;
+    return Ok(mat.emit(configured));
 }
