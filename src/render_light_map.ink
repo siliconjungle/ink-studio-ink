@@ -112,8 +112,8 @@ pub fn mixWith(map:LightMap,enabled:fn(u32)->Bool)->LightMap {
     return LightMap{..map,pixels:pixels.freeze(),active:active,version:map.version+1};
 }
 
-// The context retains only this stamp. A new context must release the old
-// texture and allocate RGBA8 with linear filtering and clamp-to-edge.
+// The stamp alone determines upload work. A new context must release the
+// old texture and allocate RGBA8 with linear filtering and clamp-to-edge.
 record UploadStamp {width:u32,height:u32,version:u32,}
 record Upload {allocate:Bool,replace:Bool,update:Bool,stamp:UploadStamp,}
 pub fn bind(map:LightMap,previous:Option<UploadStamp>)->Result<Upload,String> {
@@ -129,7 +129,7 @@ pub fn bind(map:LightMap,previous:Option<UploadStamp>)->Result<Upload,String> {
 // One instance owns at most one RGBA8 texture. A context token identifies
 // the device, independently of which texture unit a view uses. The host
 // keeps the handle and runs these operations only after a successful bind.
-record Texture {context:u32,stamp:UploadStamp,}
+record Texture {context:u32,stamp:UploadStamp,pixels:List<u32>,}
 record Instance {map:LightMap,texture:Option<Texture>,}
 record Binding {next:Instance,release:Option<u32>,unit:u32,upload:Upload,}
 record Disposal {next:Instance,release:Option<u32>,}
@@ -144,11 +144,18 @@ pub fn mixOn(s:Instance,enabled:fn(u32)->Bool)->Instance {
     return Instance{..s,map:mixWith(s.map,enabled)};
 }
 fn owner(s:Instance)->Option<u32> {return s.texture.fold(fn(t)=>Some(t.context),fn(unit)=>None);}
+// The bound RGBA8 image is retained independently of the pending room
+// mix. Immutable buffers let a successful whole-image upload share its
+// words, including when the source moves to a different device.
+fn resident(s:Instance,upload:Upload)->List<u32> {
+    if upload.replace || upload.update {return s.map.pixels;}
+    return s.texture.fold(fn(v)=>v.pixels,fn(unit)=>[]);
+}
 pub fn bindTo(s:Instance,context:u32,unit:u32)->Result<Binding,String> {
     let previous:Option<UploadStamp>=s.texture.fold(fn(t)=>if t.context==context {Some(t.stamp)} else {None},fn(u)=>None);
     let upload=bind(s.map,previous)?;
     let release:Option<u32>=if upload.allocate {owner(s)} else {None};
-    let texture=Texture{context:context,stamp:upload.stamp};
+    let texture=Texture{context:context,stamp:upload.stamp,pixels:resident(s,upload)};
     return Ok(Binding{next:Instance{..s,texture:Some(texture)},release:release,unit:unit,upload:upload});
 }
 pub fn disposeOn(s:Instance)->Disposal {
@@ -219,6 +226,10 @@ pub fn evaluateAtlas(map:LightMap,local:Bool,p:rig.Point,n:rig.Point,time:f64,
     let uv=page_uv(p,n,grid(map,local),f64_from_u32(width),f64_from_u32(height),f64_from_u32(map.height));
     if !uv.inside {return rig.point(0f64,0f64,0f64);}
     return page_light(p,n,time,sample(words,width,height,uv));
+}
+pub fn sampleBound(b:Binding,local:Bool,p:rig.Point,n:rig.Point,time:f64)->rig.Point {
+    return b.next.texture.fold(fn(t)=>evaluateAtlas(b.next.map,local,p,n,time,t.pixels,t.stamp.width,t.stamp.height),
+        fn(unit)=>rig.zero());
 }
 // Slate field receivers use distance to the frost front, not terrain
 // snow weight. A dry, uncovered receiver has cold=2 and liquid=0.
