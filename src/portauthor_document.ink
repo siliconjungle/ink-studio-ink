@@ -1,4 +1,5 @@
 module StudioAuthorDocument;
+import "portauthor_json.ink" as safe;
 import "std:json" as j;
 import "std:binary64_decimal" as decimal;
 import "portauthor_records.ink" as r;
@@ -30,6 +31,15 @@ fn links(rows:List<j.Member>,entity:j.Json)->r.Links {
     return r.Links{parent:index(rows,text(entity,"parent")),anchor:index(rows,text(get(entity,"anchor"),"host")),
         owner:index(rows,text(get(entity,"derived"),"owner"))};
 }
+fn display(row:j.Json,key:String)->String {
+    if !has(row,key) {return "undefined";}
+    let v=get(row,key);
+    if v==j.null() {return "null";}
+    if v==j.boolean(false) {return "false";}
+    if v==j.boolean(true) {return "true";}
+    if is_finite(number(v)) {return token(number(v));}
+    return j.as_text(v).fold(fn(t)=>t,fn(e)=>"[object Object]");
+}
 fn issue(row:j.Member,edge:r.Links,count:u32,styles:j.Json)->String {
     let e=row.value;
     let a=get(e,"anchor");
@@ -50,15 +60,20 @@ fn issue(row:j.Member,edge:r.Links,count:u32,styles:j.Json)->String {
         owner:plain || (edge.owner<count && owner!=row.key && r.named(rule) && r.named(key)),
         stable:plain || row.key==r.derived(owner,rule,key)});
     if check==0 {return "";}
-    if check==4 {return string_concat("Missing style ",string_concat(style,string_concat(" on ",row.key)));}
+    if check==4 {return string_concat("Missing style ",string_concat(display(e,"styleRef"),string_concat(" on ",row.key)));}
     let names=["","Invalid entity: ","Entity parameters and overrides must be objects: ","Missing or self parent: ","",
         "Missing or self anchor host: ","Anchor needs a named surface: ","Anchor needs finite uv: ",
         "Invalid generated ownership: ","Unstable generated identity: "];
     return string_concat(names.at_or(check,""),row.key);
 }
 pub fn validate(spec:j.Json)->String {
+    let invalid=safe.check(spec);
+    if invalid!="" {return invalid;}
+    return structural(spec);
+}
+fn structural(spec:j.Json)->String {
     if text(spec,"format")!="ink-studio/authoring" {return "Not an ink-studio authoring document";}
-    if number(get(spec,"version"))!=1f64 {return "Unsupported authoring document version";}
+    if number(get(spec,"version"))!=1f64 {return string_concat("Unsupported authoring document version: ",display(spec,"version"));}
     if !r.identity(text(spec,"id"),number(get(spec,"seed")),number(get(spec,"nextId"))) {return "Invalid document identity, seed or nextId";}
     let entities=get(spec,"entities");
     let styles=get(spec,"styles");
@@ -80,6 +95,11 @@ pub fn validate(spec:j.Json)->String {
     let id=cycle.at_or(length(cycle)-1,0);
     return string_concat("Cyclic parent, anchor or ownership at ",rows.at_or(id,member("",j.null())).key);
 }
+pub fn validateData(spec:j.Json)->Result<j.Json,String> {
+    let problem=validate(spec);
+    if problem!="" {return Err(problem);}
+    return Ok(spec);
+}
 pub fn documentView(spec:j.Json)->View {
     let problem=validate(spec);
     return View{snapshot:if problem=="" {spec} else {j.null()},error:problem};
@@ -97,9 +117,31 @@ fn legal(patch:Patch)->Bool {
     return r.validPatch(true,true,has(j.object(patch.metadata),"entities"),true,patch.removed);
 }
 pub fn patchDocumentView(source:View,patch:Patch)->View {
-    if source.error!="" {return source;}
     if !legal(patch) {return View{snapshot:j.null(),error:"Invalid document view patch"};}
-    return documentView(apply(source.snapshot,patch));
+    if source.error!="" {return source;}
+    let rows=safe.check(j.object(patch.upserts));
+    if rows!="" {return View{snapshot:j.null(),error:rows};}
+    let metadata=safe.check(j.object(patch.metadata));
+    if metadata!="" {return View{snapshot:j.null(),error:metadata};}
+    let snapshot=apply(source.snapshot,patch);
+    let issue=structural(snapshot);
+    return View{snapshot:if issue=="" {snapshot} else {j.null()},error:issue};
+}
+
+// Decode the patch envelope before coercing arrays or records. A malformed
+// payload must never become an empty patch on the retained document.
+pub fn patchView(source:j.Json,changes:j.Json)->View {
+    let metadata=if has(changes,"metadata") {get(changes,"metadata")} else {j.object([])};
+    let upserts=if has(changes,"upserts") {get(changes,"upserts")} else {j.object([])};
+    let removed=if has(changes,"removed") {get(changes,"removed")} else {j.array([])};
+    let array=j.elements(removed).fold(fn(items)=>true,fn(e)=>false);
+    let items=j.elements(removed).fold(fn(rows)=>rows,fn(e)=>[]);
+    let ids=items.map(fn(v)=>j.as_text(v).fold(fn(id)=>id,fn(e)=>""));
+    if !r.validPatch(object(metadata),object(upserts),has(metadata,"entities"),array,ids) {
+        return View{snapshot:j.null(),error:"Invalid document view patch"};
+    }
+    let patch=Patch{metadata:fields(metadata),upserts:fields(upserts),removed:ids};
+    return patchDocumentView(documentView(source),patch);
 }
 
 // Stack entries hold the snapshot to restore, as in exportSession. A
@@ -220,6 +262,12 @@ fn allocate(kind:String,rows:j.Json,start:f64)->Allocation {
     return repeat_until(length(fields(rows))+1,first,fn(a)=>a.id!="",fn(i)=>fn(a)=>
         candidate(rows,string_concat(prefix,token(a.next)),a.next));
 }
+fn buildRecord(spec:j.Json,kind:String,id:String,options:List<j.Member>)->j.Json {
+    let seed=r.hashText(id,Some(number(get(spec,"seed"))));
+    let base=j.object([member("id",j.text(id)),member("type",j.text(kind)),member("seed",j.number(token(seed))),
+        member("parent",j.null()),member("styleRef",j.null()),member("anchor",j.null()),member("parameters",j.object([])),member("overrides",j.object([]))]);
+    return overlay(base,options.filter(fn(pair)=>pair.key!="type" && pair.key!="id"));
+}
 pub fn create(s:Editor,kind:String,options:List<j.Member>)->Editor {
     let data=j.object(options);
     let entities=get(s.current,"entities");
@@ -229,10 +277,7 @@ pub fn create(s:Editor,kind:String,options:List<j.Member>)->Editor {
     if !r.named(id) || has(entities,id) {return Editor{..s,error:string_concat("Duplicate or invalid entity id: ",id)};}
     if get(data,"derived")!=j.null() {return Editor{..s,error:"Use derive() for generated entities"};}
     if !r.named(kind) {return Editor{..s,error:"Entity type must be a non-empty string"};}
-    let seed=r.hashText(id,Some(number(get(s.current,"seed"))));
-    let base=j.object([member("id",j.text(id)),member("type",j.text(kind)),member("seed",j.number(token(seed))),
-        member("parent",j.null()),member("styleRef",j.null()),member("anchor",j.null()),member("parameters",j.object([])),member("overrides",j.object([]))]);
-    let row=overlay(base,options.filter(fn(pair)=>pair.key!="type"));
+    let row=buildRecord(s.current,kind,id,options);
     let patch=Patch{metadata:[member("nextId",j.number(token(choice.next)))],upserts:[member(id,row)],removed:[]};
     let draft=if s.label=="" {begin(s,string_concat("Create ",kind))} else {s};
     let result=stage(draft,patch);
