@@ -109,9 +109,6 @@ fn append(prior:List<Job>,raw:j.Json)->Result<List<Job>,String> {
     return Ok(prior.concat([Job{fields:fields,strength:display.clamp(strength),material:stage=="material"}]));
 }
 fn layers(fields:List<j.Member>,steps:f64)->Result<List<Job>,String> {
-    if !look.disabled(fields,"normal") || !look.disabled(fields,"rainRipple") {
-        return Err("Normal perturbations require a supplied surface shader");
-    }
     let raw=v.get(fields,"layers");
     if !is_finite(steps) || (v.has(fields,"layers") && !j.members(raw).fold(fn(a)=>true,fn(e)=>false)) {
         return Err("Expected named surface layers and finite lighting steps");
@@ -138,6 +135,10 @@ fn staticLayer(row:Job,plan:Recipe)->Result<Layer,String> {
     return Ok(Layer{kind:rule,strength:row.strength,material:row.material});
 }
 fn material(s:Binding,sceneInfo:Scene)->Result<Material,String> {
+    let fields=v.fields(s.surface.settings);
+    if !look.disabled(fields,"normal") || !look.disabled(fields,"rainRipple") {
+        return Err("Normal perturbations require a supplied surface shader");
+    }
     let plan=recipe(s,sceneInfo)?;
     var state:Result<List<Layer>,String>=Ok([]);
     for job in plan.jobs {

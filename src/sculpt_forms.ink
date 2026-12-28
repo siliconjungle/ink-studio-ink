@@ -4,6 +4,7 @@ import "geometry_field.ink" as field;
 import "geometry_mesh.ink" as geo;
 import "geometry_look.ink" as look;
 import "rig.ink" as r;
+import "geometry_sweep.ink" as swept;
 
 // Stored in source space. The enclosing model owns the affine transform.
 // poly and convex share a halfspace field but use distinct sampling frames.
@@ -11,7 +12,7 @@ record Outline {shape:p.Shape,revolve:Bool,puff:Bool,}
 record Faceted {body:p.Poly,rounding:f64,}
 record Clipped {body:p.Hull,rounding:f64,}
 record Mesh {points:List<r.Point>,tri:List<u32>,grid:field.Grid,volume:field.Field,paint:Option<look.Palette>,}
-enum Form {OutlineOf(Outline),Poly(Faceted),Convex(Clipped),MeshOf(Mesh),}
+enum Form {OutlineOf(Outline),Poly(Faceted),Convex(Clipped),MeshOf(Mesh),Sweep(swept.Path),}
 
 pub fn mesh(points:List<r.Point>,tri:List<u32>,cells:u32,thickness:Option<f64>)->Mesh {
     let count=if cells==0 {56} else {cells};
@@ -40,6 +41,7 @@ pub fn distance(form:Form,center:r.Point,frame:Option<r.Matrix>,q:r.Point)->f64 
         Form.OutlineOf(a)=>p.shapeDistance(a.shape,q,a.revolve,a.puff),
         Form.Poly(a)=>p.convex(a.body.planes,q,center,a.rounding),
         Form.Convex(a)=>clippedDistance(a,q,center,frame),
+        Form.Sweep(a)=>swept.distance(a,q),
         Form.MeshOf(a)=>meshDistance(a,q),
     };
 }
@@ -57,6 +59,7 @@ pub fn samples(form:Form,center:r.Point,frame:Option<r.Matrix>,res:f64)->List<r.
         Form.OutlineOf(a)=>p.shapeSamples(a.shape,res,a.revolve,a.puff),
         Form.Poly(a)=>p.polySamples(a.body,res),
         Form.Convex(a)=>place(p.hullSamples(a.body,res),center,frame),
+        Form.Sweep(a)=>swept.samples(a,res),
         Form.MeshOf(a)=>meshSamples(a,res),
     };
 }
@@ -66,6 +69,7 @@ pub fn meshTone(form:Form,q:r.Point,t:f64)->Option<u32> {
         Form.OutlineOf(a)=>None,
         Form.Convex(a)=>None,
         Form.Poly(a)=>None,
+        Form.Sweep(a)=>None,
     };
 }
 fn tone(colors:List<u32>,t:f64)->Option<u32> {
@@ -79,5 +83,6 @@ pub fn faces(form:Form)->List<p.Facet> {
         Form.Convex(a)=>[],
         Form.OutlineOf(a)=>[],
         Form.MeshOf(a)=>[],
+        Form.Sweep(a)=>[],
     };
 }

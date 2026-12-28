@@ -61,8 +61,26 @@ fn transfer(block:draw.State,rows:List<u32>)->List<f32> {
     }
     return out.freeze();
 }
-fn reply(s:State)->Reply {
+// Standalone simulation. Drawing acknowledges changed cells only. Each
+// event queue remains live until the caller consumes that queue.
+record Uncovered {state:State,cells:List<u32>,}
+record Blasts {state:State,events:List<st.Blast>,}
+pub fn uncovered(s:State)->Uncovered {
+    return Uncovered{cells:s.sim.uncovered,state:State{..s,sim:st.State{..s.sim,uncovered:[]}}};
+}
+pub fn blasts(s:State)->Blasts {
+    return Blasts{events:s.sim.events.map(fn(e)=>wireEvent(e)),state:State{..s,sim:st.State{..s.sim,events:[]}}};
+}
+pub fn step(s:State)->State {
+    return State{..s,sim:st.snapshot(runtime.step(st.restore(s.sim),s.plan))};
+}
+pub fn present(s:State)->State {
     let block=draw.draw(s.block,s.sim.cells,s.sim.stamp,s.sim.flyDirty);
+    return State{..s,sim:st.afterDraw(s.sim),block:block};
+}
+fn reply(s:State)->Reply {
+    let shown=present(s);
+    let block=shown.block;
     var dirty:Buffer<u32>=Buffer.empty();
     var i:u32=0;
     for flag in draw.rowsHit(block) {
@@ -70,10 +88,10 @@ fn reply(s:State)->Reply {
         i=i+1;
     }
     let rows=dirty.freeze();
-    let sim=st.State{..st.afterDraw(s.sim),uncovered:[],events:[]};
-    let next=State{..s,sim:sim,block:draw.clearRows(block)};
-    return Reply{state:next,rows:rows,data:transfer(block,rows),unc:s.sim.uncovered,
-        blasts:s.sim.events.map(fn(e)=>wireEvent(e)),stats:stats(next)};
+    let opened=uncovered(shown);
+    let flashes=blasts(opened.state);
+    let next=State{..flashes.state,block:draw.clearRows(block)};
+    return Reply{state:next,rows:rows,data:transfer(block,rows),unc:opened.cells,blasts:flashes.events,stats:stats(next)};
 }
 pub fn run(s:State,t:f64)->Reply {
     let raw=s.sim.cells.spec.field.rate;

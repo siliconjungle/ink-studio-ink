@@ -612,3 +612,46 @@ pub fn projectWith(moved:Simulation,t:Tick,sdf:fn(r.Point)->f64,
     projectBatch:fn(Batch,List<Tear>)->Projection,project:fn(ContactSite)->Option<r.Point>)->Simulation {
     return editedContact(collide(moved,t.index,sdf),t.priorTears,t.time,t.step.h,projectBatch,project);
 }
+
+// One interval for scene-driven cloth and preview proxies. Sample animated
+// targets before the wind, then resolve spheres and the shared SDF cache
+// before reconstructing velocity from the previous Float32 pose.
+pub fn stepEnvironment(s:Simulation,seconds:f64,time:f64,drive:fn(Motion,f64)->Drive,
+    wind:fn(r.Point,f64)->r.Point,sdf:fn(r.Point)->f64)->Simulation {
+    if seconds<=0f64 {return s;}
+    let h=interval(s,seconds);
+    let initial=begin(s,drive(s.motion,time).pins,h.h,sdf);
+    return foldl(moments(h,time,s.options.substeps),initial,fn(t)=>fn(q)=>
+        resolved(collide(windMove(q,drive(q.motion,t.time),h,t.time,wind),t.index,sdf),h.h));
+}
+fn interval(s:Simulation,seconds:f64)->xp.Step {
+    return xp.timestep(seconds,s.options.substeps,s.options.fixed,s.options.damp);
+}
+
+// Bind existing node IDs after a solver has started. These operations must
+// leave the prior positions, accumulator and velocity history intact.
+pub fn drag(s:Simulation,index:u32,k:f64)->Result<Simulation,String> {
+    if index>=length(s.net.points) || !is_finite(k) {return Err("Invalid drag point");}
+    let old=s.net.points.at_or(index,none());
+    let nodes=buffer(s.net.points).set(index,Point{..old,drag:xp.single(k)}).freeze();
+    return Ok(Simulation{..s,net:Net{..s.net,points:nodes}});
+}
+fn validTargets(nodes:u32,items:List<Target>)->Bool {
+    return foldl(items,true,fn(t)=>fn(ok)=>ok && t.index<nodes && valid([t.at],1) && is_finite(t.compliance));
+}
+fn validFace(f:Face,n:u32,links:u32)->Bool {
+    return f.a<n && f.b<n && f.c<n && is_finite(f.air) && foldl(f.guards,true,fn(k)=>fn(ok)=>ok && k<links);
+}
+pub fn attach(s:Simulation,pins:List<Target>,ties:List<Target>,faces:List<Face>)->Result<Simulation,String> {
+    let count=length(s.net.points);
+    if !validTargets(count,pins) || !validTargets(count,ties) ||
+        !foldl(faces,true,fn(f)=>fn(ok)=>ok && validFace(f,count,length(s.net.links))) {return Err("Invalid solver binding");}
+    var rows:Buffer<Point>=buffer(s.net.points);
+    for t in pins {
+        let node=rows.at_or(t.index,none());
+        rows=rows.set(t.index,Point{..node,weight:0f64});
+    }
+    let next=Net{..s.net,points:rows.freeze(),pins:s.net.pins.concat(pins),ties:s.net.ties.concat(ties),
+        faces:s.net.faces.concat(faces)};
+    return Ok(Simulation{..s,net:next});
+}

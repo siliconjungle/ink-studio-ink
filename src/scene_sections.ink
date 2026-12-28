@@ -104,7 +104,8 @@ fn valid(o:Options)->Bool {
 fn station(row:List<f64>)->Bool {
     return length(row)==3&&foldl(row,true,fn(x)=>fn(ok)=>ok&&math.abs(x)<=1e5f64);
 }
-pub fn cage(path:mesh.Path,o:Options)->Result<Cage,String> {
+record Route {frames:List<curve.Frame>,closed:Bool,caps:Bool,}
+fn route(path:mesh.Path,o:Options)->Result<Route,String> {
     let caps=o.caps.fold(fn(b)=>b,fn(unit)=>!path.closed);
     if o.sides<3||o.sides>128||(caps&&path.closed)||(!caps&&o.capMaterial!=None) {return Err("Invalid sampling or cap settings");}
     if !valid(o) {return Err("Invalid sweep frame or profile");}
@@ -118,14 +119,31 @@ pub fn cage(path:mesh.Path,o:Options)->Result<Cage,String> {
     if length(stations)>256||(path.closed&&length(stations)<3)||!sections.distinctStations(stations,path.closed) {
         return Err("Sweep stations need distinct adjacent positions");
     }
-    return assemble(stations,path.closed,caps,o);
+    let chain=if path.closed {stations.concat(stations.take(1))} else {stations};
+    let frames=curve.transport(chain,o.up,path.closed).take(length(stations));
+    return Ok(Route{frames:frames,closed:path.closed,caps:caps});
 }
-fn assemble(pts:List<r.Point>,closed:Bool,caps:Bool,o:Options)->Result<Cage,String> {
-    let path=if closed {pts.concat(pts.take(1))} else {pts};
-    let frames=curve.transport(path,o.up,closed).take(length(pts));
+// Mesh profiles evaluate directly at each transport station. No float32
+// lookup table here. Explicit section edits override the generated values.
+record Dimensions {width:f64,height:f64,twist:f64,}
+fn override(row:Override,v:Dimensions,t:f64)->Override {
+    return Override{..row,width:if row.width==None {Some(v.width)} else {row.width},
+        height:if row.height==None {Some(v.height)} else {row.height},
+        roll:if row.roll==None {Some(sections.roll(v.twist,t))} else {row.roll}};
+}
+pub fn author(path:mesh.Path,o:Options,profileAt:fn(f64)->Dimensions)->Result<Options,String> {
+    let chain=route(path,o)?;
+    if length(o.rows)>0&&length(o.rows)!=length(chain.frames) {return Err("Section settings must match the rings");}
+    let rows=chain.frames.map_indexed(fn(i)=>fn(f)=>override(setting(o,i),profileAt(f.t),f.t));
+    if !foldl(rows,true,fn(row)=>fn(ok)=>ok&&validRow(row)) {return Err("Invalid section settings");}
+    return Ok(Options{..o,rows:rows});
+}
+pub fn cage(path:mesh.Path,o:Options)->Result<Cage,String> {
+    let chain=route(path,o)?;
+    let frames=chain.frames;
     let cols=profile.indices(o.sides).map(fn(i)=>f64_from_u32(i)/f64_from_u32(o.sides));
     let rings=frames.map_indexed(fn(i)=>fn(f)=>ring(f,o,cols,i));
-    return straight(rings,cols,o,caps,closed,false,1f64,false);
+    return straight(rings,cols,o,chain.caps,chain.closed,false,1f64,false);
 }
 fn position(c:Cage,p:sections.Corner)->r.Point {return c.rings.at_or(p.row,[]).at_or(p.column,r.zero());}
 fn blank()->sections.Corner {return sections.Corner{row:0,column:0,uv:[]};}

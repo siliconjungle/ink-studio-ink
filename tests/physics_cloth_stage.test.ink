@@ -43,8 +43,8 @@ fn take(s:cloth.Sheet)->Result<review.Clip,String> {
 }
 fn packedClip(s:cloth.Sheet)->Result<review.Clip,String> {
     let original=take(s)?;
-    let packed=delta.pack(original,0.001f64)?;
-    return delta.open(packed);
+    let packed=delta.packCompact(original,0.001f64)?;
+    return delta.openCompact(packed);
 }
 fn rebind()->Result<Bool,String> {
     let s=sheet();
@@ -129,4 +129,29 @@ fn sharedClock()->Result<Bool,String> {
 }
 fn test_first_sheet_on_shared_clock_draws_only_the_host_motion()->Bool {
     return sharedClock().fold(fn(v)=>v,fn(e)=>false);
+}
+
+fn breeze(p:r.Point,t:f64,z:f64)->r.Point {return r.point(0f64,0f64,z+t+p.x);}
+fn sceneWind(s:solver.Simulation,dt:f64,t:f64,z:f64)->solver.Simulation {
+    return solver.stepEnvironment(s,dt,t,fn(m,at)=>solver.idle(),fn(p,at)=>breeze(p,at,z),fn(p)=>1f64);
+}
+fn blow(q:panel.Playback,t:f64,z:f64)->Result<panel.Playback,String> {
+    return panel.updateScene(q,0.025f64,t,0f64,fn(s,dt,at)=>sceneWind(s,dt,at,z));
+}
+fn windPresentation()->Result<Bool,String> {
+    let s=sheet();
+    let p=attached(s)?;
+    let stage=surface()?;
+    let opts=solver.Options{..solver.defaults(),gravity:r.zero(),substeps:2};
+    let first=blow(panel.begin(p,stage,solver.sim(s.net,opts)),0.025f64,2f64)?;
+    let next=blow(first,0.05f64,-4f64)?;
+    let a=first.surface.state.world.data;
+    let b=next.surface.state.world.data;
+    return Ok(f64_from_f32(a.at_or(2,0.0))==0.00966818816959858f64 && a.at_or(7,0.0)==2.0 &&
+        f64_from_f32(b.at_or(2,0.0))==0.006749792490154505f64 &&
+        f64_from_f32(b.at_or(34,0.0))==0.04417358338832855f64 &&
+        f64_from_f32(b.at_or(10,0.0))==0.0004371203831396997f64);
+}
+fn test_scene_wind_change_updates_live_dabs_and_covariance()->Bool {
+    return windPresentation().fold(fn(ok)=>ok,fn(e)=>false);
 }

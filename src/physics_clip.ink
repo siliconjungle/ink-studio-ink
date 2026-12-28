@@ -1,4 +1,5 @@
 module StudioPhysicsClip;
+import "physics_deflate.ink" as transport;
 import "physics_review.ink" as review;
 import "physics_xpbd.ink" as xp;
 import "physics_cloth.ink" as cloth;
@@ -117,4 +118,18 @@ pub fn open(p:Payload)->Result<review.Clip,String> {
     let start=Decoding{frames:buffer([points(q.rest)]),previous:zeros.freeze()};
     let done=repeat_until(p.count-1,start,fn(d)=>false,fn(i)=>fn(d)=>frame(p,q,d,i+1));
     return review.clip(p.header,done.frames.freeze());
+}
+
+record Compact {format:String,header:review.Header,frameCount:u32,step:f64,byteLength:u32,data:String,}
+pub fn openCompact(p:Compact)->Result<review.Clip,String> {
+    if p.format!="ink-cloth-delta-v1" || !review.shape(p.header,p.frameCount) || !is_finite(p.step) || p.step<=0f64 {return Err("Invalid compact cloth clip");}
+    let n=p.header.nu*p.header.nv*3;
+    if p.byteLength<n*5 || p.byteLength>n*5+(p.frameCount-1)*n*4 {return Err("Invalid compact cloth size");}
+    let raw=transport.read(p.data,p.byteLength)?;
+    return open(Payload{header:p.header,count:p.frameCount,step:p.step,bytes:raw});
+}
+pub fn packCompact(c:review.Clip,step:f64)->Result<Compact,String> {
+    let payload=pack(c,step)?;
+    return Ok(Compact{format:"ink-cloth-delta-v1",header:payload.header,frameCount:payload.count,step:step,
+        byteLength:length(payload.bytes),data:transport.write(payload.bytes)});
 }

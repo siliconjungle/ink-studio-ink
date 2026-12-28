@@ -1,5 +1,7 @@
 module StudioPhysicsRuntime;
 import "rig.ink" as r;
+import "portsocial_runtime.ink" as records;
+import "portagents_observations.ink" as measures;
 import "portworld_core.ink" as core;
 import "physics_mechanics.ink" as m;
 import "physics_joints.ink" as gear;
@@ -40,8 +42,8 @@ record Fabric {
 }
 record Connection {from:String,to:String,delay:u32,}
 record Scene {
-    id:String,dt:f64,rigs:List<Rigid>,fabrics:List<Fabric>,connections:List<Connection>,poses:List<w.Pose>,
-    historyLimit:u32,
+    id:String,seed:f64,revision:String,historyEnabled:Bool,dt:f64,rigs:List<Rigid>,fabrics:List<Fabric>,connections:List<Connection>,poses:List<w.Pose>,
+    historyLimit:u32,commands:List<Command>,
 }
 pub fn mechanics(config:m.Config)->Rigid {return Rigid{kind:"mechanics",revision:0,config:config,input:m.idle()};}
 pub fn deformables(config:w.Config,shapes:List<w.Shape>)->Fabric {
@@ -49,11 +51,57 @@ pub fn deformables(config:w.Config,shapes:List<w.Shape>)->Fabric {
 }
 pub fn connect(from:String,to:String)->Connection {return Connection{from:from,to:to,delay:0};}
 pub fn scene(dt:f64)->Scene {
-    return Scene{id:"world",dt:dt,rigs:[],fabrics:[],connections:[],poses:[],historyLimit:10000};
+    return Scene{id:"world",seed:1f64,revision:"",historyEnabled:true,dt:dt,rigs:[],fabrics:[],connections:[],poses:[],historyLimit:10000,commands:[]};
 }
 record Link {source:u32,target:u32,traffic:Bool,delay:u32,}
-record Plan {scene:Scene,registry:Registry,rigs:List<m.Rig>,fabrics:List<w.World>,links:List<Link>,}
+record Plan {scene:Scene,registry:Registry,ports:Ports,rigs:List<m.Rig>,fabrics:List<w.World>,links:List<Link>,}
 pub fn port(system:String,key:String)->String {return string_concat(system,string_concat("/",key));}
+record Descriptor {path:String,kind:String,initial:f64,}
+record Ports {inputs:List<Descriptor>,outputs:List<Descriptor>,}
+fn descriptor(system:String,key:String,kind:String,initial:f64)->Descriptor {
+    return Descriptor{path:port(system,key),kind:kind,initial:initial};
+}
+fn jointPorts(id:String,q:gear.Mount,old:Ports)->Ports {
+    let initial=if q.position {q.at} else {q.speed};
+    let drive=descriptor(id,string_concat("drive.",q.id),"number",initial);
+    let speed=descriptor(id,string_concat("speed.",q.id),"number",0f64);
+    let stalled=descriptor(id,string_concat("stalled.",q.id),"bool",0f64);
+    var inputs:List<Descriptor>=old.inputs.concat([drive]);
+    var outputs:List<Descriptor>=old.outputs.concat([speed,stalled]);
+    if q.power {
+        inputs=inputs.concat([descriptor(id,string_concat("power.",q.id),"number",0f64)]);
+        outputs=outputs.concat([descriptor(id,string_concat("power-demand.",q.id),"number",0f64),
+            descriptor(id,string_concat("power-draw.",q.id),"number",0f64),
+            descriptor(id,string_concat("power-limited.",q.id),"bool",0f64)]);
+    }
+    if q.externalLoad {
+        inputs=inputs.concat([descriptor(id,string_concat("external-load.",q.id),"number",0f64)]);
+        outputs=outputs.concat([descriptor(id,string_concat("load.",q.id),"number",0f64)]);
+    }
+    return Ports{inputs:inputs,outputs:outputs};
+}
+fn rigPorts(cfg:m.Config,prev:Ports)->Ports {
+    let id=cfg.system;
+    var events:List<Descriptor>=prev.outputs;
+    if cfg.contacts {events=events.concat([descriptor(id,"contacts","event",0f64)]);}
+    if cfg.impacts {events=events.concat([descriptor(id,"impacts","event",0f64)]);}
+    if cfg.measure {events=events.concat([descriptor(id,"contact-samples","event",0f64)]);}
+    if length(cfg.deformables)>0 {events=events.concat([descriptor(id,"deformable-loads","event",0f64)]);}
+    let base=Ports{..prev,outputs:events};
+    let joined=foldl(cfg.joints,base,fn(q)=>fn(old)=>jointPorts(id,q,old));
+    let forces=cfg.forces.map(fn(q)=>descriptor(id,string_concat("force.",q.id),"number",q.input));
+    return Ports{..joined,inputs:joined.inputs.concat(forces)};
+}
+fn scenePorts(src:Scene)->Ports {
+    let seed=Ports{inputs:[],outputs:[]};
+    let rigs=foldl(src.rigs,seed,fn(q)=>fn(old)=>rigPorts(q.config,old));
+    let rows=foldl(src.fabrics,rigs.inputs,fn(q)=>fn(old)=>old.concat([
+        descriptor(q.config.system,"loads","event",0f64),descriptor(q.config.system,"traffic","event",0f64)]));
+    return Ports{..rigs,inputs:rows};
+}
+fn exposes(rows:List<Descriptor>,key:String,kind:String)->Bool {
+    return foldl(rows,false,fn(q)=>fn(ok)=>ok || (q.path==key && q.kind==kind));
+}
 fn rigIds(src:Scene)->List<String> {return src.rigs.map(fn(q)=>q.config.system);}
 fn fabricIds(src:Scene)->List<String> {return src.fabrics.map(fn(q)=>q.config.system);}
 fn lookup(ids:List<String>,key:String)->u32 {
@@ -85,7 +133,7 @@ fn rigidWorld(book:Registry,src:Scene,q:Rigid)->Result<m.Rig,String> {
     if !m.validInput(q.input) || length(q.input.fields)!=0 {return Err("Invalid mechanical input");}
     return m.create(m.Config{..q.config,deformables:fields});
 }
-fn bind(src:Scene,link:Connection)->Result<Link,String> {
+fn bind(src:Scene,ports:Ports,link:Connection)->Result<Link,String> {
     let rigs=rigIds(src);
     let sheets=fabricIds(src);
     let wheels=sourceOf(sheets,link.to,"traffic");
@@ -94,8 +142,7 @@ fn bind(src:Scene,link:Connection)->Result<Link,String> {
     let source=sourceOf(rigs,link.from,if traffic {"contacts"} else {"deformable-loads"});
     if link.delay>3600 || target=="" || source=="" {return Err("Invalid physics port or connection delay");}
     let i=lookup(rigs,source);
-    let q=src.rigs.at_or(i,mechanics(m.settings([])));
-    if (traffic && !q.config.contacts) || (!traffic && length(q.config.deformables)==0) {return Err("Unavailable event port");}
+    if !exposes(ports.outputs,link.from,"event") || !exposes(ports.inputs,link.to,"event") {return Err("Unavailable event port");}
     return Ok(Link{source:i,target:lookup(sheets,target),traffic:traffic,delay:link.delay});
 }
 fn checkedRigs(src:Scene,book:Registry)->Result<List<m.Rig>,String> {
@@ -126,7 +173,20 @@ fn addLink(old:Result<List<Link>,String>,next:Result<Link,String>)->Result<List<
     }
     return Ok(rows.concat([row]));
 }
+fn validBook(book:Registry)->Bool {
+    var seen:Registry=emptyRegistry();
+    var ok:Bool=true;
+    for row in book.rows {
+        let next=register(seen,row);
+        if next.fold(fn(q)=>false,fn(e)=>true) {ok=false;}
+        seen=next.fold(fn(q)=>q,fn(e)=>seen);
+    }
+    return ok;
+}
 pub fn compile(book:Registry,src:Scene)->Result<Plan,String> {
+    if !validBook(book) {return Err("Invalid physics registry");}
+    if !is_finite(src.seed) || trunc(src.seed)!=src.seed || src.seed>9007199254740991f64 ||
+        src.seed< -9007199254740991f64 {return Err("World seed must be a safe integer");}
     let names=rigIds(src).concat(fabricIds(src));
     if !core.identifier(src.id) || !is_finite(src.dt) || src.dt<=0f64 || src.dt>1f64 ||
         length(names)>10000 || !m.validNames(names) {return Err("Invalid world id, clock or system names");}
@@ -134,11 +194,19 @@ pub fn compile(book:Registry,src:Scene)->Result<Plan,String> {
     let rigs=checkedRigs(src,book)?;
     let fabrics=checkedFabrics(src,book)?;
     let seed:Result<List<Link>,String>=Ok([]);
-    let links=foldl(src.connections,seed,fn(edge)=>fn(rows)=>addLink(rows,bind(src,edge)))?;
-    return Ok(Plan{scene:src,registry:book,rigs:rigs,fabrics:fabrics,links:links});
+    let ports=scenePorts(src);
+    let links=foldl(src.connections,seed,fn(edge)=>fn(rows)=>addLink(rows,bind(src,ports,edge)))?;
+    let plan=Plan{scene:src,registry:book,ports:ports,rigs:rigs,fabrics:fabrics,links:links};
+    if !validQueue(plan,src.commands,0) {return Err("Invalid initial world command");}
+    return Ok(plan);
 }
 // KIT.world.runtime.validate
-pub fn validate(src:Scene)->Result<Plan,String> {return compile(builtin(),src);}
+pub fn modelInterface(src:Scene)->Result<Plan,String> {return compile(builtin(),src);}
+pub fn validate(src:Scene)->Result<Plan,String> {return modelInterface(src);}
+pub fn validateWith(book:Registry,src:Scene)->Result<Scene,String> {
+    let checked=compile(book,src)?;
+    return Ok(checked.scene);
+}
 
 record Command {
     tick:u32,system:String,action:String,key:String,face:String,anchor:w.Anchor,edit:coat.Stamp,
@@ -167,9 +235,24 @@ record Frame {
     tick:u32,rigs:List<m.State>,fabrics:List<w.State>,inputs:List<m.Input>,fields:List<w.Fields>,
     delays:List<Queue>,pending:List<Command>,events:List<Event>,history:List<Event>,dropped:u32,
 }
-record Run {plan:Plan,origin:Frame,frame:Frame,added:List<Command>,}
+// A trace retains typed world revisions, rather than hashes of JS source.
+record Watch {id:String,system:String,body:String,path:String,ticks:List<u32>,}
+record Observation {tick:u32,time:f64,observation:String,status:String,value:r.Point,}
+record Revision {tick:u32,time:f64,world:Scene,}
+record Submission {tick:u32,count:u32,}
+record Actions {tick:u32,time:f64,commands:List<Command>,}
+record Cadence {system:String,calls:u32,seconds:f64,}
+record Timing {dt:f64,fromTick:u32,toTick:u32,fromTime:f64,toTime:f64,steps:List<Cadence>,}
+record Evidence {
+    enabled:Bool,version:u32,id:String,seed:f64,watch:List<Watch>,revisions:List<Revision>,
+    submissions:List<Submission>,actions:List<Actions>,observations:List<Observation>,timing:Timing,
+}
+record Run {
+    plan:Plan,origin:Frame,originRevision:String,frame:Frame,added:List<Command>,
+    evidence:Evidence,playback:List<Actions>,slots:List<measures.Slot>,
+}
 record Checkpoint {version:u32,world:Scene,frame:Frame,}
-record Recording {registry:Registry,origin:Checkpoint,commands:List<Command>,end:Checkpoint,}
+record Recording {version:u32,evidence:Evidence,registry:Registry,origin:Checkpoint,commands:List<Command>,end:Checkpoint,}
 fn emptySignal()->Signal {return Signal{loads:[],traffic:[]};}
 fn noQueue()->Queue {return Queue{pending:[]};}
 fn noFabric()->w.State {return w.State{events:[],shapes:[],queued:[]};}
@@ -202,12 +285,12 @@ fn initial(plan:Plan)->Frame {
     let authored=poses(src,[]);
     return Frame{tick:0,rigs:plan.rigs.map(fn(q)=>m.initial(q)),fabrics:plan.fabrics.map(fn(q)=>w.initial(q,authored)),
         inputs:src.rigs.map(fn(q)=>q.input),fields:src.fabrics.map(fn(q)=>q.fields),delays:plan.links.map(fn(q)=>queue(q)),
-        pending:[],events:[],history:[],dropped:0};
+        pending:packed(src.commands),events:[],history:[],dropped:0};
 }
 pub fn createWith(book:Registry,src:Scene)->Result<Run,String> {
     let prepared=compile(book,src)?;
     let frame=initial(prepared);
-    return Ok(Run{plan:prepared,origin:frame,frame:frame,added:[]});
+    return Ok(begin(prepared,frame));
 }
 // KIT.world.runtime.create
 pub fn create(src:Scene)->Result<Run,String> {return createWith(builtin(),src);}
@@ -232,9 +315,7 @@ pub fn surfaceFace(run:Run,system:String,id:String,face:u32,weights:List<f64>)->
 }
 pub fn boxSurface(run:Run,system:String,id:String,p:r.Point,side:String)->Result<boxpaint.Reading,String> {
     let state=mechanicsState(run,system);
-    let item=m.body(state,id);
-    if !item.simple {return Err("Body has no box surface");}
-    return boxpaint.sample(state.atlas,id,boxpaint.frame(item,p,side));
+    return m.surfaceState(state,id,false,side,None,Some(p));
 }
 record Request {p:r.Point,low:f64,high:f64,exclude:String,}
 record Column {rows:List<contact.Hit>,sources:List<String>,}
@@ -299,17 +380,7 @@ fn validClothAction(world:w.World,cmd:Command)->Bool {
     return ok;
 }
 fn matchesPort(key:String,prefix:String,id:String)->Bool {return key==string_concat(prefix,id);}
-fn validPort(cfg:m.Config,key:String)->Bool {
-    var valid:Bool=false;
-    for force in cfg.forces {if matchesPort(key,"force.",force.id) {valid=true;}}
-    for j in cfg.joints {
-        if matchesPort(key,"drive.",j.id) || (j.power && matchesPort(key,"power.",j.id)) ||
-            (j.externalLoad && matchesPort(key,"external-load.",j.id)) {valid=true;}
-    }
-    return valid;
-}
 fn validRigAction(rig:m.Rig,cmd:Command)->Bool {
-    if cmd.action=="input" {return validPort(rig.config,cmd.key) && is_finite(cmd.value);}
     if !core.identifier(cmd.key) {return false;}
     if cmd.action=="detach" {return gear.finds(rig.plan.spec,cmd.key,false)<length(rig.plan.spec);}
     if cmd.action=="impulse" {return group.finite(cmd.point) && group.finite(cmd.angular);}
@@ -323,7 +394,11 @@ fn validRigAction(rig:m.Rig,cmd:Command)->Bool {
 }
 fn accepted(plan:Plan,cmd:Command,tick:u32)->Bool {
     if cmd.tick<=tick || cmd.tick>10000000 {return false;}
+    if cmd.system=="world" && cmd.action=="patch-revision" {return true;}
     let i=rigidAt(plan,cmd.system);
+    if cmd.action=="input" {
+        return i<length(plan.rigs) && is_finite(cmd.value) && exposes(plan.ports.inputs,port(cmd.system,cmd.key),"number");
+    }
     if i<length(plan.rigs) {return validRigAction(plan.rigs.at_or(i,noRig()),cmd);}
     let j=fabricAt(plan,cmd.system);
     return j<length(plan.fabrics) && validClothAction(plan.fabrics.at_or(j,noScene()),cmd);
@@ -338,7 +413,8 @@ pub fn schedule(run:Run,commands:List<Command>)->Result<Run,String> {
         return Err("Invalid scheduled physics command or command budget exceeded");
     }
     let frame=Frame{..run.frame,pending:run.frame.pending.concat(commands)};
-    return Ok(Run{..run,frame:frame,added:run.added.concat(commands)});
+    let submitted=submit(run.evidence,run.frame.tick,length(commands));
+    return Ok(Run{..run,frame:frame,added:run.added.concat(commands),evidence:submitted});
 }
 fn applyRigid(rig:m.Rig,s:m.State,cmd:Command)->Result<m.State,String> {
     if cmd.action=="impulse" {return m.impulse(s,cmd.key,cmd.point,cmd.angular);}
@@ -375,7 +451,7 @@ fn controls(plan:Plan,frame:Frame,i:u32,cmd:Command)->Frame {
 }
 fn action(plan:Plan,before:Result<Frame,String>,cmd:Command)->Result<Frame,String> {
     let frame=before?;
-    if cmd.tick!=frame.tick+1 {return Ok(frame);}
+    if cmd.tick!=frame.tick+1 || (cmd.system=="world" && cmd.action=="patch-revision") {return Ok(frame);}
     let i=rigidAt(plan,cmd.system);
     if cmd.action=="input" {return Ok(controls(plan,frame,i,cmd));}
     if i<length(plan.rigs) {
@@ -481,7 +557,7 @@ fn integrate(plan:Plan,frame:Frame)->Result<Frame,String> {
     let fabrics=repeat_until(length(plan.fabrics),clothSeed,fn(s)=>false,fn(i)=>fn(old)=>nextFabric(plan,frame,i,at,old))?;
     let next=Frame{..frame,rigs:rigs,fabrics:fabrics,tick:frame.tick+1,pending:frame.pending.filter(fn(cmd)=>cmd.tick>frame.tick+1)};
     let events=frame.events.concat(emitted(plan,next));
-    let all=frame.history.concat(events);
+    let all=if plan.scene.historyEnabled {frame.history.concat(events)} else {frame.history};
     let excess=if length(all)>plan.scene.historyLimit {length(all)-plan.scene.historyLimit} else {0};
     let delays=plan.links.map_indexed(fn(i)=>fn(link)=>delayed(next,link,i));
     return Ok(Frame{..next,events:events,history:all.drop(excess),dropped:frame.dropped+excess,delays:delays});
@@ -494,7 +570,10 @@ pub fn step(run:Run)->Result<Run,String> {
     if run.frame.tick>=10000000 {return Err("Tick budget exceeded");}
     let frame=commands(run)?;
     let next=integrate(run.plan,frame)?;
-    return Ok(Run{..run,frame:next});
+    let active=run.frame.pending.filter(fn(c)=>c.tick==next.tick);
+    let scene=patched(run.plan.scene,active);
+    let current=Run{..run,plan:Plan{..run.plan,scene:scene},frame:next};
+    return deliver(publish(current,active));
 }
 record Playhead {run:Run,error:String,}
 fn commit(old:Playhead,next:Result<Run,String>)->Playhead {
@@ -507,13 +586,6 @@ pub fn advance(run:Run,to:u32)->Result<Run,String> {
     if result.error!="" {return Err(result.error);}
     return Ok(result.run);
 }
-pub fn checkpoint(run:Run)->Checkpoint {return Checkpoint{version:1,world:run.plan.scene,frame:run.frame};}
-pub fn fork(run:Run)->Run {return Run{..run,origin:run.frame,added:[]};}
-pub fn reset(run:Run)->Run {return Run{..run,frame:run.origin,added:[]};}
-pub fn recording(run:Run)->Recording {
-    return Recording{registry:run.plan.registry,origin:checkpoint(reset(run)),commands:run.added,end:checkpoint(run)};
-}
-
 fn validDelay(plan:Plan,link:Link,q:Queue)->Bool {
     if length(q.pending)!=link.delay {return false;}
     let scene=plan.fabrics.at_or(link.target,noScene());
@@ -559,27 +631,284 @@ pub fn restoreWith(book:Registry,scene:Scene,saved:Checkpoint)->Result<Run,Strin
     let rigid=repeat_until(length(plan.rigs),rigSeed,fn(q)=>false,fn(i)=>fn(old)=>restoreRig(plan,before,i,old))?;
     let cloth=repeat_until(length(plan.fabrics),clothSeed,fn(q)=>false,fn(i)=>fn(old)=>restoreFabric(plan,before,i,old))?;
     let frame=Frame{..before,rigs:rigid,fabrics:cloth};
-    return Ok(Run{plan:plan,origin:frame,frame:frame,added:[]});
+    return Ok(begin(plan,frame));
 }
 pub fn restore(scene:Scene,saved:Checkpoint)->Result<Run,String> {return restoreWith(builtin(),scene,saved);}
-// KIT.world.runtime.openRecording
-pub fn openRecording(log:Recording)->Result<Run,String> {
-    if log.end.frame.tick<log.origin.frame.tick || log.end.world!=log.origin.world {return Err("Incompatible recording");}
-    let run=restoreWith(log.registry,log.origin.world,log.origin)?;
-    return schedule(run,log.commands);
+
+// Metadata changes do not replace the compiled systems. They do change the
+// world carried by the checkpoint at the same boundary as the command.
+pub fn revise(tick:u32,value:String)->Command {return command(tick,"world","patch-revision",value);}
+fn patched(src:Scene,active:List<Command>)->Scene {
+    return foldl(active,src,fn(c)=>fn(s)=>if c.action=="patch-revision" {Scene{..s,revision:c.key}} else {s});
 }
+fn blankTrace(src:Scene,tick:u32)->Evidence {
+    let time=f64_from_u32(tick)*src.dt;
+    let timing=Timing{dt:src.dt,fromTick:tick,toTick:tick,fromTime:time,toTime:time,steps:[]};
+    return Evidence{enabled:false,version:1,id:src.id,seed:src.seed,watch:[],revisions:[],submissions:[],
+        actions:[],observations:[],timing:timing};
+}
+fn begin(plan:Plan,frame:Frame)->Run {
+    return Run{plan:plan,origin:frame,originRevision:plan.scene.revision,frame:frame,added:[],
+        evidence:blankTrace(plan.scene,frame.tick),playback:[],slots:[]};
+}
+pub fn watch(id:String,system:String,key:String,path:String,ticks:List<u32>)->Watch {
+    return Watch{id:id,system:system,body:key,path:path,ticks:ticks};
+}
+fn observe(run:Run,item:Watch)->Observation {
+    let tick=run.frame.tick;
+    let b=body(run,item.system,item.body);
+    let present=b.id!="" && (item.path=="position" || item.path=="velocity" || item.path=="angular");
+    var reading:r.Point=r.zero();
+    if present {reading=if item.path=="position" {b.position} else {if item.path=="velocity" {b.velocity} else {b.angular}};}
+    return Observation{observation:item.id,tick:tick,time:f64_from_u32(tick)*run.plan.scene.dt,
+        status:if present {"ok"} else {"missing"},value:reading};
+}
+fn samples(run:Run)->List<Observation> {
+    let absent=measures.Slot{tick:10000001,index:0};
+    let fallback=watch("","","","",[]);
+    var rows:Buffer<Observation>=Buffer.empty();
+    var i:u32=length(run.evidence.observations);
+    while run.slots.at_or(i,absent).tick==run.frame.tick limit 128 {
+        let item=run.evidence.watch.at_or(run.slots.at_or(i,absent).index,fallback);
+        rows=rows.push(observe(run,item));
+        i=i+1;
+    }
+    return rows.freeze();
+}
+fn startTrace(run:Run,items:List<Watch>)->Run {
+    let src=run.plan.scene;
+    let trace=blankTrace(src,run.frame.tick);
+    let revision=Revision{tick:run.frame.tick,time:trace.timing.fromTime,world:src};
+    let active=Evidence{..trace,enabled:true,watch:items,revisions:[revision]};
+    let ticks=items.map(fn(item)=>measures.distinct(item.ticks.map(fn(t)=>f64_from_u32(t)),10000000f64));
+    let upcoming=measures.slots(ticks).filter(fn(slot)=>slot.tick>=run.frame.tick);
+    let initial=Run{..run,evidence:active,slots:upcoming};
+    return Run{..initial,evidence:Evidence{..active,observations:samples(initial)}};
+}
+// Capture from this committed state, including commands already pending.
+pub fn capture(run:Run,items:List<Watch>)->Result<Run,String> {
+    if length(items)>128 || !m.validNames(items.map(fn(item)=>item.id)) {return Err("Invalid observation names");}
+    var count:u32=0;
+    var ok:Bool=true;
+    for item in items {
+        if length(item.ticks)==0 || length(item.ticks)>100000 || rigidAt(run.plan,item.system)>=length(run.plan.rigs) ||
+            !foldl(item.ticks,true,fn(t)=>fn(valid)=>valid && t<=10000000) {ok=false;}
+        count=count+length(measures.distinct(item.ticks.map(fn(t)=>f64_from_u32(t)),10000000f64));
+    }
+    if !ok || count>100000 {return Err("Invalid physics observation plan");}
+    let fresh=begin(run.plan,run.frame);
+    return Ok(startTrace(Run{..fresh,playback:run.playback},items));
+}
+pub fn createRecorded(book:Registry,src:Scene,items:List<Watch>)->Result<Run,String> {
+    let run=createWith(book,src)?;
+    return capture(run,items);
+}
+fn submit(trace:Evidence,tick:u32,n:u32)->Evidence {
+    if !trace.enabled || n==0 {return trace;}
+    let size=length(trace.submissions);
+    let old=trace.submissions.at_or(if size==0 {0} else {size-1},Submission{tick:10000001,count:0});
+    if old.tick==tick {
+        let row=Submission{tick:tick,count:old.count+n};
+        return Evidence{..trace,submissions:buffer(trace.submissions).set(size-1,row).freeze()};
+    }
+    return Evidence{..trace,submissions:trace.submissions.concat([Submission{tick:tick,count:n}])};
+}
+fn nextTiming(src:Scene,before:Timing,tick:u32)->Timing {
+    let ids=rigIds(src).concat(fabricIds(src));
+    let steps=ids.map_indexed(fn(i)=>fn(name)=>cadence(before.steps.at_or(i,Cadence{system:name,calls:0,seconds:0f64}),src.dt));
+    return Timing{..before,toTick:tick,toTime:f64_from_u32(tick)*src.dt,steps:steps};
+}
+fn cadence(row:Cadence,dt:f64)->Cadence {
+    return Cadence{..row,calls:row.calls+1,seconds:row.seconds+dt};
+}
+fn publish(run:Run,active:List<Command>)->Run {
+    let trace=run.evidence;
+    if !trace.enabled {return run;}
+    let tick=run.frame.tick;
+    let src=run.plan.scene;
+    let timing=nextTiming(src,trace.timing,tick);
+    let rev=Revision{tick:tick,time:timing.toTime,world:src};
+    let last=trace.revisions.at_or(length(trace.revisions)-1,rev);
+    let changed=if last.world.revision==src.revision {trace.revisions} else {trace.revisions.concat([rev])};
+    let row=Actions{tick:tick,time:timing.toTime,commands:active};
+    let applied=if length(active)==0 {trace.actions} else {trace.actions.concat([row])};
+    return Run{..run,evidence:Evidence{..trace,revisions:changed,timing:timing,actions:applied,
+        observations:trace.observations.concat(samples(run))}};
+}
+fn emptyBatch()->Actions {return Actions{tick:10000001,time:0f64,commands:[]};}
+fn deliver(run:Run)->Result<Run,String> {
+    let batch=run.playback.at_or(0,emptyBatch());
+    if batch.tick!=run.frame.tick {return Ok(run);}
+    return schedule(Run{..run,playback:run.playback.drop(1)},batch.commands);
+}
+// Pack by target tick without reordering equal-tick edits or changing the
+// original submission order in the recording.
+fn packed(rows:List<Command>)->List<Command> {
+    if length(rows)<2 {return rows;}
+    let keys=rows.map_indexed(fn(i)=>fn(c)=>wrapping_shl(word_widen_u32_to_u64(c.tick),32)|word_widen_u32_to_u64(i));
+    let fallback=command(0,"","","");
+    return keys.sort().map(fn(k)=>rows.at_or(word_narrow_u64_to_u32(k&4294967295),fallback));
+}
+pub fn checkpoint(run:Run)->Checkpoint {
+    let frame=Frame{..run.frame,pending:packed(run.frame.pending)};
+    return Checkpoint{version:1,world:run.plan.scene,frame:frame};
+}
+fn branch(plan:Plan,frame:Frame,trace:Evidence)->Run {
+    let run=begin(plan,frame);
+    return if trace.enabled {startTrace(run,trace.watch)} else {run};
+}
+pub fn fork(run:Run)->Run {
+    let next=branch(run.plan,checkpoint(run).frame,run.evidence);
+    return Run{..next,playback:run.playback};
+}
+pub fn reset(run:Run)->Run {
+    let src=Scene{..run.plan.scene,revision:run.originRevision};
+    return branch(Plan{..run.plan,scene:src},run.origin,run.evidence);
+}
+pub fn recording(run:Run)->Recording {
+    let world=Scene{..run.plan.scene,revision:run.originRevision};
+    let initial=Checkpoint{version:1,world:world,frame:Frame{..run.origin,pending:packed(run.origin.pending)}};
+    return Recording{version:1,evidence:run.evidence,registry:run.plan.registry,origin:initial,commands:run.added,end:checkpoint(run)};
+}
+record Counts {scheduled:u32,applied:u32,pending:u32,}
+pub fn commandCounts(run:Run)->Counts {
+    let all=run.origin.pending.concat(run.added);
+    return Counts{scheduled:length(all),applied:length(all.filter(fn(c)=>c.tick<=run.frame.tick)),pending:length(run.frame.pending)};
+}
+
+fn timed(tick:u32,time:f64,log:Recording)->Bool {
+    return records.timed(f64_from_u32(tick),time,f64_from_u32(log.origin.frame.tick),f64_from_u32(log.end.frame.tick));
+}
+fn validEvidence(log:Recording)->Bool {
+    let e=log.evidence;
+    return e.version==1 && foldl(e.actions,true,fn(a)=>fn(ok)=>ok && timed(a.tick,a.time,log)) &&
+        foldl(e.observations,true,fn(a)=>fn(ok)=>ok && timed(a.tick,a.time,log)) &&
+        foldl(e.revisions,true,fn(a)=>fn(ok)=>ok && timed(a.tick,a.time,log));
+}
+fn submissions(log:Recording)->Result<List<Actions>,String> {
+    let start=log.origin.frame.tick;
+    if log.version!=1 || log.origin.version!=1 || log.end.version!=1 || start>log.end.frame.tick ||
+        log.end.frame.tick>10000000 {return Err("Invalid world recording");}
+    if !log.evidence.enabled {return Ok([Actions{tick:start,time:f64_from_u32(start)*log.origin.world.dt,commands:log.commands}]);}
+    if !validEvidence(log) {return Err("Invalid timed run evidence");}
+    var rows:Buffer<Actions>=Buffer.empty();
+    var offset:u32=0;
+    var minTick:u32=start;
+    var ok:Bool=true;
+    for s in log.evidence.submissions {
+        if s.tick<minTick || s.tick>log.end.frame.tick || s.count==0 || s.count>length(log.commands)-offset {ok=false;}
+        if ok {
+            let batch=log.commands.drop(offset).take(s.count);
+            if !foldl(batch,true,fn(c)=>fn(valid)=>valid && c.tick>s.tick && c.tick<=10000000) {ok=false;}
+            rows=rows.push(Actions{tick:s.tick,time:f64_from_u32(s.tick)*log.origin.world.dt,commands:batch});
+            offset=offset+s.count;
+            minTick=s.tick+1;
+        }
+    }
+    if !ok || offset!=length(log.commands) {return Err("Invalid recorded action submission");}
+    return Ok(rows.freeze());
+}
+fn openAt(log:Recording,start:Checkpoint,skip:Bool,record:Bool)->Result<Run,String> {
+    let batches=submissions(log)?;
+    let a=start.world;
+    let b=log.origin.world;
+    if !records.startAllowed(f64_from_u32(start.frame.tick),f64_from_u32(log.origin.frame.tick),
+        f64_from_u32(log.end.frame.tick),a.id==b.id,a.seed==b.seed,a.dt==b.dt) {return Err("Checkpoint lies outside the recording");}
+    let base=restoreWith(log.registry,a,start)?;
+    let resumed:Result<Run,String>=if record && log.evidence.enabled {capture(base,log.evidence.watch)} else {Ok(base)};
+    let run=resumed?;
+    let left=batches.filter(fn(row)=>row.tick>start.frame.tick || (!skip && row.tick==start.frame.tick));
+    return deliver(Run{..run,playback:left});
+}
+// KIT.world.runtime.openRecording
+pub fn openRecording(log:Recording)->Result<Run,String> {return openAt(log,log.origin,false,false);}
+pub fn openRecordingFrom(log:Recording,saved:Checkpoint)->Result<Run,String> {return openAt(log,saved,true,false);}
 fn played(log:Recording)->Result<Run,String> {
-    let run=openRecording(log)?;
+    let run=openAt(log,log.origin,false,true)?;
     return advance(run,log.end.frame.tick);
+}
+
+record Mismatch {kind:String,tick:u32,index:u32,observation:String,}
+fn none()->Mismatch {return Mismatch{kind:"",tick:10000001,index:0,observation:""};}
+fn earlier(old:Mismatch,kind:String,a:u32,b:u32,index:u32,name:String)->Mismatch {
+    let tick=if a<b {a} else {b};
+    return if old.tick<=tick {old} else {Mismatch{kind:kind,tick:tick,index:index,observation:name}};
+}
+fn revisionDiff(a:Evidence,b:Evidence,world:Scene)->Mismatch {
+    if records.scene(a.id==b.id,a.seed==b.seed) {return earlier(none(),"scene",b.timing.fromTick,b.timing.fromTick,0,"");}
+    let x=a.revisions;
+    let y=b.revisions;
+    let n=if length(x)<length(y) {length(x)} else {length(y)};
+    let fallback=Revision{tick:b.timing.toTick,time:0f64,world:world};
+    let i:u32=repeat_until(n,0,fn(i)=>false,fn(k)=>fn(i)=>if k==i && x.at_or(k,fallback)==y.at_or(k,fallback) {i+1} else {i});
+    if i==length(x) && i==length(y) {return none();}
+    let left=x.at_or(i,fallback).tick;
+    let right=y.at_or(i,fallback).tick;
+    return earlier(none(),"scene-revision",left,right,i,"");
+}
+fn actionDiff(old:Mismatch,a:Evidence,b:Evidence)->Mismatch {
+    let x=a.actions;
+    let y=b.actions;
+    let n=if length(x)<length(y) {length(x)} else {length(y)};
+    let fallback=Actions{..emptyBatch(),tick:b.timing.toTick};
+    let i:u32=repeat_until(n,0,fn(i)=>false,fn(k)=>fn(i)=>if k==i && x.at_or(k,fallback)==y.at_or(k,fallback) {i+1} else {i});
+    if i==length(x) && i==length(y) {return old;}
+    return earlier(old,"actions",x.at_or(i,fallback).tick,y.at_or(i,fallback).tick,i,"");
+}
+fn observationDiff(old:Mismatch,a:Evidence,b:Evidence)->Mismatch {
+    let x=a.observations;
+    let y=b.observations;
+    let n=if length(x)<length(y) {length(x)} else {length(y)};
+    let fallback=Observation{tick:b.timing.toTick,time:0f64,observation:"",status:"",value:r.zero()};
+    let i:u32=repeat_until(n,0,fn(i)=>false,fn(k)=>fn(i)=>if k==i && x.at_or(k,fallback)==y.at_or(k,fallback) {i+1} else {i});
+    if i==length(x) && i==length(y) {return old;}
+    let left=x.at_or(i,fallback);
+    let right=y.at_or(i,fallback);
+    return earlier(old,"observation",left.tick,right.tick,i,if i<length(x) {left.observation} else {right.observation});
+}
+pub fn checkpointsEqual(actual:Checkpoint,expected:Checkpoint)->Bool {
+    return actual==expected;
+}
+fn mismatch(log:Recording,next:Run)->Mismatch {
+    let a=log.evidence;
+    let b=next.evidence;
+    let tick=log.end.frame.tick;
+    var found:Mismatch=none();
+    if a.enabled {
+        found=observationDiff(actionDiff(revisionDiff(a,b,log.origin.world),a,b),a,b);
+        if a.timing!=b.timing {found=earlier(found,"timing",tick,tick,0,"");}
+    }
+    if found.kind=="" && !checkpointsEqual(checkpoint(next),log.end) {found=earlier(found,"checkpoint",tick,tick,0,"");}
+    return found;
 }
 // KIT.world.runtime.replay
 pub fn replay(log:Recording)->Result<Run,String> {
     let next=played(log)?;
-    if checkpoint(next)!=log.end {return Err("Recording diverged at the final checkpoint");}
+    let diff=mismatch(log,next);
+    if diff.kind!="" {return Err(string_concat("Replay diverged",records.mismatchLabel(diff.kind,diff.observation)));}
     return Ok(next);
 }
-// KIT.world.runtime.verify
-pub fn verify(log:Recording)->Result<Bool,String> {
+record Verification {
+    status:String,scene:String,seed:f64,fromTick:u32,toTick:u32,
+    observations:u32,revisions:u32,actions:u32,mismatch:Mismatch,
+}
+// Counts come from the expected evidence, even if playback diverges.
+// A legacy recording has no execution evidence and reports zero counts.
+pub fn verification(log:Recording)->Result<Verification,String> {
     let next=played(log)?;
-    return Ok(checkpoint(next)==log.end);
+    let diff=mismatch(log,next);
+    let world=log.origin.world;
+    let e=log.evidence;
+    let start=log.origin.frame.tick;
+    let end=log.end.frame.tick;
+    let n=if e.enabled {length(e.observations)} else {0};
+    let changes=if e.enabled {length(e.revisions)} else {0};
+    let count:u32=if e.enabled {foldl(e.actions,0,fn(row)=>fn(total)=>total+length(row.commands))} else {0};
+    let report=records.summary(diff.kind!="",f64_from_u32(start),f64_from_u32(end),f64_from_u32(n),f64_from_u32(changes));
+    return Ok(Verification{status:report.status,scene:world.id,seed:world.seed,fromTick:start,toTick:end,
+        observations:n,revisions:changes,actions:count,mismatch:diff});
+}
+pub fn verify(log:Recording)->Result<Bool,String> {
+    let report=verification(log)?;
+    return Ok(report.status=="verified");
 }

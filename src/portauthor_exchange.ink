@@ -1,4 +1,5 @@
 module StudioAuthorExchange;
+import "portauthor_packs.ink" as packs;
 import "std:json" as j;
 import "portauthor_document.ink" as d;
 import "portauthor_selection.ink" as trim;
@@ -78,7 +79,7 @@ pub fn validate(row:j.Json)->Result<j.Json,String> {
 // Files arrive from the host with structured JSON already decoded in data.
 // Opaque media stays in its original encoding. The registry path, not the
 // project entry, owns each asset filename.
-record Story {manifest:j.Json,templates:j.Json,resources:j.Json,registryFile:String,registry:refs.Registry,}
+record Story {nativePacks:List<j.Json>,manifest:j.Json,templates:j.Json,resources:j.Json,registryFile:String,registry:refs.Registry,}
 fn label(key:String,value:String)->j.Member {return d.member(key,j.text(value));}
 fn file(table:j.Json,name:String)->Result<j.Json,String> {
     if !d.has(table,name) {return Err(string_concat("Missing project file: ",name));}
@@ -136,11 +137,34 @@ fn registry(table:j.Json,entry:String,story:Story)->Result<Story,String> {
     if compiled.error!="" {return Err(compiled.error);}
     return Ok(Story{..story,registryFile:name,registry:compiled});
 }
+fn packSource(table:j.Json,entry:String,ref:j.Json)->d.View {
+    let path=paths.resolvePath(entry,j.as_text(ref).fold(fn(s)=>s,fn(e)=>""));
+    let issue=path.fold(fn(v)=>"",fn(e)=>e);
+    if issue!="" {return d.View{snapshot:j.null(),error:issue};}
+    let name=path.fold(fn(v)=>v,fn(e)=>"");
+    if !d.has(table,name) {return d.View{snapshot:j.null(),error:string_concat("Missing project file: ",name)};}
+    return d.View{snapshot:d.get(d.get(table,name),"data"),error:""};
+}
+fn readPacks(table:j.Json,entry:String,story:Story)->Result<Story,String> {
+    let sources=fileList(story.manifest,"assetPacks").map(fn(ref)=>packSource(table,entry,ref));
+    var installed:List<j.Json>=[];
+    var problem:String="";
+    for source in sources {
+        if problem=="" {
+            let merged=if source.error=="" {packs.mergeNormalized(installed,source.snapshot)} else {packs.report([],source.error)};
+            problem=merged.error;
+            installed=merged.packs;
+        }
+    }
+    if problem!="" {return Err(problem);}
+    return registry(table,entry,Story{..story,nativePacks:installed});
+}
+pub fn storyAssetPacks(story:Story)->List<j.Json> {return story.nativePacks;}
 fn mount(table:j.Json,entry:String,story:Story)->Result<Story,String> {
     let sources=collect(table,entry,story,"templates");
     let error=sources.fold(fn(value)=>"",fn(e)=>e);
     if error!="" {return Err(error);}
-    let result=registry(table,entry,story);
+    let result=if d.has(story.manifest,"assetPacks") {readPacks(table,entry,story)} else {registry(table,entry,story)};
     let issue=result.fold(fn(value)=>"",fn(e)=>e);
     if issue!="" {return Err(issue);}
     let locked=result.fold(fn(v)=>v,fn(e)=>story);
@@ -156,10 +180,10 @@ pub fn open(entry:String,table:j.Json)->Result<Story,String> {
     let row=d.get(d.get(table,entry),"data");
     let issue=validate(row).fold(fn(value)=>"",fn(e)=>e);
     if issue!="" {return Err(issue);}
-    if p.storyKind(d.text(row,"format"))!="story-pack" || length(fileList(row,"documents"))!=0 || length(fileList(row,"assetPacks"))!=0 {
-        return Err("This editor supports template packs without story documents or native asset packs");
+    if p.storyKind(d.text(row,"format"))!="story-pack" || length(fileList(row,"documents"))!=0 {
+        return Err("This editor supports template packs without story documents");
     }
-    let empty=Story{manifest:row,templates:j.object([]),resources:j.object([]),registryFile:"",registry:refs.Registry{entries:[],error:""}};
+    let empty=Story{nativePacks:[],manifest:row,templates:j.object([]),resources:j.object([]),registryFile:"",registry:refs.Registry{entries:[],error:""}};
     return mount(table,entry,empty);
 }
 pub fn storyTemplate(story:Story,name:String)->Result<j.Json,String> {

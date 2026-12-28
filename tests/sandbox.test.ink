@@ -88,13 +88,26 @@ fn returned(w:box.World,p:box.Packet)->Bool {
         opacity(c,0.625) && stale.world.rows==[0,0] && opacity(stale.world,0.625) &&
         stale.world.ticket!=p.ticket && length(stale.events)==0;
 }
+// The worker protocol accepts init, cast and run in that order. Its
+// first frame transfers a whole row plus the revealed baked owners.
 fn deliver(w:box.World,q:box.Request)->Bool {
-    return box.serve(None,q).fold(fn(worker)=>worker.reply.fold(fn(p)=>returned(w,p),fn(unit)=>false),
+    let dig=box.Cast{spell:"dig",p:middle(),o:tools.defaults()};
+    let batch=box.Request{..q,commands:[dig]};
+    return box.serve(None,batch).fold(fn(worker)=>worker.reply.fold(fn(p)=>returned(w,p),fn(unit)=>false),
         fn(unit)=>false);
 }
 fn remote(w:box.World)->Bool {
-    let a=box.update(box.cast(w,"dig",middle(),tools.defaults()),22f64);
+    let a=box.update(w,22f64);
     return a.post.fold(fn(q)=>deliver(a.world,q),fn(unit)=>false);
+}
+fn before(w:box.World)->Bool {
+    let local=box.cast(w,"dig",middle(),tools.defaults());
+    let a=box.update(local,22f64);
+    return local.system.fold(fn(s)=>s.sim!=None && length(s.queue)==0,fn(unit)=>false) &&
+        a.post.fold(fn(q)=>q.start!=None && q.time==Some(0f64) && q.commands==[],fn(unit)=>false);
+}
+fn test_early_cast_stays_local_before_worker_init_and_after_dispose()->Bool {
+    return create(true).fold(fn(w)=>before(w) && before(box.dispose(box.update(w,10f64).world)),fn(e)=>false);
 }
 fn test_worker_return_applies_both_rows_and_discards_late_answers()->Bool {
     return create(true).fold(fn(w)=>remote(w),fn(e)=>false);

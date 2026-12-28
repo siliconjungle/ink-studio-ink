@@ -31,21 +31,21 @@ record Plan {bounds:Option<space.Box>,method:String,activeCells:u32,size:r.Point
 record Voxels {grid:b.Grid,blocks:List<b.Block>,faces:List<b.Face>,bounds:Option<space.Box>,samples:u32,cells:u32,splats:u32,mode:String,}
 fn valid(p:r.Point)->Bool {return math.largest(p)<=1e6f64&&is_finite(p.x)&&is_finite(p.y)&&is_finite(p.z);}
 fn smallest(p:r.Point)->f64 {return r.min(p.x,r.min(p.y,p.z));}
-fn grid(f:shapes.Field,o:Sampling,voxel:Bool)->Result<b.Grid,String> {
-    let center=if voxel {r.zero()} else {r.scale(r.add(f.bounds.min,f.bounds.max),0.5f64)};
+fn grid(bounds:space.Box,o:Sampling,voxel:Bool)->Result<b.Grid,String> {
+    let center=if voxel {r.zero()} else {r.scale(r.add(bounds.min,bounds.max),0.5f64)};
     let at=o.origin.fold(fn(v)=>v,fn(unit)=>center);
-    if !shapes.domain(f.bounds)||!valid(at)||!valid(o.orientation)||!valid(f.bounds.min)||!valid(f.bounds.max)||!is_finite(o.iso) {
+    if !shapes.domain(bounds)||!valid(at)||!valid(o.orientation)||!valid(bounds.min)||!valid(bounds.max)||!is_finite(o.iso) {
         return Err("Expected a finite sampling volume");
     }
     let lo=smallest(o.size);
     if !valid(o.size)||math.largest(o.size)>1e4f64||lo<(if voxel {0.001f64} else {0.0001f64})||(!voxel&&math.largest(o.size)>32f64*lo) {
         return Err("Invalid cell size or aspect ratio");
     }
-    return lattice(f,o,at);
+    return lattice(bounds,o,at);
 }
-fn lattice(f:shapes.Field,o:Sampling,at:r.Point)->Result<b.Grid,String> {
+fn lattice(bounds:space.Box,o:Sampling,at:r.Point)->Result<b.Grid,String> {
     let axes=space.local(r.zero(),o.orientation,uniform(1f64)).axes;
-    let v=core.volume(core.lattice(axes,at,o.size,f.bounds.min,f.bounds.max));
+    let v=core.volume(core.lattice(axes,at,o.size,bounds.min,bounds.max));
     if v.cells>f64_from_u32(o.maxCells)||v.cells<1f64||o.maxSamples==0 {return Err("Cell budget exceeded before sampling");}
     return Ok(b.Grid{axes:axes,origin:at,min:v.min,dims:v.dims,size:o.size,gap:0f64,closed:false});
 }
@@ -54,6 +54,23 @@ fn validBlocks(o:Blocks)->Bool {
     return (o.mode=="cubes"||o.mode=="slabs"||o.mode=="columns"||o.mode=="relief")&&o.axis<=2&&math.abs(o.side)==1f64&&
         o.thickness>=0.001f64&&o.thickness<=1e4f64&&o.gap>=0f64&&o.gap<=0.8f64&&allowed(o.maxBlocks,100000)&&
         allowed(o.maxFaces,250000)&&allowed(o.sampling.maxCells,2000000)&&allowed(o.sampling.maxSamples,2000000);
+}
+record Lattice {min:r.Point,dims:r.Point,size:r.Point,origin:r.Point,orientation:r.Point,}
+fn integer(n:f64)->Bool {return math.abs(n)<=9007199254740991f64&&floor(n)==n;}
+fn extent(start:f64,n:f64)->Bool {
+    return integer(start)&&integer(n)&&n>=1f64&&n<=2000000f64&&integer(start+n);
+}
+pub fn fromMask(mask:List<u32>,l:Lattice,o:Blocks,samples:u32)->Result<Voxels,String> {
+    if !valid(l.origin)||!valid(l.orientation)||!valid(l.size)||smallest(l.size)<0.001f64||math.largest(l.size)>1e4f64||
+        !extent(l.min.x,l.dims.x)||!extent(l.min.y,l.dims.y)||!extent(l.min.z,l.dims.z)||b.cells(l.dims)>2000000f64 {
+        return Err("Invalid block grid");
+    }
+    // Raw masks have no sampling budget. Only the block and face budgets apply.
+    if !validBlocks(Blocks{..o,sampling:sampling(true)})||samples>length(mask)||f64_from_u32(length(mask))!=b.cells(l.dims)||
+        !foldl(mask,true,fn(x)=>fn(ok)=>ok&&x<=1) {return Err("Invalid voxel mask or block options");}
+    let axes=space.local(r.zero(),l.orientation,uniform(1f64)).axes;
+    let g=b.Grid{axes:axes,origin:l.origin,min:l.min,dims:l.dims,size:l.size,closed:o.closed,gap:o.gap};
+    return build(g,o,mask,samples);
 }
 fn build(g:b.Grid,o:Blocks,mask:List<u32>,samples:u32)->Result<Voxels,String> {
     let rows=b.blocks(g,mask,o.mode,o.axis,o.side>0f64,o.thickness,o.maxBlocks);
@@ -64,28 +81,41 @@ fn build(g:b.Grid,o:Blocks,mask:List<u32>,samples:u32)->Result<Voxels,String> {
         samples:samples,cells:length(mask),splats:s.splats,mode:o.mode});
 }
 pub fn voxels(f:shapes.Field,o:Blocks)->Result<Voxels,String> {
+    return sampled(f.bounds,o,fn(q)=>shapes.sample(f,q).value,quot_or(120000000,f.plan.work,0));
+}
+pub fn fromSdf(bounds:space.Box,o:Blocks,sample:fn(r.Point)->f64)->Result<Voxels,String> {
+    return sampled(bounds,o,sample,2000000);
+}
+record Queries {grid:b.Grid,count:u32,sites:List<core.Site>,}
+fn sampled(bounds:space.Box,o:Blocks,sample:fn(r.Point)->f64,budget:u32)->Result<Voxels,String> {
+    let q=queries(bounds,o,budget)?;
+    return occupy(o,q,q.sites.map(fn(site)=>sample(site.world)));
+}
+fn queries(bounds:space.Box,o:Blocks,budget:u32)->Result<Queries,String> {
     if !validBlocks(o) {return Err("Invalid voxel sampling settings");}
-    let base=grid(f,o.sampling,true)?;
+    let base=grid(bounds,o.sampling,true)?;
     let g=b.Grid{..base,gap:o.gap,closed:o.closed};
     let v=core.Volume{min:g.min,dims:g.dims,cells:b.cells(g.dims)};
     let count=math.unsigned(v.cells);
     if count>o.sampling.maxSamples {return Err("Cell/sample budget exceeded before sampling");}
-    let box=core.Domain{min:f.bounds.min,max:f.bounds.max};
+    let box=core.Domain{min:bounds.min,max:bounds.max};
     let sites=core.sites(g.axes,g.origin,g.size,v,box,0,count);
-    if length(sites)>quot_or(120000000,f.plan.work,0) {return Err("Field work budget exceeded");}
-    return occupy(f,o,g,count,sites);
+    if length(sites)>budget {return Err("Field work budget exceeded");}
+    return Ok(Queries{grid:g,count:count,sites:sites});
 }
-fn occupy(f:shapes.Field,o:Blocks,g:b.Grid,count:u32,sites:List<core.Site>)->Result<Voxels,String> {
+fn occupy(o:Blocks,q:Queries,values:List<f64>)->Result<Voxels,String> {
     let zero:u32=0;
-    var mask:Buffer<u32>=buffer_fill(count,zero);
+    var mask:Buffer<u32>=buffer_fill(q.count,zero);
+    var i:u32=0;
     var finite:Bool=true;
-    for site in sites {
-        let d=shapes.sample(f,site.world).value;
+    for site in q.sites {
+        let d=values.at_or(i,0f64);
+        i=i+1;
         finite=finite&&is_finite(d);
         if d<=o.sampling.iso {mask=mask.set(site.index,1);}
     }
     if !finite {return Err("Distance sample must be finite");}
-    return build(g,o,mask.freeze(),length(sites));
+    return build(q.grid,o,mask.freeze(),length(q.sites));
 }
 fn world(g:b.Grid,p:r.Point)->r.Point {return core.facetWorld(g.axes,g.origin,g.size,p);}
 pub fn facets(f:shapes.Field,o:Options)->Result<Plan,String> {
@@ -94,7 +124,7 @@ pub fn facets(f:shapes.Field,o:Options)->Result<Plan,String> {
     if !allowed(q.maxCells,1000000)||!allowed(q.maxSamples,14000000)||!allowed(o.maxVertices,1000000)||!allowed(o.maxFacets,500000) {
         return Err("Invalid facet budget");
     }
-    let g=grid(f,q,false)?;
+    let g=grid(f.bounds,q,false)?;
     return extract(f,g,q,o);
 }
 fn extract(f:shapes.Field,g:b.Grid,q:Sampling,o:Options)->Result<Plan,String> {
@@ -113,7 +143,7 @@ fn decimal(x:f64)->String {return if x==0f64 {"0"} else {mesh.text(x)};}
 fn key(p:r.Point)->String {
     return string_concat(decimal(p.x),string_concat("/",string_concat(decimal(p.y),string_concat("/",decimal(p.z)))));
 }
-fn blockKey(row:b.Block)->String {return string_concat(key(row.label),string_concat(":",key(row.span)));}
+pub fn blockKey(row:b.Block)->String {return string_concat(key(row.label),string_concat(":",key(row.span)));}
 fn group(f:core.Facet,p:Paint,keys:List<String>)->String {
     if p.grouping=="block" {return keys.at_or(quot_or(f.id,2,0),"");}
     if p.grouping=="facet" {return decimal(f64_from_u32(f.id));}
@@ -145,6 +175,10 @@ pub fn inputs(batch:Batch,id:u32)->List<Context> {
     return batch.plan.facets.map(fn(f)=>context(id,f,group(f,batch.paint,batch.keys),batch.rows));
 }
 pub fn resolve(batch:Batch,values:List<Option<r.Point>>)->Result<mesh.Mesh,String> {
+    let ok=validatePaint(batch,values)?;
+    return painted(batch,values);
+}
+fn validatePaint(batch:Batch,values:List<Option<r.Point>>)->Result<Bool,String> {
     let plan=batch.plan;
     let p=batch.paint;
     if length(values)!=0&&length(values)!=length(plan.facets) {return Err("Expected one color per facet");}
@@ -154,15 +188,15 @@ pub fn resolve(batch:Batch,values:List<Option<r.Point>>)->Result<mesh.Mesh,Strin
     if !is_finite(p.normalAngle+p.groupSize+p.variation)||p.normalAngle<0.02f64||p.normalAngle>r.pi()/2f64||p.groupSize<0.0001f64||p.groupSize>1e5f64||p.variation<0f64||p.variation>0.5f64 {
         return Err("Invalid grouping or variation");
     }
-    return painted(batch,values);
+    if !foldl(values,true,fn(x)=>fn(ok)=>ok&&x.fold(fn(v)=>valid(v)&&smallest(v)>=0f64&&math.largest(v)<=255f64,fn(u)=>true)) {
+        return Err("Expected RGB bytes");
+    }
+    return Ok(true);
 }
 fn painted(batch:Batch,values:List<Option<r.Point>>)->Result<mesh.Mesh,String> {
     let plan=batch.plan;
     let p=batch.paint;
     let names=plan.facets.map(fn(f)=>group(f,p,batch.keys));
-    if !foldl(values,true,fn(x)=>fn(ok)=>ok&&x.fold(fn(v)=>valid(v)&&smallest(v)>=0f64&&math.largest(v)<=255f64,fn(u)=>true)) {
-        return Err("Expected RGB bytes");
-    }
     let colors=names.map_indexed(fn(i)=>fn(n)=>tint(n,p,values.at_or(i,None)));
     return pack(plan,names,colors);
 }

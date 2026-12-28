@@ -268,19 +268,36 @@ pub fn captured(shape:group.Body,rows:List<Face>,extra:List<coat.Channel>)->Resu
     return Ok(Capture{body:group.Body{..shape,rotation:r.identity()},atlas:rows});
 }
 record Bound {id:String,appearance:coat.Appearance,captured:Bool,fresh:Bool,}
-pub fn capturedAppearance(c:Capture,edits:List<coat.Projector>,point:r.Point,model:coat.Model,base:Material,palette:List<r.Point>)->Result<Bound,String> {
-    let edited=coat.projected(edits,point,model.normal);
+// pu38.bindCaptured locates once, then shades the selected material. Keep
+// rest projection capabilities available to callers before the first hit.
+record Binding {capture:Capture,rest:coat.Rest,palette:List<r.Point>,}
+record Located {captured:Bool,fresh:Bool,face:String,uv:coat.UV,sample:coat.Sample,}
+pub fn binding(c:Capture,rest:coat.Rest,palette:List<r.Point>)->Binding {
+    return Binding{capture:c,rest:rest,palette:palette};
+}
+pub fn locateCaptured(link:Binding,point:r.Point,n:r.Point)->Result<Located,String> {
+    let edited=coat.projected(link.rest.rows,point,n);
     if edited.chart!="" {
-        let a=coat.appearance(base.finish,model,palette,edits,edited);
-        return Ok(Bound{id:base.id,appearance:a,captured:false,fresh:false});
+        return Ok(Located{captured:false,fresh:false,face:"",uv:edited.uv,sample:edited});
     }
-    let at=frameNormal(c.body,point,model.normal);
-    let hit=sample(c.atlas,c.body.id,at)?;
-    let style=if hit.fresh {find(c.atlas,c.body.id,at.face).style} else {plain()};
+    let c=link.capture;
+    let hit=sample(c.atlas,c.body.id,frameNormal(c.body,point,n))?;
+    return Ok(Located{captured:true,fresh:hit.fresh,face:hit.face,uv:hit.uv,sample:hit.sample});
+}
+pub fn applyCaptured(link:Binding,hit:Located,model:coat.Model,base:Material)->Bound {
+    let c=link.capture;
+    let style=if hit.captured && hit.fresh {find(c.atlas,c.body.id,hit.face).style} else {plain()};
     let indices=if length(style.ramp)>0 {style.ramp} else {base.finish.indices};
     let src=coat.Finish{..base.finish,indices:indices};
-    let result=coat.appearance(src,model,palette,[],hit.sample);
-    return Ok(Bound{id:if style.material!="" {style.material} else {base.id},appearance:result,captured:true,fresh:hit.fresh});
+    let rows:List<coat.Projector>=if hit.captured {[]} else {link.rest.rows};
+    let result=coat.appearance(src,model,link.palette,rows,hit.sample);
+    return Bound{id:if style.material!="" {style.material} else {base.id},appearance:result,captured:hit.captured,fresh:hit.fresh};
+}
+pub fn capturedAppearance(c:Capture,edits:List<coat.Projector>,point:r.Point,model:coat.Model,base:Material,palette:List<r.Point>)->Result<Bound,String> {
+    let rest=coat.Rest{rows:edits,maskNames:[],hasOpacity:false,hasNormal:false,hasInkControls:false};
+    let link=binding(c,rest,palette);
+    let hit=locateCaptured(link,point,model.normal)?;
+    return Ok(applyCaptured(link,hit,model,base));
 }
 pub fn bindCaptured(c:Capture,edits:List<coat.Projector>,point:r.Point,n:r.Point,base:Material,palette:List<r.Point>)->Result<Material,String> {
     let q=capturedAppearance(c,edits,point,coat.model(n),base,palette)?;

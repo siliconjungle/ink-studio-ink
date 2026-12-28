@@ -13,6 +13,7 @@ import "geometry_sdf.ink" as sdf;
 import "geometry_profile.ink" as profile;
 import "geometry_look.ink" as look;
 import "sculpt_forms.ink" as forms;
+import "geometry_sweep.ink" as swept;
 import "rig_bake.ink" as rig;
 import "gaussian.ink" as gaussian;
 import "noise.ink" as noise;
@@ -349,6 +350,22 @@ pub fn preview(a:Recipe)->Preview {
 // Replace its bytes once per edit while retaining old snapshots and seeds.
 // Painting a previously unused key does not invent an additional stamp.
 record VoxelBatch {next:Recipe,id:u32,}
+// A parsed model can be stamped repeatedly with per-call overrides.
+// False and zero are explicit overrides for hardness and rounding.
+record VoxelSpec {grid:voxels.Grid,materials:List<Option<rig.Binding>>,cell:r.Point,hard:Bool,rounding:f64,res:f64,}
+record Placement {origin:r.Point,axes:Option<r.Matrix>,yaw:f64,centered:Bool,cell:Option<r.Point>,hard:Option<Bool>,rounding:Option<f64>,}
+pub fn voxelSpec(grid:voxels.Grid,materials:List<Option<rig.Binding>>)->VoxelSpec {
+    return VoxelSpec{grid:grid,materials:materials,cell:r.point(0.1f64,0.1f64,0.1f64),hard:false,rounding:0f64,res:0f64};
+}
+pub fn voxelAt(origin:r.Point)->Placement {
+    return Placement{origin:origin,axes:None,yaw:0f64,centered:false,cell:None,hard:None,rounding:None};
+}
+pub fn addVoxels(a:Recipe,spec:VoxelSpec,o:Placement,b:Brush)->Result<VoxelBatch,u32> {
+    let opts=VoxelOptions{cell:o.cell.fold(fn(c)=>c,fn(u)=>spec.cell),origin:o.origin,axes:o.axes,yaw:o.yaw,centered:o.centered,
+        hard:o.hard.fold(fn(on)=>on,fn(u)=>spec.hard),rounding:o.rounding.fold(fn(x)=>x,fn(u)=>spec.rounding)};
+    let brush=if b.options.spacing==0f64 {Brush{..b,options:Options{..b.options,spacing:spec.res}}} else {b};
+    return stampVoxels(a,spec.grid,spec.materials,opts,brush);
+}
 pub fn stampVoxels(a:Recipe,grid:voxels.Grid,materials:List<Option<rig.Binding>>,o:VoxelOptions,b:Brush)->Result<VoxelBatch,u32> {
     if grid.error!=0 {return Err(grid.error);}
     let id=length(a.streams);
@@ -389,6 +406,9 @@ pub fn solid(center:r.Point,radius:f64,axes:Option<r.Matrix>,form:forms.Form)->m
 }
 fn reach(b:Brush,value:f64)->Brush {
     return if b.autoReach&&b.reach==0f64 {Brush{..b,reach:value}} else {b};
+}
+pub fn sweep(s:Sculpt,path:swept.Path,m:Option<rig.Binding>,b:Brush)->Sculpt {
+    return stamp(s,solid(path.center,path.radius,None,forms.Form.Sweep(path)),m,reach(b,0.02f64));
 }
 pub fn poly(s:Sculpt,c:r.Point,planes:List<profile.Plane>,rd:f64,m:Option<rig.Binding>,b:Brush)->Sculpt {
     let body=profile.poly(c,planes);

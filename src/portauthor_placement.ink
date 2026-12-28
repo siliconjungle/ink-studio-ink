@@ -95,7 +95,17 @@ fn problem(rows:List<Instance>,row:Instance,parent:u32,placed:Bool,local:p.Frame
 }
 // Resolve forward references before composition. A live mirror is applied
 // in world space, while an independent flip is applied in local space.
-pub fn placements(rows:List<Instance>)->Layout {
+pub fn placements(rows:List<Instance>)->Layout {return posed(rows,[],None);}
+pub fn posed(rows:List<Instance>,rules:List<j.Json>,view:Option<p.Camera>)->Layout {
+    let camera=view.fold(fn(v)=>v,fn(unit)=>p.Camera{eye:zero(),right:[],up:[],back:[]});
+    if view.fold(fn(v)=>true,fn(unit)=>false) {
+        if !vector(camera.eye,3) || !vector(camera.up,3) || !vector(camera.right,3) || !vector(camera.back,3) {return invalid("pose requires a finite eye and camera axes");}
+        if !p.validCamera(camera) {return invalid("pose axes must be right-handed and orthonormal");}
+    }
+    return layout(rows,rules,camera);
+}
+fn layout(rows:List<Instance>,rules:List<j.Json>,camera:p.Camera)->Layout {
+    var index:u32=0;
     let n=length(rows);
     let identity=p.authored(zero(),zero(),1f64,zero());
     let flip=p.reflection(zero(),[1f64,0f64,0f64]);
@@ -113,14 +123,20 @@ pub fn placements(rows:List<Instance>)->Layout {
         if error=="" {error=problem(rows,row,parent,placed,local,normal);}
         let base=if mirror {p.reflection(row.origin,normal)} else {if row.flipX {p.compose(local,flip)} else {local}};
         edges=edges.push(ids);
-        nodes=nodes.push(p.Node{parent:parent,mirror:mirror,local:base,placed:placed || mirror || row.flipX,face:false,
-            origin:row.origin,byPosition:false,upright:false,step:0f64});
+        let rule=rules.at_or(index,j.null());
+        nodes=nodes.push(node(rule,camera,row,parent,base,placed));
+        index=index+1;
     }
     if error!="" {return invalid(error);}
     let order=p.dependencies(edges.freeze());
     if length(order.at_or(1,[]))>0 {return invalid("Prefab parent cycle (including mirror links)");}
-    let camera=p.Camera{eye:zero(),right:[],up:[],back:[]};
     let frames=p.solve(nodes.freeze(),order.at_or(0,[]),camera);
     if length(frames.filter(fn(f)=>!f.valid))>0 {return invalid("World transform exceeds numeric precision");}
     return Layout{frames:frames,error:""};
+}
+fn node(rule:j.Json,camera:p.Camera,row:Instance,parent:u32,base:p.Frame,placed:Bool)->p.Node {
+    let face=rule!=j.null() && length(camera.back)>0;
+    return p.Node{parent:parent,mirror:row.mirror!="",local:base,placed:placed || row.mirror!="" || row.flipX,face:face,
+        origin:row.origin,byPosition:d.text(rule,"facing")=="position",upright:d.text(rule,"mode")!="full",
+        step:if d.has(rule,"snapDegrees") {d.number(d.get(rule,"snapDegrees"))} else {0f64}};
 }

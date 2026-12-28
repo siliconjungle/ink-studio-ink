@@ -190,6 +190,78 @@
       "excerpt": "palette==[r.point(1f64,0f64,0f64),r.point(0f64,1f64,0f64),r.point(0f64,0f64,1f64),r.point(1f64,1f64,1f64)]",
       "overlap": "Both probe dye=x+t at x=0.2, t=0 on the same projected field and compare the ordered palette of red, green, blue and the white inside edge.",
       "residual": "The declaration order and colors are compared here. Separate checks exercise thresholds and authoring errors."
+    },
+    {
+      "id": "tests/projected-effects.test.js:160:1",
+      "title": "a shared field animates projected pattern coordinates and gates a normal finish",
+      "assertion": "assert.deepEqual(SurfaceLook.shade(prepared, { ...sample, time: 1.1 }, [0, 0, 0]).slice(0, 3), [1, 1, 1])",
+      "candidate": "tests/render_effect_highlight.test.ink:test_the_same_stamp_reveals_the_specular_finish_when_the_sun_faces_the_viewer",
+      "excerpt": "color(1.1f64,r.identity().y)==r.point(1f64,1f64,1f64)",
+      "overlap": "At 1.1 s the same 10 by 10 field, radius 5 stamp and UV channels move the green stripe off center. The gate enables the white specular layer on the upward-facing black sample under the overhead light. Both assert white RGB.",
+      "residual": "Only the overhead response after the stamp is paired here. Separate checks cover the stripe before the stamp and the side-lit response."
+    },
+    {
+      "id": "tests/animated-splat-fields.test.js:26:1",
+      "title": "all presets seek independently of playback order and respect emission windows",
+      "assertion": "assert.equal(rowsAt(finite, 2.6).length, 3)",
+      "candidate": "tests/render_splat_fields.test.ink:test_finite_birth_window_includes_the_last_birth_and_expires_its_live_tail",
+      "excerpt": "occupied(2.6f64)==3",
+      "overlap": "Both sample the same emission window from 2 to 2.5 seconds at four births per second with one-second lifetimes. The three particles including the last birth are present at 2.6 seconds.",
+      "residual": "The pair covers that observation. Separate assertions exercise expiry, validation and seek order across presets."
+    },
+    {
+      "id": "tests/animated-splat-fields.test.js:46:1",
+      "title": "a ribbon has authored depth and a wake remembers where each splat was born",
+      "assertion": "assert.deepEqual(moving.map(row => row.slice(0,3)), [[1,.75,1.5],[2,.25,.5]])",
+      "candidate": "tests/render_splat_fields.test.ink:test_the_wake_uses_each_birth_time_for_wind_travel",
+      "excerpt": "path(1.25f64,true)==[r.point(1f64,0.75f64,1.5f64),r.point(2f64,0.25f64,0.5f64)]",
+      "overlap": "Both sample a six-unit path over three seconds at 1.25 seconds, with two births per second, one-second lifetimes, upward speed one and half-strength wind travel of four times particle age. Both compare the two live XYZ positions in slot order.",
+      "residual": "The still-air and ribbon checks are separate from this moving wake assertion."
+    },
+    {
+      "id": "tests/material-controls.test.js:7:1",
+      "title": "material controls are immutable portable descriptors with strict ranges",
+      "assertion": "near(M.f0(1), 0)",
+      "candidate": "tests/render_material_controls.test.ink:test_fresnel_at_normal_incidence_uses_the_authored_index_ratio",
+      "excerpt": "linked.reflectance(1f64)==0f64",
+      "overlap": "Both evaluate normal-incidence dielectric reflectance at index 1 and assert zero.",
+      "residual": "The named comparison covers one index only. Descriptor round trips and invalid controls have separate checks."
+    },
+    {
+      "id": "tests/material-controls.test.js:30:1",
+      "title": "one descriptor maps to stylized layers, palette conductor color and export channels",
+      "assertion": "assert.equal(resolved.model.metallic, 1)",
+      "candidate": "tests/render_material.test.ink:test_conductor_model_exports_mean_roughness_and_metallic_channels",
+      "excerpt": "f.number(model,\"metallic\")==1f64",
+      "overlap": "Both apply a fully metallic descriptor with roughness [0.12,0.64] and transmission 1 to the first ramp slot with authored silk, resolve against palette 0xc0772a and require metallic 1 in the export model.",
+      "residual": "Tint, sheen and repeated application are separate comparisons."
+    },
+    {
+      "id": "tests/material-controls.test.js:48:1",
+      "title": "transmission uses intrinsic slab coverage without enormous extinction coefficients",
+      "assertion": "near(rows[0], 0.04 + 0.96 * 0.3)",
+      "candidate": "tests/render_material.test.ink:test_the_final_thin_slab_frame_has_the_expected_opacity_and_normalized_return",
+      "excerpt": "output.at_or(0,0.0)==0.328000009059906",
+      "overlap": "Both resolve transmission 0.7, IOR 1.5 and thickness 0.0001, then pack the slab and face a normal toward an eye at [0,0,4]. Ink checks the original Float32 opacity for 0.04 + 0.96 * 0.3.",
+      "residual": "The gain sum and intrinsic coverage are checked separately."
+    },
+    {
+      "id": "tests/material-controls.test.js:95:1",
+      "title": "live updates preserve geometry, unrelated profiles and advanced layers and fail atomically",
+      "assertion": "assert.equal(w.materialRevision, 1)",
+      "candidate": "tests/render_material_bindings.test.ink:test_both_sculpted_binding_runs_keep_their_geometry_and_only_the_first_page_is_dirtied",
+      "excerpt": "after.materialRevision==1",
+      "overlap": "Both edit binding 1 on the two 487-carrier surfaces with metalness 0.3 and coating weight 0.8 at roughness 0.09. The first successful update sets the revision to 1.",
+      "residual": "The Ink fixture reproduces the full binding and optical runs and the first sampled geometry row only. Other geometry is zero-filled. Rollback and clearing are separate cases."
+    },
+    {
+      "id": "tests/unified-optical-materials.test.js:34:1",
+      "title": "one optical profile controls attenuation and return in fog and water",
+      "assertion": "assert.throws(() => K.optical.material({ depth: { thickness: 0 } }), /thickness/)",
+      "candidate": "tests/render_material_optics.test.ink:test_negative_absorption_and_zero_depth_are_rejected",
+      "excerpt": "profile==Err(\"Optical thickness must be between 0.0001 and 1024\")",
+      "overlap": "Both reject a material whose optical depth specifies thickness zero and report the offending thickness.",
+      "residual": "The comparison is limited to the invalid slab. It does not establish the later fog or water rendering checks."
     }
   ]
 }

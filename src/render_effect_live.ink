@@ -4,6 +4,9 @@ import "std:json" as j;
 import "pixel_values.ink" as v;
 import "rig.ink" as r;
 import "render_effect_lighting.ink" as light;
+import "render_effect_finish.ink" as shine;
+import "render_effect_gate.ink" as gate;
+import "render_field_mask.ink" as masks;
 import "render_effect_projection.ink" as projection;
 import "render_effect_registry.ink" as reg;
 import "render_effect_surface.ink" as surface;
@@ -14,40 +17,47 @@ import "portlens_stages.ink" as display;
 
 // SurfaceLook.prepare and shade for a world with projected layers. Programs
 // retain their original source order within the material and lit passes.
-enum Mode {Static(light.Layer),Projected(projection.Program),}
-record Layer {mode:Mode,material:Bool,strength:f64,}
-record Material {finish:light.Material,rows:List<Layer>,fields:List<String>,}
+enum Mode {Static(light.Layer),Projected(projection.Program),Highlight(shine.Gloss),}
+record Layer {mode:Mode,material:Bool,strength:f64,mask:Option<masks.Definition>,}
+record Material {finish:light.Material,rows:List<Layer>,fields:List<String>,shape:shine.Shape,}
 record Program {source:light.Prepared,materials:List<Material>,}
 record Output {rgb:r.Point,alpha:f64,ink:f64,palette:List<r.Point>,}
 record Cursor {pixel:Output,index:u32,unlit:Bool,}
 record Capture {
-    rows:List<Layer>,finish:light.Material,incident:surface.Incident,axis:light.Geometry,
+    rows:List<Layer>,finish:light.Material,incident:surface.Incident,face:shine.Face,
     albedo:r.Point,footprint:f64,field:reg.Frame,
 }
 record Question {site:projection.Site,sample:projection.Sample,program:projection.Program,weight:f64,}
 record Step {state:Cursor,pending:Option<Question>,}
 
 fn compile(m:light.Recipe,job:light.Job,c:reg.Registry)->Result<Mode,String> {
-    let keys=job.fields;
+    let keys=job.fields.filter(fn(key)=>key.key!="mask");
+    if v.has(keys,"drive") {return Err("Driven highlights require a supplied shader");}
     let t=v.text(v.get(keys,"type"));
-    if t!="projected" {
-        let standard=light.staticLayer(job,m)?;
-        return Ok(Mode.Static(standard));
+    if shine.supported(t) {
+        let g=shine.prepare(keys,m.palette,m.steps)?;
+        return Ok(Mode.Highlight(g));
     }
-    if v.has(keys,"mask") || v.has(keys,"drive") {
-        return Err("Projected layer masks and drivers need a supplied surface shader");
+    if t!="projected" {
+        let standard=light.staticLayer(light.Job{..job,fields:keys},m)?;
+        return Ok(Mode.Static(standard));
     }
     let p=projection.prepare(keys,m.palette,c)?;
     return Ok(Mode.Projected(p));
+}
+fn entry(m:light.Recipe,job:light.Job,c:reg.Registry)->Result<Layer,String> {
+    let mode=compile(m,job,c)?;
+    let mask=gate.prepare(v.get(job.fields,"mask"),c)?;
+    return Ok(Layer{mode:mode,strength:job.strength,material:job.material,mask:mask});
 }
 fn ordered(m:light.Recipe,c:reg.Registry)->Result<List<Layer>,String> {
     var done:Result<List<Layer>,String>=Ok([]);
     for job in m.jobs {
         done=match done {
             Err(reason)=>Err(reason),
-            Ok(prior)=>match compile(m,job,c) {
+            Ok(prior)=>match entry(m,job,c) {
                 Err(reason)=>Err(reason),
-                Ok(mode)=>Ok(prior.concat([Layer{mode:mode,strength:job.strength,material:job.material}])),
+                Ok(layer)=>Ok(prior.concat([layer])),
             },
         };
     }
@@ -55,13 +65,15 @@ fn ordered(m:light.Recipe,c:reg.Registry)->Result<List<Layer>,String> {
     return Ok(rows.filter(fn(row)=>row.material).concat(rows.filter(fn(row)=>!row.material)));
 }
 fn fieldName(m:Mode)->String {
-    return match m {Mode.Static(q)=>"",Mode.Projected(p)=>p.channels.source,};
+    return match m {Mode.Static(q)=>"",Mode.Projected(p)=>p.channels.source,Mode.Highlight(h)=>"",};
 }
 pub fn material(b:light.Binding,settings:light.Scene,c:reg.Registry)->Result<Material,String> {
     let m=light.recipe(b,settings)?;
     let rows=ordered(m,c)?;
-    let fields=rows.map(fn(row)=>fieldName(row.mode)).filter(fn(name)=>name!="");
-    return Ok(Material{finish:m.surface,rows:rows,fields:fields});
+    let shape=shine.shape(b.surface.settings)?;
+    let guards=rows.map(fn(row)=>row.mask.fold(fn(d)=>d.name,fn(e)=>""));
+    let fields=rows.map(fn(row)=>fieldName(row.mode)).concat(guards).filter(fn(name)=>name!="");
+    return Ok(Material{finish:m.surface,rows:rows,fields:fields,shape:shape});
 }
 pub fn prepare(w:world.World,settings:light.Scene,o:surface.Options,c:reg.Registry)->Result<Program,String> {
     let selector=light.sourcePlan(w,settings,o)?;
@@ -81,17 +93,18 @@ pub fn snapshot(m:Material,s:light.Prepared,h:surface.Incident,c:reg.Registry,fo
     let exposure=reg.capture(c,m.fields,h.time)?;
     let albedo=light.original(h.sample.rgb,s.albedo.at_or(h.index,0));
     let axis=light.orientation(s,h,m.finish);
-    return Ok(Capture{rows:m.rows,finish:m.finish,incident:h,axis:axis,albedo:albedo,footprint:footprint,field:exposure});
+    let face=shine.orient(m.shape,axis,h.local,h.time,footprint);
+    return Ok(Capture{rows:m.rows,finish:m.finish,incident:h,face:face,albedo:albedo,footprint:footprint,field:exposure});
 }
 pub fn capture(p:Program,h:surface.Incident,c:reg.Registry)->Result<Capture,String> {
     if h.slot==0 || h.slot>length(p.materials) {return Err("No projected material at the selected surface");}
-    let blank=Material{finish:light.neutral(),rows:[],fields:[]};
-    return snapshot(p.materials.at_or(h.slot-1,blank),p.source,h,c,0f64);
+    let fallback=Material{finish:light.neutral(),shape:shine.flat(),rows:[],fields:[]};
+    return snapshot(p.materials.at_or(h.slot-1,fallback),p.source,h,c,0f64);
 }
 pub fn start(f:Capture)->Cursor {
     let unlit=foldl(f.rows,false,fn(q)=>fn(on)=>on || q.material);
     let rgb=if unlit {f.albedo} else {f.incident.sample.rgb};
-    let alpha=light.transmission(f.finish.opacity,f.axis);
+    let alpha=light.transmission(f.finish.opacity,f.face.axis);
     let pixel=Output{rgb:rgb,alpha:alpha,ink:0f64,palette:[]};
     return Cursor{index:0,unlit:unlit,pixel:pixel};
 }
@@ -106,13 +119,13 @@ fn color(s:Cursor,q:Question,ink:projection.Pixel)->Cursor {
     let paint=light.Paint{rgb:ink.rgb,blend:q.program.blend};
     let rgb=light.tone(p.rgb,paint,w);
     let alpha=p.alpha*r.mix(1f64,r.sat(ink.coverage),q.weight);
-    let shine=r.max(p.ink,r.sat(q.weight*ink.glint));
+    let glint=r.max(p.ink,r.sat(q.weight*ink.glint));
     let palette=if !s.unlit && w>=0.5f64 {q.program.paint.palette} else {p.palette};
-    return Cursor{..s,index:s.index+1,pixel:Output{rgb:rgb,alpha:alpha,ink:shine,palette:palette}};
+    return Cursor{..s,index:s.index+1,pixel:Output{rgb:rgb,alpha:alpha,ink:glint,palette:palette}};
 }
 fn next(s:Cursor)->Step {return Step{state:s,pending:None};}
 fn staticPaint(f:Capture,s:Cursor,row:light.Layer)->Step {
-    let c=light.layer(s.pixel.rgb,row,f.axis);
+    let c=light.layer(s.pixel.rgb,row,f.face.axis);
     return next(Cursor{..s,index:s.index+1,pixel:Output{..s.pixel,rgb:c}});
 }
 fn ask(f:Capture,s:Cursor,p:projection.Program,w:f64)->Result<Step,String> {
@@ -126,11 +139,19 @@ fn ask(f:Capture,s:Cursor,p:projection.Program,w:f64)->Result<Step,String> {
     let pixel=projection.resolve(p,event,projection.unbound(event))?;
     return Ok(next(color(s,q,pixel)));
 }
+fn highlight(f:Capture,s:Cursor,g:shine.Gloss,w:f64)->Step {
+    let rgb=shine.apply(g,f.face,s.pixel.rgb,w);
+    return next(Cursor{..s,index:s.index+1,pixel:Output{..s.pixel,rgb:rgb}});
+}
 fn dispatch(f:Capture,s:Cursor,row:Layer)->Result<Step,String> {
     let prepared=if row.material {s} else {relight(f,s)};
+    let coverage=gate.weight(row.mask,f.incident,f.field)?;
+    let w=row.strength*coverage;
+    if w==0f64 {return Ok(next(Cursor{..prepared,index:prepared.index+1}));}
     return match row.mode {
-        Mode.Static(standard)=>Ok(staticPaint(f,prepared,standard)),
-        Mode.Projected(p)=>ask(f,prepared,p,row.strength),
+        Mode.Static(standard)=>Ok(staticPaint(f,prepared,light.Layer{..standard,strength:w})),
+        Mode.Projected(p)=>ask(f,prepared,p,w),
+        Mode.Highlight(g)=>Ok(highlight(f,prepared,g,w)),
     };
 }
 fn advance(f:Capture,t:Step,i:u32,row:Layer)->Result<Step,String> {
@@ -159,7 +180,7 @@ pub fn respond(s:Cursor,q:Question,i:projection.Event,answer:Result<projection.P
 pub fn finish(f:Capture,s:Cursor)->Result<Output,String> {
     if s.index!=length(f.rows) {return Err("Projected surface still has unanswered layers");}
     let lit=relight(f,s);
-    let rgb=light.facing(f.finish,lit.pixel.rgb,f.axis,f.incident.sample.view);
+    let rgb=light.facing(f.finish,lit.pixel.rgb,f.face.axis,f.incident.sample.view);
     return Ok(Output{..lit.pixel,rgb:rgb});
 }
 pub fn paint(f:Capture)->Result<Output,String> {

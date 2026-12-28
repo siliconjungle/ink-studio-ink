@@ -572,11 +572,14 @@ pub fn rimEdges(rim:Rim,n:u32)->List<Seam> {
 }
 
 record SweepProfile {shape:String,w:f64,h:f64,fold:f64,cup:f64,round:f64,}
-fn outlineSample(p:SweepProfile,t:f64,slope:f64)->profile.UV {
+pub fn outline(p:SweepProfile,angle:f64)->profile.UV {
+    return outlineSample(p,angle,math.tan(p.fold));
+}
+fn outlineSample(p:SweepProfile,angle:f64,slope:f64)->profile.UV {
     let w=math.max(0.0001f64,p.w);
     let h=math.max(0.0001f64,p.h);
-    let c=math.cos(arc(t));
-    let s=math.sin(arc(t));
+    let c=math.cos(angle);
+    let s=math.sin(angle);
     if p.shape=="round" {
         let u=w*c;
         return profile.UV{x:u,y:h*s+generated.sweepLift(u,slope,p.cup)};
@@ -593,7 +596,7 @@ fn outlineSample(p:SweepProfile,t:f64,slope:f64)->profile.UV {
 }
 pub fn sweptSection(p:r.Point,right:r.Point,up:r.Point,roll:f64,shape:SweepProfile,columns:List<f64>)->List<r.Point> {
     let slope=math.tan(shape.fold);
-    let outline=columns.map(fn(t)=>outlineSample(shape,t,slope));
+    let outline=columns.map(fn(t)=>outlineSample(shape,arc(t),slope));
     return sweepRing(p,right,up,roll,outline);
 }
 

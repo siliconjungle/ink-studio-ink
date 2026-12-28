@@ -271,3 +271,27 @@ fn nestedSupport()->Result<Bool,String> {
 fn test_shared_support_preserves_all_touching_faces_and_excludes_across_fields()->Bool {
     return passed(nestedSupport());
 }
+
+fn modelPorts()->Result<Bool,String> {
+    let src=wheelScene();
+    let plan=rt.modelInterface(src)?;
+    let active=rt.create(src)?;
+    return Ok(plan.ports.inputs.map(fn(q)=>q.path)==["rig/force.hub","fabric/loads","fabric/traffic"] &&
+        plan.ports.inputs.map(fn(q)=>q.initial)==[1f64,0f64,0f64] &&
+        plan.ports.outputs.map(fn(q)=>q.path)==["rig/contacts","rig/deformable-loads"] &&
+        rejected(rt.schedule(active,[rt.input(1,"fabric","traffic",1f64)])) &&
+        rejected(rt.schedule(active,[rt.input(1,"rig","contacts",1f64)])));
+}
+fn test_model_interface_ports_validate_live_input()->Bool {return passed(modelPorts());}
+fn checkedWheel()->Result<rt.Run,String> {
+    let active=rt.create(wheelScene())?;
+    let pushed=rt.schedule(active,[rt.input(1,"rig","force.hub",0.25f64)])?;
+    return rt.step(pushed);
+}
+fn checkedReplay()->Result<Bool,String> {
+    let end=checkedWheel()?;
+    let replayed=rt.replay(rt.recording(end))?;
+    return Ok(rt.checkpointsEqual(rt.checkpoint(end),rt.checkpoint(replayed)) &&
+        !rt.checkpointsEqual(rt.checkpoint(rt.reset(end)),rt.checkpoint(end)));
+}
+fn test_force_command_is_retained_and_replayed_through_the_model_interface()->Bool {return passed(checkedReplay());}

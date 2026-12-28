@@ -207,3 +207,48 @@ fn grouped()->Result<Bool,String> {
         d.text(d.get(changed.current,"environment"),"arrival")=="East" && d.redo(d.undo(changed)).current==changed.current);
 }
 fn test_grouped_edit()->Bool {return grouped().fold(fn(v)=>v,fn(e)=>false);}
+
+// Pinned project loader probe. Start with the loader in author_packs
+// through const P. Add src('story-document') and src('story-inventory')
+// after src('look-inputs') and append p23z-asset-references,
+// p23zz-story-exchange and p24-project-bundles to its kit module list.
+// Then use the archive fixture above from const S through const open.
+// const art=revision=>({format:'ink-studio/asset-pack',version:1,id:'art',title:'Art',revision,environmentImages:[{id:'art/sky',width:1,height:1,pixels:[0,1,2,255]}]});
+// const recipe=file({...pack,assetPacks:['../art.json','update.json']});
+// const mount=last=>open({[entry]:recipe,'art.json':file(art(2)),'rooms/update.json':file(last)}).storyAssetPacks();
+// console.log(mount(art(3)),mount(art(1)));
+// console.log(mount({format:'ink-studio/asset-bundle',version:1,packs:[art(3)]})[0].revision);
+// for(const last of [{...art(2),title:'new'},{...art(2),environmentImages:[]}])try{mount(last)}catch(e){console.log(e.message)}
+fn artwork(rev:String)->j.Json {
+    let image=j.object([str("id","art/sky"),num("width","1"),num("height","1"),
+        d.member("pixels",j.array(["0","1","2","255"].map(fn(byte)=>j.number(byte))))]);
+    return j.object([str("format","ink-studio/asset-pack"),num("version","1"),str("id","art"),str("title","Art"),
+        num("revision",rev),d.member("environmentImages",j.array([image]))]);
+}
+fn mountPack(last:j.Json)->Result<a.Project,String> {
+    let recipe=d.overlay(pack(),[d.member("assetPacks",j.array([j.text("../art.json"),j.text("update.json")]))]);
+    let table=d.overlay(files(),[d.member("rooms/start.json",file(recipe)),d.member("art.json",file(artwork("2"))),d.member("rooms/update.json",file(last))]);
+    return a.open(archive(table));
+}
+fn loaded(project:a.Project,revision:String)->Bool {
+    let reopened=a.open(project.snapshot);
+    let rows=x.storyAssetPacks(project.story);
+    let normalized=d.overlay(artwork(revision),[d.member("families",j.array([])),d.member("replacements",j.object([]))]);
+    let row=rows.at_or(0,j.null());
+    return length(rows)==1 && d.get(row,"revision")==j.number(revision) && d.get(row,"environmentImages")==d.get(normalized,"environmentImages") &&
+        d.get(row,"families")==j.array([]) && d.get(row,"replacements")==j.object([]) &&
+        reopened.fold(fn(next)=>x.storyAssetPacks(next.story)==rows,fn(e)=>false);
+}
+fn test_native_packs()->Bool {
+    let conflict=d.overlay(artwork("2"),[str("title","new")]);
+    let empty=d.overlay(artwork("2"),[d.member("environmentImages",j.array([]))]);
+    return mountPack(artwork("3")).fold(fn(v)=>loaded(v,"3"),fn(e)=>false) &&
+        mountPack(artwork("1")).fold(fn(v)=>loaded(v,"2"),fn(e)=>false) &&
+        mountPack(conflict).fold(fn(v)=>false,fn(e)=>e=="Conflicting content for art revision 2") &&
+        mountPack(empty).fold(fn(v)=>false,fn(e)=>e=="An asset pack needs families, looks, materials, environments or environment images");
+}
+fn test_native_bundle()->Bool {
+    let bundle=j.object([str("format","ink-studio/asset-bundle"),num("version","1"),d.member("packs",j.array([artwork("3")]))]);
+    let project=mountPack(bundle);
+    return project.fold(fn(v)=>loaded(v,"3"),fn(e)=>false);
+}

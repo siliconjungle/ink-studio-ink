@@ -43,7 +43,7 @@ pub fn sample(c:Clip,time:f64)->Result<List<r.Point>,String> {
     return interpolate(c.frames,c.header.fps,time);
 }
 record Review {
-    panel:cloth.Sheet,policy:Policy,header:Header,phase:String,sim:solver.Simulation,
+    spheres:List<solver.Sphere>,panel:cloth.Sheet,policy:Policy,header:Header,phase:String,sim:solver.Simulation,
     frames:List<List<r.Point>>,quiet:f64,maxSpeed:f64,tick:u32,
 }
 record State {phase:String,time:f64,quiet:f64,maxSpeed:f64,frames:u32,}
@@ -52,7 +52,7 @@ pub fn state(q:Review)->State {
     return State{phase:q.phase,time:f64_from_u32(q.tick)/rate,quiet:q.quiet/rate,maxSpeed:q.maxSpeed,frames:length(q.frames)};
 }
 fn idle(panel:cloth.Sheet,policy:Policy,h:Header)->Review {
-    return Review{panel:panel,policy:policy,header:h,phase:"idle",sim:solver.sim(solver.empty(),solver.defaults()),
+    return Review{spheres:[],panel:panel,policy:policy,header:h,phase:"idle",sim:solver.sim(solver.empty(),solver.defaults()),
         frames:[],quiet:0f64,maxSpeed:0f64,tick:0};
 }
 fn budget(p:Policy)->u32 {return g.unsigned(floor(p.maxSeconds*f64_from_u32(p.fps)));}
@@ -99,8 +99,24 @@ fn nextFrame(q:Review,targets:List<r.Point>,d:solver.Drive)->Review {
     let fps=f64_from_u32(q.header.fps);
     let t=f64_from_u32(q.tick+1)/fps;
     if !solver.valid(targets,length(q.sim.net.pins)) {return Review{..q,phase:"failed"};}
-    let sim=solver.step(q.sim,1f64/fps,t,solver.Drive{..d,pins:targets});
+    let sim=solver.step(q.sim,1f64/fps,t,solver.Drive{..d,pins:targets,spheres:q.spheres.concat(d.spheres)});
     return recordFrame(q,sim);
+}
+pub fn startEnvironment(q:Review,pose:List<r.Point>,time:f64,o:solver.Options,spheres:List<solver.Sphere>)->Result<Review,String> {
+    if !foldl(spheres,true,fn(v)=>fn(ok)=>ok && is_finite(v.radius) && v.radius>=0f64 && solver.valid([v.center],1)) {
+        return Err("Invalid cloth collider");
+    }
+    let next=start(q,pose,time,o)?;
+    return Ok(Review{..next,spheres:spheres});
+}
+fn targetFrame(q:Review,before:List<r.Point>,t:f64,pinAt:fn(u32,r.Point,f64)->r.Point)->List<r.Point> {
+    let roles=q.header.regions;
+    return q.sim.net.pins.map(fn(p)=>if roles.at_or(p.index,"")=="pin" {
+        pinAt(p.index,before.at_or(p.index,p.at),t)
+    } else {before.at_or(p.index,p.at)});
+}
+fn until(q:Review,time:f64)->u32 {
+    return g.unsigned(floor(r.min(time,q.policy.maxSeconds)*f64_from_u32(q.header.fps)+1e-8f64));
 }
 pub fn advance(q:Review,time:f64,d:solver.Drive,pinAt:fn(u32,r.Point,f64)->r.Point)->Result<Review,String> {
     if q.phase=="idle" || time<0f64 || !is_finite(time) {return Err("Invalid preview time or state");}
@@ -115,6 +131,22 @@ pub fn advance(q:Review,time:f64,d:solver.Drive,pinAt:fn(u32,r.Point,f64)->r.Poi
             pinAt(p.index,before.at_or(p.index,p.at),t)
         } else {before.at_or(p.index,p.at)});
         run=nextFrame(run,targets,d);
+    }
+    return Ok(run);
+}
+fn elapsed(q:Review)->f64 {return f64_from_u32(q.tick+1)/f64_from_u32(q.header.fps);}
+// Pass a named stepEnvironment driver so the same scene callbacks can be
+// used in live presentation and review without retaining host closures.
+pub fn advanceEnvironment(q:Review,time:f64,pinAt:fn(u32,r.Point,f64)->r.Point,
+    simulate:fn(solver.Simulation,f64,f64,solver.Drive)->solver.Simulation)->Result<Review,String> {
+    if q.phase=="idle" || time<0f64 || !is_finite(time) {return Err("Invalid preview time or state");}
+    let end=until(q,time);
+    var run:Review=q;
+    while run.phase=="running" && run.tick<end limit 3600 {
+        let targets=targetFrame(run,q.frames.at_or(0,[]),elapsed(run),pinAt);
+        let d=solver.Drive{..solver.idle(),pins:targets,spheres:q.spheres};
+        if !solver.valid(targets,length(run.sim.net.pins)) {run=Review{..run,phase:"failed"};}
+        else {run=recordFrame(run,simulate(run.sim,1f64/f64_from_u32(q.header.fps),elapsed(run),d));}
     }
     return Ok(run);
 }

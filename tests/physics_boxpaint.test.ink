@@ -139,3 +139,32 @@ fn captureAgain()->Result<Bool,String> {
 fn test_reopen_capture_in_asset_space_preserves_private_chart_and_parent_address()->Bool {
     return captureAgain().fold(fn(v)=>v,fn(e)=>false);
 }
+
+fn boundCut()->Result<paint.Binding,String> {
+    let a=half("a",-0.5f64);
+    let atlas=split(a,half("b",0.5f64))?;
+    let saved=paint.retain(paint.prune(atlas,[a]),[a],s.defaults())?;
+    let cap=paint.openCaptured(a,saved,[])?;
+    let p=s.plane("repair",r.point(0f64,2f64,0f64),r.point(0f64,0.5f64,0f64),r.point(0f64,0f64,0.5f64));
+    let brush=s.rectangle(s.full());
+    let layers=[s.scalar("opacity",0.25f64,brush),s.scalar("mask:rim",0.75f64,brush),
+        s.scalar("hatch",0.5f64,brush),s.paint("normal",r.point(0.6f64,0f64,0.8f64),brush)];
+    let rest=s.restProjection([s.Plane{..p,stamps:layers}],["rim"],false)?;
+    return Ok(paint.binding(cap,rest,[r.zero(),r.zero()]));
+}
+fn retainedBinding()->Result<Bool,String> {
+    let link=boundCut()?;
+    let n=r.point(1f64,0f64,0f64);
+    let patch=paint.locateCaptured(link,r.point(0f64,2.2f64,0.2f64),n)?;
+    let bare=paint.locateCaptured(link,r.point(0f64,1.8f64,0.2f64),n)?;
+    let base=paint.Material{id:"bark",finish:s.Finish{surfaceId:"",indices:[1],albedo:r.zero(),roughness:0.8f64}};
+    let repaired=paint.applyCaptured(link,patch,s.model(n),base);
+    let grain=paint.applyCaptured(link,bare,s.model(n),base);
+    return Ok(link.rest.hasOpacity && link.rest.hasNormal && link.rest.hasInkControls && link.rest.maskNames==["rim"] &&
+        !patch.captured && repaired.id=="bark" && repaired.appearance.model.opacity==0.25f64 &&
+        s.maskValue(repaired.appearance,"rim",0f64)==0.75f64 && repaired.appearance.model.normal.y>0.59f64 &&
+        bare.captured && bare.fresh && bare.face=="+x" && grain.id=="pine" && grain.appearance.finish.indices==[2,9]);
+}
+fn test_bound_capture_restores_masks_edited_normals_and_fresh_material_after_locate()->Bool {
+    return retainedBinding().fold(fn(ok)=>ok,fn(e)=>false);
+}

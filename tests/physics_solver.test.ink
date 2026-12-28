@@ -257,3 +257,29 @@ fn test_pipeline_resume_keeps_the_tear_without_a_second_callback()->Bool {
         q.motion.positions.at_or(1,r.zero())==r.point(0.8271237015724182f64,0.5440244078636169f64,0.1423657089471817f64) &&
         q.motion.velocities.at_or(2,r.zero()).z==0.0016517291078343987f64;
 }
+
+fn launched()->p.Simulation {
+    let points=[r.zero(),r.point(1f64,0f64,0f64),r.point(0f64,1f64,0f64)];
+    let o=p.Options{..p.defaults(),gravity:r.point(0f64,-1f64,0f64),fixed:true,damp:0f64,substeps:1};
+    let net=p.Net{..p.empty(),points:points.map(fn(x)=>p.point(x,1f64,0.03f64))};
+    return p.step(p.sim(net,o),0.1f64,0.1f64,p.idle());
+}
+fn lateBind()->Result<Bool,String> {
+    let s=launched();
+    let airy=p.drag(s,1,1.5f64)?;
+    let panel=p.attach(airy,[p.pin(0,r.zero())],[p.tie(2,r.zero(),0.01f64)],[p.face(0,1,2,1f64)])?;
+    let d=p.Drive{..p.idle(),pins:[r.point(0f64,0.2f64,0f64)],ties:[r.point(0f64,1f64,0.2f64)]};
+    let after=blown(panel,d);
+    return Ok(panel.motion==s.motion && panel.previous==s.previous &&
+        after.motion.positions.at_or(1,r.zero())==r.point(1f64,-0.028493542224168777f64,0.019355831667780876f64) &&
+        after.motion.positions.at_or(2,r.zero())==r.point(0f64,0.9850038290023804f64,0.10079754889011383f64) &&
+        after.motion.velocities.at_or(0,r.zero())==r.zero() &&
+        after.motion.velocities.at_or(2,r.zero()).z==1.007975459098816f64 &&
+        p.attach(panel,[],[],[p.face(3,1,2,1f64)]).fold(fn(q)=>false,fn(e)=>true));
+}
+fn test_live_drag_pin_tie_and_face_keep_falling_velocity_until_next_step()->Bool {
+    return lateBind().fold(fn(q)=>q,fn(e)=>false);
+}
+fn blown(panel:p.Simulation,d:p.Drive)->p.Simulation {
+    return p.stepWind(panel,0.1f64,0.2f64,d,fn(x,t)=>r.point(0f64,0f64,1f64+t));
+}

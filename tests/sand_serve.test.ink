@@ -85,3 +85,19 @@ fn budget(spec:g.Spec)->Bool {
 fn test_local_budget_never_rewinds_or_schedules()->Bool {
     return setup(false).fold(fn(spec)=>budget(spec),fn(e)=>false);
 }
+
+fn standalone(spec:g.Spec)->Bool {
+    let dig=worker.cast(worker.init(spec,1),"dig",middle(),tools.defaults());
+    let nova=worker.cast(dig,"nova",middle(),tools.defaults());
+    let shown=worker.present(nova);
+    let opened=worker.uncovered(shown);
+    let again=worker.uncovered(opened.state);
+    let events=worker.blasts(again.state);
+    let blast=st.Blast{p:middle(),radius:1.5f64,power:1.600000023841858f64,push:true};
+    return shown.block.rows==[1] && opened.cells==[13] && again.cells==[] && events.events==[blast] &&
+        worker.blasts(events.state).events==[] && worker.uncovered(worker.blasts(shown).state).cells==[13] &&
+        worker.stats(worker.step(events.state))==worker.Stats{steps:1,awake:1,chunks:1,flying:0};
+}
+fn test_standalone_draw_leaves_uncovered_and_blast_reads_independent()->Bool {
+    return setup(true).fold(fn(spec)=>standalone(spec),fn(e)=>false);
+}

@@ -88,3 +88,22 @@ fn test_invalid_section_settings()->Bool {
         s.revolve([raw],r.zero(),duplicate).fold(fn(v)=>false,fn(e)=>true)&&
         s.revolve([raw],r.zero(),override).fold(fn(v)=>false,fn(e)=>true);
 }
+
+// Same original p59a fixture as varied(), with station callbacks supplying
+// w, h and twist instead of fully expanded section rows.
+fn generatedProfile(t:f64)->s.Dimensions {
+    return s.Dimensions{width:0.25f64+0.6f64*t*(1f64-t),height:if t==1f64 {0.24f64} else {0.125f64},
+        twist:if t==1f64 {0f64} else {0.2f64/r.pi()}};
+}
+fn authored()->Result<m.Mesh,String> {
+    let path=m.path([[0f64,0f64,0f64],[0f64,0f64,1f64],[0f64,0f64,2f64]],m.PathOptions{..m.pathOptions(),mode:"linear"})?;
+    let first=s.Override{..s.style(),material:material("a")};
+    let mid=s.Override{..s.style(),material:material("b"),crease:0.3f64};
+    let last=s.Override{..s.style(),width:Some(0.25f64)};
+    let o=s.Options{..options(6,0f64),rows:[first,mid,last],creases:[0,3]};
+    let rows=s.author(path,o,fn(t)=>generatedProfile(t))?;
+    return s.sweep(path,rows);
+}
+fn test_variable_section_callbacks()->Bool {
+    return authored().fold(fn(a)=>same(a,52,2660179817,1661689141,1950678010,148687464,1332852497),fn(e)=>false);
+}

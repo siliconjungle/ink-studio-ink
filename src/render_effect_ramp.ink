@@ -85,3 +85,9 @@ pub fn response(q:Ramp,level:f64)->Response {
     let amount=q.amount.fold(fn(path)=>curves.sample(path,level).r,fn(unit)=>1f64);
     return Response{rgb:r.point(c.r,c.g,c.b),amount:amount};
 }
+// With no amount curve a diffuse ramp supplies the full tint. Highlight
+// layers retain their computed specular, sheen or fiber intensity.
+pub fn shine(q:Ramp,level:f64)->Response {
+    let tint=response(q,level);
+    return if q.amount==None {Response{..tint,amount:level}} else {tint};
+}

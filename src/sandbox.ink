@@ -76,7 +76,7 @@ fn running(s:System)->engine.State {
     return s.sim.fold(fn(value)=>value,fn(unit)=>engine.init(s.spec,s.block.slots));
 }
 fn issue(w:World,s:System,c:Cast)->World {
-    if s.options.worker {return system(w,System{..s,queue:s.queue.concat([c])});}
+    if s.options.worker && s.started {return system(w,System{..s,queue:s.queue.concat([c])});}
     let value=engine.cast(running(s),c.spell,c.p,c.o);
     return system(w,System{..s,sim:Some(value)});
 }
@@ -218,7 +218,7 @@ fn post(w:World,s:System,t:f64)->Update {
     let ticket=if s.busy {w.ticket} else {w.ticket+1};
     let msg=Request{ticket:ticket,slots:s.block.slots,commands:s.queue,
         start:if s.started {None} else {Some(s.spec)},time:if s.busy {None} else {Some(t)}};
-    let next=system(World{..w,ticket:ticket},System{..s,started:true,busy:true,queue:[]});
+    let next=system(World{..w,ticket:ticket},System{..s,started:true,busy:true,queue:[],sim:None});
     return Update{world:next,post:Some(msg),events:[]};
 }
 fn step(w:World,s:System,time:f64)->Update {

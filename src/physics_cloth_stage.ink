@@ -142,3 +142,11 @@ pub fn update(q:Playback,seconds:f64,time:f64,rate:f64,drive:fn(solver.Motion,f6
     if q.panel.sheet.shared || seconds<=0f64 {return publish(q,q.sim,time,rate);}
     return publish(q,solver.advanceN(q.sim,seconds,time,q.sim.options.substeps,drive,fn(b)=>b.positions),time,rate);
 }
+
+// The host supplies its current scene wind on each update. A shared panel
+// still presents the host's solved pose and never advances it a second time.
+pub fn updateScene(q:Playback,seconds:f64,time:f64,rate:f64,
+    simulate:fn(solver.Simulation,f64,f64)->solver.Simulation)->Result<Playback,String> {
+    if q.panel.sheet.shared || seconds<=0f64 {return publish(q,q.sim,time,rate);}
+    return publish(q,simulate(q.sim,seconds,time),time,rate);
+}

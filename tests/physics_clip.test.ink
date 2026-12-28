@@ -1,4 +1,5 @@
 module StudioPhysicsClipTests;
+import "../src/physics_deflate.ink" as transport;
 import "../src/physics_clip.ink" as delta;
 import "../src/physics_review.ink" as review;
 import "../src/physics_cloth.ink" as cloth;
@@ -39,4 +40,65 @@ fn longClip()->Result<Bool,String> {
 }
 fn test_delta_restart_on_frame_31_and_short_final_block()->Bool {
     return longClip().fold(fn(v)=>v,fn(e)=>false);
+}
+
+fn compressed()->Result<Bool,String> {
+    let p=encode(3)?;
+    let input=delta.Compact{format:"ink-cloth-delta-v1",header:p.header,frameCount:3,step:0.001f64,byteLength:84,data:"eJxjYWBgYmBgYGGA0GigwR6VxqKCwZ7hP2M9lGPHwMDIwAAAeIAEiA=="};
+    let expected=delta.open(p)?;
+    let decoded=delta.openCompact(input)?;
+    return Ok(decoded==expected);
+}
+fn test_open_compressed_clip_from_original_runtime()->Bool {return compressed().fold(fn(v)=>v,fn(e)=>false);}
+
+fn dynamicClip()->Result<Bool,String> {
+    let payload=encode(3)?;
+    let input=delta.Compact{format:"ink-cloth-delta-v1",header:payload.header,frameCount:128,step:0.001f64,byteLength:1584,
+        data:"eJzVlLERwCAMA0WOQZgEPAqbwGhsRoq4SQ6UwhQgFypcSP7CHrgAeDz+UU1vX6dKtzyuOzYFnYyttLSQZWIRcECaGs82NptXpts9OTdCWVqklE3BBp3ImVEOOW1I+UzO/HHg53GskpJTRHp1GZ2nxeKowQ1C8Lba"};
+    let clip=delta.openCompact(input)?;
+    let at=review.sample(clip,31f64/30f64)?;
+    let end=review.sample(clip,clip.duration)?;
+    return Ok(at.at_or(2,r.zero()).y==0.375f64 && end.at_or(2,r.zero()).y==0.125f64 &&
+        end.at_or(1,r.zero()).x==32.766998291015625f64);
+}
+fn test_dynamic_huffman_review_survives_four_key_restarts()->Bool {
+    return dynamicClip().fold(fn(v)=>v,fn(e)=>false);
+}
+fn transfer()->Result<Bool,String> {
+    let p=encode(32)?;
+    let original=delta.open(p)?;
+    let compact=delta.packCompact(original,0.001f64)?;
+    let result=delta.openCompact(compact)?;
+    return Ok(result==original && compact.byteLength==432 && string_byte_len(compact.data)<432 &&
+        delta.openCompact(delta.Compact{..compact,byteLength:431}).fold(fn(v)=>false,fn(e)=>true) &&
+        delta.openCompact(delta.Compact{..compact,data:"eJxjYWBgYmBgYGGA0GigwR6VxqKCwZ7hP2M9lGPHwMDIwAAAeIAEiA=="}).fold(fn(v)=>false,fn(e)=>true));
+}
+fn test_pack_compact_shrinks_sparse_clip_and_rejects_wrong_inflated_size()->Bool {
+    return transfer().fold(fn(v)=>v,fn(e)=>false);
+}
+
+// This exact fixed-code zlib stream was opened by phf-cloth-review.open
+// on the pin. Its last free coordinate decoded as 0.0010000000474974513.
+fn portable()->Result<Bool,String> {
+    let p=encode(3)?;
+    let c=delta.open(p)?;
+    let saved=delta.packCompact(c,0.001f64)?;
+    let broken=delta.Compact{..saved,data:"eAFjYWBgYmBgYGFgYGBiwAAN9gxg0GDPgAM0MNgz/GesZwCDBjsGBkYGBgB4gASJ"};
+    return Ok(saved.data=="eAFjYWBgYmBgYGFgYGBiwAAN9gxg0GDPgAM0MNgz/GesZwCDBjsGBkYGBgB4gASI" &&
+        delta.openCompact(broken).fold(fn(v)=>false,fn(e)=>true) &&
+        delta.openCompact(delta.Compact{..saved,data:"eJx==="}).fold(fn(v)=>false,fn(e)=>true));
+}
+fn test_writer_bytes_open_in_original_and_damaged_checksum_is_rejected()->Bool {
+    return portable().fold(fn(v)=>v,fn(e)=>false);
+}
+
+fn storedClip()->Result<Bool,String> {
+    let raw=cloth.index(192).map(fn(i)=>144+rem_or(i,112,0));
+    let data=transport.write(raw);
+    let expanded=transport.read(data,192)?;
+    return Ok(expanded==raw && string_byte_len(data)==272 &&
+        transport.read(string_concat(data,"AAAA"),192).fold(fn(v)=>false,fn(e)=>true));
+}
+fn test_high_entropy_payload_uses_stored_block_and_rejects_trailing_bytes()->Bool {
+    return storedClip().fold(fn(v)=>v,fn(e)=>false);
 }
