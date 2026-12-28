@@ -23,7 +23,15 @@ case "${1:-}" in
     "") ;;
     *) echo 'Usage: scripts/check.sh [--sources]' >&2; exit 2 ;;
 esac
-for file in tests/*.test.ink; do "$ink" test "$file"; done
+for file in tests/*.test.ink; do
+    case "$file" in
+        tests/render_stage_scene.test.ink|tests/render_stage_composition.test.ink|\
+        tests/render_stage_sources.test.ink|tests/render_stage_curves.test.ink|\
+        tests/render_stage_curve_space.test.ink)
+            "$ink" test --deep-tests "$file" ;;
+        *) "$ink" test "$file" ;;
+    esac
+done
 python3 -B scripts/check_pixel_document.py --ink "$ink"
 scratch=$(mktemp -d)
 trap 'rm -r -- "$scratch"' EXIT

@@ -2,6 +2,8 @@ module Studio.RenderStageSceneTests;
 
 import "std:json" as json;
 import "render_scene_fixture.ink" as tones;
+import "render_table_fixture.ink" as tables;
+import "render_baked_fixture.ink" as baked;
 import "render_look_fixture.ink" as f;
 import "../src/render_stage_scene.ink" as scene;
 import "../src/render_stage_settings.ink" as settings;
@@ -118,4 +120,89 @@ fn test_unresolved_stages_and_illegal_selectors_fail_before_upload()->Bool {
     return bad(json.object([frame])) && bad(json.object([frame,p,f.pair("palette",json.object([]))])) &&
         bad(json.object([frame,p,f.pair("order",json.number("1.25"))])) &&
         bad(json.object([frame,p,f.pair("select",f.obj("foliage",json.text("green")))]));
+}
+
+// The same original frame upload as above, with the 2x2x2 table in
+// render_table_fixture. An authored table transfer runs before the
+// renderer computes its own quantized 25x25x25 presentation texture.
+fn lutStep(lut:json.Json,extra:List<json.Member>)->json.Json {
+    return json.object([tables.key("type","lut"),f.pair("lut",lut)].concat(extra));
+}
+fn matched(steps:List<json.Json>,want:c.RGB,words:List<u32>)->Bool {
+    let stage=tones.stack("Cloud table",steps);
+    let source=base(json.array([stage]));
+    return source.fold(fn(s)=>traced(s,want) && pixels(s)==words,fn(e)=>false);
+}
+fn exposure()->json.Json {
+    return json.object([tables.key("type","exposure"),f.pair("stops",f.number("0.75")),
+        f.pair("color",tables.wide()),f.pair("amount",f.number("0.6"))]);
+}
+fn saturation()->json.Json {
+    return json.object([tables.key("type","saturation"),f.pair("factor",f.number("0.65")),f.pair("color",tables.linear())]);
+}
+fn test_a_tetrahedral_lut_is_applied_before_uploading_the_frame_lattice()->Bool {
+    let want=c.rgb(0.2515f64,0.546f64,0.5405f64);
+    return matched([lutStep(tables.document([]),[])],want,
+        [0xff0a2000,0xff4b76a4,0xff8c8e7a,0xfff58003,0xff33ff33,0xff1a40cc]);
+}
+fn test_a_trilinear_lut_changes_the_inner_texels_but_keeps_the_same_corners()->Bool {
+    let want=c.rgb(0.25090000000000007f64,0.6003600000000001f64,0.56764f64);
+    return matched([lutStep(tables.document([tables.key("interpolation","trilinear")]),[])],want,
+        [0xff0a2000,0xff4c7da4,0xff8e9a78,0xfff58003,0xff33ff33,0xff1a40cc]);
+}
+fn test_the_table_can_transform_linear_light_before_the_final_display_transfer()->Bool {
+    let want=c.rgb(0.2763981797657945f64,0.60384588235182f64,0.5927191837211825f64);
+    return matched([lutStep(tables.document([f.pair("color",tables.linear())]),[])],want,
+        [0xff386300,0xff6190ae,0xff979f7b,0xfffabc19,0xff7cff7c,0xff5989e7]);
+}
+fn test_display_p3_and_custom_domains_apply_to_the_entire_frame()->Bool {
+    let want=c.rgb(0.03069759525736263f64,0.3493260110579097f64,0.3335347121028951f64);
+    return matched([lutStep(tables.wideTable(),[])],want,
+        [0xff1c3109,0xff2c506b,0xff565f38,0xffd67b00,0xff21dc00,0xff2042ae]);
+}
+fn test_a_step_contract_supersedes_the_table_contract_but_retains_its_domain()->Bool {
+    let want=c.rgb(0.5508987373693779f64,0.4814072622316617f64,0.5222629363412994f64);
+    return matched([lutStep(tables.wideTable(),[f.pair("color",tables.linear())])],want,
+        [0xff426e7c,0xff558bce,0xff8987a8,0xfff3ac85,0xff5cb586,0xff5989e7]);
+}
+fn test_arithmetic_steps_use_normalized_local_color_then_blend_in_working_srgb()->Bool {
+    let want=c.rgb(0.21284743100144915f64,0.3485140425809758f64,0.4949127042923905f64);
+    return matched([exposure(),saturation()],want,
+        [0xff000000,0xff5877bb,0xff867567,0xffff5b5b,0xff9dff8c,0xff7572ff]);
+}
+fn test_lookup_headers_color_contracts_and_scene_remap_rejection_are_preserved()->Bool {
+    let indexed=json.object([tables.key("type","paletteRemap"),f.pair("remap",json.object([]))]);
+    let invalid=lutStep(tables.document([tables.key("domainPolicy","repeat")]),[]);
+    let contract=lutStep(tables.document([]),[f.pair("color",f.obj("output",json.text("rgb")))]);
+    let swatches=json.object([tables.key("type","swatchReplace"),f.pair("replacements",json.object([])),
+        f.pair("color",tables.linear())]);
+    return bad(tones.stack("Indexed",[indexed])) && bad(tones.stack("Invalid",[invalid])) &&
+        bad(tones.stack("Contract",[contract])) && bad(tones.stack("Swatches",[swatches]));
+}
+fn test_display_pixels_for_ramp_stops_mix_extended_triples_with_display_rgb_in_the_declared_output()->Bool {
+    let want=c.rgb(-0.03430311632146088f64,0.4451967119283587f64,0.6044951194992525f64);
+    return matched([tables.curve(tables.ramp(),[])],want,
+        [0xff663b26,0xffcaa300,0xffc09900,0xff754a21,0xff455b9a,0xffa98100]);
+}
+fn test_display_pixels_for_a_missing_channel_passes_through_both_primaries_before_leaving_the_contract()->Bool {
+    let want=c.rgb(-0.18058183600670372f64,0.4525513886869363f64,0.6008299376372835f64);
+    return matched([tables.curve(tables.redOnly(),[])],want,
+        [0xff00000d,0xff448463,0xff9a8a00,0xffff000d,0xff0aff00,0xff1522c0]);
+}
+fn test_display_pixels_for_scalar_handles_and_values_can_extend_beyond_the_working_space()->Bool {
+    let want=c.rgb(0.2f64,0.45f64,0.7741793785177595f64);
+    return matched([tables.curve(tables.bezier(),[])],want,
+        [0xff050000,0xff5480c0,0xffc58877,0xffff0000,0xff05ff00,0xff0500ff]);
+}
+fn test_display_pixels_for_a_step_can_replace_the_input_and_output_contract_of_its_curve()->Bool {
+    let want=c.rgb(0.5052679748302644f64,0.45f64,0.6f64);
+    return matched([tables.curve(tables.redOnly(),[f.pair("color",tables.linear())])],want,
+        [0xff000078,0xff4080d9,0xff9988a2,0xffff0078,0xff00ff78,0xff0000f3]);
+}
+fn test_baked_upload_recovers_the_nested_editable_transform_outside_either_table()->Bool {
+    let entry=json.object([tables.key("stage","frame"),f.pair("stack",baked.nested())]);
+    let source=base(json.array([entry]));
+    let want=c.rgb(0.18794888888888892f64,0.5158224444444444f64,0.599952f64);
+    return source.fold(fn(s)=>traced(s,want) &&
+        pixels(s)==[0xff000000,0xff2871c4,0xffa09976,0xffff0000,0xff00ff00,0xff0000ff],fn(e)=>false);
 }

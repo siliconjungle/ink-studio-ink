@@ -1,6 +1,7 @@
 module Studio.PixelLook;
 import "render_color_stages.ink" as c;
 import "render_stage_curves.ink" as authored;
+import "render_stage_space.ink" as space;
 import "portcolor_noise.ink" as noise;
 import "portpixel_look.ink" as pixel;
 import "portpixel_grade.ink" as quant;
@@ -69,19 +70,29 @@ fn gradePalette(colors:List<c.RGB>)->List<u32> {return colors.map(fn(v)=>quant.p
 
 // Prepared display-space transfers. Cube storage follows .cube red-fastest
 // order, distinct from the renderer's tiled lit lookup.
-record Cube {size:u32,lo:c.RGB,hi:c.RGB,data:List<c.RGB>,trilinear:Bool,}
+record Cube {size:u32,lo:c.RGB,hi:c.RGB,data:List<c.RGB>,trilinear:Bool,policy:String,}
 fn noCube()->Cube {
-    return Cube{size:0,lo:swatch(0),hi:swatch(16777215),data:[],trilinear:false};
+    return Cube{size:0,lo:swatch(0),hi:swatch(16777215),data:[],trilinear:false,policy:"clamp"};
 }
 fn triple(v:List<f64>)->c.RGB {return c.rgb(v.at_or(0,0f64),v.at_or(1,0f64),v.at_or(2,0f64));}
-fn cubeCoord(v:f64,lo:f64,hi:f64,size:u32)->f64 {
-    return core.axis(core.bound(v,lo,hi),lo,hi-lo,f64_from_u32(size-1));
+fn cubeCoord(v:f64,lo:f64,hi:f64,l:Cube)->f64 {
+    let extent=f64_from_u32(l.size-1);
+    if l.policy!="extrapolate" {
+        if v<=lo {return 0f64;}
+        if v>=hi {return extent;}
+    }
+    return core.axis(v,lo,hi-lo,extent);
 }
 fn offset(cell:List<f64>,i:u32)->u32 {return n.uint32(cell.at_or(i,0f64)/3f64);}
 fn lookup(l:Cube,v:c.RGB)->c.RGB {
     if l.size<2 {return v;}
-    let cell=core.lattice(cubeCoord(v.r,l.lo.r,l.hi.r,l.size),cubeCoord(v.g,l.lo.g,l.hi.g,l.size),
-        cubeCoord(v.b,l.lo.b,l.hi.b,l.size),f64_from_u32(l.size),l.trilinear);
+    if !space.finite(v) || (l.policy=="error" && space.outside(v,l.lo,l.hi)) {return space.invalid();}
+    let q=c.rgb(cubeCoord(v.r,l.lo.r,l.hi.r,l),cubeCoord(v.g,l.lo.g,l.hi.g,l),cubeCoord(v.b,l.lo.b,l.hi.b,l));
+    if !space.finite(q) {return space.invalid();}
+    return interpolate(l,q);
+}
+fn interpolate(l:Cube,q:c.RGB)->c.RGB {
+    let cell=core.lattice(q.r,q.g,q.b,f64_from_u32(l.size),l.trilinear);
     let x=cell.at_or(1,0f64);
     let y=cell.at_or(2,0f64);
     let z=cell.at_or(3,0f64);
@@ -111,14 +122,18 @@ record Curves {ramp:List<c.Stop>,channels:List<c.Stop>,}
 // factor holds saturation, contrast, exposure stops, hue degrees, or
 // the chroma limit. Channel mixers and chroma corrections use matrix rows.
 record Replacement {from:u32,to:u32,}
-record Step {matrix:List<c.RGB>,offset:c.RGB,replacements:List<Replacement>,kind:String,amount:f64,factor:f64,pivot:f64,curves:Curves,paths:List<authored.Path>,lut:Cube,remap:Remap,}
+// For a baked stack only the leading lookup steps carry a fallback.
+// The next plan starts at the immediately following step. If preparing
+// that plan failed, only an out-of-domain sample needs the error.
+record Fallback {strength:f64,error:String,}
+record Step {matrix:List<c.RGB>,offset:c.RGB,replacements:List<Replacement>,kind:String,amount:f64,factor:f64,pivot:f64,curves:Curves,paths:List<authored.Path>,lut:Cube,remap:Remap,color:Option<space.Contract>,fallback:Option<Fallback>,}
 record Plan {transfer:Curves,lut:Cube,steps:List<Step>,strength:f64,remap:Remap,}
 fn empty()->Plan {
     return Plan{transfer:Curves{ramp:[],channels:[]},lut:noCube(),steps:[],strength:1f64,remap:Remap{rules:[],protect:[]}};
 }
 fn step(kind:String,factor:f64)->Step {
     let p=empty();
-    return Step{matrix:[],offset:swatch(0),replacements:[],kind:kind,factor:factor,pivot:0.5f64,amount:1f64,curves:p.transfer,paths:[],lut:p.lut,remap:p.remap};
+    return Step{matrix:[],offset:swatch(0),replacements:[],kind:kind,factor:factor,pivot:0.5f64,amount:1f64,curves:p.transfer,paths:[],lut:p.lut,remap:p.remap,color:None,fallback:None};
 }
 fn clamp(v:c.RGB)->c.RGB {return c.rgb(c.clip(v.r),c.clip(v.g),c.clip(v.b));}
 fn rounded(v:c.RGB)->c.RGB {return c.rgb(m.fround(v.r),m.fround(v.g),m.fround(v.b));}
@@ -158,7 +173,7 @@ fn replace(v:c.RGB,pairs:List<Replacement>)->c.RGB {
     for pair in pairs {if pair.from==word {result=swatch(pair.to);}}
     return result;
 }
-fn operation(s:Step,v:c.RGB,i:u32)->c.RGB {
+fn rawStep(s:Step,v:c.RGB,i:u32)->c.RGB {
     if s.kind=="exposure" {return c.stretch(v,0f64,core.exposure(s.factor));}
     if s.kind=="hue" {
         let shift=core.shift(s.factor);
@@ -175,18 +190,50 @@ fn operation(s:Step,v:c.RGB,i:u32)->c.RGB {
     if s.kind=="lut" {return lookup(s.lut,v);}
     return remapped(s.remap,v,i);
 }
+fn contractStep(s:Step,v:c.RGB,i:u32,profile:space.Contract)->c.RGB {
+    let unit=s.kind!="lut" && s.kind!="curves";
+    let input=space.enter(profile.input,v,unit);
+    if !space.finite(input) {return space.invalid();}
+    let value=if s.kind=="curves" {authored.declared(s.paths,input,profile)} else {rawStep(s,input,i)};
+    return space.leave(profile.output,value,unit);
+}
+fn operation(s:Step,v:c.RGB,i:u32)->c.RGB {
+    return match s.color {
+        Some(profile)=>contractStep(s,v,i,profile),
+        None=>rawStep(s,v,i),
+    };
+}
 // ColorStack.sample works in binary64. Only palette output passes through
 // Float32 before clipping. A frame LUT goes directly to the RGBA8 quantizer.
+fn includes(l:Cube,v:c.RGB)->Bool {
+    return v.r>=l.lo.r && v.r<=l.hi.r && v.g>=l.lo.g && v.g<=l.hi.g && v.b>=l.lo.b && v.b<=l.hi.b;
+}
 fn stackSample(steps:List<Step>,start:c.RGB,i:u32,strength:f64)->c.RGB {
     if strength==0f64 {return start;}
     var out:c.RGB=start;
+    var gain:f64=strength;
+    var active:Bool=true;
     for s in steps {
-        if s.amount!=0f64 {
-            let changed=operation(s,out,i);
-            out=if s.amount==1f64 {changed} else {c.blend(out,changed,s.amount)};
+        if active && s.amount!=0f64 {
+            if s.fallback!=None && !includes(s.lut,start) {
+                let next=s.fallback.fold(fn(a)=>a,fn(unit)=>Fallback{strength:1f64,error:""});
+                gain=gain*next.strength;
+                active=next.error=="" && gain!=0f64;
+                if next.error!="" {out=space.invalid();}
+            } else {
+                let changed=operation(s,out,i);
+                out=if s.amount==1f64 {changed} else {c.blend(out,changed,s.amount)};
+                active=s.fallback==None && space.finite(out);
+            }
         }
     }
-    return if strength==1f64 {out} else {c.blend(start,out,strength)};
+    return if gain==1f64 {out} else {c.blend(start,out,gain)};
+}
+pub fn checkedStack(steps:List<Step>,v:c.RGB,i:u32,strength:f64)->Result<c.RGB,String> {
+    if !core.unit(strength) || !space.finite(v) {return Err("Invalid stack amount or input color");}
+    let value=stackSample(steps,v,i,strength);
+    if !space.finite(value) {return Err("Color stack failed during transfer or source lookup");}
+    return Ok(value);
 }
 // Unmasked, non-indexed display stack. Every run of 25 samples spans
 // red at a single green/blue position in the packed stage lookup.
@@ -211,10 +258,16 @@ fn sample(p:Plan,base:c.RGB,v:c.RGB,i:u32,shaped:Bool)->c.RGB {
 }
 fn cubeValid(l:Cube)->Bool {
     return l.size==0 || (l.size>=2 && l.size<=256 && length(l.data)==l.size*l.size*l.size &&
-        l.hi.r>l.lo.r && l.hi.g>l.lo.g && l.hi.b>l.lo.b);
+        core.increasing(l.lo.r,l.hi.r) && core.increasing(l.lo.g,l.hi.g) && core.increasing(l.lo.b,l.hi.b) &&
+        (l.policy=="clamp" || l.policy=="error" || l.policy=="extrapolate"));
 }
 fn validStep(s:Step)->Bool {
     if !core.unit(s.amount) || !is_finite(s.factor) {return false;}
+    if !s.fallback.fold(fn(f)=>s.kind=="lut" && s.amount==1f64 && core.unit(f.strength),fn(unit)=>true) {return false;}
+    if s.color!=None {
+        if s.kind=="swatchReplace" || s.kind=="oklabChroma" || s.kind=="paletteRemap" {return false;}
+        if !s.color.fold(fn(p)=>space.valid(p.input) && space.valid(p.output),fn(unit)=>true) {return false;}
+    }
     if s.kind=="channelMix" {return length(s.matrix)==3;}
     if s.kind=="oklabChroma" {return length(s.matrix)==2 && s.factor>0f64 && s.factor<=0.5f64;}
     if s.kind=="exposure" {return is_finite(core.exposure(s.factor));}

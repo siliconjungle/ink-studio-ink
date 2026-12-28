@@ -138,7 +138,7 @@ fn material(b:look.Book,rules:List<Rule>,s:c.Source,answers:List<Answer>)->c.RGB
             changed=look.paint(b,a.stack.id,strength,changed);
         }
     }
-    if !referenced {return changed;}
+    if !referenced || !c.finite(changed) {return changed;}
     if changed==base {return s.color;}
     return rgb(stages.repaint(triple(s.color),triple(base),triple(changed)));
 }

@@ -11,6 +11,7 @@ record Address {x:u32,y:u32,}
 record Lookup {layer:u32,u0:f64,u1:f64,v:f64,blend:f64,}
 
 fn rgb(r:f64,g:f64,b:f64)->RGB {return RGB{r:r,g:g,b:b};}
+fn finite(value:RGB)->Bool {return is_finite(value.r) && is_finite(value.g) && is_finite(value.b);}
 fn clip(c:f64)->f64 {return choose(c<0f64,0f64,choose(c>1f64,1f64,c));}
 fn channel(word:u32)->f64 {return f64_div(f64_from_u32(word&255),255f64);}
 fn unpack(word:u32)->RGB {
@@ -251,9 +252,11 @@ pub fn prepareSurfaces(points:List<Surface>,capacity:u32,maximum:u32,reflection:
     var layers:Layers=Layers{trie:trie,slots:Map.empty(),groups:Buffer.empty(),count:0,slot:0};
     var rows:Buffer<u32>=buffer_fill(height*2048,0);
     var used:Bool=false;
+    var valid:Bool=true;
     var index:u32=0;
     for point in points {
         let c=if point.painted {materialDelta(point.packed,point.paint)} else {rgb(0f64,0f64,0f64)};
+        valid=valid && finite(c);
         layers=register(layers,point.shade);
         used=used || c.r!=0f64 || c.g!=0f64 || c.b!=0f64 || layers.slot!=0;
         rows=rows.set(index,surfaceWord(c.r));
@@ -262,6 +265,7 @@ pub fn prepareSurfaces(points:List<Surface>,capacity:u32,maximum:u32,reflection:
         rows=rows.set(index+3,surfaceWord(f64_from_u32(layers.slot)));
         index=index+4;
     }
+    if !valid {return Err("Material color outside the declared range or table domain");}
     return finish(layers,rows.freeze(),height,used,maximum,reflection);
 }
 
@@ -583,6 +587,24 @@ fn optics(u:Upload,transform:fn(RGB)->RGB)->Pool {
     if !p.wet {return p;}
     return Pool{..p,tint:transform(p.tint),deepTint:transform(p.deepTint),surface:transform(p.surface)};
 }
+fn committed(s:Stages,u:Upload,p:Pool,plan:Plan,frame:Frames,palettes:List<Palette>,blackSamples:List<RGB>)->Result<Stages,String> {
+    if p.wet && (!finite(p.tint) || !finite(p.deepTint) || !finite(p.surface)) {
+        return Err("Water color outside its declared range");
+    }
+    if length(palettes.filter(fn(v)=> !validPalette(v)))>0 {return Err("Invalid stage palette");}
+    var allBlack:Bool=true;
+    var validBlack:Bool=true;
+    for response in blackSamples {
+        if allBlack {
+            validBlack=finite(response);
+            allBlack=response==black();
+        }
+    }
+    if !validBlack {return Err("Frame black outside the declared range or table domain");}
+    let stable=allBlack && length(palettes.filter(fn(v)=>quantizeStage(v,black(),0,0,false)!=black()))==0;
+    return Ok(Stages{..s,active:u.planned && u.stage!="off",post:length(frame.layers)>0 || length(palettes)>0,
+        blackStable:stable,surfaces:plan,frame:frame,palettes:palettes,pool:p});
+}
 pub fn upload(s:Stages,u:Upload,sample:fn(u32,RGB)->RGB,transform:fn(RGB)->RGB)->Result<Stages,String> {
     if s.released {return Err("Color stages disposed");}
     let p=optics(u,transform);
@@ -590,11 +612,8 @@ pub fn upload(s:Stages,u:Upload,sample:fn(u32,RGB)->RGB,transform:fn(RGB)->RGB)-
     let frame=uploadFrame(u);
     let palettes=policies(u);
     if length(frame.rules)>64 || length(palettes)>64 {return Err("Expected up to 64 render stage rules");}
-    if length(palettes.filter(fn(v)=> !validPalette(v)))>0 {return Err("Invalid stage palette");}
-    let stable=length(frame.rules.filter(fn(v)=>sample(v.stack.id,black())!=black()))==0 &&
-        length(palettes.filter(fn(v)=>quantizeStage(v,black(),0,0,false)!=black()))==0;
-    return Ok(Stages{..s,active:u.planned && u.stage!="off",post:length(frame.layers)>0 || length(palettes)>0,
-        blackStable:stable,surfaces:plan,frame:frame,palettes:palettes,pool:p});
+    let responses=frame.rules.map(fn(rule)=>sample(rule.stack.id,black()));
+    return committed(s,u,p,plan,frame,palettes,responses);
 }
 pub fn bindSurface(s:Stages,on:Bool,index:u32)->Row {
     return rowAt(s.surfaces.rows,index,on && s.surfaces.used);
@@ -645,6 +664,7 @@ pub fn lookupTexel(group:List<Active>,index:u32,continuous:Bool,sample:fn(u32,RG
     return stored(evaluate(group,index,sample),continuous);
 }
 fn stored(c:RGB,continuous:Bool)->RGB {
+    if !finite(c) {return c;}
     if continuous {return rgb(half(c.r),half(c.g),half(c.b));}
     return unpack(litWord(c));
 }
@@ -803,9 +823,16 @@ pub fn tablePage(job:LookupTable,first:u32,count:u32,sample:fn(u32,RGB)->RGB)->S
     var i:u32=0;
     while i<n limit 15625 {
         let c=evaluate(job.rules,lo+i,sample);
-        if job.continuous {out=out.push(surfaceWord(c.r)).push(surfaceWord(c.g)).push(surfaceWord(c.b));}
-        else {out=out.push(litWord(c));}
-        i=i+1;
+        if finite(c) {
+            if job.continuous {out=out.push(surfaceWord(c.r)).push(surfaceWord(c.g)).push(surfaceWord(c.b));}
+            else {out=out.push(litWord(c));}
+            i=i+1;
+        } else {
+            // Discard the whole page on an invalid lookup. The checked
+            // display path reports the failure before installing any row.
+            out=Buffer.empty();
+            i=n;
+        }
     }
     return StagePage{offset:job.offset+lo*choose(job.continuous,3,1),words:out.freeze()};
 }

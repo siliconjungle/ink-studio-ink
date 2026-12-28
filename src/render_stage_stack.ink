@@ -33,6 +33,7 @@ fn complete(s:c.Stages,n:u32)->Bool {
     return surface && foldl(s.frame.rules,true,fn(rule)=>fn(ok)=>ok && ruleOk(rule.stack,n));
 }
 fn sample(b:Book,i:u32,v:c.RGB)->c.RGB {
+    if !c.finite(v) {return v;}
     if length(b.palettes)>0 {
         let policy=b.palettes.at_or(i,None);
         if policy!=None {return policy.fold(fn(p)=>c.quantizeStage(p,v,0,0,false),fn(unit)=>v);}
@@ -108,13 +109,32 @@ pub fn previewLit(s:Source,slot:u32,input:c.RGB)->c.RGB {
 pub fn page(b:Book,t:c.LookupTable,first:u32,count:u32)->c.StagePage {
     return c.tablePage(t,first,count,fn(i,v)=>sample(b,i,v));
 }
-fn layers(b:Book,jobs:List<c.LookupTable>)->List<c.StagePage> {
-    return jobs.map(fn(job)=>page(b,job,0,15625));
+pub fn checkedPage(b:Book,t:c.LookupTable,first:u32,count:u32)->Result<c.StagePage,String> {
+    let output=page(b,t,first,count);
+    if first<15625 && count>0 && length(output.words)==0 {
+        return Err("Lookup color outside its declared range or table domain");
+    }
+    return Ok(output);
+}
+fn layers(b:Book,jobs:List<c.LookupTable>)->Result<List<c.StagePage>,String> {
+    var output:Buffer<c.StagePage>=Buffer.empty();
+    var problem:String="";
+    for job in jobs {
+        if problem=="" {
+            let row=checkedPage(b,job,0,15625);
+            output=match row {Ok(value)=>output.push(value),Err(e)=>output,};
+            problem=match row {Ok(value)=>"",Err(e)=>e,};
+        }
+    }
+    if problem!="" {return Err(problem);}
+    return Ok(output.freeze());
 }
 pub fn bake(s:Source)->Result<Display,String> {
     let stream=c.stream(s.stages)?;
-    let post=frames.checked(s.stages,stream,layers(s.book,stream.frame))?;
-    return Ok(Display{post:post,lit:layers(s.book,stream.lit)});
+    let litPages=layers(s.book,stream.lit)?;
+    let framePages=layers(s.book,stream.frame)?;
+    let post=frames.checked(s.stages,stream,framePages)?;
+    return Ok(Display{post:post,lit:litPages});
 }
 pub fn lit(s:Display,slot:u32,input:c.RGB)->c.RGB {
     if slot==0 || slot>length(s.lit) {return input;}

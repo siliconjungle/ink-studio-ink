@@ -2,6 +2,7 @@ module Studio.RenderStageCurves;
 
 import "portcolor_core.ink" as core;
 import "render_color_stages.ink" as c;
+import "render_stage_space.ink" as space;
 
 // color-curves.js sampler. Lane zero maps luminance through a color
 // ramp. The following RGB lanes use their own knots and scalar handles.
@@ -72,13 +73,28 @@ fn sample(p:Path,input:f64)->c.RGB {
     if x>=p.last.x {return p.last.value;}
     return interpolate(edgeAt(p,x),x,p.lane!=0);
 }
-pub fn transfer(paths:List<Path>,input:c.RGB)->c.RGB {
-    var out:c.RGB=c.rgb(c.clip(input.r),c.clip(input.g),c.clip(input.b));
+fn channels(paths:List<Path>,input:c.RGB,base:c.RGB,readInput:Bool)->c.RGB {
+    var out:c.RGB=base;
     for p in paths {
         if p.lane==0 {out=sample(p,c.luma(input));}
-        if p.lane==1 {out=c.rgb(sample(p,out.r).r,out.g,out.b);}
-        if p.lane==2 {out=c.rgb(out.r,sample(p,out.g).r,out.b);}
-        if p.lane==3 {out=c.rgb(out.r,out.g,sample(p,out.b).r);}
+        let source=if readInput {input} else {out};
+        if p.lane==1 {out=c.rgb(sample(p,source.r).r,out.g,out.b);}
+        if p.lane==2 {out=c.rgb(out.r,sample(p,source.g).r,out.b);}
+        if p.lane==3 {out=c.rgb(out.r,out.g,sample(p,source.b).r);}
     }
     return out;
+}
+pub fn transfer(paths:List<Path>,input:c.RGB)->c.RGB {
+    let base=c.rgb(c.clip(input.r),c.clip(input.g),c.clip(input.b));
+    return channels(paths,input,base,false);
+}
+// color-curves.js prepare. In an explicit contract, scalar curves read
+// their own input channels unless a luminance ramp supplies all three.
+// Unspecified channels pass through to the declared output primaries.
+pub fn declared(paths:List<Path>,input:c.RGB,profile:space.Contract)->c.RGB {
+    let ribbon=foldl(paths,false,fn(p)=>fn(found)=>found || p.lane==0);
+    if ribbon {return channels(paths,input,input,false);}
+    let output=space.Profile{..profile.output,policy:"preserve"};
+    let base=space.transform(profile.input,output,input);
+    return channels(paths,input,base,true);
 }
