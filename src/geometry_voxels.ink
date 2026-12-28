@@ -8,6 +8,18 @@ import "js_number.ink" as number;
 record Layer {rows:List<List<u32>>,copies:u32,}
 record Size {nx:u32,ny:u32,nz:u32,}
 record Grid {size:Size,values:List<u32>,error:u32,}
+// JS trims the end of each authored row before mirroring. Leading
+// whitespace still moves the first occupied cell.
+fn whitespace(c:u32)->Bool {
+    return (c>=9&&c<=13)||c==32||c==160||c==5760||(c>=8192&&c<=8202)||
+        c==8232||c==8233||c==8239||c==8287||c==12288||c==65279;
+}
+fn widthOf(row:List<u32>)->u32 {
+    var n:u32=0;
+    var i:u32=0;
+    for c in row {i=i+1;if !whitespace(c) {n=i;}}
+    return n;
+}
 fn lengthOf(n:u32,mirror:u32)->u32 {
     if mirror==0||n==0 {return n;}
     return if mirror==1 {n*2} else {n*2-1};
@@ -21,7 +33,7 @@ fn extent(layers:List<Layer>,front:Bool,mirror:u32)->Size {
             depth=depth+layer.copies;
             if length(layer.rows)>height {height=length(layer.rows);}
             for row in layer.rows {
-                let n=lengthOf(length(row),mirror);
+                let n=lengthOf(widthOf(row),mirror);
                 if n>width {width=n;}
             }
         }
@@ -38,11 +50,12 @@ fn letters(keys:List<u32>,s:Size)->Parse {
     return Parse{values:buffer_fill(total(s),0),keys:table,error:0};
 }
 fn fill(row:List<u32>,mirror:u32,s:Size,y:u32,z:u32,prior:Parse)->Parse {
-    let size=lengthOf(length(row),mirror);
+    let width=widthOf(row);
+    let size=lengthOf(width,mirror);
     var values:Buffer<u32>=prior.values;
     var error:u32=prior.error;
     for x in p.indices(size) {
-        let i=if x<length(row) {x} else {size-1-x};
+        let i=if x<width {x} else {size-1-x};
         let code=row.at_or(i,32);
         if error==0&&code!=32&&code!=46 {
             let key=prior.keys.get_or(code,0);
@@ -83,6 +96,12 @@ record Body {model:Model,grid:List<u32>,}
 pub fn dimensions(s:Size,c:r.Point)->r.Point {
     return r.point(f64_from_u32(s.nx)*c.x,f64_from_u32(s.ny)*c.y,f64_from_u32(s.nz)*c.z);
 }
+// Parse errors use the offending code unit plus one, just as in Grid.
+pub fn size(grid:Grid,cell:Option<r.Point>,override:Option<r.Point>)->Result<r.Point,u32> {
+    if grid.error!=0 {return Err(grid.error);}
+    let base=cell.fold(fn(c)=>c,fn(u)=>r.point(0.1f64,0.1f64,0.1f64));
+    return Ok(dimensions(grid.size,override.fold(fn(c)=>c,fn(u)=>base)));
+}
 pub fn place(s:Size,o:Options)->Placement {
     let cell=o.cell;
     let cm=math.min(cell.x,math.min(cell.y,cell.z));
@@ -112,7 +131,7 @@ fn address(s:Size,x:f64,y:f64,z:f64)->u32 {
     return index(s,m.unsigned(x),m.unsigned(y),m.unsigned(z));
 }
 fn bell(x:f64)->f64 {
-    let t=m.abs(x);
+    let t=if x<0f64 {-x} else {x};
     if t<0.5f64 {return 0.75f64-t*t;}
     if t<1.5f64 {return 0.5f64*(1.5f64-t)*(1.5f64-t);}
     return 0f64;
@@ -212,13 +231,67 @@ pub fn evaluate(s:Model,w:Window,values:List<u32>)->Hit {
         if (me>0)!=(k>0) && cell.weight<best {best=cell.weight;key=k;}
         i=i+1;
     }
+    return hardHit(s,me,best,key,w.outside);
+}
+fn hardHit(s:Model,me:u32,best:f64,key:u32,outside:f64)->Hit {
     let distance=if best>1e8f64 {2f64*s.small} else {sqrt(best)};
-    let signed=if me>0 {-distance} else {math.max(distance,w.outside)};
+    let signed=if me>0 {-distance} else {r.max(distance,outside)};
     return Hit{distance:signed-s.rounding,key:if me>0 {me} else {key},penalty:0.3f64*s.small};
 }
+// The full window API above supports streamed grids. For direct sculpt
+// queries visit only cells that could contribute, in the same x,y,z order.
+// An inside hard query needs at most one empty layer beyond each grid face.
+record Axis {lo:f64,n:u32,}
+fn span(x:f64,n:u32,radius:f64,pad:f64)->Axis {
+    let lo=r.max(-pad,floor(x)-radius);
+    let end=r.min(f64_from_u32(n)+pad,floor(x)+radius+1f64);
+    return Axis{lo:lo,n:m.unsigned(r.max(0f64,end-lo))};
+}
 pub fn ask(body:Body,q:r.Point)->Hit {
-    let w=window(body.model,q);
-    return evaluate(body.model,w,w.cells.map(fn(v)=>body.grid.at_or(v.index,0)));
+    let s=body.model;
+    let d=r.sub(r.point(r.max(q.x,-q.x),r.max(q.y,-q.y),r.max(q.z,-q.z)),s.half);
+    let edge=r.point(r.max(d.x,0f64),r.max(d.y,0f64),r.max(d.z,0f64));
+    let outside=sqrt(edge.x*edge.x+edge.y*edge.y+edge.z*edge.z);
+    if outside>(if s.hard {2f64} else {1.5f64})*s.small {
+        return Hit{distance:outside-(if s.hard {s.rounding} else {0.7f64*s.small}),key:0,penalty:0f64};
+    }
+    let v=r.add(q,s.half);
+    let f=r.point(v.x/s.cell.x,v.y/s.cell.y,v.z/s.cell.z);
+    let me=if s.hard {body.grid.at_or(address(s.size,floor(f.x),floor(f.y),floor(f.z)),0)} else {0};
+    return nearest(body,f,me,outside);
+}
+fn nearest(body:Body,f:r.Point,me:u32,outside:f64)->Hit {
+    let s=body.model;
+    let radius=if s.hard {2f64} else {1f64};
+    let pad=if me>0 {1f64} else {0f64};
+    let x=span(f.x,s.size.nx,radius,pad);
+    let y=span(f.y,s.size.ny,radius,pad);
+    let z=span(f.z,s.size.nz,radius,pad);
+    var sum:f64=0f64;
+    var best:f64=if s.hard {1e9f64} else {0f64};
+    var key:u32=0;
+    for i in p.indices(x.n*y.n*z.n) {
+        let row=quot_or(i,z.n,0);
+        let a=x.lo+f64_from_u32(quot_or(row,y.n,0));
+        let b=y.lo+f64_from_u32(rem_or(row,y.n,0));
+        let c=z.lo+f64_from_u32(rem_or(i,z.n,0));
+        let id=body.grid.at_or(address(s.size,a,b,c),0);
+        if (id>0)!=(me>0) {
+            if s.hard {
+                let dx=gap(a,f.x,s.cell.x);
+                let dy=gap(b,f.y,s.cell.y);
+                let dz=gap(c,f.z,s.cell.z);
+                let d=dx*dx+dy*dy+dz*dz;
+                if d<best {best=d;key=id;}
+            } else {
+                let weight=bell(f.x-0.5f64-a)*bell(f.y-0.5f64-b)*bell(f.z-0.5f64-c);
+                sum=sum+weight;
+                if weight>best {best=weight;key=id;}
+            }
+        }
+    }
+    if !s.hard {return Hit{distance:(0.4f64-sum)*2f64*s.small,key:key,penalty:0.3f64*s.small};}
+    return hardHit(s,me,best,key,outside);
 }
 pub fn distance(hit:Hit,id:u32)->f64 {
     return if hit.key==id||hit.key==0 {hit.distance} else {hit.distance+hit.penalty};

@@ -1,5 +1,6 @@
 module StudioPhysicsStamps;
 import "rig.ink" as r;
+import "portcolor_raised.ink" as transfer;
 import "geometry_math.ink" as g;
 import "geometry_masks.ink" as masks;
 import "portscene_services.ink" as service;
@@ -8,8 +9,8 @@ import "portscene_services.ink" as service;
 // rigid transforms, solver displacements and the cloth water ledger.
 record UV {u:f64,v:f64,}
 record Rect {low:UV,high:UV,}
-record Channel {id:String,color:Bool,start:f64,lo:f64,hi:f64,units:String,}
-record Value {id:String,scalar:f64,color:r.Point,coverage:f64,}
+record Channel {id:String,kind:String,color:Bool,start:f64,lo:f64,hi:f64,units:String,}
+record Value {id:String,swatch:String,scalar:f64,color:r.Point,coverage:f64,}
 record Sample {chart:String,uv:UV,values:List<Value>,}
 pub fn uv(u:f64,v:f64)->UV {return UV{u:u,v:v};}
 pub fn rect(a:UV,b:UV)->Rect {return Rect{low:a,high:b};}
@@ -36,7 +37,7 @@ pub fn rgb(word:u32)->r.Point {
     return r.point(f64_from_u32(red)/255f64,f64_from_u32(green)/255f64,f64_from_u32(rem_or(word,256,0))/255f64);
 }
 pub fn number(id:String,start:f64,lo:f64,hi:f64)->Channel {
-    return Channel{id:id,color:false,start:start,lo:lo,hi:hi,units:""};
+    return Channel{id:id,kind:"",color:false,start:start,lo:lo,hi:hi,units:""};
 }
 pub fn color(id:String)->Channel {return Channel{..number(id,0f64,0f64,0f64),color:true};}
 pub fn defaults()->List<Channel> {
@@ -60,7 +61,7 @@ fn validName(name:String)->Bool {
 }
 fn validChannel(d:Channel)->Bool {
     let name=d.id;
-    if !validName(name) {return false;}
+    if !validName(name) || d.kind!="" {return false;}
     if d.color {return d==color(d.id);}
     return is_finite(d.lo) && is_finite(d.hi) && is_finite(d.start) && d.start>=d.lo &&
         d.start<=d.hi && units(d.units)<=64;
@@ -86,18 +87,52 @@ pub fn channels(extra:List<Channel>)->Result<List<Channel>,String> {
     return Ok(defs);
 }
 
+// The rest material schema is separate from optional world channels.
+// Coverage distinguishes an unpainted opacity or roughness from black.
+fn token(name:String,maskId:Bool)->Bool {
+    let n=string_byte_len(name);
+    if n==0 || n>64 || (maskId && (n>48 || !validName(name))) {return false;}
+    var i:u32=0;
+    var ok:Bool=true;
+    while i<n limit 64 {
+        let b=byte(name,i);
+        let alpha=b>=97 && b<=122;
+        if !alpha && (i==0 || !(b==45 || (maskId && b==95) || (b>=48 && b<=57))) {ok=false;}
+        i=i+1;
+    }
+    return ok;
+}
+fn finishChannels()->List<Channel> {
+    return [Channel{..color("pigment"),kind:"indexed"},Channel{..number("roughness",0f64,0f64,1f64),kind:"material"},
+        Channel{..color("emission"),kind:"emission"},Channel{..color("normal"),kind:"normal"},
+        Channel{..number("opacity",0f64,0f64,1f64),kind:"material"},number("shadow-band",0f64,-1f64,1f64),
+        number("hatch",1f64,0f64,1f64),number("outline",1f64,0f64,1f64),number("light-spill",1f64,0f64,1f64)];
+}
+pub fn materialChannels(names:List<String>)->Result<List<Channel>,String> {
+    if length(names)>16 {return Err("Too many rest surface masks");}
+    var defs:List<Channel>=defaults().concat(finishChannels());
+    var ok:Bool=true;
+    for name in names {
+        let id=string_concat("mask:",name);
+        if !token(name,true) || named(defs,id).id!="" {ok=false;}
+        defs=defs.concat([number(id,0f64,0f64,1f64)]);
+    }
+    if !ok {return Err("Invalid or duplicate rest surface mask");}
+    return Ok(defs);
+}
+
 // Retained tips hold the already rotated, scaled and tinted raster. A
 // separate adapter accepts the Studio pixel brush and supplies this data.
-record Tip {left:i32,top:i32,width:u32,height:u32,cost:u32,slots:List<i32>,palette:List<r.Point>,}
+record Tip {ids:List<String>,left:i32,top:i32,width:u32,height:u32,cost:u32,slots:List<i32>,palette:List<r.Point>,}
 record Brush {
     kind:String,bounds:Rect,rows:List<String>,points:List<UV>,width:f64,softness:f64,
     tip:Tip,center:UV,pixel:UV,
 }
 record Stamp {
-    channel:String,mode:String,strength:f64,scalar:f64,color:r.Point,colored:Bool,fromTip:Bool,
+    swatch:String,channel:String,mode:String,strength:f64,scalar:f64,color:r.Point,colored:Bool,fromTip:Bool,
     brush:Brush,window:Rect,clip:Rect,maxDepth:f64,frontOnly:Bool,
 }
-pub fn emptyTip()->Tip {return Tip{left:0,top:0,width:0,height:0,cost:0,slots:[],palette:[]};}
+pub fn emptyTip()->Tip {return Tip{ids:[],left:0,top:0,width:0,height:0,cost:0,slots:[],palette:[]};}
 pub fn rectangle(b:Rect)->Brush {
     return Brush{kind:"rect",bounds:b,rows:[],points:[],width:0f64,softness:0f64,
         tip:emptyTip(),center:uv(0f64,0f64),pixel:uv(1f64,1f64)};
@@ -110,7 +145,7 @@ pub fn retained(tip:Tip,at:UV,pixel:UV)->Brush {
     return Brush{..rectangle(full()),kind:"retained",tip:tip,center:at,pixel:pixel};
 }
 pub fn scalar(channel:String,amount:f64,brush:Brush)->Stamp {
-    return Stamp{channel:channel,mode:"set",strength:1f64,scalar:amount,color:r.zero(),colored:false,fromTip:false,
+    return Stamp{swatch:"",channel:channel,mode:"set",strength:1f64,scalar:amount,color:r.zero(),colored:false,fromTip:false,
         brush:brush,window:full(),clip:full(),maxDepth:-1f64,frontOnly:false};
 }
 pub fn paint(channel:String,ink:r.Point,brush:Brush)->Stamp {
@@ -149,15 +184,49 @@ fn validBrush(b:Brush)->Bool {
     }
     return window(b.bounds) && (b.kind=="rect" || (b.kind=="bitmap" && validBitmap(b.rows)));
 }
+pub fn pigment(id:String,word:u32,b:Brush)->Stamp {
+    return Stamp{..paint("pigment",rgb(word),b),swatch:if word<=16777215 {id} else {""}};
+}
+fn exact(x:f64)->Bool {return unit(x) && f64_from_u32(g.unsigned(x*255f64))==x*255f64;}
+fn indexed(id:String,v:r.Point)->Bool {return token(id,false) && exact(v.x) && exact(v.y) && exact(v.z);}
+fn indexedTip(t:Tip)->Bool {
+    var ok:Bool=true;
+    for cell in t.slots {
+        if cell>=0 {
+            let i=g.unsigned(f64_from_i32(cell));
+            if !indexed(t.ids.at_or(i,""),t.palette.at_or(i,r.zero())) {ok=false;}
+        }
+    }
+    return ok;
+}
+fn vectorValue(d:Channel,s:Stamp)->Bool {
+    let v=s.color;
+    if !s.colored || !finiteVector(v) {return false;}
+    if d.kind=="indexed" {return indexed(s.swatch,v);}
+    if d.kind=="normal" {return g.abs(v.x)<=1f64 && g.abs(v.y)<=1f64 && unit(v.z) && g.len(v)>1e-8f64;}
+    if d.kind=="emission" {return v.x>=0f64 && v.y>=0f64 && v.z>=0f64 && v.x<=64f64 && v.y<=64f64 && v.z<=64f64;}
+    return validRgb(v);
+}
+fn validValue(d:Channel,s:Stamp)->Bool {
+    if s.mode=="clear" {return true;}
+    if s.mode=="add" {return d.kind=="" && !d.color && !s.colored && !s.fromTip && g.abs(s.scalar)<=1e9f64;}
+    if s.mode!="set" {return false;}
+    if s.fromTip {
+        if s.brush.kind!="retained" || !d.color {return false;}
+        return d.kind=="" || (d.kind=="indexed" && indexedTip(s.brush.tip));
+    }
+    if d.color {return vectorValue(d,s);}
+    return !s.colored && is_finite(s.scalar) && s.scalar>=d.lo && s.scalar<=d.hi;
+}
+pub fn valueOf(d:Channel,s:Stamp)->Result<Stamp,String> {
+    if !validValue(d,s) {return Err("Invalid surface stamp value");}
+    if d.kind=="normal" && s.mode=="set" {return Ok(Stamp{..s,color:g.norm(s.color,r.zero())});}
+    return Ok(s);
+}
 fn validStamp(d:Channel,s:Stamp)->Bool {
     if d.id=="" || !window(s.window) || !window(s.clip) || !unit(s.strength) || !validBrush(s.brush) {return false;}
     if s.maxDepth!= -1f64 && !(s.maxDepth>0f64 && s.maxDepth<=1e4f64) {return false;}
-    if s.mode=="clear" {return true;}
-    if s.mode=="add" {return !d.color && !s.colored && !s.fromTip && g.abs(s.scalar)<=1e9f64;}
-    if s.mode!="set" {return false;}
-    if s.fromTip {return s.brush.kind=="retained" && d.color;}
-    if d.color {return s.colored && validRgb(s.color);}
-    return !s.colored && is_finite(s.scalar) && s.scalar>=d.lo && s.scalar<=d.hi;
+    return validValue(d,s);
 }
 record Chart {id:String,size:UV,defs:List<Channel>,stamps:List<Stamp>,}
 pub fn chart(id:String,size:UV,defs:List<Channel>,stamps:List<Stamp>)->Chart {
@@ -191,7 +260,8 @@ record Sampler {id:String,defs:List<Channel>,layers:List<Layer>,}
 fn slot(defs:List<Channel>,id:String)->u32 {
     return repeat_until(length(defs),0,fn(i)=>defs.at_or(i,color("")).id==id,fn(k)=>fn(i)=>i+1);
 }
-fn layer(c:Chart,s:Stamp)->Layer {
+fn layer(c:Chart,raw:Stamp)->Layer {
+    let s=valueOf(named(c.defs,raw.channel),raw).fold(fn(q)=>q,fn(err)=>raw);
     let span=size(s.window,c.size);
     let i=slot(c.defs,s.channel);
     if s.brush.kind!="stroke" {return Layer{stamp:s,bounds:span,brush:[],slot:i};}
@@ -226,20 +296,26 @@ fn slotAt(b:Brush,p:UV)->i32 {
     if u<0f64 || v<0f64 || u>=f64_from_u32(t.width) || v>=f64_from_u32(t.height) {return -1;}
     return t.slots.at_or(g.unsigned(v)*t.width+g.unsigned(u),-1);
 }
-fn neutral(d:Channel)->Value {return Value{id:d.id,scalar:d.start,color:r.zero(),coverage:0f64};}
+fn neutral(d:Channel)->Value {return Value{id:d.id,swatch:"",scalar:d.start,color:r.zero(),coverage:0f64};}
 fn blend(next:r.Point,prior:r.Point,a:f64,retained:f64,coverage:f64)->r.Point {
     return r.point(service.stampBlend(next.x,prior.x,a,retained,coverage),
         service.stampBlend(next.y,prior.y,a,retained,coverage),service.stampBlend(next.z,prior.z,a,retained,coverage));
 }
 fn apply(prev:Value,d:Channel,s:Stamp,a:f64,ink:r.Point)->Value {
     if !(a>0f64) {return prev;}
-    if !d.color {
+    if d.kind=="indexed" {
+        if a<0.5f64 {return prev;}
+        if s.mode=="clear" {return neutral(d);}
+        return Value{..prev,swatch:s.swatch,color:ink,coverage:1f64};
+    }
+    if !d.color && d.kind!="material" {
         let value=if s.mode=="clear" {d.start} else {s.scalar};
         return Value{..prev,scalar:service.scalar(s.mode,prev.scalar,value,a,d.lo,d.hi)};
     }
     let left=service.retained(prev.coverage,a);
     if s.mode=="clear" {return if left>0f64 {Value{..prev,coverage:left}} else {neutral(d)};}
     let coverage=a+left;
+    if d.kind=="material" {return Value{..prev,scalar:service.stampBlend(s.scalar,prev.scalar,a,left,coverage),coverage:coverage};}
     return Value{..prev,color:blend(ink,prev.color,a,left,coverage),coverage:coverage};
 }
 fn overlay(prev:Value,d:Channel,l:Layer,p:UV,distance:f64,facing:f64)->Value {
@@ -250,7 +326,8 @@ fn overlay(prev:Value,d:Channel,l:Layer,p:UV,distance:f64,facing:f64)->Value {
         let cell=slotAt(s.brush,p);
         if cell<0 {return prev;}
         let ink=if s.fromTip {s.brush.tip.palette.at_or(g.unsigned(f64_from_i32(cell)),r.zero())} else {s.color};
-        return apply(prev,d,s,s.strength,ink);
+        let id=if s.fromTip {s.brush.tip.ids.at_or(g.unsigned(f64_from_i32(cell)),"")} else {s.swatch};
+        return apply(prev,d,Stamp{..s,swatch:id},s.strength,ink);
     }
     return apply(prev,d,s,s.strength*mask(l,relative(p,s.window)),s.color);
 }
@@ -345,10 +422,13 @@ pub fn ramp(indices:List<u32>,palette:List<r.Point>,s:Sample)->List<u32> {
     return out.freeze();
 }
 record Finish {surfaceId:String,indices:List<u32>,albedo:r.Point,roughness:f64,}
+fn materialValue(v:Value,base:f64)->f64 {return base+(v.scalar-base)*v.coverage;}
 pub fn finish(indices:List<u32>,palette:List<r.Point>,albedo:r.Point,roughness:f64,s:Sample)->Finish {
     let wet=r.sat(get(s,"wetness").scalar);
     let rgb=if active(s) {r.scale(shade(r.scale(albedo,255f64),s,1f64),1f64/255f64)} else {albedo};
-    return Finish{surfaceId:s.chart,indices:ramp(indices,palette,s),albedo:rgb,roughness:roughness+(0.25f64-roughness)*wet};
+    let exact=get(s,"pigment");
+    let rough=materialValue(get(s,"roughness"),roughness+(0.25f64-roughness)*wet);
+    return Finish{surfaceId:s.chart,indices:ramp(indices,palette,s),albedo:if exact.swatch!="" {exact.color} else {rgb},roughness:rough};
 }
 
 // Rest charts need not be orthogonal. Padding bounds the editing area only.
@@ -413,8 +493,7 @@ pub fn locate(rows:List<Projector>,point:r.Point,normal:r.Point)->Match {
     }
     return best;
 }
-pub fn projected(rows:List<Projector>,point:r.Point,normal:r.Point)->Sample {
-    let hit=locate(rows,point,normal);
+fn readMatch(rows:List<Projector>,hit:Match)->Sample {
     var result:Sample=emptySample();
     for q in rows {
         if hit.chart==q.plane.id {
@@ -422,4 +501,49 @@ pub fn projected(rows:List<Projector>,point:r.Point,normal:r.Point)->Sample {
         }
     }
     return result;
+}
+pub fn projected(rows:List<Projector>,point:r.Point,normal:r.Point)->Sample {
+    return readMatch(rows,locate(rows,point,normal));
+}
+
+record Model {normal:r.Point,emission:r.Point,opacity:f64,}
+pub fn model(n:r.Point)->Model {return Model{normal:n,emission:r.zero(),opacity:1f64};}
+record Appearance {
+    finish:Finish,model:Model,linear:r.Point,swatch:String,inkControls:List<f64>,sample:Sample,
+}
+fn mapped(q:Plane,v:Value,normal:r.Point)->r.Point {
+    let n=g.norm(normal,r.zero());
+    let u=g.norm(g.mad(q.u,n,-r.dot(q.u,n)),g.perp(n));
+    let across=r.cross(n,u);
+    let axis=if r.dot(across,q.v)<0f64 {r.scale(across,-1f64)} else {across};
+    let local=g.mad(g.mad(r.scale(n,v.color.z),u,v.color.x),axis,v.color.y);
+    return g.norm(g.lerp(n,g.norm(local,n),v.coverage),n);
+}
+fn paintedNormal(rows:List<Projector>,s:Sample,n:r.Point)->r.Point {
+    let v=get(s,"normal");
+    if v.coverage<=0f64 {return n;}
+    return foldl(rows,n,fn(q)=>fn(prev)=>if q.plane.id==s.chart {mapped(q.plane,v,n)} else {prev});
+}
+fn controls(s:Sample)->List<f64> {
+    let hatch=get(s,"hatch");
+    if hatch.id=="" {return [];}
+    let values=[get(s,"shadow-band").scalar,1f64-hatch.scalar,1f64-get(s,"outline").scalar,1f64-get(s,"light-spill").scalar];
+    return if foldl(values,false,fn(x)=>fn(any)=>any || x!=0f64) {values} else {[]};
+}
+pub fn maskValue(a:Appearance,name:String,prior:f64)->f64 {
+    let v=get(a.sample,string_concat("mask:",name));
+    return if v.id=="" {prior} else {v.scalar};
+}
+pub fn appearance(base:Finish,original:Model,palette:List<r.Point>,rows:List<Projector>,s:Sample)->Appearance {
+    let f=finish(base.indices,palette,base.albedo,base.roughness,s);
+    let e=get(s,"emission");
+    let m=Model{normal:paintedNormal(rows,s,original.normal),opacity:materialValue(get(s,"opacity"),original.opacity),
+        emission:g.lerp(original.emission,e.color,e.coverage)};
+    let v=f.albedo;
+    let linear=r.point(transfer.decode(v.x),transfer.decode(v.y),transfer.decode(v.z));
+    return Appearance{finish:f,model:m,swatch:get(s,"pigment").swatch,linear:linear,inkControls:controls(s),sample:s};
+}
+pub fn bind(base:Finish,original:Model,palette:List<r.Point>,rows:List<Projector>,point:r.Point)->Appearance {
+    let s=projected(rows,point,original.normal);
+    return appearance(base,original,palette,rows,s);
 }

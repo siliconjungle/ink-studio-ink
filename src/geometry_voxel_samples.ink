@@ -90,3 +90,25 @@ pub fn samples(faces:List<Face>,cursor:Cursor,hard:Bool)->List<Sample> {
         fn(i)=>fn(s)=>emit(faces.at_or(s.cursor.face,blank),hard,s));
     return end.items.freeze();
 }
+
+// The voxel sampler shares one random stream across all occupied letters.
+// The stored seed for each letter permits an independent replay of its pass.
+pub fn after(body:v.Body,id:u32,res:f64,seed:u32)->u32 {
+    if body.model.hard {return seed;}
+    let rows=faces(body,id,res,0,length(body.grid));
+    let zero:u32=0;
+    let count=foldl(rows,zero,fn(f)=>fn(n)=>n+f.nu*f.nv);
+    return repeat_until(count,seed,fn(s)=>false,fn(i)=>fn(s)=>advance(advance(s)));
+}
+pub fn points(body:v.Body,id:u32,res:f64,seed:u32)->List<r.Point> {
+    let rows=faces(body,id,res,0,length(body.grid));
+    var output:Buffer<r.Point>=Buffer.empty();
+    var cursor:Cursor=Cursor{face:0,i:0,j:0,seed:seed};
+    let zero:u32=0;
+    let count=foldl(rows,zero,fn(f)=>fn(n)=>n+f.nu*f.nv);
+    for i in p.indices(quot_or(count+511,512,0)) {
+        let part=samples(rows,cursor,body.model.hard);
+        for row in part {output=output.push(row.point);cursor=row.next;}
+    }
+    return output.freeze();
+}

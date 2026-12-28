@@ -58,3 +58,25 @@ fn test_captured_fresh_cut_yields_to_authored_chart_only_in_bounds()->Bool {
         below.fold(fn(v)=>v.id=="pine" && v.finish.surfaceId=="a/+x",fn(e)=>false) &&
         paint.captured(a,atlas,[]).fold(fn(v)=>false,fn(e)=>true);
 }
+
+fn test_capture_preserves_split_chart_but_applies_authored_material_in_asset_space()->Bool {
+    let a=half("a",-0.5f64);
+    let atlas=split(a,half("b",0.5f64)).fold(fn(v)=>paint.prune(v,[a]),fn(e)=>[]);
+    let cap=paint.captured(a,atlas,[]).fold(fn(v)=>v,fn(e)=>paint.Capture{body:a,atlas:[]});
+    let p=s.plane("repair",r.point(0f64,2f64,0f64),r.point(0f64,0.5f64,0f64),r.point(0f64,0f64,0.5f64));
+    let defs=s.materialChannels([]).fold(fn(q)=>q,fn(e)=>[]);
+    let mark=s.pigment("sky",3447278,s.rectangle(s.full()));
+    let edits=s.projection([s.Plane{..p,stamps:[mark]}],defs,false).fold(fn(v)=>v,fn(e)=>[]);
+    let base=paint.Material{id:"bark",finish:s.Finish{surfaceId:"",indices:[1],albedo:r.zero(),roughness:0.8f64}};
+    let n=s.model(r.point(1f64,0f64,0f64));
+    let patch=paint.capturedAppearance(cap,edits,r.point(0f64,2.2f64,0.2f64),n,base,[r.zero(),r.zero()]);
+    let bare=paint.capturedAppearance(cap,edits,r.point(0f64,1.8f64,0.2f64),n,base,[r.zero(),r.zero()]);
+    return patch.fold(fn(v)=>!v.captured && v.id=="bark" && v.appearance.swatch=="sky",fn(e)=>false) &&
+        bare.fold(fn(v)=>v.captured && v.fresh && v.id=="pine" && v.appearance.finish.indices==[2,9],fn(e)=>false);
+}
+fn test_capture_rejects_reserved_saved_chart_names()->Bool {
+    let a=half("a",-0.5f64);
+    let atlas=paint.init(a,s.defaults(),paint.plain(),[]).fold(fn(v)=>v,fn(e)=>[]);
+    let bad=atlas.map(fn(f)=>paint.Face{..f,chart:s.Chart{..f.chart,id:"__proto__"}});
+    return length(atlas)==6 && !paint.valid(bad,[a],s.defaults()) && paint.captured(a,bad,[]).fold(fn(v)=>false,fn(e)=>true);
+}

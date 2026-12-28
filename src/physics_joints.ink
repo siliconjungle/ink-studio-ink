@@ -140,7 +140,7 @@ fn lift(plan:Plan,rows:List<Joint>,bodies:List<group.Body>)->List<f64> {
 }
 record Frame {
     plan:Plan,joints:List<Joint>,bodies:List<group.Body>,controls:List<Signal>,trains:List<Train>,
-    effort:List<f64>,gravity:r.Point,masses:List<f64>,dt:f64,
+    effort:List<f64>,gravity:List<r.Point>,masses:List<f64>,dt:f64,
 }
 fn load(frame:Frame,spec:Mount,requested:f64)->f64 {
     if requested==0f64 || !spec.gravityLoad {return 0f64;}
@@ -148,7 +148,7 @@ fn load(frame:Frame,spec:Mount,requested:f64)->f64 {
     let child=group.index(frame.bodies,spec.child);
     let world=r.apply(parent.rotation,axis(spec));
     let sign=if requested<0f64 {-1f64} else {1f64};
-    return r.max(0f64,-sign*r.dot(frame.gravity,world))*frame.masses.at_or(child,0f64);
+    return r.max(0f64,-sign*r.dot(frame.gravity.at_or(child,r.zero()),world))*frame.masses.at_or(child,0f64);
 }
 fn motor(spec:Mount,input:f64,effort:f64,grant:f64)->f64 {
     if !spec.power {return input;}
@@ -183,6 +183,9 @@ fn turn(frame:Frame,i:u32,parent:Joint,owner:Joint)->Joint {
     return power(next,s,requested,grant);
 }
 pub fn advance(plan:Plan,rows:List<Joint>,bodies:List<group.Body>,signals:List<Signal>,gravity:r.Point,dt:f64)->Result<List<Joint>,String> {
+    return advanceLocal(plan,rows,bodies,signals,bodies.map(fn(b)=>gravity),dt);
+}
+pub fn advanceLocal(plan:Plan,rows:List<Joint>,bodies:List<group.Body>,signals:List<Signal>,gravity:List<r.Point>,dt:f64)->Result<List<Joint>,String> {
     if length(rows)==0 {return Ok(rows);}
     let controls=plan.spec.map(fn(j)=>foldl(signals,signal(j.id),fn(v)=>fn(prev)=>if v.joint==j.id {v} else {prev}));
     let chains=trains(plan,rows,controls);

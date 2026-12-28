@@ -35,47 +35,49 @@ KIT.shape.sphere implemented geometry_shape.sphere,geometry_shape.sd,geometry_sh
 
 KIT.sculpt partial sculpt_capture.makeSculpt,sculpt_capture.add,sculpt_capture.bake sculpt_capture.test_body_capture
 
-KIT.sculpt().add partial sculpt_capture.add sculpt_capture.test_body_capture,sculpt_capture.test_repeated_capture
-KIT.sculpt().bake partial sculpt_capture.bake,scene_solids.bake sculpt_capture.test_body_capture,sculpt_capture.test_repeated_capture,scene_world.test_baked_scene_world
-KIT.sculpt().ball partial geometry_sdf.ball,geometry_sdf.samples,sculpt_capture.add sculpt_capture.test_body_capture
-KIT.sculpt().box partial geometry_sdf.box,geometry_sdf.samples,sculpt_capture.add -
+KIT.sculpt().add partial sculpt_capture.add,sculpt_capture.hold,sculpt_capture.stamp sculpt_capture.test_body_capture,sculpt_field.test_takeSolids_only_rewinds_positives_and_hold_advances_group
+KIT.sculpt().bake partial sculpt_capture.bake,sculpt_capture.bakePrepared,scene_solids.bake sculpt_field.test_bake_retains_openings_across_new_solid_sets,sculpt_capture.test_body_capture,sculpt_capture.test_repeated_capture,scene_world.test_baked_scene_world
+KIT.sculpt().ball partial sculpt_capture.ball,geometry_sdf.ball,geometry_sdf.samples sculpt_field.test_surfaceAt_cuts_own_material_and_ghost_is_excluded,sculpt_field.test_group_cut_ghost_and_height_sentinels
+KIT.sculpt().box partial sculpt_capture.box,geometry_sdf.box,sculpt_capture.samples sculpt_field.test_group_cut_ghost_and_height_sentinels,sculpt_transform.test_transformSolids_preserves_source_sampling_and_distance
 KIT.sculpt().bubbles partial geometry_profile.bubble,geometry_profile.reach -
 KIT.sculpt().convex partial geometry_profile.convex -
 KIT.sculpt().extrude partial geometry_profile.shape,geometry_profile.bound,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
 KIT.sculpt().ground partial geometry_ground.groundStart,geometry_ground.ground,geometry_ground.keep,geometry_ground.distance -
-KIT.sculpt().grp implemented sculpt_capture.grp -
+KIT.sculpt().grp implemented sculpt_capture.grp sculpt_field.test_group_cut_ghost_and_height_sentinels
 # src/sculpt.js uses depth || 6. A zero depth stops trace_height at the origin.
-KIT.sculpt().heightAt partial sculpt.trace_height -
+KIT.sculpt().heightAt implemented sculpt_capture.heightAt,sculpt.trace_height sculpt_field.test_group_cut_ghost_and_height_sentinels,sculpt_field.test_rock_noise_and_conservative_far_skip,sculpt_field.test_vox_hard_support_and_hidden_faces
 KIT.sculpt().inflate partial geometry_profile.skin -
 KIT.sculpt().join partial geometry_profile.join,geometry_profile.minField -
-KIT.sculpt().lathe partial geometry_sdf.lathe,geometry_sdf.profile,geometry_sdf.profileDistance,geometry_sdf.profilePosition -
+KIT.sculpt().lathe partial sculpt_capture.lathe,geometry_sdf.lathe,geometry_sdf.profile,geometry_sdf.profileDistance,geometry_sdf.profilePosition sculpt_field.test_whole_tube_keeps_covered_samples_inside_lathe
 KIT.sculpt().mesh partial scene_solids.solid,geometry_look.samples scene_solids.test_emissive_sheet
-KIT.sculpt().modelBounds implemented geometry_metadata.modelBounds -
+KIT.sculpt().modelBounds implemented sculpt_capture.modelBounds,geometry_metadata.modelBounds sculpt_field.test_group_cut_ghost_and_height_sentinels,sculpt_field.test_palette_clamps_and_empty_bounds,sculpt_field.test_takeSolids_only_rewinds_positives_and_hold_advances_group
 KIT.sculpt().modelSource partial geometry_metadata.partition -
 # rampIndex computes the clamped slot only. S.pick returns the selected ramp entry.
-KIT.sculpt().pick partial geometry_metadata.rampIndex -
+KIT.sculpt().pick implemented sculpt_capture.pick,geometry_metadata.rampIndex sculpt_field.test_palette_clamps_and_empty_bounds
 KIT.sculpt().poly partial geometry_profile.poly,geometry_profile.polySamples,geometry_profile.convex -
-KIT.sculpt().psd partial geometry_sdf.distance,geometry_sdf.rough,geometry_sdf.bump -
+KIT.sculpt().psd partial sculpt_capture.psd,geometry_sdf.distance,geometry_sdf.rough,geometry_sdf.bump sculpt_field.test_rock_noise_and_conservative_far_skip
 KIT.sculpt().puff partial geometry_profile.shape,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
-KIT.sculpt().ready partial sculpt.prepare_scene,geometry_sdf.grid,geometry_sdf.buckets -
+KIT.sculpt().ready partial sculpt_capture.ready,sculpt.prepare_scene,geometry_sdf.grid,geometry_sdf.buckets sculpt_field.test_group_cut_ghost_and_height_sentinels,sculpt_field.test_surfaceAt_cuts_own_material_and_ghost_is_excluded
 KIT.sculpt().regular partial geometry_profile.regular,geometry_profile.poly,geometry_profile.polySamples -
 KIT.sculpt().revolve partial geometry_profile.shape,geometry_profile.shapeDistance,geometry_profile.shapeSamples -
 # Section meshes (also sweep.mesh): cages and revisions plus a separate triangle export.
 # No combined retained topology mesh with its per-section vertex ID report as in docs/procedural.md.
 KIT.sculpt().revolve.mesh partial scene_sections.revolve,scene_revisions.compile scene_sections.test_meridian_poles,scene_sections.test_nested_meridians,scene_revisions.test_meridian_revisions
-KIT.sculpt().rock partial geometry_sdf.ball,geometry_sdf.rough,geometry_sdf.bump -
+KIT.sculpt().rock partial sculpt_capture.rock,sculpt_capture.stone,geometry_sdf.ball sculpt_field.test_rock_noise_and_conservative_far_skip,sculpt_field.test_takeSolids_only_rewinds_positives_and_hold_advances_group
 KIT.sculpt().rough partial geometry_profile.rough -
-KIT.sculpt().sdf partial sculpt.scene_distance,scene_solids.sample -
+KIT.sculpt().sdf partial sculpt_capture.distance,sculpt.scene_distance,scene_solids.sample sculpt_field.test_rock_noise_and_conservative_far_skip,sculpt_field.test_group_cut_ghost_and_height_sentinels
 KIT.sculpt().shell partial geometry_profile.skin -
 KIT.sculpt().smooth partial portcurve_shared.coordinates,portcurve_shared.locate,portcurve_shared.interpolate -
-KIT.sculpt().solid partial geometry_metadata.local,geometry_metadata.source,geometry_metadata.samplePoint,sculpt_capture.add -
-KIT.sculpt().surfaceAt partial sculpt.scene_hit,scene_solids.sample -
+KIT.sculpt().solid partial sculpt_capture.stamp,sculpt_capture.samples,sculpt_capture.sourceLocal,geometry_metadata.local,geometry_metadata.source,geometry_metadata.samplePoint sculpt_transform.test_transformSolids_preserves_source_sampling_and_distance
+KIT.sculpt().solidCount implemented sculpt_capture.solidCount sculpt_field.test_surfaceAt_cuts_own_material_and_ghost_is_excluded
+KIT.sculpt().surfaceAt partial sculpt_capture.surfaceAt,sculpt.scene_hit,scene_solids.sample sculpt_field.test_surfaceAt_cuts_own_material_and_ghost_is_excluded
 KIT.sculpt().swell partial geometry_profile.skin -
+KIT.sculpt().takeSolids implemented sculpt_capture.takeSolids sculpt_field.test_takeSolids_only_rewinds_positives_and_hold_advances_group
 KIT.sculpt().terrain partial geometry_ground.terrainStart,geometry_ground.terrain,geometry_ground.distance -
-KIT.sculpt().torus partial geometry_sdf.torus,geometry_sdf.samples,sculpt_capture.add -
-KIT.sculpt().transformSolids partial geometry_metadata.rescale,geometry_metadata.scaled,geometry_metadata.distance,geometry_metadata.spacing -
-KIT.sculpt().tube partial geometry_sdf.path,geometry_sdf.tube,geometry_sdf.tubeSamples,sculpt_capture.taper sculpt_capture.test_repeated_capture
-KIT.sculpt().vox partial geometry_voxels.place,geometry_voxels.ask,geometry_voxel_samples.faces,geometry_voxel_samples.samples -
+KIT.sculpt().torus partial sculpt_capture.torus,geometry_sdf.torus,geometry_sdf.samples sculpt_field.test_group_cut_ghost_and_height_sentinels
+KIT.sculpt().transformSolids partial sculpt_transform.transformSolids,sculpt_transform.bounds,sculpt_capture.sourceLocal,sculpt_capture.samples,geometry_metadata.rescale sculpt_transform.test_transformSolids_preserves_source_sampling_and_distance
+KIT.sculpt().tube partial sculpt_capture.tube,sculpt_capture.taper,geometry_sdf.path,geometry_sdf.tube,geometry_sdf.tubeSamples sculpt_field.test_whole_tube_keeps_covered_samples_inside_lathe,sculpt_capture.test_repeated_capture
+KIT.sculpt().vox partial sculpt_capture.vox,geometry_voxels.place,geometry_voxels.ask,geometry_voxels.distance,geometry_voxel_samples.points sculpt_field.test_vox_soft_reach_bakes_bound_materials,sculpt_field.test_vox_hard_override_captures_only_exposed_faces,sculpt_field.test_vox_soft_continues_jitter_across_materials
 
 KIT.sdf.JOIN.chamfer implemented geometry_profile.join -
 KIT.sdf.JOIN.columns implemented geometry_profile.join -
@@ -167,11 +169,11 @@ KIT.voxelSurface.groups partial portscene_blocks.nonempty,portscene_blocks.range
 KIT.voxelSurface.toMesh implemented scene_facets.voxelMesh,scene_facets.voxelBatch,scene_facets.resolve scene_facets.test_cubes,scene_facets.test_oriented_gapped_columns,scene_resources.test_voxel_and_facet_callbacks
 KIT.voxelSurface.world partial scene_facets.voxelBatch,portscene_blocks.ranges,splat_builder.finish -
 
-KIT.vox.add partial geometry_voxels.place,geometry_voxels.ask,geometry_voxels.distance,geometry_voxel_samples.faces,geometry_voxel_samples.samples -
+KIT.vox.add partial sculpt_capture.vox,geometry_voxels.place,geometry_voxels.ask,geometry_voxels.distance,geometry_voxel_samples.points sculpt_field.test_vox_soft_reach_bakes_bound_materials,sculpt_field.test_vox_hard_override_captures_only_exposed_faces,sculpt_field.test_vox_soft_continues_jitter_across_materials
 # kl-vox: typed rows omit trailing-whitespace removal before mirroring, affecting parse and size.
 # The parsed grid also omits the key table. Cell fallback selection is external to dimensions.
-KIT.vox.parse partial geometry_voxels.parse -
-KIT.vox.size partial geometry_voxels.parse,geometry_voxels.dimensions -
+KIT.vox.parse partial geometry_voxels.parse sculpt_field.test_vox_front_trim_mirror_and_size_override
+KIT.vox.size implemented geometry_voxels.size,geometry_voxels.parse,geometry_voxels.dimensions sculpt_field.test_vox_front_trim_mirror_and_size_override
 
 KIT.curve.adaptive implemented geometry_adaptive.adaptive,geometry_adaptive.evaluateAt geometry_adaptive.test_depth_first_budget,geometry_adaptive.test_endpoint_error,geometry_adaptive.test_mandatory_error,geometry_adaptive.test_collapsed_error
 KIT.curve.arc implemented geometry_curve.arc geometry_curve.test_cardinal_and_radial_primitives_use_sculpt_axes

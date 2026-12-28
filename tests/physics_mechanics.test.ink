@@ -175,3 +175,50 @@ fn test_move_invalidates_both_bounds_while_repaint_keeps_geometry()->Bool {
         g.abs(low.at_or(1,0f64)-0.499999999998f64)<1e-14f64 && m.distance(a,a.position)== -0.5f64 &&
         m.column(a,0f64,0f64,0f64,4f64).point.y==2.5f64 && !m.column(a,0f64,0f64,0f64,2f64).hit;
 }
+
+fn test_local_gravity_turns_after_travel_without_world_floor()->Bool {
+    let load=b.Body{..limb("load",1f64),position:r.point(1f64,-2f64,0f64),velocity:r.point(0f64,1f64,0f64)};
+    let scene=rig(m.Config{..m.settings([load]),gravityField:Some(c.uniform(r.zero())),align:[m.Alignment{body:"load",rate:2f64}],drag:0f64});
+    let field=c.Field{..c.uniform(r.point(-4f64,0f64,0f64)),angularVelocity:r.point(0f64,0f64,1f64)};
+    let first=state(m.stepField(scene,m.initial(scene),m.idle(),0.1f64,field));
+    let q=m.body(state(m.restore(scene,first)),"load");
+    let axis=r.apply(q.rotation,r.point(0f64,1f64,0f64));
+    return scene.continuous && close(q.position.x,0.9802656015226813f64) && close(q.position.y,-1.8980199555999746f64) &&
+        close(axis.x,0.2809051150790312f64) && close(axis.y,0.9597355449927008f64);
+}
+fn test_local_buoyancy_samples_float_at_its_own_radius()->Bool {
+    let load=b.Body{..limb("boat",1f64),position:r.point(2f64,0f64,0f64)};
+    let float=m.Force{..m.force("float","buoyancy","boat"),at:r.point(-1f64,0f64,0f64),displacement:1f64};
+    let scene=rig(m.Config{..m.settings([load]),gravityField:Some(c.uniform(r.zero())),drag:0f64,forces:[float]});
+    let field=c.Field{..c.uniform(r.zero()),kind:"radial",strength:8f64,inverseSquare:true,buoyancy:0.5f64};
+    let signal=m.Reading{..m.reading("float"),sampled:true,depth:1f64};
+    let input=m.Input{..m.idle(),forces:[signal]};
+    let first=state(m.stepField(scene,m.initial(scene),input,0.1f64,field));
+    return close(m.body(first,"boat").velocity.x,0.2f64);
+}
+fn test_local_wheel_uses_side_wall_and_excludes_its_own_assembly()->Bool {
+    let cart=b.Body{..limb("cart",1f64),position:r.point(0.3f64,0f64,0f64)};
+    let wall=b.Body{..b.box("wall",r.point(-1f64,0f64,0f64),r.point(1f64,2f64,2f64)),fixed:true};
+    let wheel=m.Force{..m.force("wheel","wheel","cart"),input:1f64,magnitude:2f64};
+    let field=c.uniform(r.point(-4f64,0f64,0f64));
+    let scene=rig(m.Config{..m.settings([cart,wall]),gravityField:Some(field),forces:[wheel],drag:0f64});
+    let start=m.initial(scene);
+    let hit=m.gravityRay(start,cart.position,r.point(-1f64,0f64,0f64),0.4f64,["cart"]);
+    let q=step(scene,start);
+    return hit.hit && close(hit.point.x,0f64) && close(m.body(q,"cart").velocity.y,0.1f64) &&
+        q.tracks.map(fn(v)=>v.support)==["wall"];
+}
+fn test_material_sampler_reads_restored_wet_face_without_bleeding_to_other_faces()->Bool {
+    let box=b.Body{..limb("post",1f64),fixed:true,rotation:g.rot(r.point(0f64,0f64,1f64),r.pi()*0.5f64)};
+    let scene=rig(m.settings([box]));
+    let paint=coat.scalar("wetness",1f64,coat.rectangle(coat.full()));
+    let edit=boxpaint.Edit{body:"post",side:"+y",stamp:paint};
+    let marked=state(m.stamp(scene,m.initial(scene),edit));
+    let saved=state(m.restore(scene,step(scene,marked)));
+    let white=r.point(1f64,1f64,1f64);
+    let base=boxpaint.Material{id:"oak",finish:coat.Finish{surfaceId:"",indices:[1],albedo:white,roughness:0.8f64}};
+    let wet=m.materialAt(saved,"post",r.point(-0.1f64,0f64,0f64),r.point(-1f64,0f64,0f64),base,[r.zero(),r.scale(white,255f64)]);
+    let dry=m.materialAt(saved,"post",r.point(0.1f64,0f64,0f64),r.point(1f64,0f64,0f64),base,[r.zero(),r.scale(white,255f64)]);
+    return wet.fold(fn(q)=>q.finish.surfaceId=="post/+y" && close(q.finish.roughness,0.25f64) && close(q.finish.albedo.x,0.64f64),fn(e)=>false) &&
+        dry.fold(fn(q)=>q.finish.surfaceId=="post/-y" && q.finish.roughness==0.8f64 && q.finish.albedo==white,fn(e)=>false);
+}

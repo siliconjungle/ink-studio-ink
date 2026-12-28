@@ -114,7 +114,7 @@ pub fn valid(atlas:List<Face>,rows:List<group.Body>,defs:List<coat.Channel>)->Bo
     var ok:Bool=true;
     var i:u32=0;
     for f in atlas {
-        if !styleOk(f.style) || !group.find(rows,f.body).simple || !isFace(f.side) || !coat.window(f.window) ||
+        if !coat.validName(f.chart.id) || group.find(rows,f.body).id=="" || !styleOk(f.style) || !group.find(rows,f.body).simple || !isFace(f.side) || !coat.window(f.window) ||
             index(atlas,f.body,f.side)!=i || f.chart.defs!=defs || !coat.ready(f.chart) {ok=false;}
         for side in names() {if find(atlas,f.body,side).body=="" || find(atlas,f.body,side).style!=f.style {ok=false;}}
         i=i+1;
@@ -159,16 +159,22 @@ pub fn captured(shape:group.Body,rows:List<Face>,extra:List<coat.Channel>)->Resu
     if length(rows)!=6 || !valid(rows,[shape],defs) {return Err("Invalid retained body surface");}
     return Ok(Capture{body:group.Body{..shape,rotation:r.identity()},atlas:rows});
 }
-pub fn bindCaptured(c:Capture,edits:List<coat.Projector>,point:r.Point,n:r.Point,base:Material,palette:List<r.Point>)->Result<Material,String> {
-    let edited=coat.projected(edits,point,n);
-    let src=base.finish;
+record Bound {id:String,appearance:coat.Appearance,captured:Bool,fresh:Bool,}
+pub fn capturedAppearance(c:Capture,edits:List<coat.Projector>,point:r.Point,model:coat.Model,base:Material,palette:List<r.Point>)->Result<Bound,String> {
+    let edited=coat.projected(edits,point,model.normal);
     if edited.chart!="" {
-        return Ok(Material{..base,finish:coat.finish(src.indices,palette,src.albedo,src.roughness,edited)});
+        let a=coat.appearance(base.finish,model,palette,edits,edited);
+        return Ok(Bound{id:base.id,appearance:a,captured:false,fresh:false});
     }
-    let at=frameNormal(c.body,point,n);
+    let at=frameNormal(c.body,point,model.normal);
     let hit=sample(c.atlas,c.body.id,at)?;
     let style=if hit.fresh {find(c.atlas,c.body.id,at.face).style} else {plain()};
-    let indices=if length(style.ramp)>0 {style.ramp} else {src.indices};
-    let finish=coat.finish(indices,palette,src.albedo,src.roughness,hit.sample);
-    return Ok(Material{id:if style.material!="" {style.material} else {base.id},finish:finish});
+    let indices=if length(style.ramp)>0 {style.ramp} else {base.finish.indices};
+    let src=coat.Finish{..base.finish,indices:indices};
+    let result=coat.appearance(src,model,palette,[],hit.sample);
+    return Ok(Bound{id:if style.material!="" {style.material} else {base.id},appearance:result,captured:true,fresh:hit.fresh});
+}
+pub fn bindCaptured(c:Capture,edits:List<coat.Projector>,point:r.Point,n:r.Point,base:Material,palette:List<r.Point>)->Result<Material,String> {
+    let q=capturedAppearance(c,edits,point,coat.model(n),base,palette)?;
+    return Ok(Material{id:q.id,finish:q.appearance.finish});
 }

@@ -1,4 +1,6 @@
 module StudioAuthorTopology;
+import "std:json" as j;
+import "portauthor_edge_settings.ink" as attr;
 import "rig.ink" as r;
 import "geometry_math.ink" as math;
 import "portmesh_core.ink" as k;
@@ -12,10 +14,10 @@ record Vertex {id:String,position:r.Point,}
 record Corner {id:String,vertex:String,uv:k.UV,pinned:Bool,}
 record Face {id:String,material:String,corners:List<Corner>,}
 record Use {face:u32,first:Corner,last:Corner,}
-record Edge {id:String,a:String,b:String,seam:Bool,uses:List<Use>,}
+record Edge {id:String,a:String,b:String,smooth:Option<Bool>,crease:Option<f64>,seam:Bool,uvSeams:List<u32>,uses:List<Use>,}
 record Mesh {id:String,vertices:List<Vertex>,edges:List<Edge>,faces:List<Face>,}
 record Link {face:String,from:String,to:String,}
-record Boundary {id:String,vertices:List<String>,uvSeam:Bool,uses:List<Link>,}
+record Boundary {id:String,vertices:List<String>,smooth:Option<Bool>,crease:Option<f64>,uvSeam:Bool,uvSeams:List<u32>,uses:List<Link>,}
 record Inspection {id:String,vertices:u32,faces:u32,triangles:u32,edges:List<Boundary>,}
 fn slot(keys:List<String>,key:String)->u32 {return refs.slot(keys,key);}
 fn contains(keys:List<String>,key:String)->Bool {return slot(keys,key)<length(keys);}
@@ -25,11 +27,14 @@ fn edgeIds(rows:List<Edge>)->List<String> {return rows.map(fn(e)=>e.id);}
 fn unique(keys:List<String>)->Bool {
     return foldl(keys,true,fn(id)=>fn(valid)=>valid && !props.blank(id) && length(keys.filter(fn(item)=>item==id))==1);
 }
+// UTF-16 orders supplementary characters after U+D7FF and before U+E000.
+// UTF-8 already has the right order within each of those ranges.
+fn rank(c:u32)->u32 {return if c==238 || c==239 {c+16} else {c};}
 fn before(a:String,b:String)->Bool {
     let n=string_byte_len(a);
     let m=string_byte_len(b);
     let i:u32=repeat_until(if n<m {n} else {m},0,fn(i)=>bytes.byteAt(a,i)!=bytes.byteAt(b,i),fn(i)=>fn(item)=>item+1);
-    return i<m && (i==n || bytes.byteAt(a,i)<bytes.byteAt(b,i));
+    return i<m && (i==n || rank(bytes.byteAt(a,i))<rank(bytes.byteAt(b,i)));
 }
 fn ordered(ids:List<String>)->List<String> {
     var rows:Buffer<String>=buffer_fill(length(ids),"");
@@ -90,7 +95,7 @@ fn makeEdge(use:Use,old:List<Edge>)->Edge {
     let y=use.last.vertex;
     let a=if before(x,y) {x} else {y};
     let b=if a==x {y} else {x};
-    let base=Edge{id:edgeId(a,b),a:a,b:b,seam:false,uses:[]};
+    let base=Edge{id:edgeId(a,b),a:a,b:b,smooth:None,crease:None,seam:false,uvSeams:[],uses:[]};
     let prev=old.filter(fn(e)=>e.a==a && e.b==b).at_or(0,base);
     return Edge{..prev,uses:[use]};
 }
@@ -100,8 +105,8 @@ fn boundaries(fs:List<Face>,old:List<Edge>)->List<Edge> {
     for f in fs {
         for use in sides(f,i) {
             let e=makeEdge(use,old);
-            if !contains(edgeIds(rows),e.id) {rows=rows.concat([e]);}
-            else {rows=rows.map(fn(row)=>if row.id==e.id {Edge{..row,uses:row.uses.concat([use])}} else {row});}
+            if length(rows.filter(fn(v)=>v.a==e.a && v.b==e.b))==0 {rows=rows.concat([e]);}
+            else {rows=rows.map(fn(row)=>if row.a==e.a && row.b==e.b {Edge{..row,uses:row.uses.concat([use])}} else {row});}
         }
         i=i+1;
     }
@@ -111,16 +116,21 @@ fn build(id:String,vs:List<Vertex>,fs:List<Face>,old:List<Edge>)->Result<Mesh,St
     if props.blank(id) {return Err("Use a version 1 mesh topology document with a mesh ID");}
     let error=check(vs,fs);
     if error!="" {return Err(error);}
-    return Ok(Mesh{id:id,vertices:vs,faces:fs,edges:boundaries(fs,old)});
+    let edges=boundaries(fs,old);
+    if !unique(edgeIds(edges)) {return Err("Edges need unique nonempty IDs");}
+    return Ok(Mesh{id:id,vertices:vs,faces:fs,edges:edges});
 }
 pub fn create(id:String,vertices:List<Vertex>,faces:List<Face>)->Result<Mesh,String> {return build(id,vertices,faces,[]);}
 fn boundary(edge:Edge,faces:List<String>)->Boundary {
     let uses=edge.uses.map(fn(u)=>Link{face:faces.at_or(u.face,""),from:u.first.id,to:u.last.id});
-    return Boundary{id:edge.id,vertices:[edge.a,edge.b],uvSeam:edge.seam,uses:uses};
+    return Boundary{id:edge.id,vertices:[edge.a,edge.b],smooth:edge.smooth,crease:edge.crease,
+        uvSeam:edge.seam,uvSeams:edge.uvSeams,uses:uses};
 }
 pub fn inspect(mesh:Mesh)->Inspection {
     let count:u32=foldl(mesh.faces,0,fn(f)=>fn(total)=>total+length(f.corners)-2);
-    return Inspection{id:mesh.id,vertices:length(mesh.vertices),faces:length(mesh.faces),triangles:count,edges:mesh.edges.map(fn(e)=>boundary(e,faceIds(mesh.faces)))};
+    let faces=faceIds(mesh.faces);
+    return Inspection{id:mesh.id,vertices:length(mesh.vertices),faces:length(mesh.faces),triangles:count,
+        edges:mesh.edges.map(fn(e)=>boundary(e,faces))};
 }
 record Seam {id:String,enabled:Bool,}
 record Patch {vertices:List<Vertex>,faces:List<Face>,removeVertices:List<String>,removeFaces:List<String>,seams:List<Seam>,}
@@ -156,9 +166,9 @@ pub fn edit(m:Mesh,p:Patch)->Result<Mesh,String> {
 
 record Pick {domain:String,ids:List<String>,}
 record Query {domain:String,ids:Option<List<String>>,traverse:String,convert:String,all:Bool,
-    grow:u32,shrink:u32,angle:f64,seam:Option<Bool>,materials:List<String>,}
+    grow:u32,shrink:u32,angle:f64,seam:Option<Bool>,materials:List<String>,facing:String,tolerance:f64,crease:Bool,lo:f64,hi:f64,}
 pub fn query(domain:String)->Query {
-    return Query{domain:domain,ids:None,traverse:"",convert:"",all:false,grow:0,shrink:0,angle:0f64,seam:None,materials:[]};
+    return Query{domain:domain,ids:None,traverse:"",convert:"",all:false,grow:0,shrink:0,angle:0f64,seam:None,materials:[],facing:"",tolerance:0f64,crease:false,lo:0f64,hi:180f64};
 }
 fn domains()->List<String> {return ["vertices","edges","faces"];}
 fn ids(m:Mesh,domain:u32)->List<String> {
@@ -175,16 +185,33 @@ fn selectionEdge(e:Edge)->k.SelectionEdge {
     let sides=e.uses.map(fn(u)=>k.UVSide{a:u.first.uv,b:u.last.uv,flip:u.first.vertex!=e.a});
     return k.SelectionEdge{seam:e.seam,sides:sides};
 }
+fn directions()->List<String> {return ["+x","-x","+y","-y","+z","-z"];}
+fn axis(name:String)->r.Point {
+    let i=slot(directions(),name);
+    let value=if rem_or(i,2,0)==0 {1f64} else {-1f64};
+    return r.point(if i<2 {value} else {0f64},if i>=2 && i<4 {value} else {0f64},if i>=4 {value} else {0f64});
+}
 fn selected(m:Mesh,q:Query,request:k.SelectionQuery)->Pick {
     let keys=ids(m,request.target);
     let materials:List<Bool>=if length(q.materials)==0 {[]} else {m.faces.map(fn(f)=>contains(q.materials,f.material))};
-    let filter=k.ComponentFilter{visible:[],groups:[],materials:materials,direction:r.zero(),cosine:0f64,
-        facing:false,crease:false,lo:0f64,hi:0f64,seams:q.seam.fold(fn(v)=>if v {2} else {1},fn(u)=>0)};
+    let filter=k.ComponentFilter{visible:[],groups:[],materials:materials,direction:axis(q.facing),cosine:k.axisCos(q.tolerance),
+        facing:q.facing!="",crease:q.crease,lo:q.lo,hi:q.hi,seams:q.seam.fold(fn(v)=>if v {2} else {1},fn(u)=>0)};
     let normals=m.faces.map(fn(f)=>normal(m.vertices,f));
     let result=k.selectComponents(graph(m),request,filter,normals,m.edges.map(fn(e)=>selectionEdge(e)));
     return Pick{domain:domains().at_or(request.target,""),ids:ordered(result.map(fn(i)=>keys.at_or(i,"")))};
 }
 pub fn select(m:Mesh,q:Query)->Result<Pick,String> {
+    return combine(m,q,[],"");
+}
+fn filterError(q:Query,domain:u32)->String {
+    if q.facing!="" && (domain!=2 || !contains(directions(),q.facing) || !k.validDegrees(q.tolerance)) {
+        return "A facing filter needs faces, a signed axis, and a tolerance from 0 to 180 degrees";
+    }
+    if length(q.materials.filter(fn(id)=>props.blank(id)))>0 {return "Material filters need one or more material IDs";}
+    if q.crease && (!k.validDegrees(q.lo) || !k.validDegrees(q.hi) || q.lo>q.hi) {return "Crease angles must range from 0 to 180 degrees";}
+    return "";
+}
+fn combine(m:Mesh,q:Query,base:List<String>,operation:String)->Result<Pick,String> {
     let mode=slot(["","loop","ring","boundary","island","open-edges","normal-patch"],q.traverse);
     let domain=slot(domains(),q.domain);
     let next:u32=if mode==3 && domain==2 {1} else {domain};
@@ -198,12 +225,18 @@ pub fn select(m:Mesh,q:Query)->Result<Pick,String> {
     if ((mode==1 || mode==2) && (domain!=1 || !seeded)) || (mode==3 && domain==0) {
         return Err("Loop and ring traversal need edge seeds, and boundaries need an edge or face domain");
     }
+    let filterDomain=if operation!="" {domain} else {if q.facing!="" && next==2 {next} else {target}};
+    let issue=filterError(q,filterDomain);
+    if issue!="" {return Err(issue);}
+    return execute(m,q,base,operation,domain,target,mode);
+}
+fn execute(m:Mesh,q:Query,base:List<String>,operation:String,domain:u32,target:u32,mode:u32)->Result<Pick,String> {
     let keys=ids(m,domain);
     let seeds=q.ids.fold(fn(v)=>v,fn(u)=>keys);
-    let unknown=seeds.filter(fn(id)=>!contains(keys,id));
+    let unknown=base.concat(seeds).filter(fn(id)=>!contains(keys,id));
     if length(unknown)>0 {return Err(string_concat("Unknown mesh component ",unknown.at_or(0,"")));}
-    let query=k.SelectionQuery{domain:domain,target:target,mode:mode,operation:0,grow:q.grow,shrink:q.shrink,
-        all:q.all,before:false,angle:q.angle,base:[],seed:keys.map(fn(id)=>contains(seeds,id))};
+    let query=k.SelectionQuery{domain:domain,target:target,mode:mode,operation:if operation=="" {0} else {slot(["replace","add","subtract","invert"],operation)},grow:q.grow,shrink:q.shrink,
+        all:q.all,before:operation!="",angle:q.angle,base:keys.map(fn(id)=>contains(base,id)),seed:keys.map(fn(id)=>contains(seeds,id))};
     return Ok(selected(m,q,query));
 }
 
@@ -234,4 +267,94 @@ pub fn cut(m:Mesh,ids:List<String>)->Result<Mesh,String> {
     let selected=m.edges.filter(fn(e)=>contains(ids,e.id));
     if length(selected.filter(fn(e)=>!cuttable(m,e)))>0 {return Err("Cut and stitch need two-sided manifold edges on one material sheet");}
     return edit(m,Patch{..patch(),seams:selected.map(fn(e)=>Seam{id:e.id,enabled:true})});
+}
+
+fn edgeSpec(row:j.Json)->Result<Edge,String> {
+    let id=d.text(row,"id");
+    let pair=refs.items(d.get(row,"vertices")).map(fn(v)=>j.as_text(v).fold(fn(s)=>s,fn(e)=>""));
+    if length(pair)!=2 || !unique(pair) {return Err(string_concat("Edge ",string_concat(id," needs two distinct vertex IDs")));}
+    let settings=attr.settings(row,false)?;
+    let ends=ordered(pair);
+    return Ok(Edge{id:id,a:ends.at_or(0,""),b:ends.at_or(1,""),smooth:settings.smooth,crease:settings.crease,seam:settings.seam,uvSeams:settings.layouts,uses:[]});
+}
+fn specs(rows:List<j.Json>)->Result<List<Edge>,String> {
+    if !unique(rows.map(fn(row)=>d.text(row,"id"))) {return Err("Edges need unique nonempty IDs");}
+    var authored:List<Edge>=[];
+    var error:String="";
+    for row in rows {
+        if error=="" {
+            let parsed=edgeSpec(row);
+            error=parsed.fold(fn(e)=>"",fn(reason)=>reason);
+            let add:List<Edge>=parsed.fold(fn(e)=>[e],fn(reason)=>[]);
+            for e in add {
+                if length(authored.filter(fn(v)=>v.a==e.a && v.b==e.b))>0 {error=string_concat("Duplicate edge endpoints for ",e.id);}
+                authored=authored.concat([e]);
+            }
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(authored);
+}
+pub fn createWithEdges(id:String,vs:List<Vertex>,fs:List<Face>,rows:List<j.Json>)->Result<Mesh,String> {
+    let authored=specs(rows)?;
+    let m=build(id,vs,fs,authored)?;
+    return checkAuthored(m,authored);
+}
+fn checkAuthored(m:Mesh,authored:List<Edge>)->Result<Mesh,String> {
+    var error:String="";
+    for edge in authored {
+        if error=="" && length(m.edges.filter(fn(e)=>edge.a==e.a && edge.b==e.b))==0 {
+            error=string_concat("Edge ",string_concat(edge.id," is not a polygon boundary"));
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(m);
+}
+fn edgeSettings(e:Edge)->attr.Settings {
+    return attr.Settings{smooth:e.smooth,crease:e.crease,seam:e.seam,layouts:e.uvSeams};
+}
+fn updateSetting(e:Edge,row:j.Json)->Result<Edge,String> {
+    let combined=d.overlay(j.object(attr.fields(edgeSettings(e))),d.fields(row));
+    let settings=attr.settings(combined,true)?;
+    return Ok(Edge{..e,smooth:settings.smooth,crease:settings.crease,seam:settings.seam,uvSeams:settings.layouts});
+}
+pub fn editWithEdges(m:Mesh,p:Patch,rows:List<j.Json>)->Result<Mesh,String> {
+    let changes=rows.map(fn(row)=>d.text(row,"id"));
+    if !unique(changes) {return Err("Updated edges need unique nonempty IDs");}
+    let next=edit(m,p)?;
+    return changeEdges(m,next,rows);
+}
+fn changeEdges(m:Mesh,next:Mesh,rows:List<j.Json>)->Result<Mesh,String> {
+    let known=edgeIds(m.edges).concat(edgeIds(next.edges));
+    let candidates=next.edges.concat(m.edges);
+    var edges:List<Edge>=next.edges;
+    var error:String="";
+    for row in rows {
+        let id=d.text(row,"id");
+        if error=="" {
+            if !refs.only(row,["id","smooth","crease","uvSeam","uvSeams"]) {
+                error=string_concat("Update smooth, crease, or UV seam on a retained edge ",id);
+            } else {
+                if !contains(known,id) {error=string_concat("No retained or newly created edge ",id);}
+                let result=replaceEdge(candidates,edges,id,row);
+                if error=="" {error=result.fold(fn(v)=>"",fn(reason)=>reason);}
+                edges=result.fold(fn(v)=>v,fn(e)=>edges);
+            }
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(Mesh{..next,edges:edges});
+}
+
+fn replaceEdge(candidates:List<Edge>,edges:List<Edge>,id:String,row:j.Json)->Result<List<Edge>,String> {
+    var result:List<Edge>=edges;
+    var error:String="";
+    for e in candidates.filter(fn(v)=>v.id==id).take(1) {
+        let revised=updateSetting(e,row);
+        error=revised.fold(fn(v)=>"",fn(reason)=>reason);
+        let updated=revised.fold(fn(v)=>v,fn(reason)=>e);
+        result=edges.map(fn(v)=>if v.id==id {updated} else {v});
+    }
+    if error!="" {return Err(error);}
+    return Ok(result);
 }

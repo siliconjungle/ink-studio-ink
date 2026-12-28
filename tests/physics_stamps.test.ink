@@ -104,3 +104,14 @@ fn test_retained_brush_rotation_preserves_transparent_cells_and_source_swatch()-
         close(first.color.x,0.26666666666666666f64) && close(first.color.y,0.6f64) && close(first.color.z,0.8f64) &&
         second.color==r.point(1f64,0.2f64,0f64) && hole.coverage==0f64;
 }
+
+fn test_retained_pigment_keeps_source_ids_and_holes()->Bool {
+    let brush=ink.retained(raster(),ink.uv(0.5f64,0.5f64),ink.uv(0.1f64,0.1f64));
+    let mark=ink.Stamp{..ink.paint("pigment",r.zero(),brush),fromTip:true};
+    let defs=ink.materialChannels([]).fold(fn(a)=>a,fn(e)=>[]);
+    let chart=ink.chart("woven",ink.uv(2f64,2f64),defs,[mark]);
+    let blue=ink.get(sample(ink.sample(chart,ink.uv(0.5f64,0.5f64))),"pigment");
+    let red=ink.get(sample(ink.sample(chart,ink.uv(0.4f64,0.3f64))),"pigment");
+    let hole=ink.get(sample(ink.sample(chart,ink.uv(0.5f64,0.3f64))),"pigment");
+    return blue.swatch=="blue" && red.swatch=="red" && red.color==ink.rgb(16724736) && hole.coverage==0f64;
+}

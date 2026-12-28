@@ -447,3 +447,76 @@ pub fn sweepFabric(mesh:List<Fabric>,body:Body,dt:f64,iterations:u32)->Passage {
     let result=repeat_until(64,start,fn(q)=>q.remaining<=eps(),fn(i)=>fn(q)=>travel(mesh,q,dt,iterations));
     return Passage{..result,limited:result.remaining>eps()};
 }
+
+// pu60-world-gravity. A local frame can be sampled separately at the
+// centre of mass, wheel or sail, and again after travelling for alignment.
+record Gravity {acceleration:r.Point,angularVelocity:r.Point,up:r.Point,buoyancy:f64,}
+pub fn frame(a:r.Point)->Gravity {
+    return Gravity{acceleration:a,angularVelocity:r.zero(),up:unit(minus(a)),buoyancy:1f64};
+}
+pub fn normalize(a:r.Point,omega:r.Point,axis:Option<r.Point>,buoyancy:f64)->Result<Gravity,String> {
+    if !coat.finiteVector(a) || !coat.finiteVector(omega) || !(buoyancy>=0f64 && buoyancy<=1000f64) {
+        return Err("Invalid gravity frame");
+    }
+    let n=axis.fold(fn(p)=>p,fn(u)=>frame(a).up);
+    if !(g.len(n)>eps()) || max3(g.abs(n.x),g.abs(n.y),g.abs(n.z))>1e6f64 || !coat.finiteVector(n) {
+        return Err("Invalid gravity axis");
+    }
+    return Ok(Gravity{acceleration:a,angularVelocity:omega,up:unit(n),buoyancy:buoyancy});
+}
+fn difference(clearance:fn(r.Point)->f64,p:r.Point,step:r.Point)->f64 {
+    return clearance(r.add(p,step))-clearance(r.sub(p,step));
+}
+record March {t:f64,d:f64,}
+fn stride(t:f64,d:f64)->March {
+    if !is_finite(d) || d<=0.00002f64 {return March{t:t,d:d};}
+    return March{t:t+r.max(0.00001f64,d*0.82f64),d:d};
+}
+pub fn gravityRay(clearance:fn(r.Point)->f64,origin:r.Point,axis:r.Point,distance:f64)->Surface {
+    let skin=0.00002f64;
+    let initial=March{t:0f64,d:1f64};
+    let q=repeat_until(160,initial,fn(a)=>a.t>distance+skin || !(a.d>skin) || !is_finite(a.d),
+        fn(i)=>fn(a)=>stride(a.t,clearance(g.mad(origin,axis,r.min(distance,a.t)))));
+    if !(q.d>= -0.003f64 && q.d<=skin) {return Surface{hit:false,point:r.zero(),normal:r.zero()};}
+    let p=g.mad(origin,axis,r.min(distance,q.t));
+    let x=difference(clearance,p,r.point(skin,0f64,0f64));
+    let y=difference(clearance,p,r.point(0f64,skin,0f64));
+    let z=difference(clearance,p,r.point(0f64,0f64,skin));
+    return trace(p,axis,r.point(x,y,z),q.d);
+}
+
+record Field {
+    kind:String,acceleration:r.Point,angularVelocity:r.Point,up:Option<r.Point>,buoyancy:f64,
+    center:r.Point,strength:f64,radius:f64,inverseSquare:Bool,outward:Bool,axis:r.Point,omega:f64,coriolis:Bool,
+}
+pub fn uniform(a:r.Point)->Field {
+    return Field{kind:"uniform",acceleration:a,angularVelocity:r.zero(),up:None,buoyancy:1f64,center:r.zero(),
+        strength:9.81f64,radius:1f64,inverseSquare:false,outward:false,axis:r.point(0f64,0f64,-1f64),omega:1f64,coriolis:true};
+}
+fn bounded(p:r.Point)->Bool {return coat.finiteVector(p) && max3(g.abs(p.x),g.abs(p.y),g.abs(p.z))<=1e6f64;}
+pub fn validField(f:Field)->Bool {
+    let check=normalize(f.acceleration,f.angularVelocity,f.up,f.buoyancy);
+    if !check.fold(fn(q)=>true,fn(e)=>false) {return false;}
+    if f.kind=="uniform" {return true;}
+    if !bounded(f.center) {return false;}
+    if f.kind=="radial" {return f.strength>=0f64 && f.strength<=10000f64 && f.radius>=0.001f64 && f.radius<=10000f64;}
+    return f.kind=="rotation" && bounded(f.axis) && g.len(f.axis)>eps() && f.omega>= -30f64 && f.omega<=30f64;
+}
+fn radialField(f:Field,v:r.Point)->Gravity {
+    let down=r.scale(g.norm(v,r.zero()),if f.outward {1f64} else {-1f64});
+    let ratio=f.radius/r.max(f.radius,g.len(v));
+    let strength=if f.inverseSquare {f.strength*ratio*ratio} else {f.strength};
+    return Gravity{acceleration:r.scale(down,strength),angularVelocity:r.zero(),up:unit(minus(down)),buoyancy:f.buoyancy};
+}
+fn rotatingField(f:Field,v:r.Point)->Gravity {
+    let axis=unit(f.axis);
+    let offset=tangent(v,axis);
+    let spin=if f.coriolis {r.scale(axis,f.omega)} else {r.zero()};
+    return Gravity{acceleration:r.scale(offset,f.omega*f.omega),angularVelocity:spin,up:unit(minus(offset)),buoyancy:f.buoyancy};
+}
+pub fn sampleField(f:Field,p:r.Point)->Gravity {
+    let offset=r.sub(p,f.center);
+    let base=Gravity{..frame(f.acceleration),angularVelocity:f.angularVelocity,buoyancy:f.buoyancy};
+    let q=if f.kind=="radial" {radialField(f,offset)} else {if f.kind=="rotation" {rotatingField(f,offset)} else {base}};
+    return Gravity{..q,up:f.up.fold(fn(n)=>unit(n),fn(u)=>q.up)};
+}

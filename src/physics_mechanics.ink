@@ -21,13 +21,15 @@ pub fn force(id:String,kind:String,body:String)->Force {
     return Force{id:id,kind:kind,body:body,at:r.zero(),axis:r.point(0f64,1f64,0f64),magnitude:1f64,
         input:if kind=="sail" {1f64} else {0f64},radius:0.3f64,displacement:0f64,density:-1f64};
 }
+record Alignment {body:String,rate:f64,}
 record Config {
+    gravityField:Option<c.Field>,align:List<Alignment>,
     system:String,bodies:List<group.Body>,joints:List<gear.Mount>,forces:List<Force>,ground:f64,gravity:r.Point,
     drag:f64,friction:f64,mode:String,iterations:u32,impacts:Bool,measure:Bool,contacts:Bool,deformables:List<String>,
     channels:List<coat.Channel>,paints:List<boxpaint.Edit>,
 }
 pub fn settings(bodies:List<group.Body>)->Config {
-    return Config{system:"rig",bodies:bodies,joints:[],forces:[],ground:0f64,gravity:r.point(0f64,-9.81f64,0f64),
+    return Config{gravityField:None,align:[],system:"rig",bodies:bodies,joints:[],forces:[],ground:0f64,gravity:r.point(0f64,-9.81f64,0f64),
         drag:0.08f64,friction:-1f64,mode:"auto",iterations:10,impacts:false,measure:false,contacts:false,deformables:[],
         channels:[],paints:[]};
 }
@@ -76,11 +78,19 @@ fn validBody(b:group.Body)->Bool {
     return length(b.parts)==1 && half.x>=0.01f64 && half.y>=0.01f64 && half.z>=0.01f64 &&
         b.parts.at_or(0,hull.empty())==hull.box(half);
 }
+fn local(q:Config)->Bool {return q.gravityField.fold(fn(f)=>true,fn(u)=>false);}
+fn validAlignment(q:Config)->Bool {
+    if !q.gravityField.fold(fn(f)=>c.validField(f),fn(u)=>true) {return false;}
+    if !local(q) && length(q.align)>0 {return false;}
+    if !validNames(q.align.map(fn(a)=>a.body)) {return false;}
+    return foldl(q.align,true,fn(a)=>fn(ok)=>ok && group.find(q.bodies,a.body).id!="" && a.rate>=0f64 && a.rate<=1000f64);
+}
 fn valid(q:Config)->Bool {
     if !core.identifier(q.system) || !validMode(q) || !is_finite(q.ground) || !group.finite(q.gravity) {return false;}
     if !is_finite(q.drag) || q.drag<0f64 || !is_finite(q.friction) || (q.friction!= -1f64 && q.friction<0f64) {return false;}
     if length(q.deformables)>16 || !validNames(q.deformables) || length(q.bodies)>512 || length(q.forces)>512 {return false;}
     if !validNames(q.bodies.map(fn(b)=>b.id)) || !validNames(q.forces.map(fn(f)=>f.id)) {return false;}
+    if !validAlignment(q) {return false;}
     let forceOk=foldl(q.forces,true,fn(f)=>fn(ok)=>ok && validForce(f) && group.find(q.bodies,f.body).id!="");
     return forceOk && foldl(q.bodies,true,fn(b)=>fn(ok)=>ok && validBody(b));
 }
@@ -101,7 +111,7 @@ pub fn create(q:Config)->Result<Rig,String> {
     let plan=gear.compile(q.joints,q.bodies)?;
     let defs=coat.channels(q.channels)?;
     let atlas=paintInitial(q,defs)?;
-    let richer=length(q.deformables)>0 || foldl(q.bodies,false,fn(b)=>fn(v)=>v || !b.simple);
+    let richer=local(q) || length(q.deformables)>0 || foldl(q.bodies,false,fn(b)=>fn(v)=>v || !b.simple);
     let continuous=q.mode=="continuous" || (q.mode=="auto" && (richer || q.measure || q.impacts));
     return Ok(Rig{config:q,plan:plan,defs:defs,atlas:atlas,continuous:continuous,advanced:continuous || richer});
 }
@@ -128,9 +138,16 @@ pub fn body(s:State,key:String)->group.Body {return group.find(s.bodies,key);}
 pub fn joint(s:State,key:String)->gear.Joint {
     return foldl(s.joints,gear.missing(),fn(j)=>fn(old)=>if j.id==key {j} else {old});
 }
-pub fn clearance(s:State,p:r.Point,exclude:List<String>)->cloth.Sample {
+fn obstaclesExcept(s:State,exclude:List<String>)->cloth.Fields {
     let active=s.bodies.filter(fn(b)=>!has(exclude,b.id) && !has(exclude,b.entity));
-    return cloth.probe(cloth.Fields{..cloth.fields(),obstacles:active.map(fn(b)=>obstruction(b))},p);
+    return cloth.Fields{..cloth.fields(),obstacles:active.map(fn(b)=>obstruction(b))};
+}
+pub fn clearance(s:State,p:r.Point,exclude:List<String>)->cloth.Sample {
+    return cloth.probe(obstaclesExcept(s,exclude),p);
+}
+pub fn gravityRay(s:State,origin:r.Point,axis:r.Point,span:f64,exclude:List<String>)->c.Surface {
+    let fields=obstaclesExcept(s,exclude);
+    return c.gravityRay(fn(p)=>cloth.probe(fields,p).clearance,origin,axis,span);
 }
 fn seat(b:group.Body,ray:c.Ray,part:u32)->c.Hit {
     return c.Hit{..c.absent(),hit:true,shape:b.id,entity:b.entity,material:b.material,index:part,normal:ray.normal,point:ray.point};
@@ -155,6 +172,7 @@ pub fn support(s:State,p:r.Point,low:f64,high:f64)->Result<List<c.Hit>,String> {
 // column query above stays available for individual mechanical probes.
 pub fn supportAt(rig:Rig,s:State,p:r.Point,low:f64,high:f64)->Result<List<c.Hit>,String> {
     let rows=support(s,p,low,high)?;
+    if local(rig.config) {return Ok(rows);}
     let y=rig.config.ground;
     return Ok(if y>=low && y<=high {c.insert(rows,c.floorHit(p,y))} else {rows});
 }
@@ -188,7 +206,25 @@ pub fn reshape(s:State,key:String,half:r.Point)->Result<State,String> {
 
 record Floor {point:r.Point,normal:r.Point,id:String,material:String,friction:f64,}
 fn up()->r.Point {return r.point(0f64,1f64,0f64);}
-fn wheelSeat(rig:Rig,s:State,fields:List<group.Sheet>,point:r.Point,radius:f64,root:String)->Floor {
+fn closerSeat(best:Floor,b:group.Body,q:hull.Entry,origin:r.Point,axis:r.Point)->Floor {
+    if r.dot(q.ray.normal,axis)<=0.4f64 {return best;}
+    if best.id!="" && q.ray.t>=r.dot(r.sub(origin,best.point),axis) {return best;}
+    return Floor{id:b.id,material:b.material,point:q.ray.point,normal:q.ray.normal,friction:b.friction};
+}
+fn localSeat(s:State,point:r.Point,radius:f64,root:String,axis:r.Point)->Floor {
+    let origin=g.mad(point,axis,0.045f64);
+    let down=r.scale(axis,-1f64);
+    var best:Floor=Floor{id:"",material:"",point:point,normal:axis,friction:-1f64};
+    for b in s.bodies {
+        if b.root!=root {
+            let hits=hull.ray(group.geometry(b),origin,down,radius+0.125f64);
+            best=foldl(hits,best,fn(q)=>fn(old)=>closerSeat(old,b,q,origin,axis));
+        }
+    }
+    return best;
+}
+fn wheelSeat(rig:Rig,s:State,fields:List<group.Sheet>,point:r.Point,radius:f64,root:String,axis:r.Point)->Floor {
+    if local(rig.config) {return localSeat(s,point,radius,root,axis);}
     let cfg=rig.config;
     let floor=Floor{id:"ground",material:"ground",friction:cfg.friction,normal:up(),point:r.point(point.x,cfg.ground,point.z)};
     if !rig.advanced {return floor;}
@@ -214,21 +250,22 @@ fn wheelSeat(rig:Rig,s:State,fields:List<group.Sheet>,point:r.Point,radius:f64,r
     return result;
 }
 fn place(body:group.Body,local:r.Point)->r.Point {return r.add(body.position,r.apply(body.rotation,local));}
-fn tracks(rig:Rig,s:State,previous:State,fields:List<group.Sheet>)->List<Track> {
+fn trackWheel(rig:Rig,s:State,previous:State,fields:List<group.Sheet>,field:c.Field,f:Force,rows:Buffer<Track>)->Buffer<Track> {
+    if f.kind!="wheel" {return rows;}
+    let b=body(s,f.body);
+    let p=place(b,f.at);
+    let old=place(body(previous,f.body),f.at);
+    let axis=atPoint(rig,field,p).up;
+    let travel=g.len(c.tangent(r.sub(p,old),axis));
+    if travel<=1e-5f64 {return rows;}
+    let floor=wheelSeat(rig,s,fields,p,f.radius,b.root,axis);
+    if floor.id=="" || r.dot(r.sub(p,floor.point),axis)>f.radius+0.09f64 {return rows;}
+    return rows.push(Track{entity:b.entity,point:floor.point,support:floor.id,material:floor.material,weight:travel,wheel:f.id});
+}
+fn tracks(rig:Rig,s:State,previous:State,fields:List<group.Sheet>,field:c.Field)->List<Track> {
     var rows:Buffer<Track>=Buffer.empty();
     for f in rig.config.forces {
-        if f.kind=="wheel" {
-            let b=body(s,f.body);
-            let p=place(b,f.at);
-            let old=place(body(previous,f.body),f.at);
-            let travel=g.len(c.tangent(r.sub(p,old),up()));
-            if travel>1e-5f64 {
-                let floor=wheelSeat(rig,s,fields,p,f.radius,b.root);
-                if p.y-floor.point.y<=f.radius+0.09f64 {
-                    rows=rows.push(Track{entity:b.entity,point:floor.point,support:floor.id,material:floor.material,weight:travel,wheel:f.id});
-                }
-            }
-        }
+        rows=trackWheel(rig,s,previous,fields,field,f,rows);
     }
     return rows.freeze();
 }
@@ -237,30 +274,31 @@ pub fn traffic(s:State)->List<cloth.Traffic> {
 }
 record Effort {force:r.Point,torque:r.Point,rolling:Bool,}
 fn none()->Effort {return Effort{force:r.zero(),torque:r.zero(),rolling:false};}
-fn applied(v:Effort,body:group.Body,p:r.Point,load:r.Point,wheel:Bool,rolling:Bool)->Effort {
+fn applied(v:Effort,body:group.Body,p:r.Point,load:r.Point,wheel:Bool,rolling:Bool,axis:r.Point)->Effort {
     let torque=r.cross(r.sub(p,body.position),load);
-    let added=if wheel {r.scale(up(),torque.y)} else {torque};
+    let added=if wheel {r.scale(axis,r.dot(torque,axis))} else {torque};
     return Effort{force:r.add(v.force,load),torque:r.add(v.torque,added),rolling:v.rolling || rolling};
 }
 fn coefficient(a:f64,b:f64)->f64 {return if a>=0f64 && b>=0f64 {sqrt(a*b)} else {r.max(a,b)};}
-fn traction(rig:Rig,s:State,fields:List<group.Sheet>,f:Force,vector:r.Point,throttle:f64,prev:Effort)->Effort {
+fn traction(rig:Rig,s:State,fields:List<group.Sheet>,f:Force,vector:r.Point,throttle:f64,prev:Effort,frame:c.Gravity)->Effort {
     let b=body(s,f.body);
     let p=place(b,f.at);
-    let floor=wheelSeat(rig,s,fields,p,f.radius,b.root);
-    if p.y-floor.point.y>f.radius+0.08f64 {return prev;}
+    let floor=wheelSeat(rig,s,fields,p,f.radius,b.root,frame.up);
+    if floor.id=="" || r.dot(r.sub(p,floor.point),frame.up)>f.radius+0.08f64 {return prev;}
     let mu=coefficient(b.friction,floor.friction);
-    let direction=g.norm(c.tangent(vector,up()),r.point(1f64,0f64,0f64));
-    let limit=mu*b.mass*r.max(0f64,-rig.config.gravity.y);
+    let fallback=if local(rig.config) {g.perp(frame.up)} else {r.point(1f64,0f64,0f64)};
+    let direction=g.norm(c.tangent(vector,frame.up),fallback);
+    let limit=mu*b.mass*r.max(0f64,-r.dot(frame.acceleration,frame.up));
     let force=f.magnitude*throttle;
     let amount=if mu>=0f64 {g.clamp(force,-limit,limit)} else {force};
-    return applied(prev,body(s,b.root),p,r.scale(direction,amount),true,mu>=0f64);
+    return applied(prev,body(s,b.root),p,r.scale(direction,amount),true,mu>=0f64,frame.up);
 }
-fn buoyancy(rig:Rig,f:Force,q:Reading)->r.Point {
+fn buoyancy(frame:c.Gravity,f:Force,q:Reading)->r.Point {
     if !q.sampled {return r.zero();}
     let rho=if f.density>=0f64 {f.density} else {q.density};
     if rho<0f64 || !is_finite(rho) {return r.zero();}
-    let lift=if f.displacement>0f64 {rho*f.displacement*r.max(0f64,-rig.config.gravity.y)} else {f.magnitude};
-    return r.scale(up(),lift*r.sat(q.depth/f.radius));
+    let lift=if f.displacement>0f64 {rho*f.displacement*r.max(0f64,-r.dot(frame.acceleration,frame.up))} else {f.magnitude};
+    return r.scale(frame.up,lift*frame.buoyancy*r.sat(q.depth/f.radius));
 }
 fn sail(b:group.Body,point:r.Point,axis:r.Point,q:Reading,amount:f64)->r.Point {
     if !q.sampled {return r.zero();}
@@ -268,28 +306,28 @@ fn sail(b:group.Body,point:r.Point,axis:r.Point,q:Reading,amount:f64)->r.Point {
     let speed=r.dot(axis,relative);
     return r.scale(axis,r.max(amount,0f64)*speed*g.abs(speed));
 }
-fn drive(rig:Rig,s:State,input:Input,f:Force,b:group.Body,prev:Effort)->Effort {
+fn drive(rig:Rig,s:State,input:Input,f:Force,b:group.Body,prev:Effort,frame:c.Gravity)->Effort {
     let q=foldl(input.forces,reading(f.id),fn(sample)=>fn(old)=>if sample.id==f.id {sample} else {old});
     let throttle=g.clamp(if q.override {q.input} else {f.input},-1f64,1f64);
     let axis=r.apply(b.rotation,g.norm(f.axis,up()));
-    if f.kind=="wheel" {return traction(rig,s,input.fields,f,axis,throttle,prev);}
+    if f.kind=="wheel" {return traction(rig,s,input.fields,f,axis,throttle,prev,frame);}
     let p=place(b,f.at);
     let amount=f.magnitude*throttle;
     let load=if f.kind=="sail" {sail(b,p,axis,q,amount)}
-        else {if f.kind=="buoyancy" {buoyancy(rig,f,q)} else {r.scale(axis,amount)}};
-    return applied(prev,body(s,b.root),p,load,false,false);
+        else {if f.kind=="buoyancy" {buoyancy(frame,f,q)} else {r.scale(axis,amount)}};
+    return applied(prev,body(s,b.root),p,load,false,false,up());
 }
 fn entity(s:State,id:String)->group.Body {
     return foldl(s.bodies,group.blank(),fn(b)=>fn(first)=>if b.entity==id && first.id=="" {b} else {first});
 }
-fn effort(rig:Rig,s:State,input:Input,b:group.Body)->Effort {
+fn effort(rig:Rig,s:State,input:Input,b:group.Body,field:c.Field)->Effort {
     var result:Effort=none();
     for q in input.routed {
-        if entity(s,q.entity).root==b.id {result=applied(result,b,q.point,q.force,false,false);}
+        if entity(s,q.entity).root==b.id {result=applied(result,b,q.point,q.force,false,false,up());}
     }
     for f in rig.config.forces {
         let child=body(s,f.body);
-        if child.root==b.id {result=drive(rig,s,input,f,child,result);}
+        if child.root==b.id {result=drive(rig,s,input,f,child,result,atPoint(rig,field,place(child,f.at)));}
     }
     return result;
 }
@@ -300,29 +338,31 @@ fn spin(b:group.Body,dt:f64)->group.Body {
     let turn=g.rot(g.norm(b.angular,up()),speed*dt);
     return group.Body{..b,rotation:r.multiply(turn,b.rotation)};
 }
-fn accelerated(rig:Rig,b:group.Body,mass:f64,q:Effort,dt:f64)->group.Body {
+fn accelerated(rig:Rig,b:group.Body,mass:f64,q:Effort,dt:f64,frame:c.Gravity)->group.Body {
     let cfg=rig.config;
     let drag=math.exp(-cfg.drag*dt);
     let half=hull.half(b.parts);
     let inertia=r.max(0.01f64,mass*r.dot(half,half)*0.3f64);
     let accel=g.mad(cfg.gravity,q.force,1f64/mass);
-    let v=r.scale(g.mad(b.velocity,accel,dt),drag);
+    let velocity=if local(cfg) {c.advance(frame.acceleration,frame.angularVelocity,b.velocity,dt,r.scale(q.force,1f64/mass))}
+        else {g.mad(b.velocity,accel,dt)};
+    let v=r.scale(velocity,drag);
     let omega=r.scale(g.mad(b.angular,q.torque,dt/inertia),drag);
     let next=group.Body{..b,velocity:v,angular:omega};
     return if rig.advanced {next} else {spin(group.Body{..next,position:g.mad(b.position,v,dt)},dt)};
 }
-fn integrate(rig:Rig,s:State,input:Input,dt:f64)->group.Prepared {
+fn integrate(rig:Rig,s:State,input:Input,dt:f64,field:c.Field)->group.Prepared {
     let cfg=rig.config;
-    let opts=group.Options{..group.options(),floor:true,ground:cfg.ground,friction:cfg.friction,measure:cfg.measure,fabric:input.fields};
+    let opts=group.Options{..group.options(),floor:!local(cfg),ground:cfg.ground,friction:cfg.friction,measure:cfg.measure,fabric:input.fields};
     let base=group.ready(group.sorted(s.bodies),opts);
     var rows:Buffer<group.Body>=Buffer.empty();
     var rolling:Buffer<String>=Buffer.empty();
     var i:u32=0;
     for b in base.bodies {
         if b.id==b.root && !b.fixed {
-            let q=effort(rig,s,input,b);
+            let q=effort(rig,s,input,b,field);
             if q.rolling {rolling=rolling.push(b.id);}
-            rows=rows.push(accelerated(rig,b,group.binding(base,i).mass,q,dt));
+            rows=rows.push(accelerated(rig,b,group.binding(base,i).mass,q,dt,atPoint(rig,field,b.position)));
         } else {rows=rows.push(b);}
         i=i+1;
     }
@@ -390,18 +430,27 @@ fn discrete(p:group.Prepared)->group.Prepared {
     return repeat_until(n-1,p,fn(q)=>false,fn(i)=>fn(q)=>
         repeat_until(n-1-i,q,fn(t)=>false,fn(k)=>fn(t)=>discretePair(t,i,i+1+k)));
 }
+fn oriented(b:group.Body,dt:f64,axes:List<Alignment>,axis:r.Point)->group.Body {
+    let rotated=spin(b,dt);
+    if b.id!=b.root || b.fixed {return rotated;}
+    let rate=foldl(axes,0f64,fn(q)=>fn(v)=>if b.id==q.body {q.rate} else {v});
+    if rate==0f64 {return rotated;}
+    let turn=c.turn(r.apply(rotated.rotation,up()),axis,-math.expm1(-rate*dt));
+    return group.Body{..rotated,rotation:r.multiply(turn,rotated.rotation)};
+}
 fn flight(rig:Rig,p:group.Prepared,dt:f64)->group.Prepared {
     if !rig.advanced {return p;}
     let q=group.settle(p,rig.config.iterations);
     let s=if rig.continuous {group.sweep(q,dt,rig.config.iterations)} else {group.move(q,dt)};
-    return group.Prepared{..s,bodies:s.bodies.map(fn(b)=>spin(b,dt))};
+    return s;
 }
-fn launch(rig:Rig,s:State,input:Input,joints:List<gear.Joint>,dt:f64)->group.Prepared {
-    let first=gear.place(rig.plan,joints,s.bodies,rig.config.bodies,s.bodies,dt);
-    return integrate(rig,State{..s,bodies:first,joints:joints},input,dt);
+fn rotate(rig:Rig,s:group.Prepared,dt:f64,field:c.Field)->group.Prepared {
+    if !rig.advanced {return s;}
+    return group.Prepared{..s,bodies:s.bodies.map(fn(b)=>oriented(b,dt,rig.config.align,atPoint(rig,field,b.position).up))};
 }
 fn liftAndMount(rig:Rig,s:State,pass:group.Prepared,joints:List<gear.Joint>,dt:f64)->group.Prepared {
     let turned=mounted(rig,s,joints,pass,dt);
+    if local(rig.config) {return turned;}
     let raised=group.Prepared{..turned,bodies:turned.bodies.map(fn(b)=>lifted(rig,turned,b))};
     return mounted(rig,s,joints,raised,dt);
 }
@@ -426,14 +475,31 @@ fn validInput(q:Input)->Bool {
     let signals=foldl(q.drives,true,fn(v)=>fn(ok)=>ok && is_finite(v.value) && is_finite(v.load) && is_finite(v.power));
     return loads && signals && foldl(q.forces,true,fn(v)=>fn(ok)=>ok && is_finite(v.input) && group.finite(v.wind) && is_finite(v.depth));
 }
+fn atPoint(rig:Rig,field:c.Field,p:r.Point)->c.Gravity {
+    if local(rig.config) {return c.sampleField(field,p);}
+    return c.Gravity{acceleration:rig.config.gravity,angularVelocity:r.zero(),up:up(),buoyancy:1f64};
+}
+fn resolved(rig:Rig,s:State,q:group.Prepared,joints:List<gear.Joint>)->State {
+    let bodies=s.bodies.map(fn(b)=>group.find(q.bodies,b.id));
+    return State{..s,bodies:bodies,joints:joints,impacts:q.impacts,limited:q.limited,loads:q.loads,
+        events:notices(rig,s,joints),queued:[]};
+}
+pub fn stepField(rig:Rig,s:State,input:Input,dt:f64,field:c.Field)->Result<State,String> {
+    if !local(rig.config) || !c.validField(field) {return Err("Invalid local gravity field");}
+    let cfg=Config{..rig.config,gravityField:Some(field)};
+    return step(Rig{..rig,config:cfg},s,input,dt);
+}
 pub fn step(rig:Rig,s:State,input:Input,dt:f64)->Result<State,String> {
     if !(dt>0f64) || !is_finite(dt) || !validInput(input) {return Err("Invalid mechanics step");}
-    let joints=gear.advance(rig.plan,s.joints,s.bodies,input.drives,rig.config.gravity,dt)?;
-    let q=resolve(rig,s,flight(rig,launch(rig,s,input,joints,dt),dt),joints,dt);
-    let bodies=s.bodies.map(fn(b)=>group.find(q.bodies,b.id));
-    let next=State{..s,bodies:bodies,joints:joints,impacts:q.impacts,limited:q.limited,loads:q.loads,
-        events:notices(rig,s,joints),queued:[]};
-    return Ok(State{..next,tracks:tracks(rig,next,s,input.fields)});
+    let field=rig.config.gravityField.fold(fn(f)=>f,fn(u)=>c.uniform(rig.config.gravity));
+    let gravity=s.bodies.map(fn(b)=>atPoint(rig,field,b.position).acceleration);
+    let joints=gear.advanceLocal(rig.plan,s.joints,s.bodies,input.drives,gravity,dt)?;
+    let first=gear.place(rig.plan,joints,s.bodies,rig.config.bodies,s.bodies,dt);
+    let start=State{..s,bodies:first,joints:joints};
+    let moving=flight(rig,integrate(rig,start,input,dt,field),dt);
+    let q=resolve(rig,s,rotate(rig,moving,dt,field),joints,dt);
+    let next=resolved(rig,s,q,joints);
+    return Ok(State{..next,tracks:tracks(rig,next,s,input.fields,field)});
 }
 
 fn intactBody(original:group.Body,b:group.Body)->Bool {
@@ -541,4 +607,13 @@ pub fn changedBounds(before:State,after:State)->Option<List<hull.Bounds>> {
     }
     if count!=length(out) {return None;}
     return Some(out);
+}
+
+// Use current world pose to choose the face, then read the persisted chart.
+// Unpainted bodies do not allocate an atlas as a side effect of rendering.
+pub fn materialAt(s:State,id:String,p:r.Point,n:r.Point,base:boxpaint.Material,palette:List<r.Point>)->Result<boxpaint.Material,String> {
+    let b=body(s,id);
+    if b.id=="" {return Err("Unknown mechanical body");}
+    if boxpaint.find(s.atlas,id,"+x").body=="" {return Ok(base);}
+    return boxpaint.materialSampler(s.atlas,id,boxpaint.frameNormal(b,p,n),base,palette);
 }

@@ -208,12 +208,12 @@ KIT.authoring.tilesets.validId partial portauthor_tiles.validId -
 KIT.meshTopology.attachments.bind partial portmesh_patch.attachment,portmesh_patch.attachmentWeights -
 KIT.meshTopology.captureVisibility partial portmesh_core.drawIndex -
 KIT.meshTopology.correspond partial portmesh_project.prepare,portmesh_project.project -
-KIT.meshTopology.create partial portauthor_topology.create author_topology.test_incidence
-KIT.meshTopology.edit partial portauthor_topology.edit author_topology.test_seam,author_topology.test_weld,author_topology.test_transaction
+KIT.meshTopology.create partial portauthor_topology.create,portauthor_topology.createWithEdges author_topology.test_incidence,author_retained.test_malformed,author_retained.test_retained_edge
+KIT.meshTopology.edit partial portauthor_topology.edit,portauthor_topology.editWithEdges,portauthor_mesh_session.apply author_topology.test_seam,author_topology.test_weld,author_topology.test_transaction,author_retained.test_edit_failures,author_retained.test_reopen
 KIT.meshTopology.editWithCorrespondence partial portmesh_core.editOrder,portmesh_core.keepEdges -
 KIT.meshTopology.fromIndexed partial portmesh_core.indexed,portmesh_core.positionCount -
 KIT.meshTopology.health partial portmesh_audit.analyze,portmesh_audit.classify -
-KIT.meshTopology.inspect partial portauthor_topology.inspect author_topology.test_incidence
+KIT.meshTopology.inspect implemented portauthor_topology.inspect,portauthor_mesh_session.inspect author_topology.test_incidence,author_retained.test_inspect
 KIT.meshTopology.inspectShading partial portmesh_core.polygon,portmesh_core.corner,portmesh_core.weighted -
 KIT.meshTopology.planBevel partial portmesh_patch.hinge,portmesh_patch.joinPlane,portmesh_patch.bevelUV -
 KIT.meshTopology.planBoolean partial portmesh_patch.solve,portmesh_patch.booleanValue,portmesh_patch.fieldGrid -
@@ -230,8 +230,8 @@ KIT.meshTopology.remapTint partial portmesh_core.matches -
 KIT.meshTopology.remeshImported partial portmesh_core.sharedCorners,portmesh_core.bendDegrees,portmesh_core.diagonalMidpoint -
 KIT.meshTopology.repairImported partial portmesh_core.weldPlan,portmesh_core.importFaces,portmesh_core.duplicateFaces,portmesh_core.orientFaces -
 KIT.meshTopology.reviewOverlaps partial portmesh_audit.review -
-KIT.meshTopology.revision partial portmesh_core.revisionChunk -
-KIT.meshTopology.select partial portauthor_topology.select author_topology.test_selection,author_topology.test_seam,author_topology.test_history
+KIT.meshTopology.revision partial portauthor_mesh_revision.revision author_retained.test_revision,author_retained.test_inspect,author_retained.test_retained_edge
+KIT.meshTopology.select partial portauthor_topology.select,portauthor_mesh_session.select author_topology.test_selection,author_topology.test_seam,author_topology.test_history,author_retained.test_saved_selection,author_retained.test_filters,author_retained.test_isolated_vertex
 KIT.meshTopology.shapeKeys.bind partial portmesh_core.driverWeight,portmesh_core.accumulateShape,portmesh_core.morphPoint -
 KIT.meshTopology.shapeKeys.inspect partial portmesh_core.keyStatus -
 KIT.meshTopology.shapeKeys.plan partial portmesh_core.shapeDelta,portmesh_core.unpose -

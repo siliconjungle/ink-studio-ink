@@ -49,5 +49,5 @@ pub fn retained(b:pixel.Brush)->Result<coat.Tip,String> {
     let area=target.x*target.y;
     let cost=if length(b.slots)>area {length(b.slots)} else {area};
     return Ok(coat.Tip{left:box.left,top:box.top,width:width,height:height,cost:cost,
-        slots:slots.freeze(),palette:palette(b).map(fn(q)=>coat.rgb(q.color))});
+        slots:slots.freeze(),ids:palette(b).map(fn(q)=>q.id),palette:palette(b).map(fn(q)=>coat.rgb(q.color))});
 }

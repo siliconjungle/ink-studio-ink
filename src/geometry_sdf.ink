@@ -79,6 +79,7 @@ pub fn tube(path:Path,radii:List<f64>,width:f64)->sculpt.Model {
 }
 fn parts(model:sculpt.Model)->List<sculpt.Segment> {
     return match model.form {
+        sculpt.Form.Voxels(other)=>[],
         sculpt.Form.Tube(rows)=>rows,
         sculpt.Form.Boxed(other)=>[],
         sculpt.Form.Ellipsoid(other)=>[],

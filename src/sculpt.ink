@@ -3,6 +3,7 @@ module StudioSculpt;
 import "rig.ink" as math;
 import "noise.ink" as noise;
 import "terrain.ink" as terrain;
+import "geometry_voxels.ink" as vox;
 
 record Box { half: math.Point, rounding: f64, }
 record Lathe { height: f64, base: f64, slope: f64, }
@@ -21,8 +22,10 @@ record Segment {
     tip: f64,
 }
 
+record Voxel { body:vox.Body, key:u32, seed:u32, }
+
 enum Form { Boxed(Box), Ellipsoid(math.Point), Turned(Lathe), Tube(List<Segment>), Ring(Torus), TurnedFromTip(Lathe),
-    TurnedPower(PowerLathe), TurnedRipple(RippleLathe), TurnedPowerRipple(PowerRippleLathe), }
+    TurnedPower(PowerLathe), TurnedRipple(RippleLathe), TurnedPowerRipple(PowerRippleLathe), Voxels(Voxel), }
 
 record Model {
     center: math.Point,
@@ -209,6 +212,7 @@ fn local_point(model: Model, p: math.Point) -> math.Point {
 
 pub fn solid_distance(model: Model, p: math.Point) -> f64 {
     return match model.form {
+        Form.Voxels(v) => vox.distance(vox.ask(v.body,local_point(model,p)),v.key),
         Form.Boxed(box) => box_distance(box, local_point(model, p)),
         Form.Ellipsoid(radii) => ellipsoid_distance(radii, local_point(model, p)),
         Form.Turned(profile) => turned_distance(profile, local_point(model, p), false),
