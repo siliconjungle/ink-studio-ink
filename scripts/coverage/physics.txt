@@ -1,7 +1,7 @@
 # Studio sources at ee23e527e767bd90a47edc8a817c6774dbfd7a83
 # k0-math.js and the later ku-motion.js replacement for K.rope.
-# Only the scalar spring substitutes 60 for zero stiffness. Vector steps use the supplied zero.
-KIT.spring partial geometry_math.spring_scalar,geometry_math.spring,geometry_math.kick animation_tracks.test_scalar_kick_and_mixed_cadence_match_kit_spring
+# Both scalar and vector springs use 60 for zero stiffness and preserve explicit zero damping.
+KIT.spring implemented geometry_math.spring_scalar,geometry_math.spring,geometry_math.kick,geometry_math.vector_spring,geometry_math.vector_step,geometry_math.vector_kick animation_tracks.test_scalar_kick_and_mixed_cadence_match_kit_spring,animation_tracks.test_vector_spring_defaults_and_zero_damping
 KIT.settle implemented geometry_math.settle -
 KIT.rope partial animation_motion.compliance,animation_motion.rest_goal -
 
@@ -36,8 +36,8 @@ KIT.sand implemented physics_sand.sand,physics_sand.pour,physics_sand.update,phy
 # stage lacks the public flag callback and material impact track.
 KIT.pool partial particle_stage.pool,particle_stage.attach particle_stage.test_reserved_pool,particle_stage.test_claim_across_texture_boundary
 KIT.particles partial particle_stage.create,particle_stage.emit,particle_stage.emitMany,particle_stage.update,particle_stage.dispose particle_stage.test_flow_and_fixed_expiry,particle_stage.test_clamp_wrap_and_sleep,particle_stage.test_dispose_preserves_physics_ownership
-KIT.particleImpacts.sweep partial physics_particles.crossing -
-KIT.particleImpacts.compile partial physics_particles.landing,physics_particles.trajectory -
+KIT.particleImpacts.sweep implemented particle_impacts.receivers,particle_impacts.sweep,physics_particles.crossing,particle_stage.updateImpacts particle_impacts.test_first_receiver_bounds_and_endpoint_hits,particle_impacts.test_diagonal_sweep_uses_intersection_and_first_tie,particle_stage.test_last_step_material_hits_consume_once_and_skip_expiry
+KIT.particleImpacts.compile implemented particle_impacts.compile,particle_impacts.contacts,particle_impacts.snapshot,particle_impacts.frame,physics_particles.landing,physics_particles.trajectory particle_impacts.test_authored_flight_times_contacts_and_frames,particle_impacts.test_touching_ties_and_half_open_lifetime,particle_impacts.test_invalid_launch_ids_planes_and_ranges
 
 # kq-sandbox.js. Worker dispatch and time slices use typed requests and
 # replies. The host supplies the timer, message transport and upload.

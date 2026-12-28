@@ -70,3 +70,23 @@ fn test_hold_and_edge_after_an_unavailable_probe()->Bool {
         fired.starts.map(fn(s)=>s.evidence)==[proof] && edge.starts.map(fn(s)=>s.activation.story)==["edge"] &&
         t.validate(plan,edge.state,6);
 }
+
+fn test_custom_clock_rounding_and_budget_message()->Bool {
+    return t.ticksWith(0.25f64,0.1f64,fn(n)=>floor(n+0.5f64),"late")==Ok(3) &&
+        t.ticksWith(0.3f64,0.1f64,fn(n)=>99f64,"late")==Ok(3) &&
+        t.ticksWith(0.25f64,0.1f64,fn(n)=>n,"fractional")==Err("fractional") &&
+        t.ticksWith(10000000.5f64,1f64,fn(n)=>ceil(n),"late")==Err("late") &&
+        t.ticksWith(10000000.5f64,1f64,fn(n)=>floor(n),"late")==Ok(10000000);
+}
+fn test_checkpoint_source_resolves_only_its_story_and_trigger()->Bool {
+    let plan=compile([repeated(),t.on("other","twice",source()),watched("clock",0.3f64)]);
+    let evidence=t.Evidence{kind:"event",field:"",since:0,ticks:0,events:[event(2,0).id,event(3,2).id]};
+    let row=t.Receipt{trigger:"twice",evidence:evidence};
+    let state=t.Evidence{kind:"state",field:"world/signal",since:1,ticks:3,events:[]};
+    let gate=t.Receipt{trigger:watched("clock",0.3f64).name,evidence:state};
+    return t.validReceipt(plan,"book/door",Some(row),3) && !t.validReceipt(plan,"other",Some(row),3) &&
+        !t.validReceipt(plan,"book/door",Some(t.Receipt{..row,trigger:"unknown"}),3) &&
+        !t.validReceipt(plan,"book/door",None,3) && t.validReceipt(plan,"manual",None,3) &&
+        !t.validReceipt(plan,"manual",Some(row),3) && t.validReceipt(plan,"clock",Some(gate),4) &&
+        !t.validReceipt(plan,"clock",Some(gate),3) && !t.validReceipt(plan,"clock",Some(row),4);
+}

@@ -67,3 +67,21 @@ fn test_farmer_lag_and_sway_use_closed_form_anim_spring()->Bool {
     return near(lag.at_or(0,0f64),-0.11856957560745596f64) && near(lag.at_or(1,0f64),-10.219843360108285f64) &&
         near(sway.at_or(0,0f64),0.3190512559560685f64) && near(sway.at_or(1,0f64),2.834189822541904f64);
 }
+
+// KIT.spring([1,-2], 0), one vector impulse and three unequal spans.
+// The second call crosses the eight millisecond subdivision boundary.
+fn vectorRun(damp:Option<f64>)->m.VectorSpring {
+    let start=m.vector_spring([1f64,-2f64],0f64,damp);
+    let impulse=m.vector_kick(start,[2f64,-1f64]);
+    let goal=[4f64,-3f64];
+    let a=m.vector_step(impulse,goal,0.008f64);
+    let b=m.vector_step(a,goal,0.00801f64);
+    return m.vector_step(b,goal,0.033f64);
+}
+fn test_vector_spring_defaults_and_zero_damping()->Bool {
+    let q=vectorRun(None);
+    let free=vectorRun(Some(0f64));
+    return near(q.x.at_or(0,0f64),1.293697822843453f64)&&near(q.v.at_or(1,0f64),-3.0670672088845925f64)&&
+        near(free.x.at_or(1,0f64),-2.128257887149414f64)&&near(free.v.at_or(0,0f64),10.491309638678056f64)&&
+        m.vector_step(q,[0f64,0f64],0f64)==q && m.spring([],[],[],0f64,0.5f64,0f64)==[];
+}

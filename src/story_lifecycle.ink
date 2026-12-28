@@ -147,3 +147,114 @@ pub fn route(size:u32,dropped:u32)->Route {
 pub fn validRoute(size:u32,dropped:u32)->Bool {
     return size<=64 && (dropped==0 || size==64);
 }
+
+// Slate Crossing's storylets publish one world event per story tick.
+// Keep closed visits separate from lifecycle activation. Returning to
+// the same named stage still starts a fresh visit with no old evidence.
+record Book {chapters:Plan,gates:triggers.Plan,}
+record Visit {number:u32,enteredAt:u32,change:Change,}
+record Chapter {
+    source:triggers.Start,current:Position,enteredAt:u32,visit:u32,history:List<Visit>,dropped:u32,
+}
+record Journal {tick:u32,rows:List<Chapter>,}
+record Publication {state:Journal,changes:List<Change>,}
+pub fn journal()->Journal {return Journal{tick:0,rows:[]};}
+fn bind(chapters:Plan,gates:triggers.Plan)->Result<Book,String> {
+    let keys=chapters.stories.map(fn(d)=>d.story);
+    var ok:Bool=true;
+    for g in gates.gates {
+        ok=ok && g.rule.count==1 && g.rule.field=="" && triggers.contains(keys,g.rule.story);
+    }
+    for key in keys {
+        ok=ok && length(gates.gates.filter(fn(g)=>g.rule.story==key))>0;
+    }
+    if !ok {return Err("Expected single-event story starts");}
+    return Ok(Book{chapters:chapters,gates:gates});
+}
+pub fn compileBook(definitions:List<Definition>,rules:List<triggers.Rule>,systems:List<String>)->Result<Book,String> {
+    return compile(definitions,systems).fold(fn(plan)=>triggers.compile(rules,1f64,systems,[]).fold(
+        fn(gates)=>bind(plan,gates),fn(e)=>Err(e)),fn(e)=>Err(e));
+}
+fn closeVisit(row:Chapter,c:Change)->Chapter {
+    let roll=route(length(row.history),row.dropped);
+    let closed=Visit{number:row.visit,enteredAt:row.enteredAt,change:c};
+    let ended=c.next.outcome!="";
+    return Chapter{..row,current:c.next,enteredAt:choose(ended,0,c.tick),visit:choose(ended,0,roll.visit+1),
+        history:row.history.drop(roll.remove).concat([closed]),dropped:roll.dropped};
+}
+fn applyChanges(rows:List<Chapter>,starts:List<triggers.Start>,changes:List<Change>)->List<Chapter> {
+    var result:List<Chapter>=rows;
+    for c in changes {
+        if c.prior.at=="" {
+            for s in starts {
+                if s.activation.story==c.next.story {
+                    let entry=Chapter{source:s,current:c.next,enteredAt:c.tick,visit:1,history:[],dropped:0};
+                    result=result.concat([entry]);
+                }
+            }
+        } else {
+            result=result.map(fn(row)=>if row.current.story==c.next.story {closeVisit(row,c)} else {row});
+        }
+    }
+    return result;
+}
+pub fn publish(book:Book,prior:Journal,event:triggers.Event)->Publication {
+    if prior.tick>=triggers.maxTick() {return Publication{state:prior,changes:[]};}
+    let tick=prior.tick+1;
+    let item=triggers.Event{..event,id:triggers.Id{tick:tick,sequence:1}};
+    let positions=prior.rows.map(fn(row)=>row.current);
+    let starts=triggers.publication(book.gates,positions.map(fn(p)=>p.story),item);
+    let changes=advance(book.chapters,positions,starts,[item],tick);
+    let rows=applyChanges(prior.rows,starts,changes);
+    return Publication{state:Journal{tick:tick,rows:rows},changes:changes};
+}
+fn validVisit(d:Definition,v:Visit,tick:u32)->Bool {
+    let c=v.change;
+    if c.tick>tick || c.tick<=v.enteredAt || length(c.completed)==0 {return false;}
+    let events=c.completed.map(fn(goal)=>goal.event);
+    let matching=events.filter(fn(e)=>e.id.tick==c.tick && e.id.sequence==1);
+    // Recheck the original nested predicates, target, omissions and
+    // winning branch from that single publication, not just its name.
+    return length(matching)==length(events) && chooseBranch(d,c.prior,events.take(1),c.tick)==[c];
+}
+fn validChapter(d:Definition,gates:triggers.Plan,row:Chapter,tick:u32)->Bool {
+    let a=row.source.activation;
+    if a.story!=d.story || a.tick==0 || a.tick>tick || row.dropped>tick ||
+        !validRoute(length(row.history),row.dropped) || !triggers.validReceipt(gates,d.story,Some(triggers.receipt(row.source)),a.tick) ||
+        row.source.evidence.events!=[triggers.Id{tick:a.tick,sequence:1}] {return false;}
+    var expected:Position=activate(d,a.tick).next;
+    var entered:u32=a.tick;
+    var index:u32=row.dropped;
+    var ok:Bool=true;
+    for v in row.history {
+        if row.dropped>0 && index==row.dropped {
+            ok=ok && v.enteredAt>=a.tick+row.dropped;
+            entered=v.enteredAt;
+            expected=v.change.prior;
+        }
+        index=index+1;
+        ok=ok && v.number==index && v.enteredAt==entered && v.change.prior==expected && validVisit(d,v,tick);
+        expected=v.change.next;
+        entered=v.change.tick;
+    }
+    let ended=expected.outcome!="";
+    return ok && row.current==expected && row.visit==choose(ended,0,index+1) && row.enteredAt==choose(ended,0,entered);
+}
+// Storylet restore can accept an edited edition. Preserve only chapters
+// whose retained path and source still belong to that definition.
+pub fn restore(book:Book,saved:Journal)->Result<Journal,String> {
+    if saved.tick>triggers.maxTick() || length(saved.rows)>256 {return Err("Malformed story checkpoint");}
+    var keep:Buffer<Chapter>=Buffer.empty();
+    var keys:List<String>=[];
+    var duplicate:Bool=false;
+    for row in saved.rows {
+        let key=row.current.story;
+        duplicate=duplicate || triggers.contains(keys,key);
+        keys=keys.concat([key]);
+        for d in book.chapters.stories {
+            if d.story==key && validChapter(d,book.gates,row,saved.tick) {keep=keep.push(row);}
+        }
+    }
+    if duplicate {return Err("Duplicate story chapter");}
+    return Ok(Journal{tick:saved.tick,rows:keep.freeze()});
+}

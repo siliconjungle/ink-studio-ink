@@ -59,3 +59,59 @@ fn test_validation_and_bounded_route()->Bool {
         life.route(64,70)==life.Route{visit:135,remove:1,dropped:71} && life.validRoute(64,70) &&
         !life.validRoute(63,70) && !life.validRoute(65,0);
 }
+
+fn book()->life.Book {return life.Book{chapters:plan(),gates:triggers()};}
+fn play(prior:life.Journal,verb:String)->life.Journal {
+    return life.publish(book(),prior,event(verb,0,0)).state;
+}
+fn test_event_book_compiles_only_bound_single_publications()->Bool {
+    let rows=[chapter("z"),chapter("a")];
+    let rules=[t.on("z","start",source("land")),t.on("a","start",source("jump"))];
+    let pair=t.Rule{..t.on("a","pair",source("jump")),count:2,seconds:1f64};
+    return life.compileBook(rows,rules,[])==Ok(book()) &&
+        life.compileBook(rows,rules.take(1),[])==Err("Expected single-event story starts") &&
+        life.compileBook(rows,rules.concat([pair]),[])==Err("Expected single-event story starts");
+}
+fn test_publication_visits_and_restored_terminal_receipts()->Bool {
+    let start=play(life.journal(),"jump");
+    let loop=play(start,"turn");
+    let finish=play(loop,"land");
+    let restored=life.restore(book(),finish);
+    let again=play(restored.fold(fn(j)=>j,fn(e)=>life.journal()),"land");
+    return start.rows.map(fn(r)=>r.visit)==[1] && loop.rows.map(fn(r)=>r.visit)==[2] &&
+        loop.rows.map(fn(r)=>r.enteredAt)==[2] && finish.tick==3 && restored==Ok(finish) &&
+        finish.rows.map(fn(r)=>r.current.outcome)==["home",""] && finish.rows.map(fn(r)=>r.visit)==[0,1] &&
+        finish.rows.map(fn(r)=>r.history.map(fn(h)=>h.change.branch))==[["b","a"],[]] &&
+        again.rows.map(fn(r)=>length(r.history))==[2,1];
+}
+fn changedVisit(row:life.Chapter)->life.Chapter {
+    let paths=row.history.map(fn(v)=>life.Visit{..v,change:life.Change{..v.change,
+        completed:v.change.completed.map(fn(g)=>life.Goal{..g,event:event("different",v.change.tick,1)})}});
+    return life.Chapter{..row,history:paths};
+}
+fn test_restore_rechecks_event_evidence_and_keeps_independent_chapters()->Bool {
+    let saved=play(play(life.journal(),"jump"),"land");
+    let clean=life.Journal{..saved,rows:saved.rows.drop(1)};
+    let stale=life.Journal{..saved,rows:saved.rows.map(fn(r)=>changedVisit(r))};
+    let forged=life.Journal{..saved,rows:saved.rows.map(fn(r)=>if r.current.story=="a" {
+        life.Chapter{..r,source:t.Start{..r.source,activation:t.Activation{..r.source.activation,name:"retired"}}}
+    } else {r})};
+    let dup=life.Journal{..saved,rows:saved.rows.concat(saved.rows)};
+    return length(clean.rows)==1 && life.restore(book(),stale)==Ok(clean) && life.restore(book(),forged)==Ok(clean) &&
+        life.restore(book(),dup)==Err("Duplicate story chapter");
+}
+fn test_dropped_visits_retain_route_and_terminal_number()->Bool {
+    let spec=book();
+    let turn=event("turn",0,0);
+    var state:life.Journal=play(life.journal(),"jump");
+    for i in 0..65 {
+        state=life.publish(spec,state,turn).state;
+    }
+    let ended=life.publish(spec,state,event("land",0,0)).state;
+    let first=ended.rows.take(1);
+    return state.rows.map(fn(r)=>r.visit)==[66] && state.rows.map(fn(r)=>r.dropped)==[1] &&
+        first.map(fn(r)=>r.dropped)==[2] && first.map(fn(r)=>length(r.history))==[64] &&
+        first.map(fn(r)=>r.history.take(1).map(fn(h)=>h.number))==[[3]] &&
+        first.map(fn(r)=>r.history.drop(63).map(fn(h)=>h.number))==[[66]] &&
+        life.restore(spec,ended)==Ok(ended);
+}

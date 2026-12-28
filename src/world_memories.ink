@@ -127,6 +127,33 @@ pub fn compile(types:List<Spec>,limit:u32,durableLimit:u32)->Result<Policy,Strin
     let sorted=indices.map(fn(i)=>axes.at_or(i,""));
     return Ok(Policy{types:types,limit:limit,durableLimit:durableLimit,axes:sorted});
 }
+// Optional world configuration. Missing decay and explicit zero are
+// different inputs. Durable observations cannot declare a decay at all.
+record TypeInput {kind:String,durable:Bool,decayTicks:Option<f64>,effects:List<Effect>,schema:List<Field>,}
+record Definition {types:List<TypeInput>,limit:Option<u32>,durableLimit:Option<u32>,}
+record Store {policy:Policy,ledger:Ledger,}
+pub fn defaults(kind:String)->TypeInput {
+    return TypeInput{kind:kind,durable:false,decayTicks:None,effects:[],schema:[]};
+}
+pub fn definition(types:List<TypeInput>)->Definition {
+    return Definition{types:types,limit:None,durableLimit:None};
+}
+fn configured(d:Definition)->Result<Option<Policy>,String> {
+    var specs:Buffer<Spec>=Buffer.empty();
+    var ok:Bool=true;
+    for item in d.types {
+        ok=ok && (!item.durable || item.decayTicks==None);
+        let decayTicks=item.decayTicks.fold(fn(n)=>n,fn(unit)=>choose(item.durable,0f64,600f64));
+        specs=specs.push(Spec{kind:item.kind,durable:item.durable,decayTicks:decayTicks,effects:item.effects,schema:item.schema});
+    }
+    if !ok {return Err("Invalid memory decay");}
+    let limitRows=d.limit.fold(fn(n)=>n,fn(unit)=>512);
+    let permanent=d.durableLimit.fold(fn(n)=>n,fn(unit)=>128);
+    return compile(specs.freeze(),limitRows,permanent).fold(fn(p)=>Ok(Some(p)),fn(issue)=>Err(issue));
+}
+pub fn compileWorld(raw:Option<Definition>)->Result<Option<Policy>,String> {
+    return match raw {Some(d)=>configured(d),None=>Ok(None),};
+}
 fn lookup(policy:Policy,kind:String)->Spec {
     var found:Spec=fading("",0f64,[]);
     for spec in policy.types {if spec.kind==kind {found=spec;}}
@@ -205,11 +232,27 @@ fn ordered(s:Ledger)->List<Memory> {
     }
     return merged.freeze();
 }
+// World.data.equal compares object keys without regard to insertion
+// order. Arrays (including point coordinates) are still positional.
+fn corroborated(m:Memory,events:List<Memory>)->Bool {
+    var recent:Option<Memory>=None;
+    for e in events {if e.id==m.id {recent=Some(e);}}
+    if recent==None {return false;}
+    let recordEvent=recent.fold(fn(row)=>row,fn(unit)=>m);
+    let values=recordEvent.action.data;
+    if length(values)!=length(m.action.data) {return false;}
+    let canonical=Action{..recordEvent.action,data:m.action.data};
+    let normalized=Memory{..recordEvent,action:canonical};
+    if normalized!=m {return false;}
+    var ok:Bool=true;
+    for item in m.action.data {ok=ok && length(values.filter(fn(v)=>v==item))==1;}
+    return ok;
+}
 fn validRecord(policy:Policy,m:Memory,tick:f64,events:List<Memory>)->Bool {
     let spec=lookup(policy,m.action.kind);
     if !validId(m.id) || m.id.tick>tick || !acceptable(spec,m.action) || m.durable!=spec.durable {return false;}
     if m.action.source!=absent() && !earlier(m.action.source,m.id) {return false;}
-    if m.id.tick==tick && length(events.filter(fn(e)=>e==m))==0 {return false;}
+    if m.id.tick==tick && !corroborated(m,events) {return false;}
     if m.durable {return m.expires==0f64;}
     return m.expires==m.id.tick+spec.decayTicks && m.expires>tick;
 }
@@ -247,9 +290,12 @@ pub fn describe(policy:Policy,row:Memory,tick:f64)->Description {
     return Description{memory:row,strength:ceil(100f64*remaining/spec.decayTicks),effects:effects};
 }
 // KIT.world.worldMemories.inspect
+fn validFilter(q:Filter)->Bool {
+    return !(q.limit>8192 || (q.holder!=nobody() && !validHolder(q.holder)) || (q.about!=nobody() && !validHolder(q.about)) ||
+        (q.kind!="" && !facts.identifier(q.kind)) || (q.id!=absent() && !validId(q.id)));
+}
 pub fn inspect(state:Ledger,policy:Policy,tick:f64,q:Filter)->Result<Inspection,String> {
-    if q.limit>8192 || (q.holder!=nobody() && !validHolder(q.holder)) || (q.about!=nobody() && !validHolder(q.about)) ||
-        (q.kind!="" && !facts.identifier(q.kind)) || (q.id!=absent() && !validId(q.id)) {return Err("Invalid world memory filter");}
+    if !validFilter(q) {return Err("Invalid world memory filter");}
     let rows=ordered(state).filter(fn(m)=>matches(m,q));
     let records=rows.take(q.limit).map(fn(m)=>describe(policy,m,tick));
     return Ok(Inspection{tick:tick,records:records,matched:length(rows),evicted:state.evicted,expired:state.expired});
@@ -276,4 +322,24 @@ pub fn relationship(state:Ledger,policy:Policy,tick:f64,holder:Holder,about:Hold
     let inputs=contributors.freeze();
     return Ok(Relationship{tick:tick,holder:holder,about:about,status:choose(length(inputs)==0,"unknown","known"),
         scores:scores,contributors:inputs});
+}
+
+// Query errors and a valid query against a disabled feature are distinct.
+record InspectionReply {status:String,reason:String,value:Option<Inspection>,}
+record RelationshipReply {status:String,reason:String,value:Option<Relationship>,}
+pub fn inspectWorld(state:Option<Store>,tick:f64,q:Filter)->Result<InspectionReply,String> {
+    if !validFilter(q) {return Err("Invalid world memory filter");}
+    return match state {
+        None=>Ok(InspectionReply{status:"missing",reason:"World memories are not enabled",value:None}),
+        Some(db)=>inspect(db.ledger,db.policy,tick,q).fold(
+            fn(v)=>Ok(InspectionReply{status:"ok",reason:"",value:Some(v)}),fn(issue)=>Err(issue)),
+    };
+}
+pub fn relationshipWorld(state:Option<Store>,tick:f64,holder:Holder,about:Holder)->Result<RelationshipReply,String> {
+    if !validHolder(holder) || !validHolder(about) {return Err("Relationship needs a holder and counterpart");}
+    return match state {
+        None=>Ok(RelationshipReply{status:"missing",reason:"World memories are not enabled",value:None}),
+        Some(db)=>relationship(db.ledger,db.policy,tick,holder,about).fold(
+            fn(v)=>Ok(RelationshipReply{status:"ok",reason:"",value:Some(v)}),fn(issue)=>Err(issue)),
+    };
 }

@@ -1,5 +1,6 @@
 module Studio.ParticleStageTests;
 import "../src/particle_stage.ink" as ps;
+import "../src/particle_impacts.ink" as impact;
 import "../src/rig.ink" as r;
 import "../src/splat_builder.ink" as b;
 import "../src/splats_frames.ink" as frames;
@@ -119,3 +120,35 @@ fn test_claim_across_texture_boundary()->Bool {
     let world=frames.world(words.freeze());
     return ps.attach(world,ps.Pool{first:511,n:2},palette()).fold(fn(s)=>boundary(s),fn(e)=>false);
 }
+
+// secondary-emission.test.js calls the system directly with dt > life.
+fn materialReceivers()->Result<ps.ImpactStream,String> {
+    let a=impact.Receiver{id:"basin",material:"water",y:0f64,left:-2f64,right:0f64,back:-1f64,front:1f64};
+    let paving=impact.Receiver{..a,id:"paving",material:"stone",left:0f64,right:2f64};
+    let surfaces=impact.receivers([a,paving])?;
+    return Ok(ps.ImpactStream{surfaces:surfaces,source:Some("live"),
+        ids:["particle-0-0","particle-0-1","","particle-0-3","particle-0-4"]});
+}
+fn liveDrops()->Result<Bool,String> {
+    let s=ps.create(b.makeBuilder(11,[0x222d35,0xffdb73]),5)?;
+    let stream=materialReceivers()?;
+    let water=ps.Emission{..ps.particle(r.point(-1f64,0.36f64,0f64)),v:r.point(0f64,-3f64,0f64),size:0.06f64,life:0.15f64};
+    let stone=ps.Emission{..water,p:r.point(1f64,0.36f64,0f64)};
+    let fixed=ps.Emission{..water,fixed:true,v:r.zero(),life:1f64};
+    // A fifth drop reaches the surface exactly at expiry.
+    let edge=ps.Emission{..water,size:0.125f64,p:r.point(-1f64,0.5f64,0f64),life:0.125f64};
+    let batch=ps.emitMany(s,[water,stone,water,fixed,edge]);
+    return observeHits(batch,stream);
+}
+fn observeHits(batch:ps.Stage,stream:ps.ImpactStream)->Result<Bool,String> {
+    let a=ps.updateImpacts(batch,0.2f64,0.2f64,stream,fn(pt)=>fn(t)=>r.zero(),fn(x)=>fn(z)=>0f64)?;
+    let again=ps.updateImpacts(a.stage,0.2f64,0.4f64,stream,fn(pt)=>fn(t)=>r.zero(),fn(x)=>fn(z)=>0f64)?;
+    return Ok(checkContacts(a,again));
+}
+fn checkContacts(a:ps.ImpactFrame,again:ps.ImpactFrame)->Bool {
+    return a.contacts.map(fn(h)=>h.material)==["water","stone"] &&
+        a.contacts.map(fn(h)=>h.particle)==["live/particle-0-0","live/particle-0-1"] &&
+        length(a.contacts.filter(fn(h)=>h.time>0.099999999f64&&h.time<0.100000001f64&&h.point.y==0f64&&h.speed==3f64))==2 &&
+        a.stage.live==1&&again.stage.live==1&&length(again.contacts)==0;
+}
+fn test_last_step_material_hits_consume_once_and_skip_expiry()->Bool {return liveDrops()==Ok(true);}

@@ -90,12 +90,15 @@ pub fn matches(source:Source,event:Event)->Bool {
 // Snap values within four ulps of an integer before applying the
 // inclusive event window (floor) or required continuous hold (ceil).
 // KIT.world.storyTriggers.ticks
+pub fn ticksWith(seconds:f64,dt:f64,rounding:fn(f64)->f64,message:String)->Result<u32,String> {
+    let steps=story.steps(seconds,dt);
+    let count=if steps.snapped {steps.nearest} else {rounding(steps.steps)};
+    if !story.inRange(count,0f64,f64_from_u32(maxTick())) {return Err(message);}
+    return Ok(u32_from_f64(count).fold(fn(n)=>n,fn(unit)=>0));
+}
 pub fn ticks(seconds:f64,dt:f64,up:Bool)->Result<u32,String> {
     if !is_finite(dt) || dt<=0f64 || !is_finite(seconds) || seconds<0f64 {return Err("Invalid story clock");}
-    let steps=story.steps(seconds,dt);
-    let count=if steps.snapped {steps.nearest} else {if up {ceil(steps.steps)} else {floor(steps.steps)}};
-    if !story.inRange(count,0f64,f64_from_u32(maxTick())) {return Err("Story trigger duration exceeds the world tick budget");}
-    return Ok(u32_from_f64(count).fold(fn(n)=>n,fn(unit)=>0));
+    return ticksWith(seconds,dt,fn(n)=>choose(up,ceil(n),floor(n)),"Story trigger duration exceeds the world tick budget");
 }
 fn validRule(rule:Rule,systems:List<String>,fields:List<String>)->Bool {
     if !validKey(rule.story) || !validName(rule.name) {return false;}
@@ -200,7 +203,7 @@ pub fn publication(plan:Plan,begun:List<String>,event:Event)->List<Start> {
     return starts;
 }
 fn validId(id:Id,tick:u32)->Bool {
-    return id.sequence<=9999 && story.eventEvidence(f64_from_u32(id.tick),f64_from_u32(tick));
+    return id.tick<=99999999 && id.sequence<=9999 && story.eventEvidence(f64_from_u32(id.tick),f64_from_u32(tick));
 }
 // KIT.world.storyTriggers.validEvidence
 pub fn validEvidence(g:Gate,e:Evidence,tick:u32)->Bool {
@@ -210,6 +213,19 @@ pub fn validEvidence(g:Gate,e:Evidence,tick:u32)->Bool {
     }
     return e.kind=="event" && e.field=="" && e.since==0 && e.ticks==0 && length(e.events)==g.rule.count &&
         length(e.events.filter(fn(id)=>!validId(id,tick)))==0;
+}
+// Source receipts name a trigger within one story, not a global
+// trigger id. Stories without a trigger table must omit the receipt.
+record Receipt {trigger:String,evidence:Evidence,}
+pub fn receipt(started:Start)->Receipt {
+    return Receipt{trigger:started.activation.name,evidence:started.evidence};
+}
+pub fn validReceipt(plan:Plan,key:String,source:Option<Receipt>,tick:u32)->Bool {
+    let rules=plan.gates.filter(fn(g)=>g.rule.story==key);
+    return match source {
+        None=>length(rules)==0,
+        Some(row)=>length(rules.filter(fn(g)=>g.rule.name==row.trigger && validEvidence(g,row.evidence,tick)))==1,
+    };
 }
 fn validateProgress(g:Gate,p:Progress,tick:u32)->Bool {
     if g.rule.field!="" {

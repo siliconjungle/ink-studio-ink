@@ -5,6 +5,7 @@ import "splat_builder.ink" as builder;
 import "splats_frames.ink" as frames;
 import "animation_stage.ink" as clock;
 import "physics_particles.ink" as physics;
+import "particle_impacts.ink" as impacts;
 import "geometry_math.ink" as math;
 import "geometry_profile.ink" as seq;
 import "marks.ink" as marks;
@@ -243,4 +244,58 @@ pub fn dispose(s:Stage)->Stage {
         if !s.physicsOwned.at_or(i,false) && s.scene.data.at_or(i*16+3,0.0)!=0.0 {w=hide(w,i);}
     }
     return publish(Stage{..s,slots:[],live:0,pending:false,carry:0f64},w);
+}
+
+// k7-particles. A slot's current emission ID comes from the emitter. An
+// empty ID opts out of material hits without changing gravity or the floor.
+// The returned contacts can be fed to a material track in emission pool order.
+record ImpactStream {surfaces:impacts.SurfaceSet,ids:List<String>,source:Option<String>,}
+record ImpactFrame {stage:Stage,contacts:List<impacts.Contact>,}
+record Pass {particle:Particle,contact:Option<impacts.Contact>,}
+fn stopped(q:Particle,v:r.Point,h:impacts.Hit,f:clock.Frame,id:String,source:Option<String>)->Pass {
+    let elapsed=r.min(q.left,f.dt)*h.fraction;
+    let time=r.max(0f64,f.time-f.dt+elapsed);
+    let prefix=source.fold(fn(x)=>if x=="" {""} else {string_concat(x,"/")},fn(unit)=>"");
+    let event=impacts.contact(h,string_concat(prefix,id),v,time,source);
+    let item=Particle{e:Emission{..q.e,v:v},left:0f64};
+    return Pass{particle:item,contact:Some(event)};
+}
+fn sweepStep(q:Particle,f:clock.Frame,stream:ImpactStream,id:String,w:Option<r.Point>)->Result<Pass,String> {
+    if id=="" || !moving(q,0f64) {return Ok(Pass{particle:drift(q,f.dt,w),contact:None});}
+    let step=r.min(q.left,f.dt);
+    let e=flight(q.e,w,step);
+    let hit=impacts.sweep(stream.surfaces,q.e.p,e.p,q.e.size)?;
+    let next=Particle{e:e,left:q.left-f.dt};
+    let miss=Pass{particle:next,contact:None};
+    return Ok(hit.fold(fn(h)=>if step*h.fraction<q.left {stopped(q,e.v,h,f,id,stream.source)} else {miss},fn(u)=>miss));
+}
+fn collectHits(s:Stage,steps:List<Result<Pass,String>>)->Result<ImpactFrame,String> {
+    var rows:Buffer<Particle>=Buffer.empty();
+    var hits:Buffer<impacts.Contact>=Buffer.empty();
+    var issue:String="";
+    var live:u32=0;
+    for result in steps {
+        issue=result.fold(fn(v)=>issue,fn(e)=>e);
+        let a=result.fold(fn(v)=>v,fn(e)=>Pass{particle:empty(),contact:None});
+        let b=a.particle;
+        if b.left>0f64 {live=live+1;}
+        for h in a.contact.fold(fn(row)=>[row],fn(unit)=>[]) {hits=hits.push(h);}
+        rows=rows.push(b);
+    }
+    if issue!="" {return Err(issue);}
+    return Ok(ImpactFrame{stage:Stage{..s,slots:rows.freeze(),live:live},contacts:hits.freeze()});
+}
+pub fn updateImpacts(s:Stage,dt:f64,time:f64,stream:ImpactStream,flow:fn(r.Point,f64)->r.Point,
+    ground:fn(f64,f64)->f64)->Result<ImpactFrame,String> {
+    // The public particle callback receives local time directly. The
+    // stage scheduler, when present, already clamped its own update.
+    let f=clock.Frame{dt:dt,time:time};
+    let next=Stage{..s,time:time};
+    if sleeping(s) {return Ok(ImpactFrame{stage:next,contacts:[]});}
+    let steps=s.slots.map_indexed(fn(i)=>fn(q)=>sweepStep(q,f,stream,stream.ids.at_or(i,""),
+        if moving(q,0f64)&&q.e.ride!=0f64 {Some(flow(q.e.p,f.time))} else {None}));
+    let air=collectHits(next,steps)?;
+    let moved=air.stage.slots.map(fn(q)=>if moving(q,0f64) {landing(q.e,q.left,ground(q.e.p.x,q.e.p.z))} else {q});
+    let shown=render(next,moved,dt);
+    return Ok(ImpactFrame{..air,stage:Stage{..shown,live:air.stage.live}});
 }

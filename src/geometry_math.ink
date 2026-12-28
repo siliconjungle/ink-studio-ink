@@ -365,21 +365,23 @@ pub fn spring_scalar(start:Spring,kick:f64,target:f64,stiff:f64,damp:f64,dt:f64)
     }
     return state;
 }
+// Scalar and vector initialization use the same falsy stiffness default.
+// A supplied damping of zero is intentional (undamped).
+record VectorSpring {x:List<f64>,v:List<f64>,stiff:f64,damp:f64,}
+pub fn vector_spring(x:List<f64>,stiff:f64,damp:Option<f64>)->VectorSpring {
+    return VectorSpring{x:x,v:x.map(fn(a)=>0f64),stiff:choose(stiff==0f64,60f64,stiff),
+        damp:damp.fold(fn(d)=>d,fn(unit)=>0.5f64)};
+}
 pub fn spring(x:List<f64>,v:List<f64>,goal:List<f64>,stiff:f64,damp:f64,dt:f64)->List<Spring> {
-    let n=r.max(1f64,-floor(-dt/0.008f64));
-    let h=dt/n;
-    let friction=2f64*damp*sqrt(stiff);
-    let steps=buffer_fill(unsigned(n),0).freeze();
-    var i:u32=0;
-    var out:Buffer<Spring>=Buffer.empty();
-    for position in x {
-        let start=Spring{x:position,v:v.at_or(i,0f64)};
-        let target=goal.at_or(i,0f64);
-        let end=foldl(steps,start,fn(j)=>fn(s)=>integrate(s,target,stiff,friction,h));
-        out=out.push(end);
-        i=i+1;
-    }
-    return out.freeze();
+    return x.map_indexed(fn(i)=>fn(at)=>spring_scalar(Spring{x:at,v:v.at_or(i,0f64)},0f64,
+        goal.at_or(i,0f64),stiff,damp,dt));
+}
+pub fn vector_step(s:VectorSpring,goal:List<f64>,dt:f64)->VectorSpring {
+    let axes=spring(s.x,s.v,goal,s.stiff,s.damp,dt);
+    return VectorSpring{..s,x:axes.map(fn(q)=>q.x),v:axes.map(fn(q)=>q.v)};
+}
+pub fn vector_kick(s:VectorSpring,dv:List<f64>)->VectorSpring {
+    return VectorSpring{..s,v:kick(s.v,dv)};
 }
 pub fn kick(v:List<f64>,dv:List<f64>)->List<f64> {
     return v.map_indexed(fn(i)=>fn(value)=>value+dv.at_or(i,0f64));

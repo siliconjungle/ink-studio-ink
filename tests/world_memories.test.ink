@@ -99,3 +99,60 @@ fn test_checked_observation_data_and_subject_requirements()->Bool {
         !m.checkAction(store(),m.Action{..action("visit"),about:m.nobody()}) &&
         m.inspect(m.initial(),typed,0f64,m.Filter{..m.all(),limit:8193}).fold(fn(q)=>false,fn(issue)=>true);
 }
+
+fn rescueType()->m.TypeInput {
+    let schema=[m.Field{name:"point",shape:"point"},m.Field{name:"ok",shape:"boolean"}];
+    return m.TypeInput{..m.defaults("rescue"),schema:schema,effects:[m.effect("trust",3f64)]};
+}
+fn rescuePolicy()->m.Policy {
+    return m.compileWorld(Some(m.definition([rescueType()]))).fold(
+        fn(row)=>row.fold(fn(p)=>p,fn(unit)=>store()),fn(issue)=>store());
+}
+fn test_optional_policy_defaults_and_decay_presence()->Bool {
+    let permanent=m.TypeInput{..rescueType(),durable:true,decayTicks:Some(0f64)};
+    let bad=m.TypeInput{..rescueType(),decayTicks:Some(0f64)};
+    let p=rescuePolicy();
+    return m.compileWorld(None)==Ok(None) && p.limit==512 && p.durableLimit==128 &&
+        p.types.map(fn(row)=>row.decayTicks)==[600f64] &&
+        m.compileWorld(Some(m.definition([permanent]))).fold(fn(x)=>false,fn(e)=>true) &&
+        m.compileWorld(Some(m.definition([bad]))).fold(fn(x)=>false,fn(e)=>true);
+}
+fn test_missing_memory_queries_still_check_inputs()->Bool {
+    return m.inspectWorld(None,0f64,m.all())==Ok(m.InspectionReply{status:"missing",reason:"World memories are not enabled",value:None}) &&
+        m.relationshipWorld(None,0f64,keeper(),traveller())==Ok(m.RelationshipReply{status:"missing",reason:"World memories are not enabled",value:None}) &&
+        m.inspectWorld(None,0f64,m.Filter{..m.all(),limit:8193})==Err("Invalid world memory filter") &&
+        m.relationshipWorld(None,0f64,m.nobody(),traveller())==Err("Relationship needs a holder and counterpart");
+}
+fn rescue(x:f64)->m.Action {
+    let pt=m.Datum{name:"point",value:m.Value.Point([x,2f64,3f64])};
+    let flag=m.Datum{name:"ok",value:m.Value.Flag(true)};
+    return m.Action{..action("rescue"),about:m.Holder{kind:"faction",id:"crew/A"},data:[pt,flag]};
+}
+fn recorded(a:m.Action)->m.Memory {
+    return m.Memory{id:m.event(9f64,1),action:a,durable:false,expires:609f64};
+}
+fn rescued()->m.Store {
+    let p=rescuePolicy();
+    let next=m.remember(p,m.initial(),rescue(1f64),m.event(9f64,1));
+    return m.Store{policy:p,ledger:next.state};
+}
+fn test_checkpoint_keys_are_unordered_but_points_and_current_receipts_are_exact()->Bool {
+    let db=rescued();
+    let a=rescue(1f64);
+    let swapped=recorded(m.Action{..a,data:a.data.drop(1).concat(a.data.take(1))});
+    let changed=recorded(rescue(2f64));
+    return db.ledger.fading==[recorded(a)] && m.validate(db.policy,db.ledger,9f64,[swapped]) &&
+        !m.validate(db.policy,db.ledger,9f64,[changed]) && !m.validate(db.policy,db.ledger,9f64,[swapped,changed]) &&
+        m.validate(db.policy,db.ledger,9f64,[changed,swapped]);
+}
+fn test_world_queries_decay_and_expiry()->Bool {
+    let db=rescued();
+    let about=rescue(1f64).about;
+    let report=m.inspectWorld(Some(db),309f64,m.all());
+    let pair=m.relationshipWorld(Some(db),309f64,keeper(),about);
+    let expired=m.Store{..db,ledger:m.begin(db.ledger,609f64)};
+    return report.fold(fn(r)=>r.status=="ok" && r.value.fold(fn(v)=>v.records.map(fn(q)=>q.strength)==[50f64],fn(unit)=>false),fn(e)=>false) &&
+        pair.fold(fn(r)=>r.value.fold(fn(v)=>v.status=="known" && v.scores==[m.effect("trust",1f64)],fn(unit)=>false),fn(e)=>false) &&
+        m.relationshipWorld(Some(expired),609f64,keeper(),about).fold(fn(r)=>r.value.fold(fn(v)=>v.status=="unknown" &&
+            v.scores==[m.effect("trust",0f64)],fn(unit)=>false),fn(e)=>false);
+}
