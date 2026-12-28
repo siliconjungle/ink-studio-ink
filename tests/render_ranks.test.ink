@@ -57,3 +57,30 @@ fn test_blue_noise_rejects_invalid_options_before_allocating()->Bool {
         noise.blueNoise(4,4,1.4f64,0.13f64,0,0.5f64,105000000)==Err(message) &&
         noise.blueNoise(4,4,1.4f64,0.13f64,0,0f64,1)==Err("Blue-noise ranks exceed their work budget");
 }
+
+// p73-blue-noise.js ee23e527e767bd90a47edc8a817c6774dbfd7a83,
+// sampled directly on the returned tile, before PixelLook's Float32 cast.
+fn test_rectangular_blue_noise_samples()->Bool {
+    let t=noise.tile(5,4,1.4f64,0.13f64,40,4294967289,105000000);
+    let bound=9007199254740991f64;
+    return t.width==5 && t.height==4 &&
+        noise.sample(t,0f64,0f64)==Ok(0.825f64) &&
+        noise.sample(t,-0.125f64,-0.99f64)==Ok(0.575f64) &&
+        noise.sample(t,5.9f64,4.7f64)==Ok(0.825f64) &&
+        noise.sample(t,-6f64,6.77f64)==Ok(0.075f64) &&
+        noise.sample(t,bound,-bound)==Ok(0.125f64);
+}
+fn test_blue_noise_coordinate_limits()->Bool {
+    let t=noise.tile(4,4,1.4f64,0.13f64,0,0,105000000);
+    let issue="Blue-noise coordinates must be finite";
+    return noise.sample(t,9007199254740992f64,0f64)==Err(issue) &&
+        noise.sample(t,0f64,f64_from_bits(9218868437227405312))==Err(issue) &&
+        noise.sample(t,f64_from_bits(9221120237041090560),0f64)==Err(issue) &&
+        noise.sample(noise.tile(4,4,1.4f64,0.13f64,0,0,1),0f64,0f64)==Err("Invalid blue-noise tile");
+}
+fn test_minimum_work_still_produces_a_sampleable_tile()->Bool {
+    let t=noise.tile(5,5,0.35f64,0.13f64,50,5412,1197);
+    return t.comparisons==1197 && t.swaps==0 && !t.converged &&
+        t.ranks==[0,19,5,16,11,2,13,24,1,21,18,6,12,14,9,10,22,3,20,4,15,7,17,8,23] &&
+        noise.sample(t,5.9f64,4.7f64)==Ok(0.62f64);
+}

@@ -4,14 +4,35 @@ module Studio.AnimationRaised;
 import "js_number.ink" as number;
 import "js_math.ink" as numeric;
 import "js_vectors.ink" as vectors;
+import "geometry_math.ink" as geo;
 
+// The raised kn-effects field exposes its launch separately for particle
+// systems which cache velocities. Sampling it does not require a time step.
+record DissolveLaunch {vx:f64,vy:f64,vz:f64,life:f64,}
+fn launchSeed(angle:f64,size:f64)->f64 {
+    // The argument to % 1 is nonnegative. Removing the integer part
+    // here also avoids the general floating point remainder loop.
+    let value=numeric.abs(geo.sin(angle)*size);
+    return value-floor(value);
+}
+pub fn dissolveLaunch(i:f64,nx:f64,nz:f64)->DissolveLaunch {
+    let h=launchSeed(i*12.9898f64,43758.5453f64);
+    let k=launchSeed(i*78.233f64,12543.123f64);
+    let v=1.2f64+3.2f64*h;
+    let a=k*6.283185307179586f64;
+    return DissolveLaunch{vx:(nx*0.6f64+geo.cos(a)*0.5f64)*v,vy:1.5f64+3f64*h,
+        vz:(nz*0.6f64+geo.sin(a)*0.5f64)*v,life:0.45f64+0.45f64*k};
+}
 // KIT.dissolve.at
-pub fn dissolve(web_local_0:f64,web_local_1:f64,web_local_2:f64,web_local_3:f64)->List<f64> {
-let web_local_4:f64=number.remainder(numeric.abs(number.multiply(numeric.sin(number.multiply(web_local_0,f64_from_bits(4623502225359710559))),f64_from_bits(4676246942254693456))),f64_from_bits(4607182418800017408));
-let web_local_5:f64=number.remainder(numeric.abs(number.multiply(numeric.sin(number.multiply(web_local_0,f64_from_bits(4635205574900121076))),f64_from_bits(4668121269122025652))),f64_from_bits(4607182418800017408));
-let web_local_6:f64=number.add(f64_from_bits(4608083138725491507),number.multiply(f64_from_bits(4614388178203810202),web_local_4));
-let web_local_7:f64=number.multiply(web_local_5,f64_from_bits(4618760256179416344));
-return [number.multiply(number.multiply(number.add(number.multiply(web_local_2,f64_from_bits(4603579539098121011)),number.multiply(numeric.cos(web_local_7),f64_from_bits(4602678819172646912))),web_local_6),web_local_1),number.subtract(number.multiply(number.add(f64_from_bits(4609434218613702656),number.multiply(f64_from_bits(4613937818241073152),web_local_4)),web_local_1),number.multiply(number.multiply(f64_from_bits(4621256167635550208),web_local_1),web_local_1)),number.multiply(number.multiply(number.add(number.multiply(web_local_3,f64_from_bits(4603579539098121011)),number.multiply(numeric.sin(web_local_7),f64_from_bits(4602678819172646912))),web_local_6),web_local_1),numeric.max(f64_from_bits(0),number.subtract(f64_from_bits(4607182418800017408),number.divide(web_local_1,number.add(f64_from_bits(4601778099247172813),number.multiply(f64_from_bits(4601778099247172813),web_local_5)))))];
+// Preserve the caller's trailing fields when replacing slots 0 through 3.
+pub fn dissolveAt(i:f64,t:f64,nx:f64,nz:f64,out:List<f64>)->List<f64> {
+    let v=dissolveLaunch(i,nx,nz);
+    let head:List<f64>=[v.vx*t,v.vy*t-9f64*t*t,v.vz*t,numeric.max(0f64,1f64-t/v.life)];
+    if length(out)<=4 {return head;}
+    return head.concat(out.drop(4));
+}
+pub fn dissolve(i:f64,t:f64,nx:f64,nz:f64)->List<f64> {
+    return dissolveAt(i,t,nx,nz,[]);
 }
 
 // KIT.stage

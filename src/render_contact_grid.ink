@@ -6,12 +6,17 @@ import "rig.ink" as rig;
 // Masks can be carried exactly through f32 uniform lanes.
 record Body {x:f64,y:f64,z:f64,radius:f64,strength:f64,pressure:f64,}
 record Pin {x:f64,y:f64,z:f64,opacity:f64,ux:f64,uz:f64,vx:f64,vz:f64,}
-record Strip {left:u32,top:u32,across:u32,down:u32,bit:u32,}
+record Strip {across:u32,down:u32,bit:u32,}
 record Grid {valid:Bool,cells:List<f32>,}
 fn magnitude(x:f64)->f64 {return choose(x<0f64,-x,x);}
 fn larger(x:f64,y:f64)->f64 {return choose(x>y,x,y);}
 fn narrow(x:f64)->f64 {return f64_from_f32(f32_from_f64(x));}
 fn hypot(x:f64,y:f64)->f64 {
+    if !is_finite(x) || !is_finite(y) {
+        if is_nan(x) && (is_nan(y) || is_finite(y)) {return x;}
+        if is_nan(y) && is_finite(x) {return y;}
+        return f64_from_bits(9218868437227405312);
+    }
     let a=larger(magnitude(x),magnitude(y));
     if a==0f64 {return 0f64;}
     let u=x/a;
@@ -34,19 +39,45 @@ fn empty()->Body {
     return Body{x:0f64,y:0f64,z:0f64,radius:0f64,strength:0f64,pressure:0f64};
 }
 fn whole(n:f64)->u32 {return u32_from_f64(n).fold(fn(v)=>v,fn(u)=>0);}
-fn wrap(i:f64)->u32 {return whole(i-floor(i/16f64)*16f64);}
-fn span16(n:f64)->u32 {return choose(n>=16f64,16,whole(n));}
+fn wrap(i:f64)->u32 {
+    if !is_finite(i) {return 0;}
+    return whole(i-floor(i/16f64)*16f64);
+}
+fn span16(n:f64)->u32 {
+    if !(n>0f64) {return 0;}
+    return choose(n>=16f64,16,whole(n));
+}
+fn coverage(x:f64,r:f64)->u32 {
+    // A host can write Float32 lanes directly. An infinite radius loops
+    // over sixteen identical (-Infinity + j) & 15 indices. A NaN width
+    // contributes no strips, independently on each axis.
+    if !is_finite(x) {return 0;}
+    if !is_finite(r) {return choose(r>0f64,1,0);}
+    let first=floor((x-r)*0.5f64);
+    let count=span16(floor((x+r)*0.5f64)-first+1f64);
+    if magnitude(first)<=9007199254740976f64 {
+        let run:u32=wrapping_shl(1,count)-1;
+        let bits=wrapping_shl(run,wrap(first));
+        return (bits|wrapping_shr(bits,16))&65535;
+    }
+    // Beyond the safe integer range JS rounds first+j before wrapping.
+    // A near-singular inverse axis can produce this even near the origin.
+    var bits:u32=0;
+    for j in 0..16 {
+        if j<count {bits=bits|wrapping_shl(1,wrap(first+f64_from_u32(j)));}
+    }
+    return bits;
+}
 fn stamp(x:f64,z:f64,r:f64,index:u32)->Strip {
-    let left=floor((x-r)*0.5f64);
-    let top=floor((z-r)*0.5f64);
-    return Strip{left:wrap(left),top:wrap(top),across:span16(floor((x+r)*0.5f64)-left+1f64),
-        down:span16(floor((z+r)*0.5f64)-top+1f64),bit:wrapping_shl(1,index)};
+    return Strip{across:coverage(x,r),down:coverage(z,r),bit:wrapping_shl(1,index)};
 }
 fn extent(p:Pin,custom:f64)->f64 {
     if custom>0f64 && p.opacity< -1f64 {return custom;}
     let a=hypot(p.ux,p.uz);
     let b=hypot(p.vx,p.vz);
-    if !(a>0f64 && b>0f64) {return 0f64;}
+    if p.opacity<0f64 && (a==0f64 || b==0f64) {return f64_from_bits(9218868437227405312);}
+    if is_nan(a) || is_nan(b) {return f64_from_bits(9221120237041090560);}
+    if a==0f64 || b==0f64 {return f64_from_bits(9218868437227405312);}
     let x=1f64/a;
     let z=1f64/b;
     return choose(p.opacity<0f64,hypot(x,z),larger(x,z))+0.001f64;
@@ -58,8 +89,8 @@ fn pack(items:List<Body>,marks:List<Strip>,players:u32)->List<f32> {
         var across:u32=0;
         var down:u32=0;
         for s in marks {
-            if ((16+i-s.left)&15)<s.across {across=across|s.bit;}
-            if ((16+i-s.top)&15)<s.down {down=down|s.bit;}
+            if (wrapping_shr(s.across,i)&1)!=0 {across=across|s.bit;}
+            if (wrapping_shr(s.down,i)&1)!=0 {down=down|s.bit;}
         }
         let b=items.at_or(i,empty());
         // finish tests the Float32 strength lane, including underflow
@@ -73,6 +104,11 @@ fn pack(items:List<Body>,marks:List<Strip>,players:u32)->List<f32> {
     return result.freeze();
 }
 pub fn finish(items:List<Body>,pins:List<Pin>,players:u32,custom:f64)->Grid {
+    return prepare(items,pins,players,custom,true);
+}
+// Typed scene geometry is checked by finish. The retained array API
+// checks counts only, just as the original finish on Float32Array does.
+fn prepare(items:List<Body>,pins:List<Pin>,players:u32,custom:f64,strict:Bool)->Grid {
     let invalid=Grid{valid:false,cells:[]};
     if length(items)>12 || length(pins)>12 || players>4 || players>length(items) {return invalid;}
     var rows:Buffer<Strip>=Buffer.empty();
@@ -80,23 +116,16 @@ pub fn finish(items:List<Body>,pins:List<Pin>,players:u32,custom:f64)->Grid {
     var i:u32=0;
     for b in items {
         if narrow(b.strength)>0f64 {
-            if !(is_finite(b.x+b.y+b.z+b.radius+b.strength+b.pressure) && b.radius>0f64) {ok=false;}
+            if strict && !(is_finite(b.x+b.y+b.z+b.radius+b.strength+b.pressure) && b.radius>0f64) {ok=false;}
             else {rows=rows.push(stamp(narrow(b.x),narrow(b.z),narrow(b.radius)+0.001f64,i));}
         }
         i=i+1;
     }
     var j:u32=12;
     for p in pins {
-        // In an unwritten slot both inverse lengths are infinite.
-        // JS converts (-Infinity + j) & 15 to strip zero on both axes.
-        // Keep the bit for custom detail. Normal zero opacity is inert.
-        if p==zero() {
-            rows=rows.push(Strip{left:0,top:0,across:1,down:1,bit:wrapping_shl(1,j)});
-        } else {
-            let r=extent(p,custom);
-            if !(r>0f64 && is_finite(r+p.x+p.z+p.y+p.opacity)) {ok=false;}
-            else {rows=rows.push(stamp(p.x,p.z,r,j));}
-        }
+        let r=extent(p,custom);
+        if strict && p!=zero() && !(r>0f64 && is_finite(r+p.x+p.z+p.y+p.opacity)) {ok=false;}
+        else {rows=rows.push(stamp(p.x,p.z,r,j));}
         j=j+1;
     }
     if !ok {return invalid;}
@@ -204,6 +233,7 @@ graphics {
 // when finishing. Writing a new slot never mutates the last strip masks.
 record Contacts {rows:List<f32>,strength:List<f32>,cells:List<f32>,pins:List<f32>,load:List<f32>,}
 fn blank(n:u32)->List<f32> {return buffer_fill(n,0.0).freeze();}
+// KIT.rendering.contactGrid.create
 pub fn create()->Contacts {return Contacts{rows:blank(48),strength:blank(12),cells:blank(64),pins:blank(96),load:blank(4)};}
 fn replace(v:List<f32>,i:u32,part:List<f32>)->List<f32> {return v.take(i).concat(part).concat(v.drop(i+length(part)));}
 fn four(x:f64,y:f64,z:f64,w:f64)->List<f32> {return [f32_from_f64(x),f32_from_f64(y),f32_from_f64(z),f32_from_f64(w)];}
@@ -217,11 +247,33 @@ record Write {next:Contacts,accepted:Bool,}
 pub fn setPin(c:Contacts,i:u32,x:f64,y:f64,z:f64,dx:f64,dz:f64,span:f64,width:f64,opacity:f64)->Write {
     let found=pin(x,y,z,dx,dz,span,width,opacity);
     if i>=12 || length(found)==0 {return Write{next:c,accepted:false};}
-    let p=found.at_or(0,zero());
+    return writePin(c,i,found.at_or(0,zero()));
+}
+// The second half is the supplied inverse matrix. Copy it verbatim
+// when reusing a contact in a translated view or inserting a silhouette.
+pub fn writePin(c:Contacts,i:u32,p:Pin)->Write {
+    if i>=12 {return Write{next:c,accepted:false};}
     let centers=replace(c.pins,4*i,four(p.x,p.y,p.z,p.opacity));
     let pins=replace(centers,48+4*i,four(p.ux,p.uz,p.vx,p.vz));
     return Write{next:Contacts{..c,pins:pins},accepted:true};
 }
+// The projected right and forward vectors can be oblique. Normalizing
+// one and taking its perpendicular would shear the host's silhouette.
+pub fn projectPin(c:Contacts,i:u32,center:rig.Point,right:rig.Point,forward:rig.Point,
+    opacity:f64,minArea:f64)->Write {
+    let det=right.x*forward.z-right.z*forward.x;
+    if i>=12 || !(minArea>=0f64 && magnitude(det)>minArea) ||
+        !is_finite(det+center.x+center.y+center.z+opacity) {return Write{next:c,accepted:false};}
+    let p=Pin{x:center.x,y:center.y,z:center.z,opacity:opacity,
+        ux:forward.z/det,uz:-forward.x/det,vx:-right.z/det,vz:right.x/det};
+    return writePin(c,i,p);
+}
+// Receiver load can change independently of the body pose.
+pub fn setLoad(c:Contacts,i:u32,pressure:f64)->Contacts {
+    if i>=4 {return c;}
+    return Contacts{..c,load:replace(c.load,i,[f32_from_f64(pressure)])};
+}
+pub fn clearLoad(c:Contacts)->Contacts {return Contacts{..c,load:blank(4)};}
 fn read(v:List<f32>,i:u32)->f64 {return f64_from_f32(v.at_or(i,0.0));}
 fn bodyAt(c:Contacts,i:u32)->Body {
     let j=i*4;
@@ -233,12 +285,38 @@ fn pinAt(v:List<f32>,i:u32)->Pin {
     return Pin{x:read(v,j),y:read(v,j+1),z:read(v,j+2),opacity:read(v,j+3),
         ux:read(v,j+48),uz:read(v,j+49),vx:read(v,j+50),vz:read(v,j+51)};
 }
+// An instanced draw uses the same surface heights in local XZ. Start
+// at slot zero, projecting live bodies in source order. Pressure is a
+// four-seat array copied as a unit, independent of body compaction.
+// Counts are returned so the caller can append local geometry before
+// finishing the strips. Unused destination slots retain their old lanes.
+record Prefix {next:Contacts,players:u32,pinCount:u32,}
+pub fn inherit(out:Contacts,source:Contacts,players:u32,pinCount:u32,dx:f64,dz:f64)->Result<Prefix,String> {
+    if players>4 || pinCount>12 {return Err("Contact grid capacity exceeded");}
+    var next:Contacts=out;
+    var count:u32=0;
+    for i in 0..4 {
+        if i<players {
+            let b=bodyAt(source,i);
+            if b.radius>0f64 && b.strength>0f64 {
+                next=setBody(next,count,Body{..b,x:b.x-dx,z:b.z-dz});
+                count=count+1;
+            }
+        }
+    }
+    for i in 0..12 {
+        if i<pinCount {
+            let p=pinAt(source.pins,i);
+            next=writePin(next,i,Pin{..p,x:p.x-dx,z:p.z-dz}).next;
+        }
+    }
+    return Ok(Prefix{next:Contacts{..next,load:source.load},players:count,pinCount:pinCount});
+}
 pub fn finishSlots(c:Contacts,count:u32,pinCount:u32,players:u32,customRadius:f64)->Result<Contacts,String> {
     if count>12 || pinCount>12 || players>count || players>4 {return Err("Contact grid capacity exceeded");}
     let bodies=c.strength.take(count).map_indexed(fn(i)=>fn(v)=>bodyAt(c,i));
     let pins=c.pins.take(pinCount).map_indexed(fn(i)=>fn(v)=>pinAt(c.pins,i));
-    let grid=finish(bodies,pins,players,customRadius);
-    if !grid.valid {return Err("Invalid contact geometry");}
+    let grid=prepare(bodies,pins,players,customRadius,false);
     return Ok(Contacts{..c,cells:grid.cells});
 }
 
@@ -247,6 +325,7 @@ pub fn finishSlots(c:Contacts,count:u32,pinCount:u32,players:u32,customRadius:f6
 record Detail {foot:Pin,x:f64,z:f64,above:f64,}
 fn disc(c:Contacts,i:u32,p:rig.Point)->f64 {
     let b=bodyAt(c,i);
+    if b.radius==0f64 {return 0f64;}
     let x=(p.x-b.x)/b.radius;
     let z=(p.z-b.z)/b.radius;
     let squared=x*x+z*z;

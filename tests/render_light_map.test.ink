@@ -145,3 +145,123 @@ fn test_incident_surface_response()->Bool {
         near(lm.surface_response(blue,0.32f64,0f64,0.63f64),0.63f64) &&
         near(lm.surface_response(blue,2f64,1f64,0.63f64),0f64);
 }
+
+// Pinned InkLightMap mixes the same switch id twice and never queries
+// unindexed transport. Words are the original little-endian RGBA8 rows.
+fn runtimeSwitches(v:lm.LightMap)->Bool {
+    let a=lm.mixWith(v,fn(i)=>i==4000000001);
+    let b=lm.mixWith(a,fn(i)=>false);
+    let c=lm.mixWith(b,fn(i)=>i==73);
+    return a.active&&b.active&&c.active&&a.width==4&&a.height==3&&c.version==3&&
+        a.pixels==[0x55000000,0x5506217d,0,0,0x550c41fa,0x55020d32,0x4e671c37,0x00020b29,0,0x4ed23a6f,0x4e280b16,0x000a34c8]&&
+        b.pixels==[0,0,0,0,0,0x4e000000,0x4e671c37,0,0,0x4ed23a6f,0x4e280b15,0]&&
+        c.pixels==[0x4e000000,0x4e671c37,0,0,0x4ed23a6f,0x4e280b15,0x4e671c37,0,0,0x4ed23a6f,0x4e280b15,0];
+}
+fn test_repeated_sparse_switch_and_unswitched_overlap()->Bool {
+    let lit=lm.Rectangle{..melt(),index:Some(4000000001)};
+    let dark=lm.Rectangle{..stream(),index:Some(73)};
+    let fixed=lm.Rectangle{..stream(),index:None,x: -1f64,z:4f64};
+    let extra=lm.Rectangle{..lit,x:0f64,z:4f64,y: -11f64,light:[0f64,41f64,1f64,200f64]};
+    return baked([lit,dark,fixed,extra]).fold(fn(m)=>runtimeSwitches(m),fn(e)=>false);
+}
+fn test_typed_bytes_follow_javascript_intensity_conversion()->Bool {
+    let inf=f64_from_bits(9218868437227405312);
+    let nan=f64_from_bits(9221120237041090560);
+    let odd=lm.Rectangle{..melt(),colour:[1f64,0f64,0.5f64],light:[-1.5f64,nan,inf,-inf]};
+    return baked([odd]).fold(fn(m)=>lm.mix(m,None).pixels==[0x00ff00ff,0,0x55ff00ff,0],fn(e)=>false);
+}
+fn inactive(s:lm.Instance)->Bool {
+    return lm.bindTo(s,0,0).fold(fn(b)=>false,fn(e)=>e=="Cannot bind an inactive light map");
+}
+fn firstUpload(b:lm.Binding)->Bool {
+    return b.upload.allocate&&b.upload.replace&&!b.upload.update;
+}
+fn unitOnly(b:lm.Binding)->Bool {
+    return !b.upload.allocate&&!b.upload.replace&&!b.upload.update&&b.release==None;
+}
+// One map moves from context 0 to 9. Both devices use multiple units.
+// Compare the image, subimage and delete calls of the original binding.
+fn beforeMove(v:lm.LightMap)->Result<lm.Binding,String> {
+    let raw=lm.retain(v);
+    let a=lm.bindTo(lm.mixOn(raw,fn(i)=>true),0,0)?;
+    let again=lm.bindTo(a.next,0,3)?;
+    let changed=lm.bindTo(lm.mixOn(again.next,fn(i)=>i==1),0,2)?;
+    if !inactive(raw)||!firstUpload(a)||a.release!=None||a.unit!=0||!unitOnly(again)||again.unit!=3||
+        changed.upload.allocate||changed.upload.replace||!changed.upload.update||changed.release!=None||
+        changed.unit!=2||changed.upload.stamp.version!=2 {return Err("Unexpected initial texture actions");}
+    return Ok(changed);
+}
+fn afterMove(changed:lm.Binding)->Result<lm.Instance,String> {
+    let moved=lm.bindTo(changed.next,9,4)?;
+    let again=lm.bindTo(moved.next,9,2)?;
+    let off=lm.mixOn(again.next,fn(i)=>false);
+    if !firstUpload(moved)||moved.release!=Some(0)||moved.unit!=4||moved.upload.stamp!=changed.upload.stamp||
+        !unitOnly(again)||again.unit!=2||!inactive(off)||off.map.version!=3||off.map.active {
+        return Err("Unexpected texture migration");
+    }
+    return Ok(off);
+}
+fn test_migrate_texture_without_a_version_change()->Bool {
+    return baked([melt(),stream()]).fold(fn(m)=>beforeMove(m).fold(fn(b)=>afterMove(b).fold(
+        fn(v)=>v.texture.fold(fn(t)=>t.context==9&&t.stamp.version==2,fn(u)=>false),fn(e)=>false),fn(e)=>false),fn(e)=>false);
+}
+fn renew(s:lm.Instance)->Result<lm.Binding,String> {
+    let empty=lm.installOn(s,[])?;
+    let fresh=lm.installOn(empty,[melt()])?;
+    let back=lm.bindTo(lm.mixOn(fresh,fn(i)=>true),9,5)?;
+    if !inactive(empty)||!inactive(fresh)||empty.map.version!=4||length(empty.map.pixels)!=0||
+        back.release!=None||back.upload.allocate||back.upload.replace||!back.upload.update||back.upload.stamp.version!=5 {
+        return Err("Failed to reuse context after empty install");
+    }
+    return Ok(back);
+}
+fn resize(back:lm.Binding)->Result<lm.Binding,String> {
+    let column=lm.installOn(back.next,[lm.Rectangle{..melt(),width:1,height:4}])?;
+    let resized=lm.bindTo(lm.mixOn(column,fn(i)=>true),9,6)?;
+    if resized.release!=None||resized.upload.allocate||!resized.upload.replace||resized.upload.update||
+        resized.upload.stamp!=lm.UploadStamp{width:1,height:4,version:6} {return Err("Stale dimensions");}
+    return Ok(resized);
+}
+fn destroy(column:lm.Binding)->Result<Bool,String> {
+    let first=lm.disposeOn(column.next);
+    let again=lm.disposeOn(first.next);
+    let fresh=lm.installOn(again.next,[melt()])?;
+    let back=lm.bindTo(lm.mixOn(fresh,fn(i)=>true),9,7)?;
+    return Ok(inactive(first.next)&&first.release==Some(9)&&again.release==None&&again.next==first.next&&
+        first.next.map.version==6&&back.release==None&&firstUpload(back)&&back.upload.stamp.version==7);
+}
+fn test_clear_reuse_reshape_dispose_and_rebind()->Bool {
+    let first=baked([melt(),stream()]).fold(fn(m)=>beforeMove(m),fn(e)=>Err(e));
+    let off=first.fold(fn(b)=>afterMove(b),fn(e)=>Err(e));
+    let back=off.fold(fn(s)=>renew(s),fn(e)=>Err(e));
+    let column=back.fold(fn(b)=>resize(b),fn(e)=>Err(e));
+    return column.fold(fn(b)=>destroy(b).fold(fn(ok)=>ok,fn(e)=>false),fn(e)=>false);
+}
+
+// SPILL_MAP in the surface shader uses rows 0 and 1 of a bigger texture.
+// White neighbours on the left and underneath expose a wrong offset,
+// vertical clip or filter coordinate. The map itself was remixed to make
+// stale sampling from map.pixels observable.
+fn atlasSample(v:lm.LightMap)->Bool {
+    let texels:List<u32>=[0xffffffff,0xffffffff,0xffffffff,0x55000000,0x5506217d,
+        0xffffffff,0xffffffff,0xffffffff,0x550c41fa,0x55020d32,
+        0xffffffff,0xffffffff,0xffffffff,0xffffffff,0xffffffff,
+        0xffffffff,0xffffffff,0xffffffff,0xffffffff,0xffffffff];
+    let local=rig.point(-0.25f64,3.21f64,0.75f64);
+    let middle=rig.point(9.625f64,85f64/7f64-10f64,-4.125f64);
+    let past=rig.point(9.5f64,85f64/7f64-10f64,-3.999f64);
+    let n=rig.point(0f64,0.7f64,0f64);
+    let a=lm.mix(v,Some([false,true]));
+    let edge=lm.evaluateAtlas(a,true,local,n,1.7f64,texels,5,4);
+    let center=lm.evaluateAtlas(a,false,middle,n,1.7f64,texels,5,4);
+    let expected=lm.evaluate(lm.mix(v,Some([true,false])),false,middle,n,1.7f64);
+    return near(edge.x,0.26204251275870777f64)&&near(edge.y,0.06917922336829886f64)&&
+        near(edge.z,0.012578040612417974f64)&&near(center.x,expected.x)&&near(center.y,expected.y)&&
+        near(center.z,expected.z)&&expected.z>0f64&&lm.evaluateAtlas(a,false,past,n,1.7f64,texels,5,4)==rig.zero()&&
+        lm.evaluateAtlas(v,true,local,n,1.7f64,texels,5,4)==rig.zero()&&
+        lm.evaluateAtlas(a,true,local,n,1.7f64,texels,5,1)==rig.zero()&&
+        lm.evaluateAtlas(a,true,local,n,1.7f64,texels.take(19),5,4)==rig.zero();
+}
+fn test_shared_atlas_uses_occupied_rows_and_instance_transform()->Bool {
+    return baked([melt(),stream()]).fold(fn(v)=>atlasSample(v),fn(e)=>false);
+}

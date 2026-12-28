@@ -104,3 +104,14 @@ fn test_missing_surface_buffer_skips_unresolved_profile()->Bool {
     let data=s.World{..world(settings()),surfaceData:[],pal:[],paletteRoles:j.null()};
     return s.prepareViewColors(data).fold(fn(b)=>b==None,fn(e)=>false);
 }
+
+// Object.entries in FacingColors.prepareDirection also enumerates arrays.
+// A disabled layer is skipped, but a second active layer must be rejected.
+fn test_ordered_direction_layers()->Bool {
+    let off=j.object([field("type",j.text("directionalColor")),field("views",j.boolean(false))]);
+    let one=j.object([field("paletteRoles",aliases()),field("layers",j.array([off,layer()]))]);
+    let two=j.object([field("paletteRoles",aliases()),field("layers",j.array([layer(),layer()]))]);
+    return s.prepareDirection(one,palette(),roles())==s.prepareDirection(settings(),palette(),roles()) &&
+        s.prepareViewColors(world(one)).fold(fn(b)=>b.fold(fn(t)=>t.height==3 && t.data.at_or(2051,0.0)==1.0,fn(e)=>false),fn(e)=>false) &&
+        s.prepareDirection(two,palette(),roles()).fold(fn(d)=>false,fn(e)=>true);
+}

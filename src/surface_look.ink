@@ -145,11 +145,19 @@ fn isDirectionalLayer(raw:j.Json)->Bool {
     let layer=v.fields(raw);
     return v.text(v.get(layer,"type"))=="directionalColor" && !disabled(layer,"views");
 }
+// Object.entries accepts both the named layer object and an ordered
+// array. Preserve order and count every active signed layer before
+// checking strength: even a zero-strength duplicate is invalid.
+fn signedLayers(fields:List<j.Member>)->List<j.Json> {
+    let raw=v.get(fields,"layers");
+    let rows=j.elements(raw).fold(fn(a)=>a,fn(e)=>v.fields(raw).map(fn(pair)=>pair.value));
+    return rows.filter(fn(layer)=>isDirectionalLayer(layer));
+}
 fn direction(fields:List<j.Member>,p:Palette)->Result<Option<f.Direction>,String> {
-    let layers=v.fields(v.get(fields,"layers")).filter(fn(pair)=>isDirectionalLayer(pair.value));
+    let layers=signedLayers(fields);
     if length(layers)==0 {return Ok(None);}
     if length(layers)>1 {return Err("Multiple signed directionalColor layers");}
-    let layer=v.fields(layers.at_or(0,j.Member{key:"",value:j.null()}).value);
+    let layer=v.fields(layers.at_or(0,j.null()));
     let views=v.fields(v.get(layer,"views"));
     let names=["left","right","front","back"];
     if length(views)==0 || !v.only(views,names) {return Err("Invalid directional views");}
@@ -195,7 +203,7 @@ fn profile(surface:Surface,palette:List<u32>,roles:j.Json)->Result<f.Profile,Str
 fn enabled(s:Surface)->Bool {
     let fields=v.fields(s.settings);
     if !disabled(fields,"facingColors") && v.get(fields,"facingColors")!=j.null() {return true;}
-    return length(v.fields(v.get(fields,"layers")).filter(fn(pair)=>isDirectionalLayer(pair.value)))>0;
+    return length(signedLayers(fields))>0;
 }
 record World {
     count:u32,pal:List<u32>,paletteRoles:j.Json,surfaces:List<Surface>,

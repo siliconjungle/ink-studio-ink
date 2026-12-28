@@ -3,6 +3,7 @@ module Studio.RenderVolumeLighting;
 import "rig.ink" as r;
 import "portsky_order.ink" as sort;
 import "js_math.ink" as math;
+import "js_number.ink" as number;
 
 // The six packed symmetric covariance entries in a Studio splat are
 // (xx,xy,xz) followed by (yy,yz,zz). Columns and rows coincide.
@@ -29,9 +30,11 @@ pub fn normal(c:r.Matrix,supplied:r.Point)->r.Point {
     if r.dot(supplied,supplied)>0.25f64 {return r.unit(supplied);}
     return dabNormal(c,r.point(0.03f64,1f64,0.02f64));
 }
-fn encode(x:f64)->u32 {return uint(floor(r.min(255f64,r.max(0f64,127.5f64+127.5f64*x))));}
+// Metadata is assigned to a Uint8Array even when an authored channel
+// is out of range. A missing direction uses Studio's neutral sentinel.
+fn encode(x:f64)->u32 {return number.uint32(127.5f64+127.5f64*x)&255;}
 pub fn normalWord(n:r.Point)->u32 {
-    if n.x==0f64 && n.y==0f64 && n.z==0f64 {return 0x808080;}
+    if !number.truthy(n.x) && !number.truthy(n.y) && !number.truthy(n.z) {return 0x808080;}
     return encode(n.x) | wrapping_shl(encode(n.y),8) | wrapping_shl(encode(n.z),16);
 }
 fn decode(byte:u32)->f64 {return f64_from_u32(byte & 255)/127.5f64-1f64;}
@@ -643,9 +646,12 @@ record Options {
     sway:f64,every:u32,refresh:u32,reach:f64,strength:f64,steps:f64,
 }
 record Disabled {contact:Bool,shadows:Bool,air:Bool,mist:Bool,}
+record Units {volume:u32,normal:u32,air:u32,}
+pub fn setup()->Units {return Units{volume:17,normal:18,air:19};}
 record Lighting {
     world:u64,light:u64,options:Options,base:List<u32>,volume:Option<Field>,moving:List<u32>,box:Region,
     receivers:Run,band:Window,tick:u32,airIds:List<u32>,normals:List<u32>,width:u32,height:u32,released:Bool,
+    units:Units,rows:List<List<u32>>,
 }
 pub fn enabled()->Disabled {return Disabled{contact:false,shadows:false,air:false,mist:false};}
 pub fn defaults(count:u32)->Options {
@@ -655,12 +661,15 @@ pub fn defaults(count:u32)->Options {
 }
 fn noBand()->Window {return Window{first:0,end:0,next:0};}
 fn noBox()->Region {return Region{lo:r.zero(),hi:r.zero()};}
-pub fn create()->Lighting {
+// KIT.rendering.volumeLighting.create
+pub fn create()->Lighting {return createWith(setup());}
+pub fn createWith(units:Units)->Lighting {
     return Lighting{world:0,light:0,options:defaults(0),base:[],volume:None,moving:[],box:noBox(),
-        receivers:Run{first:0,end:0},band:noBand(),tick:0,airIds:[],normals:[],width:0,height:0,released:false};
+        receivers:Run{first:0,end:0},band:noBand(),tick:0,airIds:[],normals:[],width:0,height:0,released:false,
+        units:units,rows:[]};
 }
 pub fn active(s:Lighting,w:Scene)->Bool {return !s.released && w.light!=0 && s.world==w.world;}
-pub fn dispose(s:Lighting)->Lighting {return Lighting{..create(),released:true};}
+pub fn dispose(s:Lighting)->Lighting {return Lighting{..createWith(s.units),released:true};}
 pub fn input(s:Lighting,width:u32,height:u32)->Lighting {
     if s.released || (s.width==width && s.height==height) {return s;}
     return Lighting{..s,width:width,height:height};
@@ -742,13 +751,14 @@ fn loadField(s:Lighting,w:Scene,g:Grid,off:Disabled)->Lighting {
     }
     let slots=moving.freeze();
     let receivers=receiverSpan(length(w.dabs),o,off);
-    if length(slots)==0 {return Lighting{..s,receivers:receivers,volume:Some(finish(g,data))};}
-    let next=Lighting{..s,receivers:receivers,base:data.freeze(),moving:slots,box:movingBox(g,w.dabs,slots,o.sway)};
+    let ready=Lighting{..s,receivers:receivers,rows:blankRows(length(w.dabs),receivers)};
+    if length(slots)==0 {return Lighting{..ready,volume:Some(finish(g,data))};}
+    let next=Lighting{..ready,base:data.freeze(),moving:slots,box:movingBox(g,w.dabs,slots,o.sway)};
     return Lighting{..next,volume:Some(live(next,w,g))};
 }
 pub fn load(s:Lighting,w:Scene,o:Options,off:Disabled)->Lighting {
     if s.released {return s;}
-    let fresh=Lighting{..create(),world:w.world,light:w.light,width:s.width,height:s.height};
+    let fresh=Lighting{..createWith(s.units),world:w.world,light:w.light,width:s.width,height:s.height};
     if w.light==0 {return fresh;}
     let count=length(w.dabs);
     let normals:List<u32>=if length(w.normals)>=count {w.normals.take(count).map(fn(n)=>normalWord(n))} else {[]};
@@ -763,14 +773,17 @@ fn advance(s:Lighting,w:Scene,field:Field,loaded:Bool)->Lighting {
     return Lighting{..s,tick:s.tick+1,volume:Some(next),band:band};
 }
 pub fn prepare(s:Lighting,w:Scene,o:Options,off:Disabled)->Lighting {
+    return prepareWith(s,w,o,off,[]);
+}
+pub fn prepareWith(s:Lighting,w:Scene,o:Options,off:Disabled,lamps:List<Lamp>)->Lighting {
     if s.released {return s;}
     let loaded=s.world!=w.world || s.light!=w.light;
-    let ready=if loaded {load(s,w,o,off)} else {s};
-    return ready.volume.fold(fn(field)=>advance(ready,w,field,loaded),fn(u)=>ready);
+    let ready=if loaded {load(s,w,o,off)} else {if w.light!=0 {Lighting{..s,options:o}} else {s}};
+    let next=ready.volume.fold(fn(field)=>advance(ready,w,field,loaded),fn(u)=>ready);
+    if next.band.end<=next.band.first {return next;}
+    return refreshBand(next,w,receiverPass(next,w,off,lamps,[]));
 }
 
-record Units {volume:u32,normal:u32,air:u32,}
-pub fn setup()->Units {return Units{volume:17,normal:18,air:19};}
 record AirPass {next:Lighting,draw:Bool,order:List<u32>,}
 fn airOn(s:Lighting,off:Disabled)->Bool {return !off.air && length(s.airIds)>0;}
 pub fn wants(s:Lighting,w:Scene,off:Disabled,mists:List<Mist>)->Bool {
@@ -844,17 +857,21 @@ pub fn lampsOf(dynamic:Option<List<Lamp>>,animation:List<Lamp>)->List<Lamp> {
 record Pass {cache:Bool,reach:f64,strength:f64,steps:f64,contact:List<Run>,shadow:List<Run>,lamps:List<Lamp>,fdn:List<u32>,}
 pub fn begin(s:Lighting,w:Scene,off:Disabled,lamps:List<Lamp>,palette:List<u32>)->Pass {
     let on=active(s,w) && w.light==s.light;
-    let cache=on && s.receivers.first<s.receivers.end;
+    return receiverPass(s,w,off,lamps,if on {darker(palette)} else {[]});
+}
+fn receiverPass(s:Lighting,w:Scene,off:Disabled,lamps:List<Lamp>,fdn:List<u32>)->Pass {
+    let cache=active(s,w) && w.light==s.light && s.receivers.first<s.receivers.end;
     let o=s.options;
     let contactOn=cache && !off.contact && length(o.contact)>0;
     let lights=lamps.take(8).map(fn(l)=>if off.shadows || length(o.shadow)==0 {Lamp{..l,shadow:0f64}} else {l});
     return Pass{cache:cache,reach:if contactOn {choose(o.reach==0f64,0.36f64,o.reach)} else {0f64},
         strength:choose(contactOn,o.strength,0f64),steps:if contactOn {choose(o.steps==0f64,3f64,o.steps)} else {0f64},
-        contact:o.contact.take(2),shadow:o.shadow.take(2),lamps:lights,fdn:if on {darker(palette)} else {[]}};
+        contact:o.contact.take(2),shadow:o.shadow.take(2),lamps:lights,fdn:fdn};
 }
 fn bakeReceiver(field:Field,d:Caster,n:r.Point,i:u32,pass:Pass)->u32 {
     let reach=choose(inRuns(pass.contact,i),pass.reach,0f64);
     let shadow=inRuns(pass.shadow,i);
+    if reach==0f64 && (!shadow || length(pass.lamps)==0) {return 0xffffff00;}
     let a=if shadow {pass.lamps.at_or(0,unlit())} else {unlit()};
     let b=if shadow {pass.lamps.at_or(1,unlit())} else {unlit()};
     return cacheWord(bake(field,d.position,normal(d.cov,n),reach,a,b));
@@ -867,6 +884,44 @@ pub fn refresh(s:Lighting,w:Scene,pass:Pass,i:u32,previous:u32)->u32 {
     if i>=length(w.dabs) {return 0xffffff00;}
     let n=if i<length(s.normals) {decodeNormal(s.normals.at_or(i,0))} else {r.zero()};
     return s.volume.fold(fn(field)=>bakeReceiver(field,w.dabs.at_or(i,blankCaster()),n,i,pass),fn(u)=>previous);
+}
+
+// The receiver texture is 512 columns wide even for a partial last row.
+// Keep each row immutable so a scissor update shares every untouched row.
+fn blankRows(count:u32,receivers:Run)->List<List<u32>> {
+    if receivers.first>=receivers.end || count==0 {return [];}
+    let blank:Buffer<u32>=buffer_fill(512,0xffffff00);
+    return buffer_fill(wrapping_shr(count-1,9)+1,blank.freeze()).freeze();
+}
+fn clipped(runs:List<Run>,start:u32,stop:u32)->List<u32> {
+    return ids(runs.map(fn(v)=>Run{first:if v.first>start {v.first} else {start},end:if v.end<stop {v.end} else {stop}}));
+}
+fn receiverRow(s:Lighting,w:Scene,pass:Pass,y:u32)->List<u32> {
+    let start=wrapping_shl(y,9);
+    var row:Buffer<u32>=buffer_fill(512,0xffffff00);
+    if start>=length(w.dabs) {return row.freeze();}
+    let stop=if length(w.dabs)-start>512 {start+512} else {length(w.dabs)};
+    // Materialize only the intersections with the two receive channels.
+    // All unlit gaps and padded texels are reset by the neutral fill.
+    let contacts:List<Run>=if pass.reach>0f64 {pass.contact} else {[]};
+    let shadow=pass.lamps.at_or(0,unlit()).shadow>0f64 || pass.lamps.at_or(1,unlit()).shadow>0f64;
+    let lights:List<u32>=if shadow {clipped(pass.shadow,start,stop).filter(fn(i)=>!inRuns(contacts,i))} else {[]};
+    for i in clipped(contacts,start,stop).concat(lights) {
+        row=row.set(i-start,refresh(s,w,pass,i,0xffffff00));
+    }
+    return row.freeze();
+}
+fn refreshBand(s:Lighting,w:Scene,pass:Pass)->Lighting {
+    let band=s.band;
+    let affected=s.rows.drop(band.first).take(band.end-band.first);
+    let changed=affected.map_indexed(fn(i)=>fn(row)=>receiverRow(s,w,pass,band.first+i));
+    let rows=s.rows.take(band.first).concat(changed).concat(s.rows.drop(band.end));
+    return Lighting{..s,rows:rows};
+}
+pub fn cacheAt(s:Lighting,i:u32)->Cache {
+    let word=s.rows.at_or(wrapping_shr(i,9),[]).at_or(i&511,0xffffff00);
+    return Cache{contact:f64_from_u32(word&255)/255f64,first:f64_from_u32(wrapping_shr(word,8)&255)/255f64,
+        second:f64_from_u32(wrapping_shr(word,16)&255)/255f64};
 }
 
 // Composite inputs. Mist lights come from the animation list, independent
@@ -1006,4 +1061,76 @@ pub fn composite(s:Lighting,off:Disabled,cam:Camera,m:Clouds,a:Air,time:f64,p:Pi
         base=march(s.volume,mistRay(cam,m,u,v,p.depth),m,time,th,p.base);
     }
     return if airOn(s,off) {compositeAir(a,p,base,th)} else {base};
+}
+
+// Inputs that may change between pictures without rebuilding the static
+// volume. An explicitly empty override replaces the entire authored list.
+// A missing slot inside a shape list uses the standard lamp dimensions.
+record Shape {radius:f64,shadow:f64,clearance:f64,}
+record Strands {sun:r.Point,shade:Bool,}
+record Sources {
+    lamps:List<Lamp>,dynamic:Option<List<Lamp>>,shapes:List<Option<Shape>>,animatedShapes:Option<List<Option<Shape>>>,
+    mist:Option<Fog>,animatedMist:Option<Fog>,scatter:Option<r.Point>,strands:Option<Strands>,
+}
+record Picture {
+    next:Lighting,pass:Pass,cacheUnit:u32,shapes:List<Shape>,scatter:r.Point,strands:Strands,clouds:Clouds,wants:Bool,
+}
+pub fn sources()->Sources {
+    return Sources{lamps:[],dynamic:None,shapes:[],animatedShapes:None,mist:None,animatedMist:None,scatter:None,strands:None};
+}
+pub fn shape(radius:f64,shadow:f64)->Shape {return Shape{radius:radius,shadow:shadow,clearance:0.3f64};}
+pub fn strands()->Strands {return Strands{sun:r.point(-0.4f64,0.8f64,0.4f64),shade:true};}
+fn lampShapes(f:Sources,shadows:Bool)->List<Shape> {
+    let slots=f.animatedShapes.fold(fn(v)=>v,fn(u)=>f.shapes);
+    let standard=shape(0.2f64,1f64);
+    var out:Buffer<Shape>=Buffer.empty();
+    for i in 0..8 {
+        let sh=slots.at_or(i,None).fold(fn(v)=>v,fn(u)=>standard);
+        out=out.push(Shape{radius:math.fround(sh.radius),shadow:if shadows {math.fround(sh.shadow)} else {0f64},
+            clearance:math.fround(sh.clearance)});
+    }
+    return out.freeze();
+}
+fn shaped(l:Lamp,s:Shape)->Lamp {
+    return Lamp{position:uniform(l.position),reach:math.fround(l.reach),power:math.fround(l.power),
+        radius:s.radius,shadow:s.shadow,clearance:s.clearance};
+}
+fn frameMist(f:Sources,allowed:Bool)->Clouds {
+    let m=f.animatedMist.fold(fn(v)=>v,fn(u)=>f.mist.fold(fn(v)=>v,fn(n)=>fog([])));
+    if !allowed || length(m.volumes)==0 {return clouds(fog([]),[]);}
+    // Fog samples the animation's lamps even with dynamic lamps present.
+    return clouds(m,f.lamps);
+}
+// Prepare the rolling receiver cache, then build the corresponding splat
+// and composite inputs. The dormant cache shares the dummy air sampler.
+// A view can use input or drawAir on next before compositing its pixels.
+pub fn picture(s:Lighting,w:Scene,o:Options,off:Disabled,f:Sources,palette:List<u32>)->Picture {
+    let shapes=lampShapes(f,!off.shadows && length(o.shadow)>0);
+    let lamps=lampsOf(f.dynamic,f.lamps).map_indexed(fn(i)=>fn(l)=>shaped(l,shapes.at_or(i,shape(0.2f64,1f64))));
+    let next=prepareWith(s,w,o,off,lamps);
+    let pass=begin(next,w,off,lamps,palette);
+    let haze=frameMist(f,active(next,w) && !off.mist);
+    let sun=strands();
+    let shade=if active(next,w) {f.strands.fold(fn(v)=>v,fn(u)=>Strands{..sun,shade:false})} else {Strands{..sun,shade:false}};
+    return Picture{next:next,pass:pass,cacheUnit:if pass.cache {next.units.normal} else {next.units.air},
+        scatter:f.scatter.fold(fn(v)=>v,fn(u)=>r.zero()),strands:shade,shapes:shapes,clouds:haze,
+        wants:wants(next,w,off,haze.mists)};
+}
+
+// Apply the current receive ranges at draw time as well. A cache row can
+// contain an older trace while it awaits its turn in the refresh cycle.
+pub fn receiver(view:Picture,i:u32)->Cache {
+    let p=view.pass;
+    let cached=cacheAt(view.next,i);
+    let shadow=p.cache && inRuns(p.shadow,i);
+    return Cache{contact:if p.cache && p.reach>0f64 && inRuns(p.contact,i) {cached.contact} else {0f64},
+        first:if shadow && p.lamps.at_or(0,unlit()).shadow>0f64 {cached.first} else {1f64},
+        second:if shadow && p.lamps.at_or(1,unlit()).shadow>0f64 {cached.second} else {1f64}};
+}
+record Shading {light:Light,darken:f64,}
+pub fn shade(view:Picture,i:u32,d:Caster,strand:Bool,gain:f64,stationary:Bool)->Shading {
+    let flags=wrapping_shr(d.tag,4);
+    let c=receiver(view,i);
+    let light=evaluate(d.position,d.cov,view.pass.lamps,c,flags,d.alpha,strand,(d.tag&131072)!=0,gain,stationary);
+    return Shading{light:light,darken:shadeSteps(c,flags,d.alpha,view.pass.strength,view.pass.steps)};
 }

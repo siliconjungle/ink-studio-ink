@@ -40,6 +40,9 @@ version](src/render_shadow_volume.ink) works without fine derivatives.
 
 ## Library guide
 
+- [Live surface staging](src/live_surface_stage.ink) shares one sculpted mesh across cameras and reflections. Pass completed jobs to `finish`, then call `present` with the current pose. An empty update clears the slot without uploading vertices.
+- [Particle staging](src/particle_stage.ink) reserves a range in the scene's splat buffer. `rainfall` and `update` advance that range without copying the whole scene. [Burst deformation](src/animation_deform.ink) lets a group of fragments share a launch velocity and retain their individual offsets.
+- [ASCII drawing](src/porttype_ascii.ink) prepares a glyph set once and draws a row or a complete picture with the same character mapping.
 - [Gaussian projection](src/gaussian.ink) produces a sorted list of ellipses. [Rasterization](src/gaussian_graphics.ink), [contours](src/contour_graphics.ink), the [render graph](src/contour_render.ink) and [pixel presentation](src/present.ink) are authored in Ink. The [wgpu host](native/src) manages the device, buffers and passes.
 - [Sculpting](src/sculpt.ink), [sampling](src/sampling.ink), [marks](src/marks.ink) and [baking](src/bake.ink) cover implicit shapes, oriented splats and painted materials. [Textured surfaces](src/textured_surface.ink) and [texture addressing](src/texture_address.ink) provide triangle grids and paint sampling.
 - [Terrain](src/terrain.ink), [seeded noise](src/noise.ink), [trees](src/trees.ink), [rails](src/rail.ink) and [frost](src/frost.ink) cover procedural scenery.

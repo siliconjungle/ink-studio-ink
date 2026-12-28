@@ -68,3 +68,55 @@ fn test_singular_and_free()->Bool {
     let free=f.sample(f.World{..w,free:[true]},0f64,0);
     return singular.normal==Some(r.identity().z) && singular==free && singular.localOffset==r.identity();
 }
+
+// splat-frames.js ee23e527. Only XYZ and the six covariance lanes
+// interpolate. Pigment, alpha and the palette binding stay current.
+fn previous()->List<f32> {return [1.0,2.0,3.0,0.8,2.0,1.0,0.2,123.0,3.0,0.42,6.0,12.0,1.0,2.0,0.25,5.0];}
+fn current()->List<f32> {return [-2.0,-1.0,4.0,0.6,7.0,0.4,0.8,997.0,5.0,0.75,9.0,12.0,1.0,2.0,0.5,8.0];}
+fn interpolated()->List<f32> {
+    let words:List<u32>=[3192704205,1061997773,1079613850,1058642330,1082130432,1061326684,
+        1054951342,1148796928,1081291571,1057837023,1088841318,1094713344,1065353216,
+        1073741824,1056964608,1090519040];
+    return words.map(fn(x)=>f32_from_bits(x));
+}
+fn test_pose_endpoints()->Bool {
+    let a=previous();
+    let b=current();
+    let hidden=buffer(a).set(3,0.0).freeze();
+    let changed=buffer(b).set(11,28.0).freeze();
+    let x=a.concat(a).concat(a).concat(hidden);
+    let y=b.concat(b).concat(changed).concat(b);
+    let v=f.interpolateVisible(x,y,0.4f64,fn(p)=>p.offset!=16||p.data.at_or(p.offset,0.0)>0.0);
+    return v==Ok(interpolated().concat(b).concat(changed).concat(b))&&
+        f.interpolatePose(a,b,0.4f64)==Ok(interpolated())&&f.interpolatePose(a,b,1f64)==Ok(b)&&
+        f.interpolatePose(x,y,1.1f64).fold(fn(v)=>false,fn(e)=>true)&&
+        f.interpolatePose(a,b.take(15),0.5f64).fold(fn(v)=>false,fn(e)=>true);
+}
+fn instance(p:f.Frame,rig:Bool)->Bool {
+    let axis=r.point(1f64,2f64,3f64);
+    let direction=if rig {r.point(0.25f64,2f64,1.5f64)} else {r.point(0.5f64,2f64,3f64)};
+    let offset=if rig {axis} else {r.point(2f64/3f64,1f64,3f64)};
+    return p.position==r.point(0.6999999955296516f64,2.100000023841858f64,3.4000000953674316f64)&&
+        near(r.apply(p.localDirection,axis),direction)&&near(r.apply(p.localOffset,axis),offset)&&
+        (p.basis.covariance==None)==rig;
+}
+// The same numeric bone IDs address two distinct palettes. The rig lacks
+// the secondary joint, but its primary localDirection is still invertible.
+fn batch(rows:List<f.Frame>)->Bool {
+    var i:u32=0;
+    var ok:Bool=true;
+    for p in rows {ok=ok&&instance(p,i==1);i=i+1;}
+    return ok&&i==4;
+}
+fn test_matrix_palette_isolation()->Bool {
+    let zero:Buffer<f32>=buffer_fill(12,0.0);
+    let pad=zero.freeze();
+    let bones=pad.concat([2.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,2.0,0.0,0.0,
+        1.0,0.0,0.0,0.0,3.0,0.0,0.0,0.0,1.0,0.0,1.0,0.0]);
+    let rig=pad.concat([4.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,2.0,1.0,0.0,0.0]);
+    let a=interpolated();
+    let w=f.World{..f.world(a.concat(a).concat(a)),bones:bones,rig:rig,bid:[0,1,0]};
+    let truncated=f.World{..w,rig:rig.take(21)};
+    return f.create(w,0f64,[0,1,2,0]).fold(fn(v)=>batch(v),fn(e)=>false)&&
+        f.create(truncated,0f64,[0,1,2,0]).fold(fn(v)=>batch(v),fn(e)=>false);
+}

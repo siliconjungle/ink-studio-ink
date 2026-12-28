@@ -297,15 +297,16 @@ fn detailCell(pic:Strip,s:Screen,x:f64,y:f64,c:Cell,centers:List<r.Point>)->Cell
     let count=n.uint32(width*m.max(0f64,bottom-top));
     var lights:Buffer<r.Point>=Buffer.empty();
     var positions:Buffer<r.Point>=Buffer.empty();
-    var i:f64=0f64;
+    var i:u32=0;
+    let stride=n.uint32(width);
     for unused in buffer_fill(count,0).freeze() {
-        let a=left+n.remainder(i,width);
-        let b=top+floor(i/width);
+        let a=left+f64_from_u32(rem_or(i,stride,0));
+        let b=top+f64_from_u32(quot_or(i,stride,0));
         if pic.detail.at_or(n.uint32((b-pic.start)*pic.w+a),0)!=0 {
             lights=lights.push(read(pic,a,b));
             positions=positions.push(r.point((a+0.5f64-x)*6f64/s.dx,(b+0.5f64-y)*8f64/s.dy,0f64));
         }
-        i=i+1f64;
+        i=i+1;
     }
     return highlight(c,lights.freeze(),positions.freeze(),centers);
 }
@@ -328,28 +329,183 @@ pub fn rowScan(s:Screen,row:f64)->Scan {
     let end=ceil(m.min(s.h,(row+1f64)*s.ch));
     return Scan{first:first,count:n.uint32(end-first)};
 }
-fn selected(surface:Surface,s:Screen,cells:List<Choice>,x:f64,y:f64)->u32 {
+record Band {bytes:List<u32>,invalid:Bool,}
+pub fn render(surface:Surface,s:Screen,cells:List<Choice>,pal:List<r.Point>,row:f64,top:f64,rows:u32)->Band {
+    return renderBand(surface,s,cells,pal,row,top,rows,false);
+}
+// Prepared drawings retain the one-bit coverage actually tested at
+// render time. The public Surface renderer still accepts raw atlas bytes.
+fn coverageBits(pixels:List<u32>)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var word:u32=0;
+    var count:u32=0;
+    for value in pixels {
+        if value>127 {word=word | wrapping_shl(1,count);}
+        count=count+1;
+        if count==32 {out=out.push(word);count=0;word=0;}
+    }
+    if count!=0 {out=out.push(word);}
+    return out.freeze();
+}
+fn selected(surface:Surface,s:Screen,cells:List<Choice>,x:f64,y:f64,packed:Bool)->u32 {
     let col=trunc(x/s.cw);
     let q=cells.at_or(n.uint32(col),Choice{glyph:0,fg:0,bg:0});
     let pos=pixel(f64_from_u32(q.glyph),x-col*s.cw,y,s.g,surface.per,surface.width);
-    return if surface.pixels.at_or(n.uint32(pos),0)>127 {q.fg} else {q.bg};
+    let at=n.uint32(pos);
+    let hit=if packed {(surface.pixels.at_or(wrapping_shr(at,5),0) & wrapping_shl(1,at & 31))!=0} else {surface.pixels.at_or(at,0)>127};
+    return choose(hit,q.fg,q.bg);
 }
-record Band {bytes:List<u32>,invalid:Bool,}
-pub fn render(surface:Surface,s:Screen,cells:List<Choice>,pal:List<r.Point>,row:f64,top:f64,rows:u32)->Band {
-    let width=ceil(s.w);
+fn renderBand(surface:Surface,s:Screen,cells:List<Choice>,pal:List<r.Point>,row:f64,top:f64,rows:u32,packed:Bool)->Band {
+    let width=n.uint32(ceil(s.w));
     var out:Buffer<u32>=Buffer.empty();
     var invalid:Bool=false;
-    var i:f64=0f64;
-    for unused in buffer_fill(n.uint32(width)*rows,0).freeze() {
-        let x=n.remainder(i,width);
-        let y=top+floor(i/width)-row*s.ch;
-        let id=selected(surface,s,cells,x,y);
+    var i:u32=0;
+    for unused in buffer_fill(width*rows,0).freeze() {
+        let x=f64_from_u32(rem_or(i,width,0));
+        let y=top+f64_from_u32(quot_or(i,width,0))-row*s.ch;
+        let id=selected(surface,s,cells,x,y,packed);
         if id>=length(pal) {invalid=true;}
         let color=pal.at_or(id,r.zero());
         out=out.push(n.uint32(color.x*255f64+0.5f64));
         out=out.push(n.uint32(color.y*255f64+0.5f64));
         out=out.push(n.uint32(color.z*255f64+0.5f64));
-        i=i+1f64;
+        i=i+1;
     }
     return Band{bytes:out.freeze(),invalid:invalid};
+}
+
+// KIT.ascii.draw. RGB is top-down, three bytes per art pixel. The plan
+// retains just the selected alphabet, palette and font across frames.
+record Picture {w:u32,h:u32,rgb:List<u32>,detail:List<u32>,px:u32,palette:Option<List<u32>>,}
+record Options {set:String,colour:String,g:f64,px:u32,pal:Option<List<u32>>,ink:Option<u32>,}
+record Drawing {w:u32,h:u32,rgb:List<u32>,cols:u32,rows:u32,text:String,glyph:List<u32>,fg:List<u32>,bg:List<u32>,}
+record Plan {w:u32,h:u32,grid:Screen,coverage:List<u32>,settings:Settings,chars:List<String>,}
+record DrawRow {top:u32,height:u32,cells:List<Choice>,text:String,rgb:List<u32>,}
+
+pub fn picture(w:u32,h:u32,bytes:List<u32>)->Picture {
+    return Picture{w:w,h:h,rgb:bytes,detail:[],px:1,palette:None};
+}
+pub fn defaults()->Options {
+    return Options{set:"ascii",colour:"scene",g:2f64,px:0,pal:None,ink:None};
+}
+pub fn sets()->List<String> {return ["ascii","symbols","braille","blocks"];}
+pub fn flag()->u32 {return 2048;}
+pub fn setOf(kind:u32)->f64 {
+    if (kind & flag())==0 {return -1f64;}
+    return f64_from_u32((wrapping_shr(kind,12) & 1) | (wrapping_shr(kind,13) & 2));
+}
+
+// Ink strings are sliced by UTF-8 byte position. These are the 505
+// surviving characters in atlas order after duplicate bitmaps coalesce.
+// In particular the empty braille pattern points to the ASCII space.
+pub fn characters(a:Atlas)->List<String> {
+    let roman=" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let tiles="░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╚╔╩╦╠╬╧╤╙╘╒╓╫╪┘┌█▄▌▐▀";
+    let signs="☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼⌂ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■";
+    let dotsA="⠁⠈⠉⠂⠃⠊⠋⠐⠑⠘⠙⠒⠓⠚⠛⠄⠅⠌⠍⠆⠇⠎⠏⠔⠕⠜⠝⠖⠗⠞⠟⠠⠡⠨⠩⠢⠣⠪⠫⠰⠱⠸⠹⠲⠳⠺⠻⠤⠥⠬⠭⠦⠧⠮⠯⠴⠵⠼⠽⠶⠷⠾⠿";
+    let dotsB="⡀⡁⡈⡉⡂⡃⡊⡋⡐⡑⡘⡙⡒⡓⡚⡛⡄⡅⡌⡍⡆⡇⡎⡏⡔⡕⡜⡝⡖⡗⡞⡟⡠⡡⡨⡩⡢⡣⡪⡫⡰⡱⡸⡹⡲⡳⡺⡻⡤⡥⡬⡭⡦⡧⡮⡯⡴⡵⡼⡽⡶⡷⡾⡿";
+    let dotsC="⢀⢁⢈⢉⢂⢃⢊⢋⢐⢑⢘⢙⢒⢓⢚⢛⢄⢅⢌⢍⢆⢇⢎⢏⢔⢕⢜⢝⢖⢗⢞⢟⢠⢡⢨⢩⢢⢣⢪⢫⢰⢱⢸⢹⢲⢳⢺⢻⢤⢥⢬⢭⢦⢧⢮⢯⢴⢵⢼⢽⢶⢷⢾⢿";
+    let dotsD="⣀⣁⣈⣉⣂⣃⣊⣋⣐⣑⣘⣙⣒⣓⣚⣛⣄⣅⣌⣍⣆⣇⣎⣏⣔⣕⣜⣝⣖⣗⣞⣟⣠⣡⣨⣩⣢⣣⣪⣫⣰⣱⣸⣹⣲⣳⣺⣻⣤⣥⣬⣭⣦⣧⣮⣯⣴⣵⣼⣽⣶⣷⣾⣿";
+    let dots=string_concat(string_concat(dotsA,dotsB),string_concat(dotsC,dotsD));
+    let text=string_concat(string_concat(roman,tiles),string_concat(signs,dots));
+    var result:Buffer<String>=Buffer.empty();
+    var start:u32=0;
+    for code in a.codes {
+        let end=start+choose(code<128,1,choose(code<2048,2,3));
+        result=result.push(string_slice(text,start,end).fold(fn(s)=>s,fn(unit)=>""));
+        start=end;
+    }
+    return result.freeze();
+}
+pub fn alphabet(a:Atlas,name:String)->List<Entry> {
+    let index:u32=choose(name=="symbols",1,choose(name=="braille",2,choose(name=="blocks",3,0)));
+    var start:u32=0;
+    for i in 0..3 {if i<index {start=start+a.counts.at_or(i,0);}}
+    return entries(a.table,layout(a).columns,start,a.counts.at_or(index,0));
+}
+
+// Re-prepare only when dimensions, font or options change. Options
+// override the picture's palette and pixel size, as in kza-ascii.js.
+pub fn prepare(a:Atlas,pic:Picture,o:Options)->Result<Plan,String> {
+    let px=if o.px!=0 {o.px} else {choose(pic.px==0,1,pic.px)};
+    let scale=choose(o.g==0f64 || is_nan(o.g),2f64,o.g);
+    let w=f64_from_u32(pic.w)*f64_from_u32(px);
+    let h=f64_from_u32(pic.h)*f64_from_u32(px);
+    if !is_finite(scale) || w>4294967295f64 || h>4294967295f64 || w*h*3f64>4294967295f64 {
+        return Err("Invalid ASCII screen dimensions");
+    }
+    let grid=screen(f64_from_u32(pic.w),f64_from_u32(pic.h),f64_from_u32(px),scale);
+    let raw=o.pal.fold(fn(v)=>v,fn(unit)=>pic.palette.fold(fn(v)=>v,fn(empty)=>[0,0xffffff]));
+    let pal=palette(raw.map(fn(color)=>f64_from_u32(color)));
+    let mode:u32=choose(o.colour=="mono",2,choose(o.colour=="ink",1,0));
+    let ink=o.ink.fold(fn(v)=>v,fn(unit)=>brightest(pal));
+    let format=layout(a);
+    let p=Settings{centers:format.centers,radius:format.radius,pal:pal,entries:alphabet(a,o.set),mode:mode,ink:ink};
+    return Ok(Plan{w:pic.w,h:pic.h,grid:grid,coverage:coverageBits(a.pixels),settings:p,chars:characters(a)});
+}
+
+fn validPicture(plan:Plan,pic:Picture)->Bool {
+    return pic.w==plan.w && pic.h==plan.h && length(pic.rgb)==pic.w*pic.h*3;
+}
+fn inputStrip(pic:Picture,s:Screen,row:f64)->Strip {
+    let range=stripRange(s,row,f64_from_u32(pic.h));
+    let first=n.uint32(range.x)*pic.w;
+    let count=n.uint32(range.y-range.x)*pic.w;
+    let rgbBytes=buffer_fill(count*3,0).freeze().map_indexed(fn(i)=>fn(unit)=>f64_from_u32(pic.rgb.at_or(first*3+i,0)));
+    let detail:List<u32>=if length(pic.detail)==0 {[]} else {
+        buffer_fill(count,0).freeze().map_indexed(fn(i)=>fn(unit)=>pic.detail.at_or(first+i,0))
+    };
+    return Strip{w:f64_from_u32(pic.w),h:f64_from_u32(pic.h),start:range.x,rgb:rgbBytes,detail:detail};
+}
+fn line(chars:List<String>,cells:List<Choice>)->String {
+    var text:String="";
+    var end:u32=0;
+    for c in cells {
+        let letter=chars.at_or(c.glyph," ");
+        text=string_concat(text,letter);
+        if letter!=" " {end=string_byte_len(text);}
+    }
+    return string_slice(text,0,end).fold(fn(s)=>s,fn(unit)=>"");
+}
+// Each character row may cover only part of its final image band. Callers
+// can display a row directly without assembling a second full RGB frame.
+pub fn drawRow(plan:Plan,pic:Picture,row:u32)->Result<DrawRow,String> {
+    if !validPicture(plan,pic) {return Err("ASCII picture dimensions or RGB length changed");}
+    if row>=plan.grid.rows {return Err("Invalid ASCII row");}
+    let y=f64_from_u32(row);
+    let strip=inputStrip(pic,plan.grid,y);
+    let cells=rowCells(strip,plan.grid,plan.settings,y);
+    let scan=rowScan(plan.grid,y);
+    let surface=Surface{pixels:plan.coverage,width:384f64,per:64f64};
+    let band=renderBand(surface,plan.grid,cells,plan.settings.pal,y,scan.first,scan.count,true);
+    if band.invalid {return Err("Invalid ASCII palette index");}
+    return Ok(DrawRow{top:n.uint32(scan.first),height:scan.count,cells:cells,text:line(plan.chars,cells),rgb:band.bytes});
+}
+pub fn drawPrepared(plan:Plan,pic:Picture)->Result<Drawing,String> {
+    if !validPicture(plan,pic) {return Err("ASCII picture dimensions or RGB length changed");}
+    var bytes:Buffer<u32>=Buffer.empty();
+    var cells:Buffer<Choice>=Buffer.empty();
+    var text:String="";
+    var row:u32=0;
+    var error:String="";
+    for unused in buffer_fill(plan.grid.rows,0).freeze() {
+        if error=="" {
+            let band=drawRow(plan,pic,row);
+            error=band.fold(fn(v)=>"",fn(reason)=>reason);
+            let part=band.fold(fn(v)=>v,fn(reason)=>DrawRow{top:0,height:0,cells:[],text:"",rgb:[]});
+            for byte in part.rgb {bytes=bytes.push(byte);}
+            for c in part.cells {cells=cells.push(c);}
+            if row>0 {text=string_concat(text,"\n");}
+            text=string_concat(text,part.text);
+        }
+        row=row+1;
+    }
+    if error!="" {return Err(error);}
+    let all=cells.freeze();
+    return Ok(Drawing{w:n.uint32(plan.grid.w),h:n.uint32(plan.grid.h),rgb:bytes.freeze(),
+        cols:plan.grid.cols,rows:plan.grid.rows,text:text,glyph:all.map(fn(c)=>c.glyph),
+        fg:all.map(fn(c)=>c.fg),bg:all.map(fn(c)=>c.bg)});
+}
+pub fn draw(pic:Picture,o:Options)->Result<Drawing,String> {
+    return prepare(atlas(circles()),pic,o).fold(fn(plan)=>drawPrepared(plan,pic),fn(reason)=>Err(reason));
 }

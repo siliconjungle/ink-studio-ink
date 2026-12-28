@@ -106,9 +106,16 @@ fn streak(p:Particle,u:f64)->Streak {
 fn phase(p:Particle)->f64 {return r.min(1f64,1f64-p.life/p.duration);}
 // A retained emitter can reconstruct a gravity-free mote at its current
 // age without replaying prior frames or materialising a scratch world.
-pub fn moteAt(p:r.Point,v:r.Point,life:f64,age:f64)->Streak {
+record MoteFrame {center:r.Point,velocity:r.Point,phase:f64,}
+// For renderers that reconstruct the axial footprint on the GPU.
+// Keep the last crossing frame, with phase 1, just like update().
+pub fn moteFrame(p:r.Point,v:r.Point,life:f64,age:f64)->MoteFrame {
     let q=step(loose(p,v,life),age);
-    return streak(q,phase(q));
+    return MoteFrame{center:q.p,velocity:q.v,phase:phase(q)};
+}
+pub fn moteAt(p:r.Point,v:r.Point,life:f64,age:f64)->Streak {
+    let q=moteFrame(p,v,life,age);
+    return streak(loose(q.center,q.velocity,life),q.phase);
 }
 fn shape(p:Particle)->Shape {
     let u=phase(p);

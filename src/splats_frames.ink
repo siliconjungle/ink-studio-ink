@@ -137,24 +137,50 @@ fn restPoint(w:World,i:u32,b:Binding)->r.Point {
     let data=if !b.skinned && length(w.base)>0 {w.base} else {if length(w.rest)>0 {w.rest} else {w.data}};
     return w.fragments.at_or(i,None).fold(fn(f)=>f.base,fn(unit)=>triple(data,i*16));
 }
-fn basisOrIdentity(a:r.Matrix)->r.Matrix {
-    return if m.abs(m.det(a))>1e-8f64 {a} else {r.identity()};
+// SplatFrames.create keeps the matrix cache local to one selection.
+// A singular blend still permits the primary basis for localDirection.
+record MatrixFrame {valid:Bool,basis:r.Matrix,inverse:r.Matrix,}
+fn unposed()->MatrixFrame {return MatrixFrame{valid:false,basis:r.identity(),inverse:r.identity()};}
+fn matrixFrame(w:World,b:Binding)->MatrixFrame {
+    if b.part==0&&!b.skinned {return unposed();}
+    let rows=if b.part!=0 {w.rig} else {w.bones};
+    // Missing palette components make JS's determinant nonfinite.
+    // Zero-filling the second matrix would instead produce a scaled pose.
+    // matrix.slice reads only the basis, even for a final row without translation.
+    let count=quot_or(length(rows)+3,12,0);
+    if b.a>=count||(b.weight!=0f64&&b.b>=count) {return unposed();}
+    let primary=transform(rows,b.a).axes;
+    let mixed=blendRows(primary,transform(rows,b.b).axes,b.weight);
+    if !(m.abs(m.det(mixed))>1e-8f64) {return unposed();}
+    return MatrixFrame{valid:true,basis:mixed,inverse:m.inv(mixed)};
+}
+fn baseBinding(b:Binding)->Binding {return Binding{..b,b:0,weight:0f64};}
+record Entry {binding:Binding,frame:MatrixFrame,}
+record Lookup {cache:Map<u64,Entry>,frame:MatrixFrame,}
+fn cached(w:World,b:Binding,cache:Map<u64,Entry>)->Lookup {
+    if b.part==0&&!b.skinned {return Lookup{cache:cache,frame:unposed()};}
+    // Check the complete binding on each hit. Hash collisions can evict
+    // a previous frame but must never alias a rig with the bone palette.
+    let pair=wrapping_shl(word_widen_u32_to_u64(b.a),32)|word_widen_u32_to_u64(b.b);
+    let key=(pair*1099511628211)^f64_bits(b.weight)^word_widen_u32_to_u64(b.part);
+    if cache.contains(key) {
+        let e=cache.get_or(key,Entry{binding:b,frame:unposed()});
+        if e.binding==b {return Lookup{cache:cache,frame:e.frame};}
+    }
+    let frame=matrixFrame(w,b);
+    return Lookup{cache:cache.set(key,Entry{binding:b,frame:frame}),frame:frame};
 }
 record Directions {
     basis:Basis,covector:r.Matrix,world:r.Matrix,rest:r.Matrix,direction:r.Matrix,offset:r.Matrix,
 }
 // Inverse-transpose carries a covector. GPU skinning follows the primary
 // bone for the shape axes but both bones for a local positional offset.
-fn directions(w:World,i:u32,b:Binding,turn:r.Matrix,angle:f64)->Directions {
-    let rows=if b.part!=0 {w.rig} else {w.bones};
-    let primary=transform(rows,b.a).axes;
-    let mixed=blendRows(primary,transform(rows,b.b).axes,b.weight);
-    let valid=(b.part!=0 || b.skinned) && m.abs(m.det(mixed))>1e-8f64;
-    let a=if valid {mixed} else {r.identity()};
-    let inv=m.inv(a);
+fn posedDirections(w:World,i:u32,frame:MatrixFrame,direction:r.Matrix,turn:r.Matrix,angle:f64)->Directions {
+    let valid=frame.valid;
+    let a=frame.basis;
+    let inv=frame.inverse;
     let back=r.transpose(turn);
     let covector=r.multiply(turn,r.transpose(inv));
-    let direction=if b.skinned && b.weight!=0f64 {m.inv(basisOrIdentity(primary))} else {inv};
     let fragment=w.fragments.at_or(i,None);
     let anchor=fragment.fold(fn(f)=>f.rotation,fn(unit)=>r.multiply(turn,a));
     let shape:Option<r.Matrix>=if skinKind(packed(w.data,i*16)) {
@@ -167,6 +193,11 @@ fn directions(w:World,i:u32,b:Binding,turn:r.Matrix,angle:f64)->Directions {
         rest:fragment.fold(fn(f)=>f.transpose,fn(unit)=>r.identity()),
         direction:r.multiply(axis,back),offset:r.multiply(local,back)};
 }
+fn directions(w:World,i:u32,b:Binding,turn:r.Matrix,angle:f64)->Directions {
+    let frame=matrixFrame(w,b);
+    let axis=if b.skinned&&b.weight!=0f64 {matrixFrame(w,baseBinding(b)).inverse} else {frame.inverse};
+    return posedDirections(w,i,frame,axis,turn,angle);
+}
 pub fn covariance(data:List<f32>,q:u32,a:r.Matrix)->r.Matrix {
     let c=symmetric(triple(data,q+4),triple(data,q+8));
     return r.multiply(r.multiply(a,c),r.transpose(a));
@@ -178,7 +209,7 @@ fn normal(p:r.Point)->Option<r.Point> {
     let n=m.len(p);
     return if n>1e-8f64 {Some(m.divide(p,n))} else {None};
 }
-pub fn sample(w:World,time:f64,i:u32)->Frame {
+fn posedSample(w:World,time:f64,i:u32,b:Binding,frame:MatrixFrame,axis:r.Matrix)->Frame {
     let q=i*16;
     let p=triple(w.data,q);
     let tag=packed(w.data,q);
@@ -189,8 +220,7 @@ pub fn sample(w:World,time:f64,i:u32)->Frame {
     let ex=value(w.data,q+15);
     let angle=if kind==5f64 {time*sp} else {0f64};
     let turn=if angle==0f64 {r.identity()} else {m.rot(r.identity().y,angle)};
-    let b=binding(w,i);
-    let d=directions(w,i,b,turn,angle);
+    let d=posedDirections(w,i,frame,axis,turn,angle);
     let skinning=skinKind(tag) && length(w.bones)>0;
     let primary=if skinning {transform(w.bones,m.unsigned(ph))} else {r.Transform{axes:turn,offset:r.zero()}};
     let pos=if skinning {skin(kind,p,time,primary,transform(w.bones,m.unsigned(sp)),rg)}
@@ -201,11 +231,58 @@ pub fn sample(w:World,time:f64,i:u32)->Frame {
         covariance:scaled(tensor,variance(kind,time,ph,sp,rg,ex)),basis:d.basis,
         covector:d.covector,worldNormal:d.world,restNormal:d.rest,localDirection:d.direction,localOffset:d.offset};
 }
+pub fn sample(w:World,time:f64,i:u32)->Frame {
+    let b=binding(w,i);
+    let frame=matrixFrame(w,b);
+    let axis=if b.skinned&&b.weight!=0f64 {matrixFrame(w,baseBinding(b)).inverse} else {frame.inverse};
+    return posedSample(w,time,i,b,frame,axis);
+}
 // Materialise just the requested IDs, preserving selection order and duplicates.
 pub fn create(w:World,time:f64,ids:List<u32>)->Result<List<Frame>,String> {
     let count=wrapping_shr(length(w.data),4);
     if (length(w.data)&15)!=0 || !foldl(ids,true,fn(i)=>fn(ok)=>ok && i<count) {
         return Err("Expected complete splat rows and in-range IDs");
     }
-    return Ok(ids.map(fn(i)=>sample(w,time,i)));
+    var cache:Map<u64,Entry>=Map.empty();
+    var samples:Buffer<Frame>=Buffer.empty();
+    for i in ids {
+        let b=binding(w,i);
+        let blended=cached(w,b,cache);
+        let frame=blended.frame;
+        let primary=if b.skinned&&b.weight!=0f64 {cached(w,baseBinding(b),blended.cache)} else {blended};
+        samples=samples.push(posedSample(w,time,i,b,frame,primary.frame.inverse));
+        cache=primary.cache;
+    }
+    return Ok(samples.freeze());
+}
+
+// SplatFrames.interpolatePose. Visibility is evaluated at each endpoint
+// using its packed float offset. Immutable inputs keep the prior tick safe.
+record Endpoint {data:List<f32>,offset:u32,}
+fn eligible(previous:List<f32>,current:List<f32>,q:u32)->Bool {
+    return !(previous.at_or(q+3,0.0)<=0.0||current.at_or(q+3,0.0)<=0.0)&&
+        previous.at_or(q+11,0.0)==current.at_or(q+11,0.0);
+}
+fn blendPose(data:Buffer<f32>,previous:List<f32>,current:List<f32>,q:u32,alpha:f64)->Buffer<f32> {
+    var out:Buffer<f32>=data;
+    let fields:List<u32>=[0,1,2,4,5,6,8,9,10];
+    for k in fields {
+        let a=value(previous,q+k);
+        out=out.set(q+k,f32_from_f64(a+(value(current,q+k)-a)*alpha));
+    }
+    return out;
+}
+pub fn interpolateVisible(previous:List<f32>,current:List<f32>,alpha:f64,visible:fn(Endpoint)->Bool)->Result<List<f32>,String> {
+    if (length(current)&15)!=0||length(previous)!=length(current)||!is_finite(alpha)||alpha<0f64||alpha>1f64 {
+        return Err("Splat pose interpolation needs matching packed rows and an alpha from zero to one");
+    }
+    if alpha==1f64 {return Ok(current);}
+    let rows=wrapping_shr(length(current),4);
+    let out=repeat_until(rows,buffer(current),fn(data)=>false,fn(i)=>fn(data)=>
+        if eligible(previous,current,16*i)&&visible(Endpoint{data:previous,offset:16*i})&&
+            visible(Endpoint{data:current,offset:16*i}) {blendPose(data,previous,current,16*i,alpha)} else {data});
+    return Ok(out.freeze());
+}
+pub fn interpolatePose(previous:List<f32>,current:List<f32>,alpha:f64)->Result<List<f32>,String> {
+    return interpolateVisible(previous,current,alpha,fn(endpoint)=>true);
 }

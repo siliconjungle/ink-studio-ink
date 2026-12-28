@@ -13,6 +13,7 @@ record LightMap {
     step:f64,dx:f64,dz:f64,left:f64,top:f64,x:f64,z:f64,width:u32,height:u32,version:u32,active:Bool,
     fields:List<Rectangle>,pixels:List<u32>,
 }
+// KIT.rendering.lightMap.create
 pub fn create(step:f64,dx:f64,dz:f64)->Result<LightMap,String> {
     if !is_finite(step)||step<=0f64||!is_finite(dx)||!is_finite(dz) {
         return Err("Invalid light map transform");
@@ -92,11 +93,16 @@ fn overlay(out:Buffer<u32>,b:Rectangle,start:u32,stride:u32)->Buffer<u32> {
 }
 // None enables all switches. An unindexed rectangle always contributes.
 pub fn mix(map:LightMap,enabled:Option<List<Bool>>)->LightMap {
+    return mixWith(map,fn(i)=>enabled.fold(fn(flags)=>flags.at_or(i,false),fn(unit)=>true));
+}
+// A runtime source can use sparse ids or a predicate over shared room
+// state. Query only indexed rectangles, once each in install order.
+pub fn mixWith(map:LightMap,enabled:fn(u32)->Bool)->LightMap {
     if length(map.fields)==0 {return map;}
     var pixels:Buffer<u32>=buffer_fill(map.width*map.height,0);
     var active:Bool=false;
     for b in map.fields {
-        let on=b.index.fold(fn(i)=>enabled.fold(fn(flags)=>flags.at_or(i,false),fn(unit)=>true),fn(unit)=>true);
+        let on=b.index.fold(fn(i)=>enabled(i),fn(unit)=>true);
         if on {
             active=true;
             let start=unsigned(b.x-map.left)+unsigned(b.z-map.top)*map.width;
@@ -118,6 +124,35 @@ pub fn bind(map:LightMap,previous:Option<UploadStamp>)->Result<Upload,String> {
     let dirty=allocate||old.version!=stamp.version;
     let replace=dirty&&(allocate||old.width!=stamp.width||old.height!=stamp.height);
     return Ok(Upload{allocate:allocate,replace:replace,update:dirty&&!replace,stamp:stamp});
+}
+
+// One instance owns at most one RGBA8 texture. A context token identifies
+// the device, independently of which texture unit a view uses. The host
+// keeps the handle and runs these operations only after a successful bind.
+record Texture {context:u32,stamp:UploadStamp,}
+record Instance {map:LightMap,texture:Option<Texture>,}
+record Binding {next:Instance,release:Option<u32>,unit:u32,upload:Upload,}
+record Disposal {next:Instance,release:Option<u32>,}
+
+pub fn retain(map:LightMap)->Instance {return Instance{map:map,texture:None};}
+pub fn installOn(s:Instance,fields:List<Rectangle>)->Result<Instance,String> {
+    // An empty install invalidates sampling but leaves reusable storage.
+    let map=install(s.map,fields)?;
+    return Ok(Instance{..s,map:map});
+}
+pub fn mixOn(s:Instance,enabled:fn(u32)->Bool)->Instance {
+    return Instance{..s,map:mixWith(s.map,enabled)};
+}
+fn owner(s:Instance)->Option<u32> {return s.texture.fold(fn(t)=>Some(t.context),fn(unit)=>None);}
+pub fn bindTo(s:Instance,context:u32,unit:u32)->Result<Binding,String> {
+    let previous:Option<UploadStamp>=s.texture.fold(fn(t)=>if t.context==context {Some(t.stamp)} else {None},fn(u)=>None);
+    let upload=bind(s.map,previous)?;
+    let release:Option<u32>=if upload.allocate {owner(s)} else {None};
+    let texture=Texture{context:context,stamp:upload.stamp};
+    return Ok(Binding{next:Instance{..s,texture:Some(texture)},release:release,unit:unit,upload:upload});
+}
+pub fn disposeOn(s:Instance)->Disposal {
+    return Disposal{next:retain(dispose(s.map)),release:owner(s)};
 }
 
 record Field {r:f64,g:f64,b:f64,a:f64,}
@@ -173,10 +208,17 @@ pub fn page_light(p:rig.Point,n:rig.Point,time:f64,field:Field)->rig.Point {
     return rig.point(field.r*a*b,field.g*a*b,field.b*a*b);
 }
 pub fn evaluate(map:LightMap,local:Bool,p:rig.Point,n:rig.Point,time:f64)->rig.Point {
-    let h=f64_from_u32(map.height);
-    let uv=page_uv(p,n,grid(map,local),f64_from_u32(map.width),h,h);
+    return evaluateAtlas(map,local,p,n,time,map.pixels,map.width,map.height);
+}
+// SPILL_MAP shares the host's atlas with unrelated texels. Its transport
+// occupies the rightmost columns and starts at row zero. Reject samples
+// outside the occupied rows before filtering the packed pixels.
+pub fn evaluateAtlas(map:LightMap,local:Bool,p:rig.Point,n:rig.Point,time:f64,
+    words:List<u32>,width:u32,height:u32)->rig.Point {
+    if !map.active||width<map.width||height<map.height {return rig.point(0f64,0f64,0f64);}
+    let uv=page_uv(p,n,grid(map,local),f64_from_u32(width),f64_from_u32(height),f64_from_u32(map.height));
     if !uv.inside {return rig.point(0f64,0f64,0f64);}
-    return page_light(p,n,time,sample(map.pixels,map.width,map.height,uv));
+    return page_light(p,n,time,sample(words,width,height,uv));
 }
 // Slate field receivers use distance to the frost front, not terrain
 // snow weight. A dry, uncovered receiver has cold=2 and liquid=0.

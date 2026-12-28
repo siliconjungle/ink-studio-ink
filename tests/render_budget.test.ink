@@ -50,3 +50,29 @@ fn test_only_acknowledged_rows_clear()->Bool {
     return plan.uploadRows(rows,1)==[first,retry] && plan.uploadRows(pending,1)==[retry] &&
         plan.uploadRows(plan.uploaded(pending,retry),1)==[] && length(plan.uploadRows(rows,0))==4;
 }
+
+fn rejectSecond(span:plan.Span)->Option<String> {
+    if span.start==5 {return Some("lost");}
+    return None;
+}
+fn test_interrupted_run_and_fractional_css()->Bool {
+    let a=plan.submitRows([1,0,1,0,0,1,1,0,1],1,rejectSecond);
+    let b=plan.submitRows(a.rows,1,fn(run)=>None);
+    return a.error==Some("lost") && a.completed==[plan.Span{start:0,end:3}] &&
+        a.rows==[0,0,0,0,0,1,1,0,1] && b.completed==[plan.Span{start:5,end:9}] && b.error==None &&
+        b.rows==[0,0,0,0,0,0,0,0,0] && plan.artScaleCss(1920.5f64,1080f64,1f64,Some(518400f64),18f64)==Ok(3f64);
+}
+fn test_column_major_product()->Bool {
+    let proj:List<f32>=[1.17,0.0,0.0,0.0,0.0,1.6,0.0,0.0,0.0,0.0,-1.2,-1.0,0.0,0.0,-0.3,0.0];
+    let view:List<f32>=[0.7,0.0,0.2,0.0,0.0,1.0,0.0,0.0,0.3,0.0,-0.7,0.0,0.21,-0.17,-2.0,1.0];
+    return plan.cameraClip(proj,view)==Ok([0.8189999461174011f64,0f64,-0.24000000953674316f64,-0.20000000298023224f64,
+        0f64,1.600000023841858f64,0f64,0f64,0.35100001096725464f64,0f64,0.8400000333786011f64,0.699999988079071f64,
+        0.24569998681545258f64,-0.2720000147819519f64,2.1000001430511475f64,2f64]);
+}
+fn test_retained_output()->Bool {
+    let clip=[1f64,0f64,0f64,0f64,0f64,1f64,0f64,0f64,0f64,0f64,1f64,0f64,0f64,0f64,0f64,1f64];
+    let data=cloud().map(fn(v)=>f32_from_f64(v));
+    let packed=plan.staticGroupsPacked(data,11,[plan.Span{start:9,end:10}],2).fold(fn(v)=>v,fn(e)=>[]);
+    return plan.visibleInto(packed,clip,[0,0,0,0,0,0,0,0,19],1f64,1.025f64,0.35f64)==
+        Ok(plan.Selection{indices:[2,3,4,5,6,7,8,9,19],count:8});
+}

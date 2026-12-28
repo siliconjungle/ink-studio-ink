@@ -50,3 +50,13 @@ fn test_last_pattern_and_last_ramp()->Bool {
         q.params.at_or(496,0.0)==5.0 && q.params.at_or(497,0.0)==2.0 &&
         q.kinds.at_or(31,0.0)==2.0 && q.lens.at_or(63,0.0)==2.0 && q.ramps.at_or(505,0.0)==7.0;
 }
+
+// Pinned Slate app.js e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc,
+// sampled after its outline union and before edge-table upload.
+fn test_outline_groups_use_shared_ramp_entries_and_preserve_flags()->Bool {
+    let ramps:List<List<u32>>=[[1,2],[7,8],[1,2,7,8],[1,2],[10,10],[10],[10,11],[],[4,5,6,17,18,9,20,21,12],[12,4]];
+    let q=px.gpu(px.World{pats:[],ramps:ramps,rampOff:[true,false,false,false,false,false,false,true]});
+    let lens=px.outlineLens(q);
+    let expected:List<f32>=[114.0,98.0,100.0,98.0,194.0,193.0,194.0,240.0,264.0,290.0,320.0];
+    return length(lens)==64 && lens.take(11)==expected && lens.at_or(63,0.0)==2016.0 && q.lens.at_or(0,0.0)==18.0;
+}

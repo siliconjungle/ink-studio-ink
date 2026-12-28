@@ -1,5 +1,6 @@
 module Studio.FacingColors;
 import "rig.ink" as r;
+import "geometry_math.ink" as geom;
 import "splats_frames.ink" as splat;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
@@ -40,7 +41,7 @@ fn normalized(v:r.Point)->r.Point {
 }
 // SurfaceLook.prepareFacing. None denotes a transparent replacement band.
 // Supply an empty authored ramp to inherit the surface material ramp.
-fn prepareFacing(shift:Bool,bands:List<Band>,ramp:List<r.Point>,inherited:List<r.Point>,validateOnly:Bool)->Result<Facing,String> {
+pub fn prepareFacing(shift:Bool,bands:List<Band>,ramp:List<r.Point>,inherited:List<r.Point>,validateOnly:Bool)->Result<Facing,String> {
     if length(bands)==0 || length(bands)>8 || (!shift && length(ramp)>0) {return Err("Invalid facing bands");}
     let colors:List<r.Point>=if !shift {[]} else {if length(ramp)==0 {inherited} else {ramp}};
     if length(colors)>64 || (shift && length(colors)==0 && !validateOnly) {return Err("Invalid facing ramp");}
@@ -72,7 +73,7 @@ fn layer(views:List<Option<r.Point>>)->Layer {
 fn component(x:f64)->f64 {return m.max(0f64,m.min(1f64,x));}
 fn displayColor(p:r.Point)->r.Point {return r.point(component(p.x),component(p.y),component(p.z));}
 fn finite(p:r.Point)->Bool {return is_finite(p.x) && is_finite(p.y) && is_finite(p.z);}
-fn prepareDirection(layers:List<Layer>)->Result<Direction,String> {
+pub fn prepareDirection(layers:List<Layer>)->Result<Direction,String> {
     if length(layers)==0 {return Ok(none().direction);}
     let s=layers.at_or(0,layer([]));
     if length(layers)!=1 || length(s.views)!=4 || !unit(s.strength) || !(s.blendAngle>=0f64 && s.blendAngle<=45f64) {
@@ -112,22 +113,27 @@ fn shifted(colors:List<r.Point>,base:r.Point,steps:f64)->r.Point {
     }
     return colors.at_or(n.uint32(m.max(0f64,m.min(i-1f64,nearest+steps))),base);
 }
-fn shade(f:Facing,base:r.Point,normal:r.Point,view:r.Point)->r.Point {
+pub fn shade(f:Facing,base:r.Point,normal:r.Point,view:r.Point)->r.Point {
+    return shadeInto(f,base,normal,view,base);
+}
+// An explicit output colour survives a transparent stop, zero shift
+// or degenerate ray. The nearest swatch is still selected from base.
+pub fn shadeInto(f:Facing,base:r.Point,normal:r.Point,view:r.Point,output:r.Point)->r.Point {
     let area=norm(normal)*norm(view);
-    if !(area>=1e-8f64) {return base;}
+    if !(area>=1e-8f64) {return output;}
     let cosine=m.abs(r.dot(normal,view)/area);
     var found:Bool=false;
-    var out:r.Point=base;
+    var out:r.Point=output;
     for band in f.stops {
         if !found && cosine>=band.cosine {
             found=true;
-            out=if band.steps!=0f64 {shifted(f.colors,base,band.steps)} else {band.color.fold(fn(v)=>v,fn(e)=>base)};
+            out=if band.steps!=0f64 {shifted(f.colors,base,band.steps)} else {band.color.fold(fn(v)=>v,fn(e)=>output)};
         }
     }
     return out;
 }
 fn tint(a:r.Point,b:r.Point,t:f64)->r.Point {return r.add(a,r.scale(r.sub(b,a),t));}
-fn shadeDirection(d:Direction,base:r.Point,view:r.Point)->r.Point {
+pub fn shadeDirection(d:Direction,base:r.Point,view:r.Point)->r.Point {
     let x=r.dot(d.right,view);
     let z=r.dot(d.front,view);
     if m.hypot(x,z)<=1e-6f64*norm(view) {return base;}
@@ -248,7 +254,7 @@ fn tag(rows:u32,slot:u32,pixel:Bool)->f64 {
     return if pixel {-id} else {id};
 }
 // FacingColors.table. Surface IDs are the original surfaceData[i*8] values.
-fn table(surfaces:List<Profile>,points:List<Point>)->Option<Binding> {
+pub fn table(surfaces:List<Profile>,points:List<Point>)->Option<Binding> {
     let defs=definitions(surfaces);
     if length(defs.profiles)==0 {return None;}
     let b=duplicateSlots(defs,points);
@@ -278,7 +284,7 @@ fn axisWrite(k:u32,axis:r.Point,frame:Frame,w:f64)->Write {
 }
 // FacingColors.pose returns sparse RGBA writes. Empty means no upload.
 // All writes are relative to the same texture, preserving untouched rows.
-fn pose(b:Binding,samples:List<Sample>)->List<Write> {
+pub fn pose(b:Binding,samples:List<Sample>)->List<Write> {
     return poseRows(b.rows,b.profiles,b.posed,samples);
 }
 // For a resident texture retain just these three metadata fields.
@@ -291,7 +297,7 @@ fn poseRows(rows:u32,profiles:List<Profile>,posed:List<Posed>,samples:List<Sampl
 // FacingColors.pose calls the CPU sampler only for posed, non-free
 // rigid points. Orbit and two-bone skinning already run on the GPU.
 fn facingSample(w:splat.World,i:u32)->Sample {
-    let kind=splat.packed(w.data,i*16)&15;
+    let kind=n.uint32(floor(splat.value(w.data,i*16+11)+0.5f64))&15;
     let free=length(w.rig)==0 || w.free.at_or(i,false);
     let surface=splat.triple(w.surfaceData,i*8+1);
     let pixel=splat.value(w.pix,i*8)!=0f64;
@@ -327,11 +333,113 @@ fn sparsePose(rows:u32,profiles:List<Profile>,posed:List<Posed>,read:fn(u32)->Sa
 }
 
 // The texture owner can apply sparse writes directly to its resident buffer.
-fn applyPose(data:Buffer<f32>,writes:List<Write>)->Buffer<f32> {
+pub fn applyPose(data:Buffer<f32>,writes:List<Write>)->Buffer<f32> {
     var output:Buffer<f32>=data;
     for update in writes {output=put(output,update);}
     return output;
 }
+// Retained version of pose for callers which read the table directly.
+// The original reports true for every non-empty posed list, even when
+// every point has just switched to an analytic or free pose.
+record PosedTable {binding:Binding,changed:Bool,}
+pub fn commitPose(b:Binding,writes:List<Write>)->PosedTable {
+    if length(writes)==0 {return PosedTable{binding:b,changed:false};}
+    let data=applyPose(buffer(b.data),writes).freeze();
+    return PosedTable{binding:Binding{..b,data:data},changed:true};
+}
+pub fn poseTable(b:Binding,w:splat.World)->PosedTable {
+    return commitPose(b,poseWorld(b,w));
+}
+
+// CPU evaluation of the packed RGBA32F rows. Read the signed tag from
+// the current image: a freed bone falls back to the original profile
+// even though its old transformed axes are still present in the table.
+fn rowBand(data:List<f32>,k:u32,base:r.Point,cosine:f64)->r.Point {
+    let count=n.uint32(splat.value(data,k));
+    let colors=n.uint32(splat.value(data,k+1));
+    var band:u32=0;
+    for i in 0..8 {
+        let at=k+4+i*4;
+        if i<count && band==0 && cosine>=splat.value(data,at+3) {band=at;}
+    }
+    if band==0 {return base;}
+    if splat.value(data,k+2)<0.5f64 {
+        return if splat.value(data,band+2)<0f64 {base} else {splat.triple(data,band)};
+    }
+    let steps=splat.value(data,band);
+    if steps==0f64 {return base;}
+    var nearest:u32=0;
+    var score:f64=1e9f64;
+    var i:u32=0;
+    while i<colors limit 64 {
+        let d=r.sub(base,splat.triple(data,k+36+4*i));
+        let dist=r.dot(d,d);
+        if dist<score {nearest=i;score=dist;}
+        i=i+1;
+    }
+    let slot=n.uint32(m.max(0f64,m.min(f64_from_u32(colors)-1f64,f64_from_u32(nearest)+steps)));
+    return splat.triple(data,k+36+4*slot);
+}
+fn signedRow(data:List<f32>,at:u32)->Option<r.Point> {
+    if splat.value(data,at+3)==0f64 {return None;}
+    return Some(splat.triple(data,at));
+}
+fn rowDirection(data:List<f32>,k:u32,transform:r.Matrix)->Direction {
+    let right=r.apply(transform,splat.triple(data,k));
+    let front=r.apply(transform,splat.triple(data,k+4));
+    return Direction{right:right,front:front,width:splat.value(data,k+3),strength:splat.value(data,k+7),
+        colors:[signedRow(data,k+8),signedRow(data,k+12),signedRow(data,k+16),signedRow(data,k+20)]};
+}
+fn viewTransform(view:r.Matrix,model:r.Matrix)->r.Matrix {
+    if m.abs(geom.det(model))<=1e-8f64 {return view;}
+    return r.multiply(view,r.transpose(geom.inv(model)));
+}
+record Lens {view:r.Matrix,width:f64,height:f64,focal:f64,ortho:Bool,disabled:u32,}
+fn ray(lens:Lens,x:f64,y:f64)->r.Point {
+    if lens.ortho {return r.identity().z;}
+    return r.point((lens.width*0.5f64-x)/lens.focal,(lens.height*0.5f64-y)/lens.focal,1f64);
+}
+fn rowTag(b:Binding,i:u32)->f64 {
+    return if i>=b.count {0f64} else {splat.value(b.data,i*4+3)};
+}
+fn paintRow(b:Binding,i:u32,model:r.Matrix,lens:Lens,eye:r.Point,base:r.Point)->r.Point {
+    let k=(n.uint32(m.abs(rowTag(b,i)))-1)*2048;
+    let transform=viewTransform(lens.view,model);
+    let normal=r.apply(transform,splat.triple(b.data,i*4));
+    let area=norm(normal)*norm(eye);
+    var color:r.Point=base;
+    if (lens.disabled&1)==0 && area>=1e-8f64 {
+        color=rowBand(b.data,k,base,m.abs(r.dot(normal,eye)/area));
+    }
+    if (lens.disabled&2)!=0 || splat.value(b.data,k+3)<0.5f64 {return color;}
+    return shadeDirection(rowDirection(b.data,k+292,transform),color,eye);
+}
+// Indexed pattern owners defer negative tags to the indexed pass. The
+// shader removes fog before the material operation and restores it once.
+record Fragment {x:f64,y:f64,scale:f64,patternOwner:Bool,color:r.Point,fog:r.Point,amount:f64,}
+pub fn facingFragment(b:Binding,i:u32,model:r.Matrix,lens:Lens,p:Fragment)->r.Point {
+    let code=rowTag(b,i);
+    if code==0f64 || (p.patternOwner && code<0f64) || p.amount>=0.999f64 {return p.color;}
+    let scale=m.max(1f64,p.scale);
+    let eye=ray(lens,(floor(p.x/scale)+0.5f64)*scale,(floor(p.y/scale)+0.5f64)*scale);
+    let base=displayColor(geom.divide(r.sub(p.color,r.scale(p.fog,p.amount)),1f64-p.amount));
+    return tint(paintRow(b,i,model,lens,eye,base),p.fog,p.amount);
+}
+pub fn indexedPose(w:splat.World,i:u32,time:f64)->r.Matrix {
+    let at=i*16;
+    let kind=n.uint32(floor(splat.value(w.data,at+11)+0.5f64))&15;
+    if kind==5 {return geom.rot(r.identity().y,time*splat.value(w.data,at+13));}
+    if kind==12 || kind==13 {
+        let bone=n.uint32(floor(splat.value(w.data,at+12)+0.5f64));
+        return splat.transform(w.bones,bone).axes;
+    }
+    return r.identity();
+}
+pub fn facingIndexed(b:Binding,i:u32,w:splat.World,time:f64,lens:Lens,x:f64,y:f64,color:r.Point)->r.Point {
+    if rowTag(b,i)>=0f64 {return color;}
+    return paintRow(b,i,indexedPose(w,i,time),lens,ray(lens,x,y),color);
+}
+
 graphics {
     fn facingRay(pixel:Vec2<f32>,size:Vec2<f32>,focal:f32,ortho:Bool)->Vec3<f32> {
         if ortho {return Vec3<f32>(0.0,0.0,1.0);}

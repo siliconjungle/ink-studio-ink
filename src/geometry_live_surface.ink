@@ -172,9 +172,20 @@ fn scan(g:Grid,f:Raster,o:Output,j:u32,edges:List<h.Edge>)->Output {
     }
     return next;
 }
-pub fn mesh(g:Grid,f:Field)->Result<Packet,String> {
+// Mesh is a read in Slate's live API. Keep both the signed distances
+// and the occupied row spans so a subsequent dab or carve can continue
+// from the displayed field, even if the last preview exceeded its budget.
+record Edit {grid:Grid,raster:Raster,}
+pub fn capture(g:Grid,f:Field)->Edit {
+    return Edit{grid:g,raster:Raster{values:f.values.freeze(),rows:f.rows.freeze()}};
+}
+pub fn resume(edit:Edit)->Field {
+    return Field{values:buffer(edit.raster.values),rows:buffer(edit.raster.rows)};
+}
+pub fn preview(edit:Edit)->Result<Packet,String> {
+    let g=edit.grid;
+    let raster=edit.raster;
     let edges=h.edges();
-    let raster=Raster{values:f.values.freeze(),rows:f.rows.freeze()};
     let ys=poly.indices(g.ny-1);
     var out:Output=Output{vertices:Buffer.empty(),indices:Buffer.empty(),ids:buffer_fill(2*g.layer,0),count:0};
     for z in poly.indices(g.nz-1) {
@@ -187,6 +198,9 @@ pub fn mesh(g:Grid,f:Field)->Result<Packet,String> {
     if out.count>g.capacity {return Err("Live surface vertex budget exhausted");}
     let indices=out.indices.freeze();
     return Ok(Packet{vertices:out.vertices.freeze(),indices:indices,count:out.count,written:length(indices)});
+}
+pub fn mesh(g:Grid,f:Field)->Result<Packet,String> {
+    return preview(capture(g,f));
 }
 pub fn update(g:Grid,commands:List<Brush>)->Result<Packet,String> {
     if length(commands)==0 {return Ok(Packet{vertices:[],indices:[],count:0,written:0});}
@@ -225,12 +239,17 @@ pub fn submit(s:Stream,tapes:List<List<Brush>>)->Stream {
 }
 pub fn evaluate(s:Stream)->Result<List<Packet>,String> {
     if !s.active||!s.busy {return Ok(s.packets);}
+    return batch(s.grids,s.tapes);
+}
+// Direct capture keeps the author's doubles. Only the worker path passes
+// through submit's Float32 recording before these same grids are evaluated.
+pub fn batch(grids:List<Grid>,tapes:List<List<Brush>>)->Result<List<Packet>,String> {
     var out:Buffer<Packet>=Buffer.empty();
     var i:u32=0;
     var ok:Bool=true;
-    for g in s.grids {
+    for g in grids {
         if ok {
-            let result=update(g,s.tapes.at_or(i,[]));
+            let result=update(g,tapes.at_or(i,[]));
             ok=result.fold(fn(p)=>true,fn(e)=>false);
             out=out.push(result.fold(fn(p)=>p,fn(e)=>emptyPacket()));
         }

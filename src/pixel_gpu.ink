@@ -81,3 +81,49 @@ pub fn gpu(w:World)->Packed {
     }
     return Packed{kinds:kinds.freeze(),params:rows.freeze(),ramps:ramps.freeze(),lens:lens.freeze()};
 }
+
+// Slate app.js groups ramps for the outline pass after KIT.pixel.gpu.
+// Compare the clipped Float32 rows. Repeated colours in the left ramp
+// count separately, while each right-hand colour is a membership test.
+fn overlap(a:List<f32>,b:List<f32>)->Bool {
+    var count:u32=0;
+    for x in a {
+        var found:Bool=false;
+        for y in b {found=found || x==y;}
+        if found {count=count+1;}
+    }
+    return count>=2;
+}
+fn flags(value:f32)->u32 {return number.uint32(number.round(f64_from_f32(value))) & 31;}
+pub fn outlineLens(p:Packed)->List<f32> {
+    var labels:Buffer<u32>=buffer_fill(64,0);
+    var rows:Buffer<List<f32>>=Buffer.empty();
+    for i in 0..64 {
+        labels=labels.set(i,i);
+        let size=flags(p.lens.at_or(i,0.0)) & 15;
+        rows=rows.push(p.ramps.drop(8*i).take(size));
+    }
+    let colors=rows.freeze();
+    for i in 0..64 {
+        let a=colors.at_or(i,[]);
+        if length(a)>=2 {
+            for j in 0..64 {
+                if j>i && labels.at_or(i,0)!=labels.at_or(j,0) && overlap(a,colors.at_or(j,[])) {
+                    // Match the ordered union f(i) -> f(j), even when
+                    // a later pair joins two previously merged groups.
+                    let from=labels.at_or(i,0);
+                    let into=labels.at_or(j,0);
+                    for k in 0..64 {
+                        if labels.at_or(k,0)==from {labels=labels.set(k,into);}
+                    }
+                }
+            }
+        }
+    }
+    var lens:Buffer<f32>=Buffer.empty();
+    for i in 0..64 {
+        let value=flags(p.lens.at_or(i,0.0))+32*labels.at_or(i,0);
+        lens=lens.push(f32_from_f64(f64_from_u32(value)));
+    }
+    return lens.freeze();
+}

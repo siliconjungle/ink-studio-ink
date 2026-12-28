@@ -38,3 +38,35 @@ fn test_invalid()->Bool {
         s.markDirty(s.fresh(),2,2,first())==Err("Invalid atlas update rectangle") &&
         s.markDirty(end,3,2,first())==Err("Invalid atlas revision");
 }
+
+// ee23e527e767bd90a47edc8a817c6774dbfd7a83, first touch a half mesh,
+// then fork and mark the entire copy without modifying the source.
+fn forked()->Result<Bool,String> {
+    let words:Buffer<f32>=buffer_fill(30,0.0);
+    let verts=words.freeze();
+    let h=s.markGeometryDirty(s.freshGeometry(),verts,Some(s.Range{first:3,count:3}))?;
+    let pixels=s.markDirty(s.fresh(),2,1,s.whole(2,1))?;
+    let atlas=s.Atlas{history:pixels,image:s.Raster{width:2,height:1,pixels:[0,0]}};
+    let copy=s.forkGeometry(s.Mesh{atlas:atlas,geometry:h,vertices:verts,normalPixels:[12,34]});
+    let moved=s.markGeometryDirty(copy.geometry,copy.vertices,None)?;
+    let rect=s.Rect{x:1,y:0,width:1,height:1};
+    let next=s.update(copy.atlas,rect,s.Raster{width:1,height:1,pixels:[77]})?;
+    return Ok(s.updatesSince(copy.atlas.history,0f64)==None && s.geometryUpdatesSince(copy.geometry,0f64)==None &&
+        s.geometryUpdatesSince(moved,1f64)==Some([s.GeometryChange{first:0,count:6,revision:2f64}]) &&
+        s.geometryUpdatesSince(h,0f64)==Some([s.GeometryChange{first:3,count:3,revision:1f64}]) &&
+        s.updatesSince(next.history,1f64)==Some([s.Change{revision:2f64,rect:rect}]) &&
+        next.image.pixels==[0,77] && atlas.image.pixels==[0,0] && copy.normalPixels==[12,34]);
+}
+fn test_independent_fork()->Bool {return forked()==Ok(true);}
+fn test_geometry_validation_and_window()->Bool {
+    let data:Buffer<f32>=buffer_fill(30,0.0);
+    let vertices=data.set(15,f32_from_bits(0x7fc00000)).freeze();
+    let valid:Option<s.Range>=Some(s.Range{first:0,count:3});
+    var h:s.GeometryHistory=s.freshGeometry();
+    for i in 0..33 {h=s.markGeometryDirty(h,vertices,valid).fold(fn(next)=>next,fn(e)=>s.freshGeometry());}
+    let bad:Result<s.GeometryHistory,String>=Err("Invalid surface geometry range");
+    return h.revision==33f64 && s.geometryUpdatesSince(h,0f64)==None &&
+        s.geometryUpdatesSince(h,1f64).fold(fn(rows)=>length(rows)==32,fn(e)=>false) &&
+        s.geometryUpdatesSince(h,33f64)==Some([]) && s.markGeometryDirty(h,vertices,None)==bad &&
+        s.markGeometryDirty(h,vertices,Some(s.Range{first:1,count:3}))==bad;
+}

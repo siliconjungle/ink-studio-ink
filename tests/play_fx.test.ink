@@ -112,3 +112,14 @@ fn test_retained_spore_matches_pool_covariance()->Bool {
         f32_from_f64(m.covariance.first.y)==0.0010699962731450796 &&
         f32_from_f64(m.covariance.rest.x)==0.0038989977911114693;
 }
+
+fn test_mote_frame_preserves_velocity_and_final_crossing()->Bool {
+    let p=r.point(-13.733819419224746f64,1.06f64,-23.2f64);
+    let v=r.point(3.7f64,0.9987295913044363f64,0f64);
+    let life=0.5266897785104812f64;
+    let a=f.moteFrame(p,v,life,0.25f64);
+    let card=f.moteAt(p,v,life,0.25f64);
+    let end=f.moteFrame(p,v,life,0.54f64);
+    return a.velocity==v && a.center==card.center && a.phase==1f64-(life-0.25f64)/life &&
+        card.width==0.03f64*(1f64-a.phase) && end.phase==1f64 && end.center.x==p.x+0.54f64*v.x;
+}

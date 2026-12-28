@@ -39,7 +39,7 @@ fn emitCloud(data:Buffer<f32>,pix:Buffer<f32>,detail:f64,winners:List<Winner>)->
     return Cloud{n:length(winners),data:out.freeze()};
 }
 fn interval(ramp:f32,pattern:f32,steps:List<f64>)->f64 {
-    if ramp==0.0 {return 0f64;}
+    if !number.truthy(f64_from_f32(ramp)) {return 0f64;}
     let k=f64_from_f32(pattern)-1f64;
     let index=u32_from_f64(k).fold(fn(i)=>i,fn(unit)=>32);
     if k!=f64_from_u32(index) {return 0f64;}
@@ -135,4 +135,41 @@ pub fn edgeTable(pats:List<Option<Edge>>)->EdgeTable {
         }
     }
     return EdgeTable{any:length(a.sprites)>0,per:per.freeze(),sprites:a.sprites};
+}
+
+// Slate app.js uploads RGBA32F. Retain these with the source world
+// across camera changes. Only anchorKeep depends on screen footprint.
+record Texture {width:u32,height:u32,data:List<f32>,}
+record Upload {sprites:Option<Texture>,anchors:Option<Texture>,instances:u32,}
+pub fn edgeTexture(table:EdgeTable)->Option<Texture> {
+    if !table.any {return None;}
+    var data:Buffer<f32>=buffer_fill(4608,0.0);
+    for k in 0..32 {
+        for i in 0..8 {data=data.set(k*48+i,table.per.at_or(k*8+i,0.0));}
+    }
+    var base:u32=32*48;
+    for sp in table.sprites.take(64) {
+        data=data.set(base,f32_from_f64(f64_from_u32(sp.w))).set(base+1,f32_from_f64(f64_from_u32(sp.h)));
+        data=data.set(base+2,f32_from_f64(sp.ax)).set(base+3,f32_from_f64(sp.sink));
+        var j:u32=base+4;
+        for cell in sp.cells.take(44) {data=data.set(j,f32_from_f64(f64_from_u32(cell)));j=j+1;}
+        base=base+48;
+    }
+    return Some(Texture{width:12,height:96,data:data.freeze()});
+}
+pub fn anchorTexture(c:Cloud)->Option<Texture> {
+    if c.n==0 || c.n>268435455 || length(c.data)!=c.n*12 {return None;}
+    let rows=wrapping_shr(c.n+255,8);
+    let pad=rows*3072-length(c.data);
+    let words=if pad==0 {c.data} else {c.data.concat(buffer_fill(pad,0.0).freeze())};
+    return Some(Texture{width:768,height:rows,data:words});
+}
+// A material table may exist with no qualifying dabs. Conversely, if
+// all runs exceeded the atlas limit Slate skips the anchor pass entirely.
+pub fn upload(w:World)->Upload {
+    if w.pix==None {return Upload{sprites:None,anchors:None,instances:0};}
+    let table=edgeTable(w.pats);
+    let empty=Upload{sprites:edgeTexture(table),anchors:None,instances:0};
+    if !table.any {return empty;}
+    return anchors(w).fold(fn(c)=>Upload{..empty,anchors:anchorTexture(c),instances:c.n},fn(unit)=>empty);
 }

@@ -112,11 +112,13 @@ pub fn centre(pieces:List<r.Point>)->r.Point {
     return sum;
 }
 pub fn burst_velocity(c:r.Point,start:r.Point,i:f64,up:f64,vary:f64,speed:f64)->r.Point {
-    let h=m.frac(m.abs(m.sin(i*12.9898f64+4.1f64)*43758.5453f64));
-    let b=m.frac(m.abs(m.sin(i*78.233f64+1.7f64)*12543.123f64));
-    let delta=r.sub(c,start);
-    let edge=r.point(delta.x,0f64,delta.z);
-    let flat=if m.len(edge)>1e-6f64 {m.unit(edge)} else {r.point(m.cos(b*6.283f64),0f64,m.sin(b*6.283f64))};
+    let h=raised.launchSeed(i*12.9898f64+4.1f64,43758.5453f64);
+    let b=raised.launchSeed(i*78.233f64+1.7f64,12543.123f64);
+    let x=c.x-start.x;
+    let z=c.z-start.z;
+    let radius=js.hypot(x,z);
+    let flat=if radius>1e-6f64 {r.point(x/radius,0f64,z/radius)}
+        else {r.point(m.cos(b*6.283f64),0f64,m.sin(b*6.283f64))};
     let v=m.unit(r.point(flat.x,up+0.4f64*vary*(b-0.5f64),flat.z));
     return r.scale(v,speed*(1f64-0.4f64*vary+0.8f64*vary*h));
 }
@@ -160,7 +162,7 @@ pub fn burstDefaults()->Launch {
 pub fn burstMap(pieces:List<r.Point>,from:Option<r.Point>,o:Launch)->BurstMap {
     let origin=from.fold(fn(p)=>p,fn(unit)=>centre(pieces));
     let v=pieces.map_indexed(fn(i)=>fn(c)=>burst_velocity(c,origin,f64_from_u32(i),o.up,o.vary,o.speed));
-    let launch=Launch{..o,life:if o.life==0f64 {1f64} else {o.life}};
+    let launch=Launch{..o,life:if o.life==0f64 || is_nan(o.life) {1f64} else {o.life}};
     return BurstMap{pieces:pieces,velocities:v,launch:launch};
 }
 // All centres in one burst share the same drag integral, drop and scale.
@@ -181,11 +183,21 @@ pub fn piece(s:BurstMap,index:u32,t:f64)->Result<Burst,String> {
     if index>=length(s.pieces) || !is_finite(t) {
         return Err("Burst sampling needs a piece index and a finite time");
     }
-    return Ok(atPiece(s,index,s.pieces.at_or(index,r.zero()),t));
+    // The centre itself is translated without any radial scaling. Even
+    // a non-real scale cannot contaminate the sampled trajectory.
+    let frame=burstFrame(s,t);
+    let point=translate(s.pieces.at_or(index,r.zero()),s.velocities.at_or(index,r.zero()),frame);
+    return Ok(Burst{point:point,scale:frame.scale});
 }
 pub fn burstPoint(s:BurstMap,p:r.Point,t:f64)->r.Point {
     if !(t>0f64) || length(s.pieces)==0 {return p;}
     return atPiece(s,nearest(p,s.pieces),p,t).point;
+}
+// A source map may be empty at rest. After launch it has no nearest
+// piece to deform about. Preserve that distinction for checked callers.
+pub fn checkedBurstPoint(s:BurstMap,p:r.Point,t:f64)->Result<r.Point,String> {
+    if t>0f64 && length(s.pieces)==0 {return Err("An active burst needs a piece");}
+    return Ok(burstPoint(s,p,t));
 }
 fn jitter(c:r.Point,fr:f64,amp:f64,i:f64)->f64 {
     return (m.hash(c.x+fr*17.3f64+i*5.1f64,c.y+i*3.7f64,c.z+fr*0.71f64)-0.5f64)*2f64*amp;

@@ -3,6 +3,7 @@ module Studio.RenderSplatUpload;
 import "render_splats.ink" as splats;
 import "render_budget.ink" as budget;
 import "splats_lod.ink" as lod;
+import "splats_codec.ink" as codec;
 import "rig.ink" as r;
 
 // p79-splat-lod.js writeRow / packSplats. Only the native data channel
@@ -179,4 +180,62 @@ pub fn stream(l:Layout,data:Buffer<f32>,before:Resident,dirty:List<u32>,owned:Li
     }
     let writes=primaryWrites(l,selected.freeze(),owned);
     return Ok(Plan{allocate:false,writes:writes,next:Resident{live:live.freeze()}});
+}
+
+// Slate editor/plumage.js decode + reserve.use. Sheet IDs identify
+// immutable source art, including its opacity setting. Share the decoded
+// rows between bands. Palette indices only change in the resident copy.
+record Sheet {id:String,count:u32,data:List<f32>,}
+record Band {start:u32,capacity:u32,joint:u32,sheet:String,count:u32,}
+record Placement {
+    data:Buffer<f32>,band:Band,error:String,
+    spans:List<budget.Span>,writes:List<Transfer>,rows:List<Transfer>,
+}
+pub fn decodeSheet(id:String,bytes:List<u32>,expected:u32,strength:f64)->Result<Sheet,String> {
+    if id==""||!is_finite(strength)||strength<0f64 {return Err("Invalid splat sheet");}
+    let sheet=codec.decodeLimited(bytes,4000000,Some(expected))?;
+    if strength==1f64 {return Ok(Sheet{id:id,count:sheet.count,data:sheet.data});}
+    let data=sheet.data.map_indexed(fn(i)=>fn(v)=>if (i&15)==3 {f32_from_f64(f64_from_f32(v)*strength)} else {v});
+    return Ok(Sheet{id:id,count:sheet.count,data:data});
+}
+pub fn reserve(start:u32,capacity:u32,joint:u32)->Band {
+    return Band{start:start,capacity:capacity,joint:joint,sheet:"",count:0};
+}
+fn unchanged(data:Buffer<f32>,b:Band,error:String)->Placement {
+    return Placement{data:data,band:b,error:error,spans:[],writes:[],rows:[]};
+}
+// The campaign accumulates dirty spans. The editor writes complete
+// covered rows from the updated store. A direct actor upload instead
+// uses writes, preserving neighboring slots in the same texture row.
+pub fn placeSheet(data:Buffer<f32>,b:Band,s:Sheet)->Placement {
+    let words=data.len();
+    let slots=wrapping_shr(words,4);
+    if (words&15)!=0||slots>268434944||b.start>slots||b.capacity>slots-b.start||
+        s.id==""||s.count>b.capacity||length(s.data)!=s.count*16 {
+        return unchanged(data,b,"Invalid splat band or sheet size");
+    }
+    if b.sheet==s.id {return unchanged(data,b,"");}
+    let next=Band{..b,sheet:s.id,count:s.count};
+    if s.count==0 {return unchanged(data,next,"");}
+    var store:Buffer<f32>=data;
+    var i:u32=b.start*16;
+    let joint=f64_from_u32(b.joint);
+    for value in s.data {
+        let lane=i&15;
+        let v=if lane==12||lane==13 {f32_from_f64(f64_from_f32(value)+joint)} else {value};
+        store=store.set(i,v);
+        i=i+1;
+    }
+    let l=Layout{count:slots,capacity:slots,rows:wrapping_shr(slots+511,9),words:words};
+    let span=budget.Span{start:b.start,end:b.start+s.count};
+    let writes=append(Buffer.empty(),l,span.start,span.end);
+    let rows=append(Buffer.empty(),l,span.start&0xfffffe00,(span.end+511)&0xfffffe00);
+    return Placement{data:store,band:next,error:"",spans:[span],writes:writes.freeze(),rows:rows.freeze()};
+}
+// Visibility and frost change the prefix only. A thaw reuses the exact
+// pre-frost order without another decode or texture upload.
+pub fn drawEnd(b:Band,distance:f64,frost:f64)->u32 {
+    let level=r.sat((24f64-distance)/18f64);
+    let visible=f64_from_u32(b.count)*(1f64-0.946f64*r.sat(frost))*level*level*(3f64-2f64*level);
+    return b.start+u32_from_f64(floor(visible+0.5f64)).fold(fn(n)=>n,fn(e)=>0);
 }

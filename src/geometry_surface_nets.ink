@@ -1,5 +1,6 @@
 module Studio.SurfaceNets;
 import "rig.ink" as r;
+import "std:binary64_decimal" as decimal;
 import "geometry_live_surface.ink" as live;
 import "geometry_math.ink" as m;
 import "geometry_dual.ink" as d;
@@ -14,6 +15,27 @@ record Surface {
     grid:d.Grid,points:List<r.Point>,normals:List<r.Point>,errors:List<f64>,active:List<d.Site>,
     quads:List<List<u32>>,triangles:List<List<u32>>,samples:u32,
 }
+// p75-regular-dual-surfaces. A lattice request uses integer coordinates
+// instead of world bounds. The halo participates in fitting, even when
+// only the interior owns faces. The original Surface stays compact.
+record Bounds {min:r.Point,max:r.Point,}
+record Request {
+    bounds:Bounds,aligned:Bool,ownedEdges:Option<Bounds>,options:Options,
+    captureField:Bool,crossingKeys:Bool,dualContour:Bool,
+}
+record Extraction {
+    surface:Surface,fieldSamples:List<f64>,crossings:List<h.Hit>,crossingKeys:List<String>,
+}
+pub fn request(lo:r.Point,hi:r.Point,o:Options)->Request {
+    return Request{bounds:Bounds{min:lo,max:hi},aligned:false,ownedEdges:None,options:o,
+        captureField:false,crossingKeys:false,dualContour:false};
+}
+fn integer(n:f64)->Bool {return m.abs(n)<=9007199254740991f64&&floor(n)==n;}
+fn integral(p:r.Point)->Bool {return integer(p.x)&&integer(p.y)&&integer(p.z);}
+fn contains(a:Bounds,b:Bounds)->Bool {
+    return integral(b.min)&&integral(b.max)&&d.owns(b.min,a.min,b.max)&&
+        b.max.x<=a.max.x&&b.max.y<=a.max.y&&b.max.z<=a.max.z;
+}
 fn extent(x:f64)->Bool {return x>1e-7f64&&x<2e6f64;}
 fn valid(size:r.Point,o:Options)->Bool {
     let bounds=extent(size.x)&&extent(size.y)&&extent(size.z);
@@ -21,6 +43,7 @@ fn valid(size:r.Point,o:Options)->Bool {
     return bounds&&budget&&is_finite(o.cell)&&o.cell>=1e-6f64&&is_finite(o.iso)&&o.refine<=8;
 }
 fn lattice(g:d.Grid)->List<r.Point> {
+    if !g.valid {return [];}
     return poly.indices(g.samples).map(fn(k)=>d.world(g,d.site(g,k)));
 }
 fn validValues(values:List<f64>)->Bool {
@@ -113,6 +136,7 @@ fn point(t:Trace,i:u32)->r.Point {
     return t.states.at_or(i,h.start(r.zero(),r.zero(),1f64,-1f64)).p;
 }
 fn collect(g:d.Grid,edges:List<d.Crossing>,t:Trace,values:List<List<f64>>)->Hits {
+    if length(values)!=length(edges) {return Hits{hits:[],samples:t.samples+6*length(edges),ok:false};}
     var hits:Buffer<h.Hit>=Buffer.empty();
     var ok:Bool=t.ok;
     var i:u32=0;
@@ -125,53 +149,148 @@ fn collect(g:d.Grid,edges:List<d.Crossing>,t:Trace,values:List<List<f64>>)->Hits
     return Hits{hits:hits.freeze(),samples:t.samples+6*i,ok:ok};
 }
 record Fits {fits:List<h.Fit>,slots:List<u32>,keys:List<d.Key>,samples:u32,}
-fn fit(g:d.Grid,cells:List<d.Active>,cache:Cache,values:Hits)->Fits {
+fn fit(g:d.Grid,cells:List<d.Active>,cache:Cache,values:Hits,nets:Bool)->Fits {
     var slots:Buffer<u32>=buffer_fill(g.voxels,0);
     var fits:Buffer<h.Fit>=Buffer.empty();
     var id:u32=0;
     for cell in cells {
         let hits=cell.edges.map(fn(e)=>values.hits.at_or(cache.lookup.at_or(e.key,1)-1,h.Hit{p:r.zero(),n:r.zero()}));
-        fits=fits.push(h.fit(hits,cell.lo,cell.hi,true));
+        fits=fits.push(h.fit(hits,cell.lo,cell.hi,nets));
         slots=slots.set(cell.slot,id);
         id=id+1;
     }
     let keys=cache.edges.map(fn(e)=>d.Key{key:e.key,inside:e.inside});
     return Fits{fits:fits.freeze(),slots:slots.freeze(),keys:keys,samples:values.samples};
 }
-fn assemble(g:d.Grid,cells:List<d.Active>,f:Fits,topology:Bool)->Surface {
-    let points=f.fits.map(fn(v)=>v.point);
-    let keys=if topology {f.keys} else {[]};
-    var quads:Buffer<List<u32>>=Buffer.empty();
+fn signedIndex(x:f64)->String {
+    if x==0f64 {return "0";}
+    return decimal.finite(x).fold(fn(v)=>v,fn(unit)=>"");
+}
+fn key(id:List<f64>)->String {
+    var text:String=signedIndex(id.at_or(0,0f64));
+    for i in 1..4 {text=string_concat(string_concat(text,"/"),signedIndex(id.at_or(i,0f64)));}
+    return text;
+}
+fn topology(points:List<r.Point>,quads:List<List<u32>>)->List<List<u32>> {
     var tris:Buffer<List<u32>>=Buffer.empty();
-    for face in d.faces(g,keys,false,r.zero(),r.zero()) {
-        let ids=face.slots.map(fn(i)=>f.slots.at_or(i,0));
-        quads=quads.push(ids);
+    for ids in quads {
         let ps=ids.map(fn(i)=>points.at_or(i,r.zero()));
         for tri in h.triangles(ps,[]) {tris=tris.push(tri.map(fn(i)=>ids.at_or(i,0)));}
     }
-    return Surface{grid:g,points:points,normals:f.fits.map(fn(v)=>v.normal),errors:f.fits.map(fn(v)=>v.error),
-        active:cells.map(fn(v)=>v.site),quads:quads.freeze(),triangles:tris.freeze(),samples:f.samples};
+    return tris.freeze();
+}
+fn assemble(g:d.Grid,cells:List<d.Active>,f:Fits,q:Request,hits:List<h.Hit>,samples:List<f64>)->Extraction {
+    let points=f.fits.map(fn(v)=>v.point);
+    let keys=if q.options.topology {f.keys} else {[]};
+    let owned=q.ownedEdges.fold(fn(b)=>true,fn(unit)=>false);
+    let bounds=q.ownedEdges.fold(fn(b)=>b,fn(unit)=>q.bounds);
+    let faces=d.faces(g,keys,owned,bounds.min,bounds.max);
+    let quads=faces.map(fn(face)=>face.slots.map(fn(i)=>f.slots.at_or(i,0)));
+    let crossings=if owned {faces.map(fn(face)=>hits.at_or(face.index,h.Hit{p:r.zero(),n:r.zero()}))} else {[]};
+    let names=if owned&&q.crossingKeys {faces.map(fn(face)=>key(face.id))} else {[]};
+    let surface=Surface{grid:g,points:points,normals:f.fits.map(fn(v)=>v.normal),errors:f.fits.map(fn(v)=>v.error),
+        active:cells.map(fn(v)=>v.site),quads:quads,triangles:topology(points,quads),samples:f.samples};
+    return Extraction{surface:surface,crossings:crossings,crossingKeys:names,
+        fieldSamples:if q.captureField {samples} else {[]}};
+}
+fn supplied(edges:List<d.Crossing>,t:Trace,gradient:fn(r.Point)->r.Point)->Hits {
+    if !t.ok {return Hits{hits:[],samples:t.samples,ok:false};}
+    var hits:Buffer<h.Hit>=Buffer.empty();
+    var ok:Bool=true;
+    var i:u32=0;
+    for e in edges {
+        let p=point(t,i);
+        let v=gradient(p);
+        ok=ok&&is_finite(v.x)&&is_finite(v.y)&&is_finite(v.z);
+        hits=hits.push(h.Hit{p:p,n:h.normal(v,e.axis,e.inside)});
+        i=i+1;
+    }
+    return Hits{hits:hits.freeze(),samples:t.samples,ok:ok};
+}
+fn prepare(q:Request)->Result<d.Grid,String> {
+    let o=q.options;
+    let a=q.bounds.min;
+    let b=q.bounds.max;
+    if q.aligned&&(!integral(a)||!integral(b)) {return Err("An aligned lattice needs integer XYZ bounds");}
+    if q.ownedEdges.fold(fn(v)=>!q.aligned||!o.topology||!contains(q.bounds,v),fn(unit)=>false) {
+        return Err("Owned dual edges need integer bounds within the extraction lattice");
+    }
+    let lo=if q.aligned {d.scale(a,o.cell)} else {a};
+    let hi=if q.aligned {d.scale(b,o.cell)} else {b};
+    if !valid(r.sub(hi,lo),o) {return Err("Invalid signed field bounds or resolution");}
+    let g=d.grid(lo,hi,if q.aligned {a} else {r.zero()},if q.aligned {b} else {r.zero()},q.aligned,o.cell,o.maxCells,o.maxSamples);
+    if !g.valid {return Err("Dual extraction exceeds its lattice budget");}
+    return Ok(g);
+}
+fn refined(field:fn(r.Point)->f64,g:d.Grid,cache:Cache,o:Options)->Trace {
+    let initial=start(cache.edges,g);
+    return repeat_until(o.refine,initial,fn(t)=>!t.ok||length(t.states)==0,
+        fn(i)=>fn(t)=>refine(t,t.states.map(fn(s)=>if s.again {field(s.p)-o.iso} else {0f64}),o));
+}
+fn result(v:Result<Extraction,String>)->Result<Surface,String> {
+    return v.fold(fn(a)=>Ok(a.surface),fn(e)=>Err(e));
+}
+record Prepared {grid:d.Grid,error:String,q:Request,}
+fn checked(q:Request)->Prepared {
+    return prepare(q).fold(fn(g)=>Prepared{q:q,grid:g,error:""},
+        fn(e)=>Prepared{q:q,grid:d.grid(r.zero(),r.zero(),r.zero(),r.zero(),true,1f64,0,0),error:e});
+}
+record Samples {values:List<f64>,cells:List<d.Active>,cache:Cache,error:String,}
+fn sampled(a:Prepared,values:List<f64>)->Samples {
+    if !a.grid.valid||!validValues(values) {
+        let reason=if a.grid.valid {"Dual extraction field must be finite"} else {a.error};
+        return Samples{values:[],cells:[],cache:Cache{lookup:[],edges:[]},error:reason};
+    }
+    let samples=d.normalize(values,a.grid.tolerance);
+    let cells=active(a.grid,samples);
+    return Samples{values:samples,cells:cells,cache:unique(a.grid,cells),error:""};
+}
+fn finish(g:d.Grid,q:Request,s:Samples,t:Trace,f:Hits,analytic:Bool)->Result<Extraction,String> {
+    if s.error!="" {return Err(s.error);}
+    if !t.ok||f.samples>q.options.maxSamples {return Err("Crossing sample budget exceeded");}
+    if !f.ok {return Err(if analytic {"Surface normal callback must return a finite vector"} else {"Dual extraction field must be finite"});}
+    let fitted=fit(g,s.cells,s.cache,f,!q.dualContour);
+    return Ok(assemble(g,s.cells,fitted,q,f.hits,s.values));
+}
+// A normal callback is evaluated once per unique crossing and does not
+// spend any of the signed field sample budget.
+pub fn extractWithNormal(field:fn(r.Point)->f64,q:Request,gradient:fn(r.Point)->r.Point)->Result<Extraction,String> {
+    let a=checked(q);
+    let s=sampled(a,lattice(a.grid).map(fn(p)=>field(p)-q.options.iso));
+    let t=refined(field,a.grid,s.cache,q.options);
+    let f=supplied(s.cache.edges,t,gradient);
+    return finish(a.grid,q,s,t,f,true);
+}
+fn normalsAt(g:d.Grid,t:Trace,o:Options)->List<List<r.Point>> {
+    if !t.ok||t.samples+length(t.states)*6>o.maxSamples {return [];}
+    return t.states.map(fn(s)=>requests(g,s.p));
+}
+fn complete(a:Prepared,s:Samples,t:Trace,reads:List<List<f64>>)->Result<Extraction,String> {
+    let f=collect(a.grid,s.cache.edges,t,reads);
+    return finish(a.grid,a.q,s,t,f,false);
+}
+// Keep the callback loops shallow in callers. Ink specializes functions
+// that accept a field, including wrappers around these entrypoints.
+pub fn extract(field:fn(r.Point)->f64,q:Request)->Result<Extraction,String> {
+    let a=checked(q);
+    let s=sampled(a,lattice(a.grid).map(fn(p)=>field(p)-q.options.iso));
+    let t=refined(field,a.grid,s.cache,q.options);
+    let reads=normalsAt(a.grid,t,q.options).map(fn(row)=>row.map(fn(p)=>field(p)-q.options.iso));
+    return complete(a,s,t,reads);
 }
 pub fn surfaceNets(field:fn(r.Point)->f64,lo:r.Point,hi:r.Point,o:Options)->Result<Surface,String> {
-    if !valid(r.sub(hi,lo),o) {return Err("Invalid signed field bounds or resolution");}
-    let g=d.grid(lo,hi,r.zero(),r.zero(),false,o.cell,o.maxCells,o.maxSamples);
-    if !g.valid {return Err("Dual extraction exceeds its lattice budget");}
-    let values=lattice(g).map(fn(p)=>field(p)-o.iso);
-    if !validValues(values) {return Err("Dual extraction field must be finite");}
-    let cells=active(g,d.normalize(values,g.tolerance));
-    let cache=unique(g,cells);
-    var work:Trace=start(cache.edges,g);
-    for j in poly.indices(o.refine) {
-        let prior=work;
-        let valuesAt=prior.states.map(fn(s)=>if s.again {field(s.p)-o.iso} else {0f64});
-        work=refine(prior,valuesAt,o);
-    }
-    let t=work;
-    if !t.ok||t.samples+length(cache.edges)*6>o.maxSamples {return Err("Crossing sample budget exceeded");}
-    let reads=t.states.map(fn(s)=>requests(g,s.p).map(fn(p)=>field(p)-o.iso));
-    let f=collect(g,cache.edges,t,reads);
-    if !f.ok {return Err("Invalid or over-budget crossing sample");}
-    return Ok(assemble(g,cells,fit(g,cells,cache,f),o.topology));
+    let a=checked(request(lo,hi,o));
+    let s=sampled(a,lattice(a.grid).map(fn(p)=>field(p)-o.iso));
+    let t=refined(field,a.grid,s.cache,o);
+    let reads=normalsAt(a.grid,t,o).map(fn(row)=>row.map(fn(p)=>field(p)-o.iso));
+    return result(complete(a,s,t,reads));
+}
+pub fn dualContour(field:fn(r.Point)->f64,lo:r.Point,hi:r.Point,o:Options)->Result<Surface,String> {
+    let a=checked(Request{..request(lo,hi,o),dualContour:true});
+    let s=sampled(a,lattice(a.grid).map(fn(p)=>field(p)-o.iso));
+    let t=refined(field,a.grid,s.cache,o);
+    let reads=normalsAt(a.grid,t,o).map(fn(row)=>row.map(fn(p)=>field(p)-o.iso));
+    return result(complete(a,s,t,reads));
 }
 
 // The capillary bead renderer projects extracted positions to unit

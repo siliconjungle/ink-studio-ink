@@ -93,3 +93,28 @@ fn test_four_slot_stream()->Bool {
     let blot=l.Spec{..spec(),cell:0.5f64,capacity:128};
     return l.surfaceStream([spec(),spec(),spec(),blot]).fold(fn(s)=>actors(s),fn(e)=>false);
 }
+
+// The direct Slate API retains its lattice across mesh calls. Original
+// dab -> mesh -> carve -> mesh -> dab -> mesh, without Float32 tape rounding.
+fn retained(edit:l.Edit,count:u32,written:u32,x:f64,nz:f64,order:u32)->Bool {
+    let start:u32=0;
+    return l.preview(edit).fold(fn(p)=>p.count==count&&p.written==written&&
+        at(p,0)==x&&at(p,count*6-1)==nz&&foldl(p.indices,start,fn(i)=>fn(s)=>rem_or(s*257+i,1000003,0))==order,fn(e)=>false);
+}
+fn edits(g:l.Grid)->Bool {
+    let fill=l.dab(r.point(0.27f64,-0.4f64,0.19f64),r.point(0.71f64,0.51f64,0.45f64),0.09f64);
+    let cut=l.carve(r.point(0.34f64,-0.21f64,0.28f64),r.point(0.16f64,0.24f64,0.45f64),0.1f64);
+    let bulb=l.dab(r.point(-0.6f64,0.12f64,-0.35f64),r.point(0.5f64,0.51f64,0.5f64),0.08f64);
+    let a=l.capture(g,l.paint(g,l.reset(g),fill));
+    let first=retained(a,24,132,-0.11480358242988586f64,0.9170228242874146f64,48926);
+    let b=l.capture(g,l.paint(g,l.resume(a),cut));
+    let second=retained(b,24,132,-0.11415410041809082f64,0.9213694334030151f64,48926);
+    let c=l.capture(g,l.paint(g,l.resume(b),bulb));
+    return first&&second&&retained(c,40,228,-1.0009429454803467f64,0.9213694334030151f64,432415)&&
+        retained(a,24,132,-0.11480358242988586f64,0.9170228242874146f64,48926)&&
+        l.mesh(g,l.reset(g)).fold(fn(p)=>p.count==0&&p.written==0,fn(e)=>false);
+}
+fn test_continue_after_mesh()->Bool {
+    let fine=l.Spec{..spec(),cell:0.5f64,capacity:128};
+    return l.liveSurfaceNet(fine).fold(fn(g)=>edits(g),fn(e)=>false);
+}

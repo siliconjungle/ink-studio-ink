@@ -7,7 +7,7 @@ import "rig.ink" as r;
 // Compile only the comparisons here. A CPU caller can query one texel
 // without materialising the image used by the WebGL renderer.
 record Plane {slope:r.Point,base:f64,corner:f64,}
-record Lookup {key:List<u32>,rgb:List<r.Point>,planes:List<List<Plane>>,all:List<u32>,solid:List<u32>,}
+record Lookup {identity:u64,key:List<u32>,rgb:List<r.Point>,planes:List<List<Plane>>,all:List<u32>,solid:List<u32>,}
 record Cube {x:u32,y:u32,z:u32,size:u32,ids:List<u32>,}
 pub fn minColors()->u32 {return 16;}
 fn channel(word:u32,shift:u32)->f64 {
@@ -27,7 +27,7 @@ fn unique(key:List<u32>,skip:Bool)->List<u32> {
     for word in key {
         var seen:Bool=skip && i==0;
         var j:u32=0;
-        while j<i && !seen limit 64 {
+        while j<i && !seen limit 255 {
             if !skip || j!=0 {seen=word==key.at_or(j,0);}
             j=j+1;
         }
@@ -36,14 +36,45 @@ fn unique(key:List<u32>,skip:Bool)->List<u32> {
     }
     return ids.freeze();
 }
-// Rebirth's uniform palette contains at most 64 colours. Additions
-// occupy a different texture and never enter this table.
-pub fn compile(colors:List<u32>,count:u32)->Result<Lookup,String> {
-    if count>64 || count>length(colors) {return Err("Expected at most 64 supplied palette slots");}
-    let key=colors.take(count).map(fn(c)=>c&16777215);
+// 255 is the sentinel, so the largest usable slot is 254. Slate
+// supplies only its first 64 base colours. An absent JS array entry
+// becomes zero under the same bitwise mask as an explicit black slot.
+fn paletteKey(colors:List<u32>,count:u32)->Result<List<u32>,String> {
+    if count>255 {return Err("Palette indices must fit below the 255 sentinel");}
+    var words:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    while i<count limit 255 {
+        words=words.push(colors.at_or(i,0)&16777215);
+        i=i+1;
+    }
+    return Ok(words.freeze());
+}
+fn build(key:List<u32>,identity:u64)->Lookup {
     let rgb=key.map(fn(c)=>color(c));
     let planes=rgb.map(fn(a)=>rgb.map(fn(b)=>compare(a,b)));
-    return Ok(Lookup{key:key,rgb:rgb,planes:planes,all:unique(key,false),solid:unique(key,count>1)});
+    return Lookup{identity:identity,key:key,rgb:rgb,planes:planes,all:unique(key,false),solid:unique(key,length(key)>1)};
+}
+pub fn compile(colors:List<u32>,count:u32)->Result<Lookup,String> {
+    let key=paletteKey(colors,count)?;
+    return Ok(build(key,0));
+}
+
+// Keep a cache per renderer, shared across its resident textures. As in
+// the original Map, hits move to the newest end. Recompiling an evicted
+// key produces a new table identity even for a still-bound old texture.
+// Only comparison data is retained here. Rasterise on a requested upload.
+record Cache {recent:List<Lookup>,last:u64,}
+record Compiled {cache:Cache,table:Lookup,}
+pub fn emptyCache()->Cache {return Cache{recent:[],last:0};}
+pub fn compileCached(cache:Cache,colors:List<u32>,count:u32)->Result<Compiled,String> {
+    let key=paletteKey(colors,count)?;
+    let found=cache.recent.filter(fn(t)=>t.key==key);
+    let hit=length(found)!=0;
+    let serial=if hit {cache.last} else {cache.last+1};
+    let table=if hit {found.at_or(0,build([],0))} else {build(key,serial)};
+    let rest=cache.recent.filter(fn(t)=>t.key!=key);
+    let tail=if length(rest)<8 {rest} else {rest.drop(1)};
+    return Ok(Compiled{cache:Cache{recent:tail.concat([table]),last:serial},table:table});
 }
 fn viable(row:List<Plane>,ids:List<u32>,p:r.Point,size:f64)->Bool {
     var keep:Bool=true;
@@ -109,7 +140,7 @@ pub fn nearest(plan:Lookup,rgb:r.Point,solid:Bool)->u32 {
     var best:u32=first;
     var score:f32=1000000000.0;
     var i:u32=0;
-    while i<choose(full,length(plan.rgb)-first,4) limit 64 {
+    while i<choose(full,length(plan.rgb)-first,4) limit 255 {
         let slot=if full {i+first} else {wrapping_shr(word,i*8)&255};
         if slot!=255 {
             let d=distance(c,plan.rgb.at_or(slot,r.zero()));
@@ -186,11 +217,12 @@ pub fn raster(plan:Lookup)->List<u32> {return rasterRows(plan,0,256);}
 // Per texture, bind nearest-filtered RGBA8UI. A disabled lookup keeps
 // an existing table resident. Only a cold disabled bind needs a sentinel.
 // The host materialises raster(plan) only when side is 256.
-record Resident {ready:Bool,key:Option<List<u32>>,}
+record Resident {ready:Bool,identity:u64,key:Option<List<u32>>,}
 record Upload {resident:Resident,side:u32,}
-pub fn cold()->Resident {return Resident{ready:false,key:None};}
+pub fn cold()->Resident {return Resident{ready:false,identity:0,key:None};}
 pub fn webgl(previous:Resident,table:Option<Lookup>)->Upload {
     let key=table.map(fn(p)=>p.key);
-    if previous.ready && (key==None || previous.key==key) {return Upload{resident:previous,side:0};}
-    return Upload{resident:Resident{ready:true,key:key},side:choose(key==None,1,256)};
+    let id=table.fold(fn(p)=>p.identity,fn(unit)=>0);
+    if previous.ready && (key==None || (previous.key==key && previous.identity==id)) {return Upload{resident:previous,side:0};}
+    return Upload{resident:Resident{ready:true,identity:id,key:key},side:choose(key==None,1,256)};
 }

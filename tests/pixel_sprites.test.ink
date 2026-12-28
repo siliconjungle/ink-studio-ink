@@ -80,3 +80,39 @@ fn test_cloud_across_the_origin_keeps_source_order()->Bool {
     let last:List<f32>=[15.75,0.1,0.11,127.0,0.0,1.0,0.0,0.9461061954498291,0.0,1.0,0.25,0.6863194108009338];
     return px.anchors(w).fold(fn(c)=>c.n==128 && c.data.drop(127*12)==last,fn(unit)=>false);
 }
+
+// Pinned Slate app.js e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc,
+// captured texImage2D arrays after the real KIT.pixel.edgeTable/anchors.
+// The final dab has a pattern but an unset (NaN) ramp lane.
+fn strip(n:u32)->px.World {
+    var data:Buffer<f32>=buffer_fill(16*(n+1),0.0);
+    var pix:Buffer<f32>=buffer_fill(8*(n+1),0.0);
+    for i in 0..258 {
+        if i<=n {
+            data=data.set(i*16,f32_from_f64(f64_from_u32(i)/4f64)).set(i*16+1,0.1).set(i*16+2,0.11);
+            pix=pix.set(i*8,2.0).set(i*8+1,0.25).set(i*8+2,1.0).set(i*8+4,1.0);
+        }
+    }
+    pix=pix.set(n*8,f32_from_f64(f64_from_bits(9221120237041090560)));
+    return px.World{data:data.freeze(),pix:Some(pix.freeze()),count:n+1,detail:12f64,pats:patterns().take(1)};
+}
+fn atlas(t:px.Texture)->Bool {
+    let header:List<f32>=[0.0,2.0,2.0,1.0,3.0,1.0,6.0,0.0];
+    let first:List<f32>=[2.0,1.0,0.0,0.0,8.0,9.0];
+    let next:List<f32>=[2.0,1.0,0.0,0.0,6.0,10.0];
+    return t.width==12 && t.height==96 && length(t.data)==4608 && t.data.take(8)==header &&
+        t.data.drop(8).take(1528)==buffer_fill(1528,0.0).freeze() &&
+        t.data.drop(1536).take(6)==first && t.data.drop(1584).take(6)==next;
+}
+fn test_empty_anchor_channel_still_uploads_the_sprite_atlas()->Bool {
+    let q=px.upload(strip(0));
+    let absent=px.Upload{sprites:None,anchors:None,instances:0};
+    return q.instances==0 && q.anchors==None && q.sprites.fold(fn(t)=>atlas(t),fn(unit)=>false) &&
+        px.upload(px.World{..world(),pats:[]})==absent && px.upload(px.World{..world(),pix:None})==absent;
+}
+fn test_anchor_texture_row_boundary_and_padding()->Bool {
+    let q=px.upload(strip(257));
+    let last:List<f32>=[64.0,0.1,0.11,256.0,0.0,1.0,0.0,0.4663892686367035,0.0,1.0,0.25,0.21229411661624908];
+    return q.instances==257 && q.anchors.fold(fn(t)=>t.width==768 && t.height==2 &&
+        t.data.drop(3072)==last.concat(buffer_fill(3060,0.0).freeze()),fn(unit)=>false);
+}

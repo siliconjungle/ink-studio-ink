@@ -52,3 +52,29 @@ fn rowSamples(p:lookup.Lookup)->Bool {
 fn test_packed_rows()->Bool {
     return lookup.compile([0x808080,0x818080,0x808180,0x808081,0x818181],5).fold(fn(p)=>rowSamples(p),fn(e)=>false);
 }
+
+// JS masks undefined trailing slots to black. Hit the same key via an
+// explicit third colour, then touch it after six distinct compilations.
+fn test_missing_slots()->Bool {
+    return lookup.compile([0xff123456,0xffabcdef],3).fold(fn(p)=>p.key==[0x123456,0xabcdef,0] &&
+        lookup.texel(p,0)==0xffffff02 && lookup.texel(p,32768)==0xffffff02 &&
+        lookup.texel(p,65535)==0xffffff01,fn(e)=>false);
+}
+fn cached(c:lookup.Cache,colors:List<u32>,count:u32)->lookup.Compiled {
+    return lookup.compileCached(c,colors,count).fold(fn(a)=>a,fn(e)=>lookup.Compiled{cache:c,table:lookup.build([],0)});
+}
+fn test_eviction_and_rebind()->Bool {
+    let a=cached(lookup.emptyCache(),[0xff123456,0xffabcdef],3);
+    let b=cached(a.cache,[0x123456],1);
+    let first=lookup.webgl(lookup.cold(),Some(b.table));
+    var state:lookup.Cache=b.cache;
+    for i in 0..6 {state=cached(state,[i],1).cache;}
+    let warm=cached(state,[0x123456,0xabcdef,0],3);
+    let extra=cached(warm.cache,[99],1);
+    let replaced=cached(extra.cache,[0x123456],1);
+    let hit=cached(replaced.cache,[0x123456,0xabcdef,0],3);
+    return length(hit.cache.recent)==8 && warm.table.identity==a.table.identity &&
+        hit.table.identity==a.table.identity && replaced.table.identity!=b.table.identity &&
+        lookup.webgl(first.resident,Some(b.table)).side==0 &&
+        lookup.webgl(first.resident,Some(replaced.table)).side==256;
+}

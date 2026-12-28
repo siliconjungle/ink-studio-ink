@@ -1,6 +1,7 @@
 module Studio.RenderShadowVolume;
 import "rig.ink" as r;
 import "geometry_math.ink" as g;
+import "js_math.ink" as math;
 
 // Each row is one world-space axis. Upload right, up and light as three
 // columns when the shader uses transpose(matrix) * (point - center).
@@ -56,8 +57,8 @@ fn expand(box:Bounds,data:List<f64>,i:u32)->Bounds {
     let x=data.at_or(i,0f64);
     let y=data.at_or(i+1,0f64);
     let z=data.at_or(i+2,0f64);
-    return Bounds{lo:r.point(r.min(box.lo.x,x),r.min(box.lo.y,y),r.min(box.lo.z,z)),
-        hi:r.point(r.max(box.hi.x,x),r.max(box.hi.y,y),r.max(box.hi.z,z))};
+    return Bounds{lo:r.point(math.min(box.lo.x,x),math.min(box.lo.y,y),math.min(box.lo.z,z)),
+        hi:r.point(math.max(box.hi.x,x),math.max(box.hi.y,y),math.max(box.hi.z,z))};
 }
 // offset and end index scalar components. first and count are draw units.
 pub fn envelope(points:List<f64>,offset:u32,end:u32,stride:u32,first:u32,count:u32,pad:f64)->Box {
@@ -72,7 +73,9 @@ pub fn envelope(points:List<f64>,offset:u32,end:u32,stride:u32,first:u32,count:u
 }
 fn inside(axis:r.Point,d:r.Point,radius:r.Point,extent:f64)->Bool {
     let reach=r.dot(r.point(g.abs(axis.x),g.abs(axis.y),g.abs(axis.z)),radius);
-    return g.abs(r.dot(axis,d))<=extent+reach+0.002f64;
+    // JS rejects only a proven separation. A nonfinite source vertex
+    // leaves this axis inconclusive, just like the original Math.min/max.
+    return !(g.abs(r.dot(axis,d))>extent+reach+0.002f64);
 }
 pub fn inLight(box:Box,v:Volume)->Bool {
     if !box.valid {return false;}
@@ -89,7 +92,7 @@ pub fn runs(boxes:List<Box>,v:Volume,modes:List<f64>)->List<u32> {
     var i:u32=0;
     for box in boxes {
         let mode=modes.at_or(i,0f64);
-        if box.valid && mode>=0f64 && (mode==1f64 || inLight(box,v)) {
+        if box.valid && !(mode<0f64) && (mode==1f64 || inLight(box,v)) {
             if used>=2 && spans.at_or(used-2,0)+spans.at_or(used-1,0)==box.first {
                 let combined=spans.at_or(used-1,0)+box.count;
                 spans=spans.set(used-1,combined);

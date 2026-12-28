@@ -144,3 +144,105 @@ graphics {
         return abs(Vec4<f32>(normal,skipped,replaced,box)-Vec4<f32>(0.90246931,0.44004507,0.52441865,0.11694142));
     }
 }
+
+// The pinned SlateContactShadows.inherit and flyover use the public
+// Float32 arrays directly. All sample coordinates below cross a world
+// origin before the projected contact is added to the second view.
+fn worldRows()->grid.Contacts {
+    let a=grid.Body{x:34.183f64,y:3.125f64,z:-29.2f64,radius:0.73f64,strength:0.473f64,pressure:0.5f64};
+    let b=grid.Body{x:34.19f64,y:1f64,z:-29f64,radius:0f64,strength:0.82f64,pressure:0.75f64};
+    let c=grid.Body{x:34.5f64,y:-4f64,z:-28.6f64,radius:0.49f64,strength:0f64,pressure:1f64};
+    let d=grid.Body{x:36.1f64,y:1f64,z:-31.87f64,radius:1.3f64,strength:0.34f64,pressure:0.32f64};
+    let rows=grid.setBody(grid.setBody(grid.setBody(grid.setBody(grid.create(),0,a),1,b),2,c),3,d);
+    let boot=grid.setPin(rows,0,34.183f64,3.2f64,-29.31f64,4f64,-1f64,0.52f64,0.23f64,0.7f64);
+    return grid.setPin(boot.next,1,36.18f64,1.12f64,-31.5f64,0f64,0f64,0.32f64,1.18f64,-0.27f64).next;
+}
+fn copyView()->Result<grid.Contacts,String> {
+    let local=grid.inherit(grid.create(),worldRows(),4,2,33f64,-30f64)?;
+    return grid.finishSlots(local.next,local.players,local.pinCount,local.players,12f64);
+}
+fn inherited(c:grid.Contacts)->Bool {
+    let head=[0.473,12291.0,4097.0,1.0,0.34,8194.0,0.0,1.0,0.0,8194.0,0.0,0.0];
+    let tail=[0.5,0.0,0.0,0.0,0.75,0.0,0.0,0.0,0.0,0.0,8194.0,0.0,0.0,0.0,8194.0,0.0];
+    return c.rows.take(8)==[1.1829986572265625,3.125,0.7999992370605469,0.73,3.0999984741210938,1.0,-1.8700008392333984,1.3] &&
+        c.pins.take(8)==[1.1829986572265625,3.2,0.6900005340576172,0.7,3.1800003051757812,1.12,-1.5,-0.27] &&
+        c.pins.drop(48).take(8)==worldRows().pins.drop(48).take(8) &&
+        c.load==[0.5,0.75,1.0,0.32] && c.cells==head.concat(buffer_fill(36,0.0).freeze()).concat(tail);
+}
+fn test_rebase_preserves_inverse_axes_and_player_pressure_lanes()->Bool {
+    return copyView().fold(fn(c)=>inherited(c),fn(e)=>false);
+}
+fn oblique()->Result<Bool,String> {
+    let c=copyView()?;
+    let center=rig.point(2.136f64,3.125f64,1.334f64);
+    let right=rig.point(1.80544f64,0f64,-0.33264f64);
+    let forward=rig.point(0.4263f64,0f64,0.8372f64);
+    let write=grid.projectPin(c,2,center,right,forward,-1.2565f64,0.01f64);
+    let d=grid.finishSlots(write.next,2,3,2,12f64)?;
+    let inverse=[0.5063754320144653,-0.257845014333725,0.20119531452655792,1.0920095443725586];
+    let expected=[0.473,28675.0,20481.0,1.0,0.34,24578.0,16384.0,1.0,0.0,24578.0,16384.0,0.0,
+        0.0,16384.0,16384.0,0.0,0.0,16384.0,16384.0,0.0,0.0,16384.0,16384.0,0.0,0.0,16384.0,16384.0,0.0,
+        0.0,16384.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,16384.0,0.0,0.0,16384.0,16384.0,0.0,
+        0.5,16384.0,16384.0,0.0,0.75,16384.0,16384.0,0.0,0.0,16384.0,24578.0,0.0,0.0,16384.0,24578.0,0.0];
+    let failed=grid.projectPin(d,2,center,right,right,-1.1f64,0.01f64);
+    return Ok(write.accepted && write.next.cells==c.cells && d.pins.drop(56).take(4)==inverse &&
+        d.cells==expected && !failed.accepted && failed.next==d);
+}
+fn test_oblique_contact_shares_wrap_and_keeps_previous_pose_on_singular_input()->Bool {
+    return oblique().fold(fn(ready)=>ready,fn(error)=>false);
+}
+fn shortInstance(c:grid.Contacts)->Result<Bool,String> {
+    let local=grid.inherit(c,worldRows(),1,0,33f64,-30f64)?;
+    let full=grid.finishSlots(c,2,2,0,12f64)?;
+    return Ok(full.load==c.load && full.cells.at_or(52,1.0)==0.0 && local.players==1 && local.pinCount==0 &&
+        local.next.rows.drop(4)==c.rows.drop(4) && local.next.pins==c.pins &&
+        grid.inherit(c,c,5,0,0f64,0f64).fold(fn(q)=>false,fn(e)=>e=="Contact grid capacity exceeded"));
+}
+fn contactChanges()->Result<Bool,String> {
+    let c=copyView()?;
+    let d=grid.setLoad(grid.clearLoad(c),1,0.25f64);
+    let a=grid.finishSlots(d,2,2,2,12f64)?;
+    let zero=grid.finishSlots(a,0,0,0,0f64)?;
+    let resumed=grid.finishSlots(zero,2,2,2,12f64)?;
+    return Ok(c.cells==d.cells && a.cells.at_or(48,1.0)==0.0 && a.cells.at_or(52,0.0)==0.25 &&
+        a.cells!=c.cells && zero.cells==buffer_fill(64,0.0).freeze() && resumed==a && shortInstance(c).fold(fn(ok)=>ok,fn(e)=>false));
+}
+fn test_pressure_restart_and_shorter_instance_preserve_all_unused_slots()->Bool {
+    return contactChanges().fold(fn(ok)=>ok,fn(e)=>false);
+}
+fn rawFields()->Result<Bool,String> {
+    let a=grid.Body{x:4f64,y:8f64,z:2f64,radius:0f64,strength:0.75f64,pressure:0.25f64};
+    let b=grid.Body{x:-4f64,y:3f64,z:18f64,radius:-1f64,strength:0.6f64,pressure:0.6f64};
+    let d=grid.Body{x:f64_from_bits(9221120237041090560),y:1f64,z:-8f64,radius:0.99f64,strength:0.8f64,pressure:1f64};
+    let c=grid.setBody(grid.setBody(grid.setBody(grid.create(),0,a),1,b),2,d);
+    let p=grid.Pin{..grid.zero(),x:8f64,z:10f64,opacity:-0.5f64,ux:1f64};
+    let q=grid.finishSlots(grid.writePin(c,0,p).next,3,1,3,0f64)?;
+    let head=[0.75,4096.0,4097.0,1.0,0.6,1.0,1.0,1.0,0.8,1.0,0.0,1.0];
+    let tail=[0.0,0.0,4.0,0.0,0.25,0.0,4.0,0.0,0.6,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0];
+    return Ok(!grid.finish([a],[],1,0f64).valid && q.cells==head.concat(buffer_fill(32,0.0).freeze()).concat(tail));
+}
+fn test_float32_lanes_respect_raw_typed_array_updates()->Bool {
+    return rawFields().fold(fn(ok)=>ok,fn(e)=>false);
+}
+
+// Float32 retains powers of two beyond the exact integer range of the
+// JS loop counter addition. Hypot(Infinity,NaN) and max(Infinity,NaN)
+// also differ for signed and unsigned silhouettes.
+fn extreme()->Result<Bool,String> {
+    let a=grid.Body{x:0f64,y:1f64,z:0f64,radius:36028797018963968f64,strength:0.25f64,pressure:0f64};
+    let b=grid.Body{..a,x:72057594037927936f64,y:2f64,radius:32f64,strength:0.5f64};
+    let c=grid.setBody(grid.setBody(grid.create(),0,a),1,b);
+    let p=grid.Pin{..grid.zero(),x:9f64,y:1f64,z:10f64,opacity:-1f64,ux:f64_from_bits(9221120237041090560)};
+    let q=grid.Pin{..p,x:13f64,y:2f64,z:6f64,opacity:1f64};
+    let d=grid.finishSlots(grid.writePin(grid.writePin(c,0,p).next,1,q).next,2,2,0,0f64)?;
+    let across=[4099.0,0.0,1.0,0.0,3.0,0.0,1.0,0.0,3.0,0.0,1.0,0.0,3.0,0.0,1.0,0.0];
+    let down=[4099.0,2.0,3.0,2.0,3.0,2.0,3.0,2.0,3.0,2.0,3.0,2.0,3.0,2.0,3.0,2.0];
+    var ok:Bool=true;
+    for i in 0..16 {
+        ok=ok && d.cells.at_or(4*i+1,0.0)==across.at_or(i,0.0) && d.cells.at_or(4*i+2,0.0)==down.at_or(i,0.0);
+    }
+    return Ok(ok);
+}
+fn test_extreme_float32_stamps_preserve_js_rounding_before_wrap()->Bool {
+    return extreme().fold(fn(ok)=>ok,fn(e)=>false);
+}

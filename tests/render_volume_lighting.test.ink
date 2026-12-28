@@ -294,3 +294,153 @@ fn test_live_receiver_and_disabled_shadows()->Bool {
     return vol.refresh(s,scene(),pass,0,0)==0xffffff00 && pass.reach==0f64 &&
         pass.lamps.at_or(0,vol.unlit()).shadow==0f64 && length(vol.lampsOf(Some([]),[l]))==0;
 }
+
+// InkVolumeLighting.create, ee23e527e767bd90a47edc8a817c6774dbfd7a83.
+// The pinned command trace has a single occupied cell (57, density 96)
+// and a receiver in each of two 512-column rows. Both rows take shadows,
+// only the first takes contact. The gaps stay neutral.
+fn sampler()->vol.Lighting {
+    return vol.createWith(vol.Units{volume:25,normal:26,air:27});
+}
+fn receiverDab()->vol.Caster {
+    return vol.Caster{..dab(r.point(1.5f64,1.5f64,1.5f64)),cov:r.diagonal(0.01f64,0.01f64,0.01f64)};
+}
+fn probeWorld(count:u32)->vol.Scene {
+    let d=receiverDab();
+    let caster=vol.Caster{..d,position:r.point(1.5f64,3.5f64,1.5f64)};
+    let empty=vol.Caster{..dab(r.zero()),alpha:0f64};
+    var data:Buffer<vol.Caster>=buffer_fill(count,empty);
+    var normals:Buffer<r.Point>=buffer_fill(count,r.zero());
+    data=data.set(4,d).set(6,caster);
+    normals=normals.set(0,r.point(-2f64,1.5f64,0f64)).set(1,r.point(f64_from_bits(9221120237041090560),0f64,0f64));
+    normals=normals.set(2,r.identity().z).set(4,r.identity().y);
+    if count>512 {
+        data=data.set(512,d);
+        normals=normals.set(512,r.identity().y);
+    }
+    return vol.Scene{..scene(),dabs:data.freeze(),normals:normals.freeze(),bindings:[],bones:[]};
+}
+fn probeOptions()->vol.Options {
+    let a=vol.Run{first:4,end:5};
+    return vol.Options{..options(),cast:[vol.Run{first:6,end:7}],refresh:3,air:[],reach:1.1f64,strength:0f64,steps:2f64,
+        contact:[a],shadow:[a,vol.Run{first:512,end:513}]};
+}
+fn signals()->vol.Sources {
+    let lamp=vol.lampSource(r.point(1f64,2f64,3f64),4f64,0.25f64);
+    let a=vol.lampSource(r.point(1.5f64,0.5f64,1.5f64),8f64,2f64);
+    let b=vol.lampSource(r.point(2.1f64,3.1f64,4.1f64),4.4f64,0.5f64);
+    let mist=vol.fog([vol.mist(lamp.position,r.point(2f64,1f64,3f64))]);
+    return vol.Sources{lamps:[lamp],dynamic:Some([a,b]),shapes:[Some(vol.Shape{radius:0.7f64,shadow:0.45f64,clearance:0.2f64})],
+        animatedShapes:Some([Some(vol.Shape{radius:0f64,shadow:0.75f64,clearance:0f64}),None,Some(vol.shape(0.8f64,0.65f64))]),
+        mist:Some(mist),animatedMist:None,scatter:Some(r.point(6f64,3f64,1.3f64)),
+        strands:Some(vol.Strands{sun:lamp.position,shade:true})};
+}
+fn view(s:vol.Lighting,w:vol.Scene,off:vol.Disabled,f:vol.Sources)->vol.Picture {
+    return vol.picture(s,w,probeOptions(),off,f,[0,0x404040,0x202020]);
+}
+fn word(s:vol.Lighting,i:u32)->u32 {return vol.cacheWord(vol.cacheAt(s,i));}
+fn test_load_uploads_neutral_padded_texture_and_typed_metadata()->Bool {
+    let w=probeWorld(7);
+    let s=vol.load(sampler(),w,probeOptions(),vol.enabled());
+    return s.units==vol.Units{volume:25,normal:26,air:27} && s.normals.take(3)==[0x7f3e81,0x808080,0xff7f7f] &&
+        s.tick==0 && length(s.rows)==1 && length(s.rows.at_or(0,[]))==512 && word(s,4)==0xffffff00 &&
+        word(s,511)==0xffffff00 && s.volume.fold(fn(f)=>vol.value(f.words,57)==96,fn(u)=>false);
+}
+fn test_animated_shape_slots_and_custom_units()->Bool {
+    let v=view(sampler(),probeWorld(7),vol.enabled(),signals());
+    let b=v.pass.lamps.at_or(1,vol.unlit());
+    return v.cacheUnit==26 && v.pass.cache && v.pass.fdn.take(3)==[0,2,2] && length(v.shapes)==8 &&
+        v.pass.strength==0f64 && v.pass.steps==2f64 && v.pass.reach==1.1f64 &&
+        b.position==r.point(2.0999999046325684f64,3.0999999046325684f64,4.099999904632568f64) &&
+        b.reach==4.400000095367432f64 && b.radius==0.20000000298023224f64 && b.clearance==0.30000001192092896f64 &&
+        v.shapes.at_or(2,vol.shape(0f64,0f64)).radius==0.800000011920929f64 &&
+        v.strands.shade && v.strands.sun==r.point(1f64,2f64,3f64) && v.scatter==r.point(6f64,3f64,1.3f64);
+}
+fn test_mist_uses_animation_lamps_independently_of_dynamic()->Bool {
+    let f=vol.Sources{..signals(),dynamic:Some([])};
+    let w=probeWorld(7);
+    let v=view(sampler(),w,vol.enabled(),f);
+    let empty=view(v.next,w,vol.enabled(),vol.Sources{..f,animatedMist:Some(vol.fog([])),animatedShapes:Some([])});
+    let hidden=view(v.next,w,vol.Disabled{..vol.enabled(),mist:true},f);
+    return length(v.pass.lamps)==0 && v.wants && length(v.clouds.mists)==1 && length(v.clouds.lamps)==1 &&
+        v.clouds.lamps.map(fn(g)=>g.color)==[r.point(0.25f64,0.1550000011920929f64,0.0625f64)] &&
+        !empty.wants && length(empty.clouds.lamps)==0 && !hidden.wants && length(hidden.clouds.lamps)==0 &&
+        empty.shapes.at_or(0,vol.shape(0f64,0f64)).radius==0.20000000298023224f64;
+}
+fn test_fallback_shapes_and_live_disable()->Bool {
+    let f=vol.Sources{..signals(),dynamic:None,animatedShapes:None};
+    let w=probeWorld(7);
+    let v=view(sampler(),w,vol.enabled(),f);
+    let hidden=view(v.next,w,vol.Disabled{..vol.enabled(),contact:true,shadows:true},f);
+    let a=v.pass.lamps.at_or(0,vol.unlit());
+    return length(v.pass.lamps)==1 && a.power==0.25f64 && a.radius==0.699999988079071f64 &&
+        a.shadow==0.44999998807907104f64 && a.clearance==0.20000000298023224f64 &&
+        hidden.pass.cache && hidden.pass.reach==0f64 && hidden.pass.steps==0f64 &&
+        hidden.shapes.at_or(0,vol.shape(1f64,1f64)).shadow==0f64 && word(hidden.next,4)==0xffffff00;
+}
+fn test_reload_drops_cache_and_dispose_is_terminal()->Bool {
+    let w=probeWorld(7);
+    let v=view(sampler(),w,vol.enabled(),signals());
+    let fresh=vol.Scene{..w,light:21};
+    let settings=vol.Sources{..vol.sources(),strands:Some(vol.Strands{..vol.strands(),shade:false})};
+    let b=vol.picture(vol.input(v.next,8,4),fresh,vol.defaults(7),vol.enabled(),settings,[]);
+    let dead=vol.dispose(b.next);
+    return b.next.width==8 && b.next.height==4 && b.cacheUnit==27 && !b.pass.cache &&
+        b.next.volume==None && length(b.next.rows)==0 && b.scatter==r.zero() && !b.strands.shade &&
+        b.strands.sun==r.point(-0.4f64,0.8f64,0.4f64) && vol.dispose(dead)==dead &&
+        vol.prepare(dead,w,probeOptions(),vol.enabled())==dead && !vol.active(dead,w);
+}
+
+fn isRow(s:vol.Lighting,y:u32)->Bool {return s.band.first==y && s.band.end==y+1;}
+// BAKE_FS on the single-cell probe has contact 0.08667258033856642,
+// first lamp visibility 0.9727631858251206 and full second visibility.
+// The byte channels are 22, 248, 255. The first dynamic light is then
+// removed, leaving a stale green channel on row one for exactly a frame.
+fn test_rolling_receiver_cache_retains_unvisited_rows()->Bool {
+    let f=signals();
+    let w=probeWorld(513);
+    let a=view(sampler(),w,vol.enabled(),f).next;
+    let off=vol.Sources{..f,dynamic:Some([]),animatedShapes:Some([]),animatedMist:Some(vol.fog([]))};
+    let b=view(a,w,vol.enabled(),off).next;
+    let c=view(b,w,vol.enabled(),vol.Sources{..f,dynamic:None,animatedShapes:None}).next;
+    let d=view(c,w,vol.Disabled{..vol.enabled(),contact:true,shadows:true},f).next;
+    let e=view(d,w,vol.enabled(),f).next;
+    return length(a.rows)==2 && a.band.first==0 && a.band.end==2 && a.band.next==0 &&
+        word(a,4)==0xfffff816 && word(a,512)==0xfffff800 &&
+        word(a,0)==0xffffff00 && word(a,1023)==0xffffff00 && isRow(b,0) &&
+        word(b,4)==0xffffff16 && word(b,512)==word(a,512) && isRow(c,1) && word(c,512)==0xffffff00 &&
+        word(c,4)==word(b,4) && isRow(d,0) && word(d,4)==0xffffff00 &&
+        word(d,512)==0xffffff00 && isRow(e,1) && word(e,4)==word(d,4) && word(e,512)==word(a,512);
+}
+
+// The splat shader uses quantized cache values at draw time. Check an
+// isotropic receiver, a strand, an unshadowed neighbour and transparent
+// air at the same point under a lamp one unit away with eight-unit reach.
+fn shaded()->vol.Picture {
+    let f=signals();
+    let a=vol.lampSource(r.point(1.5f64,0.5f64,1.5f64),8f64,2f64);
+    let o=vol.Options{..probeOptions(),strength:0.48f64};
+    return vol.picture(sampler(),probeWorld(7),o,vol.enabled(),vol.Sources{..f,dynamic:Some([a])},[]);
+}
+fn test_receivers_apply_contact_and_visibility_only_in_live_ranges()->Bool {
+    let v=shaded();
+    let d=receiverDab();
+    let lit=vol.shade(v,4,d,false,1.3f64,true);
+    let strand=vol.shade(v,4,d,true,1.3f64,true);
+    let outside=vol.shade(v,5,d,false,1.3f64,true);
+    let ember=vol.shade(v,4,vol.Caster{..d,alpha:0.2f64,tag:131072},false,1.3f64,true);
+    let unlit=vol.shade(v,4,vol.Caster{..d,tag:32},false,1.3f64,true);
+    return close(lit.light.sum,1.056023624968473f64) && close(lit.darken,0.0828235294117647f64) &&
+        close(strand.light.sum,1.0798014705882353f64) && close(outside.light.sum,1.07822231978763f64) &&
+        outside.darken==0f64 && close(ember.light.lit,0.765625f64) && ember.darken==0f64 &&
+        unlit.darken==0f64 && unlit.light.sum==0f64;
+}
+fn test_drawing_with_disabled_channels_ignores_still_cached_texels()->Bool {
+    let v=shaded();
+    let off=vol.Disabled{..vol.enabled(),contact:true,shadows:true};
+    let pass=vol.begin(v.next,probeWorld(7),off,v.pass.lamps,[]);
+    let hidden=vol.Picture{..v,pass:pass};
+    let result=vol.shade(hidden,4,receiverDab(),false,1.3f64,true);
+    return word(hidden.next,4)==0xfffff816 && vol.cacheWord(vol.receiver(hidden,4))==0xffffff00 &&
+        close(result.light.sum,1.07822231978763f64) && result.darken==0f64;
+}

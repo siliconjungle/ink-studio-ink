@@ -147,7 +147,7 @@ fn top(state:Ranked,g:Grid,tie:List<u32>)->List<u32> {
     return out.freeze();
 }
 
-record Tile {ranks:List<u32>,swaps:u32,converged:Bool,comparisons:u32,}
+record Tile {width:u32,height:u32,ranks:List<u32>,swaps:u32,converged:Bool,comparisons:u32,}
 fn rank(g:Grid,seed:u32,limit:u32,mandatory:u32)->Tile {
     let order=shuffle(seed,g.size);let tie=priority_order(order,g);
     let result=initial(order,g,tie,limit);
@@ -155,7 +155,7 @@ fn rank(g:Grid,seed:u32,limit:u32,mandatory:u32)->Tile {
     let values=top(center(lower,g,tie),g,tie);
     let swaps=if result.done {result.steps-1} else {result.steps};
     let comparisons=mandatory+result.steps*2*(g.size+length(g.taps));
-    return Tile{ranks:values,swaps:swaps,converged:result.done,comparisons:comparisons};
+    return Tile{width:g.width,height:g.height,ranks:values,swaps:swaps,converged:result.done,comparisons:comparisons};
 }
 // KIT.procedural.materials.blueNoise (p73). Keep the signed safe
 // integer until the procedural hash's unsigned conversion.
@@ -178,10 +178,24 @@ pub fn blueNoise(w:u32,h:u32,sigma:f64,density:f64,attempts:u32,seed:f64,budget:
 // The packed renderer uses an empty tile to signal a rejected request.
 pub fn tile(w:u32,h:u32,sigma:f64,density:f64,attempts:u32,seed:u32,budget:u32)->Tile {
     return blueNoise(w,h,sigma,density,attempts,f64_from_u32(seed),budget).fold(fn(t)=>t,
-        fn(issue)=>Tile{ranks:[],swaps:0,converged:false,comparisons:0});
+        fn(issue)=>Tile{width:0,height:0,ranks:[],swaps:0,converged:false,comparisons:0});
 }
 pub fn ranks(seed:u32)->List<u32> {return tile(32,32,1.4f64,0.13f64,2048,seed,105000000).ranks;}
 fn modulo(x:f64,d:f64)->f64 {return n.remainder(n.remainder(floor(x),d)+d,d);}
 pub fn pixel(x:f64,y:f64,w:f64,h:f64)->f64 {return modulo(y,h)*w+modulo(x,w);}
 pub fn threshold(value:f64,w:f64,h:f64)->f64 {return (value+0.5f64)/(w*h);}
+// p73 samples at the center of each rank. Wrap in double precision
+// before narrowing the row-major address, including negative fractions.
+pub fn sample(t:Tile,x:f64,y:f64)->Result<f64,String> {
+    if !(m.abs(x)<=9007199254740991f64 && m.abs(y)<=9007199254740991f64) {
+        return Err("Blue-noise coordinates must be finite");
+    }
+    if t.width<4 || t.width>96 || t.height<4 || t.height>96 || length(t.ranks)!=t.width*t.height {
+        return Err("Invalid blue-noise tile");
+    }
+    let w=f64_from_u32(t.width);
+    let h=f64_from_u32(t.height);
+    let value=t.ranks.at_or(integer(pixel(x,y,w,h)),0);
+    return Ok(threshold(f64_from_u32(value),w,h));
+}
 pub fn attempts(w:f64,h:f64)->f64 {return w*h*2f64;}

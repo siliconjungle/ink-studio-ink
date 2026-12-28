@@ -64,3 +64,35 @@ fn test_jitter_and_independent_clocks()->Bool {
     let jitter=repeat_until(500,fast,fn(v)=>false,fn(i)=>fn(v)=>run(run(v,1,10f64),1,6.7f64));
     return p.pixels(jitter)==1296000f64 && jitter.clock.screen.high && p.pixels(mixed(fast,90))==576000f64;
 }
+
+// Slate app.js e1d8ce650ac93bf3b952ac1a9534eec9da2aa4fc, layout and RAF.
+fn story()->p.Activity {
+    return p.Activity{automatic:true,castDetail:true,fixedArt:false,raw:false,debug:false,crystal:false,hidden:false,
+        editing:false,playing:false,nativePlay:false,running:true,hud:false,offer:false};
+}
+fn cycle(c:p.Clocks,a:p.Activity)->p.Clocks {
+    return repeat_until(86,c,fn(v)=>false,fn(i)=>fn(v)=>p.sampleViews(v,f64_from_u32(i)*25f64,a));
+}
+fn test_playtest_control()->Bool {
+    let base=p.Clocks{world:p.create(),play:p.create()};
+    let sandbox=p.Activity{..story(),editing:true,playing:true,hud:true,running:false};
+    let active=cycle(base,sandbox);
+    let native=cycle(base,p.Activity{..sandbox,nativePlay:true});
+    let offered=cycle(base,p.Activity{..sandbox,offer:true});
+    let hidden=cycle(base,p.Activity{..story(),hidden:true});
+    let crystal=cycle(base,p.Activity{..story(),crystal:true});
+    return p.pixels(active.world)==1296000f64 && p.pixels(active.play)==991440f64 &&
+        p.pixels(native.play)==1296000f64 && p.pixels(offered.play)==1296000f64 &&
+        p.pixels(hidden.world)==1296000f64 && p.pixels(crystal.world)==1296000f64;
+}
+fn test_live_panels_and_framing()->Bool {
+    let a=story();
+    let clocks=cycle(p.Clocks{world:p.create(),play:p.create()},a);
+    let grid:Option<p.Split>=Some(p.Split{columns:2,rows:2,panels:3});
+    let play=p.Activity{..a,editing:true,playing:true};
+    return p.castFrame(clocks,a,1921f64,1081f64,2f64,true,grid)==Some(p.Frame{width:766f64,height:431f64,pixelSize:1.253354552289517f64}) &&
+        p.castFrame(clocks,play,1921f64,1081f64,2f64,true,grid)==Some(p.Frame{width:876f64,height:493f64,pixelSize:1.0962375152378314f64}) &&
+        p.castFrame(clocks,p.Activity{..a,raw:true},1921f64,1081f64,2f64,false,grid)==Some(p.Frame{width:1142f64,height:642f64,pixelSize:0.8413870447605603f64}) &&
+        p.castFrame(clocks,a,1920f64,1200f64,2f64,true,None)==Some(p.Frame{width:1328f64,height:747f64,pixelSize:1.4462030521243743f64}) &&
+        p.castFrame(clocks,p.Activity{..a,fixedArt:true},1920f64,1200f64,2f64,true,None)==None;
+}
