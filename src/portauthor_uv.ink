@@ -3,6 +3,7 @@ import "portauthor_topology.ink" as t;
 import "portauthor_document.ink" as d;
 import "portauthor_mesh_revision.ink" as rev;
 import "portmesh_core.ink" as k;
+import "geometry_interchange.ink" as io;
 import "geometry_profile.ink" as p;
 import "geometry_math.ink" as math;
 import "rig.ink" as r;
@@ -62,7 +63,7 @@ record Edge {id:String,vertices:List<String>,kind:String,authored:Bool,sides:Lis
 record Face {id:String,material:String,island:String,corners:List<String>,edges:List<String>,atlas:Option<Atlas>,}
 record Island {id:String,material:String,faces:List<String>,bounds:k.Box,}
 record Keys {vertices:List<String>,faces:List<String>,corners:List<String>,edges:List<String>,}
-record Layout {mesh:t.Mesh,revision:String,keys:Keys,table:k.LayoutTable,faces:List<Face>,corners:List<Corner>,edges:List<Edge>,islands:List<Island>,}
+record Layout {bindings:List<io.Binding>,pivot:Option<k.UV>,set:u32,mesh:t.Mesh,revision:String,keys:Keys,table:k.LayoutTable,faces:List<Face>,corners:List<Corner>,edges:List<Edge>,islands:List<Island>,}
 pub fn atlas(w:u32,h:u32)->Atlas {return Atlas{material:"",width:w,height:h};}
 fn size(sheets:List<Atlas>,material:String)->Option<Atlas> {
     var found:Option<Atlas>=None;
@@ -154,8 +155,16 @@ pub fn inspect(m:t.Mesh,sheets:List<Atlas>)->Result<Layout,String> {
     if !foldl(sheets,true,fn(a)=>fn(ok)=>ok&&a.width>0&&a.height>0) {return Err("UV inspection needs positive atlas dimensions");}
     let x=graph(m,sheets);
     let table=k.LayoutTable{vertexCount:length(m.vertices),island:x.layout.faces,owner:x.owner,vertex:x.vertex,edges:x.links};
-    return Ok(Layout{mesh:m,keys:x.keys,revision:rev.revision(m),table:table,islands:islands(x),corners:corners(x),
+    return Ok(Layout{bindings:[],pivot:None,set:0,mesh:m,keys:x.keys,revision:rev.revision(m),table:table,islands:islands(x),corners:corners(x),
         edges:m.edges.map_indexed(fn(i)=>fn(e)=>edge(x,i,e)),faces:m.faces.map_indexed(fn(i)=>fn(f)=>face(x,i,f))});
+}
+pub fn withAtlases(a:Layout,sheets:List<Atlas>)->Result<Layout,String> {
+    let layout=inspect(a.mesh,sheets)?;
+    return Ok(Layout{..layout,bindings:a.bindings,set:a.set,pivot:a.pivot,revision:a.revision});
+}
+pub fn pivot(a:Layout,point:Option<k.UV>)->Result<Layout,String> {
+    if !point.fold(fn(q)=>t.validUV(q),fn(n)=>true) {return Err("Expected a normalized UV pivot");}
+    return Ok(Layout{..a,pivot:point});
 }
 pub fn triangles(m:t.Mesh)->Result<List<Triangle>,String> {
     var out:Buffer<Triangle>=Buffer.empty();
@@ -171,7 +180,7 @@ pub fn triangles(m:t.Mesh)->Result<List<Triangle>,String> {
 
 record Restriction {edge:String,face:String,}
 record Hit {space:String,status:String,point:k.UV,sheet:Option<Atlas>,candidates:List<String>,faces:List<String>,sides:List<Restriction>,}
-record Selection {mesh:String,revision:String,domain:String,ids:List<String>,faces:List<String>,islands:List<String>,
+record Selection {set:u32,mesh:String,revision:String,domain:String,ids:List<String>,faces:List<String>,islands:List<String>,
     vertices:List<String>,corners:List<String>,edges:List<String>,sides:List<Side>,hit:Option<Hit>,}
 fn mode(domain:String)->u32 {return t.slot(["islands","faces","edges","corners"],domain);}
 fn names(a:Layout,domain:String)->List<String> {
@@ -208,7 +217,7 @@ fn choice(a:Layout,domain:String,ids:List<String>,sides:List<Side>,hit:Option<Hi
     let entries=sides.map(fn(s)=>k.LayoutSide{face:t.slot(keys.faces,s.face),a:t.slot(keys.corners,s.corners.at_or(0,"")),b:t.slot(keys.corners,s.corners.at_or(1,""))});
     let all=if domain=="islands" {keys.faces} else {names(a,domain)};
     let chosen=k.layoutChoice(a.table,mode(domain),slots(all,ids),entries);
-    return Selection{mesh:a.mesh.id,revision:a.revision,domain:domain,ids:ids,faces:labels(keys.faces,chosen.faces),islands:labels(keys.faces,chosen.islands),
+    return Selection{set:a.set,mesh:a.mesh.id,revision:a.revision,domain:domain,ids:ids,faces:labels(keys.faces,chosen.faces),islands:labels(keys.faces,chosen.islands),
         corners:labels(keys.corners,chosen.corners),vertices:labels(keys.vertices,chosen.vertices),sides:sides,hit:hit,
         edges:if domain=="edges" {ids} else {t.ordered(labels(t.edgeIds(a.mesh.edges),chosen.edges))}};
 }
@@ -226,7 +235,7 @@ pub fn select(a:Layout,domain:String,ids:List<String>)->Result<Selection,String>
     return deriveSelection(a,domain,ids,None,None);
 }
 pub fn restore(a:Layout,s:Selection)->Result<Selection,String> {
-    if s.revision!=a.revision||s.mesh!=a.mesh.id {return Err("UV selection from another mesh revision");}
+    if s.revision!=a.revision||s.mesh!=a.mesh.id||s.set!=a.set {return Err("UV selection from another mesh revision");}
     let limit=s.sides.map(fn(x)=>Restriction{edge:x.edge,face:x.face});
     return deriveSelection(a,s.domain,s.ids,Some(limit),s.hit);
 }
@@ -245,6 +254,12 @@ fn faceIsland(a:Layout,id:String)->String {
     return a.keys.faces.at_or(a.table.island.at_or(t.slot(a.keys.faces,id),0),"");
 }
 pub fn fromTopology(a:Layout,domain:String,pick:t.Pick,face:String)->Result<Selection,String> {
+    let result=convertTopology(a,domain,pick,face)?;
+    let faces:List<String>=if face=="" {[]} else {[face]};
+    let hit=Hit{space:"topology",status:"",point:k.UV{x:0f64,y:0f64},sheet:None,candidates:[],faces:faces,sides:[]};
+    return Ok(Selection{..result,hit:Some(hit)});
+}
+fn convertTopology(a:Layout,domain:String,pick:t.Pick,face:String)->Result<Selection,String> {
     if native(domain)!=pick.domain||(face!=""&&!t.contains(a.keys.faces,face)) {return Err("Expected matching topology domain and incident face");}
     let chosen=t.select(a.mesh,t.Query{..t.query(pick.domain),ids:Some(pick.ids)})?;
     if domain=="corners" {

@@ -1,4 +1,5 @@
 module Studio.AuthorUVModel;
+import "portauthor_uv_channels.ink" as chan;
 import "portauthor_uv.ink" as u;
 import "portauthor_topology.ink" as t;
 import "portauthor_uv_solve.ink" as s;
@@ -11,9 +12,9 @@ import "rig.ink" as r;
 
 // Preserve original vertex and triangle IDs through UV splits and material
 // sorting. Draw triangles have a separate order from authored triangles.
-record Geometry {source:mesh.Mesh,materials:List<String>,vertices:List<String>,triangles:List<u.Triangle>,}
-record Model {layout:u.Layout,mesh:scene.SceneMesh,vertices:List<String>,triangles:List<u.Triangle>,}
-record Key {vertex:String,uv:k.UV,}
+record Geometry {layouts:List<scene.Layout>,cornerTints:List<f64>,source:mesh.Mesh,materials:List<String>,vertices:List<String>,triangles:List<u.Triangle>,}
+record Model {cornerTints:List<f64>,layout:u.Layout,mesh:scene.SceneMesh,vertices:List<String>,triangles:List<u.Triangle>,}
+record Key {vertex:String,uv:k.UV,extra:List<k.UV>,}
 fn index(keys:List<Key>,q:Key)->u32 {
     return repeat_until(length(keys),0,fn(i)=>keys.at_or(i,q)==q,fn(i)=>fn(n)=>i+1);
 }
@@ -23,14 +24,16 @@ fn uvList(keys:List<Key>)->List<f64> {
     return out.freeze();
 }
 record Packed {keys:List<Key>,indices:List<u32>,}
-fn pack(a:u.Layout,tris:List<u.Triangle>)->Packed {
+fn pack(a:u.Layout,tris:List<u.Triangle>,sheets:List<chan.Sheet>)->Packed {
     let ids=a.corners.map(fn(c)=>c.id);
     var keys:List<Key>=[];
     var indices:Buffer<u32>=Buffer.empty();
     for tri in tris {
         for corner in tri.corners {
-            let c=a.corners.at_or(t.slot(ids,corner),s.fallback());
-            let key=Key{vertex:c.vertex,uv:c.uv};
+            let at=t.slot(ids,corner);
+            let c=a.corners.at_or(at,s.fallback());
+            let extra=sheets.map(fn(q)=>q.layout.corners.at_or(at,s.fallback()).uv);
+            let key=Key{vertex:c.vertex,uv:c.uv,extra:extra};
             let i=index(keys,key);
             if i==length(keys) {keys=keys.concat([key]);}
             indices=indices.push(i);
@@ -38,7 +41,27 @@ fn pack(a:u.Layout,tris:List<u.Triangle>)->Packed {
     }
     return Packed{keys:keys,indices:indices.freeze()};
 }
-fn geometry(a:u.Layout,tris:List<u.Triangle>)->Geometry {
+fn tintStream(a:u.Layout,tris:List<u.Triangle>,tints:List<List<f64>>)->List<f64> {
+    if length(tints)==0 {return [];}
+    let ids=a.corners.map(fn(c)=>c.id);
+    var out:Buffer<f64>=Buffer.empty();
+    var colored:Bool=false;
+    for tri in tris {
+        for id in tri.corners {
+            let row=tints.at_or(t.slot(ids,id),[]);
+            for i in p.indices(3) {
+                let value=row.at_or(i,1f64);
+                colored=colored||value!=1f64;
+                out=out.push(value);
+            }
+        }
+    }
+    return if colored {out.freeze()} else {[]};
+}
+fn alternate(keys:List<Key>,i:u32)->List<f64> {
+    return uvList(keys.map(fn(q)=>Key{..q,uv:k.uvAt(q.extra,i)}));
+}
+fn geometry(a:u.Layout,tris:List<u.Triangle>,sheets:List<chan.Sheet>,tints:List<List<f64>>)->Geometry {
     let faces=t.faceIds(a.mesh.faces);
     let names=a.mesh.faces.map(fn(f)=>f.material);
     var materials:List<String>=[];
@@ -49,26 +72,38 @@ fn geometry(a:u.Layout,tris:List<u.Triangle>)->Geometry {
         if slot==length(materials) {materials=materials.concat([name]);}
         slots=slots.push(slot);
     }
-    let data=pack(a,tris);
+    let data=pack(a,tris,sheets);
     let vertices=data.keys.map(fn(q)=>q.vertex);
     let pos=mesh.flatten(vertices.map(fn(id)=>t.point(a.mesh.vertices,id)));
     let source=mesh.make(pos,data.indices,[],slots.freeze(),[]);
-    return Geometry{source:mesh.Mesh{..source,uvs:uvList(data.keys)},materials:materials,vertices:vertices,triangles:tris};
+    let layouts=sheets.map_indexed(fn(i)=>fn(q)=>scene.Layout{set:q.set,uvs:alternate(data.keys,i)});
+    return Geometry{layouts:layouts,cornerTints:tintStream(a,tris,tints),source:mesh.Mesh{..source,uvs:uvList(data.keys)},materials:materials,vertices:vertices,triangles:tris};
 }
 pub fn triangulate(a:u.Layout)->Result<Geometry,String> {
     let tris=u.triangles(a.mesh)?;
-    return Ok(geometry(a,tris));
+    return Ok(geometry(a,tris,[],[]));
 }
 pub fn toSceneMesh(a:u.Layout,id:String,object:String,part:Option<String>,materials:List<scene.Material>)->Result<Model,String> {
     let data=triangulate(a)?;
+    return build(a,id,object,part,materials,data,[]);
+}
+pub fn triangulateChannels(doc:chan.Document)->Result<Geometry,String> {
+    let tris=u.triangles(doc.base.mesh)?;
+    return Ok(geometry(doc.base,tris,doc.sheets,doc.tints));
+}
+pub fn sceneChannels(doc:chan.Document,id:String,object:String,part:Option<String>,materials:List<scene.Material>)->Result<Model,String> {
+    let data=triangulateChannels(doc)?;
+    return build(doc.base,id,object,part,materials,data,doc.bindings);
+}
+fn build(a:u.Layout,id:String,object:String,part:Option<String>,materials:List<scene.Material>,data:Geometry,bindings:List<chan.Binding>)->Result<Model,String> {
     let names=materials.map(fn(m)=>m.id);
     if length(names)>0&&(!t.unique(names)||!foldl(data.materials,true,fn(name)=>fn(ok)=>ok&&t.contains(names,name))) {
         return Err("Expected a definition for each retained material");
     }
     let ordered=data.materials.map(fn(name)=>materials.at_or(t.slot(names,name),scene.solid(name,16777215)));
-    let input=scene.Input{..scene.input(id,data.source,ordered),objectId:object,partId:part,faces:data.triangles.map(fn(q)=>q.face)};
+    let input=scene.Input{..scene.input(id,data.source,ordered),layouts:data.layouts,bindings:chan.streams(bindings),objectId:object,partId:part,faces:data.triangles.map(fn(q)=>q.face)};
     let result=scene.create(input)?;
-    return Ok(Model{layout:a,mesh:result,vertices:data.vertices,triangles:data.triangles});
+    return Ok(Model{cornerTints:data.cornerTints,layout:a,mesh:result,vertices:data.vertices,triangles:data.triangles});
 }
 pub fn sourceDocument(a:Model)->t.Mesh {return a.layout.mesh;}
 pub fn sourceVertex(a:Model,i:u32)->Option<String> {
@@ -176,4 +211,9 @@ pub fn pickModel(a:Model,f:Frame,x:u32,y:u32,domain:String)->Result<Pick,String>
     let i=y*f.width+x;
     let pixel=s.xy(f64_from_u32(x),f64_from_u32(y));
     return lookup(a,f,i).fold(fn(tri)=>hit(a,tri,f.weights.at_or(i,r.zero()),pixel,domain),fn(n)=>miss(a.layout,domain,pixel));
+}
+pub fn pickChannel(doc:chan.Document,a:Model,f:Frame,x:u32,y:u32,domain:String,set:u32)->Result<Pick,String> {
+    if a.layout.revision!=doc.revision {return Err("Mesh and UV channels are from different revisions");}
+    let selected=chan.inspect(doc,set)?;
+    return pickModel(Model{..a,layout:selected},f,x,y,domain);
 }

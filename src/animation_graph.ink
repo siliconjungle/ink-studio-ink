@@ -14,7 +14,7 @@ record Test {input:String,op:String,value:f64,}
 record Transition {id:String,from:String,to:String,on:Option<String>,gate:Option<f64>,duration:f64,smooth:Bool,enabled:Bool,conditions:List<Test>,}
 record Layer {id:String,entry:String,states:List<State>,transitions:List<Transition>,enabled:Bool,}
 record Slot {name:String,source:Option<motion.Source>,play:e.Playback,clock:m.Clip,}
-record Program {layer:Layer,exit:Slot,slots:List<Slot>,rules:List<m.Rule>,entry:u32,run:m.Run,}
+record Program {timed:Bool,layer:Layer,exit:Slot,slots:List<Slot>,rules:List<m.Rule>,entry:u32,run:m.Run,}
 record Event {layer:String,state:String,prior:String,transition:String,kind:u32,time:f64,hit:Option<e.Trigger>,}
 record Graph {layers:List<Program>,defaults:List<Input>,inputs:List<Input>,events:List<Event>,output:e.Player,}
 pub fn asset(s:motion.Source)->Asset {
@@ -97,7 +97,7 @@ fn compile(layer:Layer,assets:List<Asset>,inputs:List<Input>)->Result<Program,St
     }
     if error!="" {return Err(error);}
     let rules=transitions.map_indexed(fn(i)=>fn(t)=>rule(t,i+1,ids,names));
-    return Ok(Program{layer:layer,exit:exit,slots:slots.freeze(),rules:rules,entry:entry,run:m.initial(entry)});
+    return Ok(Program{timed:true,layer:layer,exit:exit,slots:slots.freeze(),rules:rules,entry:entry,run:m.initial(entry)});
 }
 fn start(a:Input)->Input {return if a.kind=="trigger" {Input{..a,value:0f64}} else {a};}
 fn entryEvent(p:Program)->Event {
@@ -127,6 +127,19 @@ pub fn create(assets:List<Asset>,layers:List<Layer>,inputs:List<Input>,routes:Li
     }
     if error!="" {return Err(error);}
     return Ok(reset(Graph{layers:programs.freeze(),inputs:[],defaults:inputs.map(fn(a)=>start(a)),events:[],output:e.reset(clock,bindings)}));
+}
+// Unlike an authored animationGraph, a machine without bindings, event
+// transitions or named clip events uses the original linear blend clock.
+fn needsClock(p:Program,names:List<String>)->Bool {
+    let triggers=foldl(p.layer.transitions,false,fn(t)=>fn(found)=>found||t.on!=None);
+    return foldl(p.layer.states,triggers,fn(s)=>fn(found)=>found||s.clip.fold(fn(id)=>find(names,id)!=0,fn(unit)=>false));
+}
+pub fn machine(assets:List<Asset>,layers:List<Layer>,inputs:List<Input>,bindings:Option<List<e.Route>>)->Result<Graph,String> {
+    let graph=create(assets,layers,inputs,bindings.fold(fn(v)=>v,fn(unit)=>[]))?;
+    let names=assets.filter(fn(a)=>length(a.events)>0).map(fn(a)=>a.source.clip.id);
+    let timed=foldl(graph.layers,bindings!=None,fn(p)=>fn(found)=>found||needsClock(p,names));
+    if timed {return Ok(graph);}
+    return Ok(Graph{..graph,layers:graph.layers.map(fn(p)=>Program{..p,timed:false})});
 }
 fn write(g:Graph,id:String,value:f64)->Graph {
     return Graph{..g,inputs:g.inputs.map(fn(a)=>if a.id==id {Input{..a,value:value}} else {a})};
@@ -160,7 +173,7 @@ fn bindRule(p:Program,inputs:List<Input>,r:m.Rule)->m.Rule {
 }
 fn step(p:Program,inputs:List<Input>,dt:f64,span:m.Span)->m.Step {
     let layer=m.Layer{clips:p.slots.map(fn(v)=>v.clock),rules:p.rules.map(fn(r)=>bindRule(p,inputs,r))};
-    return m.step(layer,p.run,true,p.layer.enabled,dt,span);
+    return m.step(layer,p.run,p.timed,p.layer.enabled,dt,span);
 }
 fn sorted(rows:List<Event>)->List<Event> {
     let blank=Event{layer:"",state:"",prior:"",transition:"",kind:0,time:0f64,hit:None};
@@ -200,48 +213,50 @@ fn finish(g:Graph,layers:List<Program>,rows:List<Event>,frame:e.Player)->Graph {
 
 record Sample {state:String,clip:String,time:f64,weight:f64,}
 record Status {id:String,state:String,elapsed:f64,transition:Option<String>,samples:List<Sample>,}
-fn sourceTime(slotValue:Slot,age:f64)->f64 {
+fn sourceTime(slotValue:Slot,age:f64,timed:Bool)->f64 {
+    let clock=slotValue.clock;
+    if !timed {return m.sample_time(age,clock.speed,clock.loop,clock.duration);}
     let lane=slotValue.play.lane;
     return e.sample(age,slotValue.play.duration,lane.span,lane.rate,lane.reverse,lane.repeat);
 }
-fn contribution(s:Slot,age:f64,w:f64)->List<Sample> {
-    return s.source.fold(fn(src)=>[Sample{state:s.name,clip:src.clip.id,time:sourceTime(s,age),weight:w}],fn(unit)=>[]);
+fn contribution(s:Slot,age:f64,w:f64,timed:Bool)->List<Sample> {
+    return s.source.fold(fn(src)=>[Sample{state:s.name,clip:src.clip.id,time:sourceTime(s,age,timed),weight:w}],fn(unit)=>[]);
 }
 fn status(p:Program)->Status {
     let fade=p.run.blend;
     let weights=m.weights(fade);
-    let a=contribution(p.slots.at_or(fade.source,p.exit),fade.elapsed,weights.at_or(0,0f64));
-    let b=contribution(p.slots.at_or(p.run.state,p.exit),p.run.elapsed,weights.at_or(1,1f64));
+    let a=contribution(p.slots.at_or(fade.source,p.exit),fade.elapsed,weights.at_or(0,0f64),p.timed);
+    let b=contribution(p.slots.at_or(p.run.state,p.exit),p.run.elapsed,weights.at_or(1,1f64),p.timed);
     let label:Option<String>=if fade.id==0 {None} else {Some(p.layer.transitions.at_or(fade.id-1,transition("","","")).id)};
     return Status{id:p.layer.id,state:current(p),elapsed:p.run.elapsed,transition:label,samples:a.concat(b)};
 }
 pub fn frame(g:Graph)->List<Status> {return g.layers.filter(fn(p)=>p.layer.enabled).map(fn(p)=>status(p));}
-fn sample(slotValue:Slot,age:f64)->Result<List<c.Value>,String> {
-    let time=sourceTime(slotValue,age);
-    return slotValue.source.fold(fn(s)=>motion.sample(s,time,true),fn(unit)=>Ok([]));
+fn sample(slotValue:Slot,age:f64,timed:Bool)->Result<List<c.Value>,String> {
+    let time=sourceTime(slotValue,age,timed);
+    return slotValue.source.fold(fn(s)=>motion.sample(s,time,timed),fn(unit)=>Ok([]));
 }
 fn addChannel(list:List<m.Contribution>,values:List<c.Value>,key:c.Value,w:f64)->List<m.Contribution> {
     let v=c.get(values,key.part,key.channel,[]);
     if length(v)==0 {return list;}
     return list.concat([m.Contribution{weight:w,values:v}]);
 }
-fn channel(base:List<c.Value>,left:List<c.Value>,right:List<c.Value>,v:c.Value,w:List<f64>)->c.Value {
+fn channel(base:List<c.Value>,left:List<c.Value>,right:List<c.Value>,v:c.Value,w:List<f64>,timed:Bool)->c.Value {
     let first=addChannel([],left,v,w.at_or(0,0f64));
     let parts=addChannel(first,right,v,w.at_or(1,1f64));
     let rest=if timing.multiplies(v.channel) {1f64} else {0f64};
     let prior=c.get(base,v.part,v.channel,v.v.map(fn(x)=>rest));
-    return c.Value{..v,v:m.combine(parts,prior,v.channel=="rot")};
+    return c.Value{..v,v:m.combine(parts,prior,timed&&v.channel=="rot")};
 }
 fn mix(base:List<c.Value>,p:Program)->Result<List<c.Value>,String> {
     if !p.layer.enabled {return Ok(base);}
     let fade=p.run.blend;
-    let left=sample(p.slots.at_or(fade.source,p.exit),fade.elapsed)?;
-    let right=sample(p.slots.at_or(p.run.state,p.exit),p.run.elapsed)?;
+    let left=sample(p.slots.at_or(fade.source,p.exit),fade.elapsed,p.timed)?;
+    let right=sample(p.slots.at_or(p.run.state,p.exit),p.run.elapsed,p.timed)?;
     let weights=m.weights(fade);
     var keys:List<c.Value>=left;
     for v in right {keys=c.put(keys,v);}
     var out:List<c.Value>=base;
-    for v in keys {out=c.put(out,channel(base,left,right,v,weights));}
+    for v in keys {out=c.put(out,channel(base,left,right,v,weights,p.timed));}
     return Ok(out);
 }
 pub fn pose(g:Graph)->Result<List<c.Value>,String> {

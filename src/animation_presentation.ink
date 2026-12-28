@@ -59,7 +59,7 @@ fn shake(c:Cue,age:f64,u:f64)->r.Point {
 }
 fn move(s:Camera,c:Cue,age:f64,u:f64)->Camera {
     if c.kind=="shake" {
-        let p=shake(c,age,u);
+        let p=shake(Cue{..c,seed:if c.seed==0f64 {1f64} else {c.seed}},age,u);
         return Camera{..s,x:s.x+p.x,y:s.y+p.y,rotation:s.rotation+p.z};
     }
     if c.kind=="sprite-flash" {return Camera{..s,sprite:r.max(s.sprite,c.amount*(1f64-r.smooth(u)))};}
@@ -158,4 +158,39 @@ pub fn impulse(a:f64,b:f64,mode:String)->f64 {
 record Oscillator {frequency:f64,phase:f64,}
 pub fn offset(channels:List<Oscillator>,clock:f64,rate:f64,value:f64)->List<f64> {
     return channels.map(fn(c)=>noise(clock,rate,c.frequency,c.phase,value));
+}
+
+record Authored {id:String,enabled:Bool,profile:String,cue:Cue,color:r.Point,}
+record State {time:f64,animTime:f64,camera:Camera,overlays:List<Layer>,}
+record World {kick:Option<r.Point>,zoom:Option<f64>,bars:Option<f64>,grade:Option<List<f32>>,}
+record Options {unit:f64,right:r.Point,hold:List<u32>,}
+pub fn defaults()->Options {return Options{unit:0.02f64,right:r.point(1f64,0f64,0f64),hold:[0]};}
+fn authored(name:String,time:f64,i:u32,s:Spec)->Authored {
+    let profile=if name=="contact-impact" {"contact"} else {if name=="lightning" {"lightning"} else {""}};
+    let id=string_concat(name,["-0","-1","-2","-3"].at_or(i,""));
+    let cue=Cue{kind:s.kind,time:time,duration:s.duration,amount:s.amount,hold:false,easing:"out-cubic",lightning:profile=="lightning",
+        seed:1f64,frequency:28f64,damping:4f64,x:1f64,y:1f64,rotation:1.5f64};
+    return Authored{id:id,enabled:true,profile:profile,cue:cue,color:r.point(255f64,227f64,173f64)};
+}
+pub fn presetAt(name:String,time:f64)->List<Authored> {
+    return preset(name).map_indexed(fn(i)=>fn(s)=>authored(name,time,i,s));
+}
+pub fn intervals(cues:List<Authored>)->List<Interval> {
+    let changes=cues.filter(fn(v)=>v.enabled&&(v.cue.kind=="slow"||v.cue.kind=="freeze"));
+    return changes.map(fn(v)=>Interval{start:v.cue.time,end:v.cue.time+v.cue.duration,rate:if v.cue.kind=="freeze" {0f64} else {v.cue.amount}});
+}
+pub fn state(cues:List<Authored>,time:f64,clock:Timeline)->State {
+    let active=cues.filter(fn(v)=>v.enabled);
+    let view=present(active.map(fn(v)=>v.cue),time);
+    let colors=active.map(fn(v)=>v.color);
+    let layers=view.overlays.map(fn(v)=>Layer{color:colors.at_or(v.index,r.zero()),blend:v.blend,opacity:v.opacity});
+    return State{time:time,animTime:elapsed(clock,time),camera:view.camera,overlays:layers};
+}
+pub fn show(s:State,colors:List<u32>,options:Options)->World {
+    let cam=s.camera;
+    let moved=cam.x!=0f64||cam.y!=0f64;
+    let held=colors.map_indexed(fn(i)=>fn(v)=>foldl(options.hold,false,fn(id)=>fn(hit)=>hit||id==i));
+    let grade:Option<List<f32>>=if length(colors)==0||length(s.overlays)==0 {None} else {Some(palette(colors,held,s.overlays).map(fn(v)=>f32_from_f64(v)))};
+    return World{kick:if moved {Some(kick(options.right,cam.x,cam.y,options.unit))} else {None},
+        zoom:if cam.scale==1f64 {None} else {Some(cam.scale)},bars:if cam.letterbox>0f64 {Some(cam.letterbox)} else {None},grade:grade};
 }

@@ -158,14 +158,9 @@ fn resolve(shelf:List<Asset>,key:Landmark)->Frame {
         foldl(asset.values,true,fn(v)=>fn(b)=>b&&acceptable(v));
     return Frame{key:Landmark{..key,name:Some(label)},label:if ok {label} else {""},values:asset.values};
 }
-fn channelValue(frame:Frame,v:clip.Value)->Value {
-    let row=clip.get(frame.values,v.part,v.channel,[]);
-    let kind:u32=if length(row)==0 {0} else {if length(row)==1 {1} else {2}};
-    return Value{kind:kind,values:row};
-}
 fn compileTrack(frames:List<Frame>,segments:List<Segment>,v:clip.Value)->clip.Track {
     let fallback=Frame{key:storyPose(0f64,""),label:"",values:[]};
-    let raw=frames.map(fn(f)=>channelValue(f,v));
+    let raw=frames.map(fn(f)=>valueOf(f.values,v));
     let blank=Value{kind:0,values:[]};
     var values:Buffer<Value>=Buffer.empty();
     var ok:Bool=true;
@@ -214,4 +209,80 @@ pub fn heldClip(c:clip.Clip)->Hold {
 }
 pub fn sample(h:Hold,time:f64,out:List<clip.Value>)->List<clip.Value> {
     return clip.sampleInto(h.source,held(h.stops,time),out,true,false);
+}
+
+// The same saved assets feed story landmarks and interactive pose edits.
+record Pair {left:u32,right:u32,}
+record Shelf {assets:List<Asset>,pairs:List<Pair>,}
+fn contains(ids:List<u32>,id:u32)->Bool {return foldl(ids,false,fn(v)=>fn(b)=>b||id==v);}
+fn validPose(values:List<clip.Value>)->Bool {
+    return foldl(values,true,fn(v)=>fn(ok)=>ok&&acceptable(v));
+}
+fn validAsset(v:Asset)->Bool {return events.identifier(v.id)&&events.nonblank(v.name)&&validPose(v.values);}
+pub fn shelf(assets:List<Asset>,pairs:List<Pair>)->Result<Shelf,String> {
+    var ids:List<u32>=[];
+    var ok:Bool=true;
+    for p in pairs {
+        ok=ok&&p.left!=p.right&&!contains(ids,p.left)&&!contains(ids,p.right);
+        ids=ids.concat([p.left,p.right]);
+    }
+    for v in assets {ok=ok&&validAsset(v)&&length(assets.filter(fn(a)=>a.id==v.id))==1;}
+    if !ok {return Err("Invalid saved pose or mirror pair");}
+    return Ok(Shelf{assets:assets,pairs:pairs});
+}
+pub fn get(s:Shelf,id:String)->Result<Asset,String> {
+    let found=s.assets.filter(fn(v)=>v.id==id);
+    if length(found)==0 {return Err("Unknown saved pose");}
+    return Ok(found.at_or(0,Asset{id:"",name:"",values:[]}));
+}
+pub fn save(s:Shelf,v:Asset)->Result<Shelf,String> {
+    if !validAsset(v) {return Err("Invalid saved pose");}
+    let present=foldl(s.assets,false,fn(a)=>fn(b)=>b||a.id==v.id);
+    let rows=if present {s.assets.map(fn(a)=>if a.id==v.id {v} else {a})} else {s.assets.concat([v])};
+    return Ok(Shelf{..s,assets:rows});
+}
+pub fn remove(s:Shelf,id:String)->Shelf {return Shelf{..s,assets:s.assets.filter(fn(v)=>v.id!=id)};}
+fn opposite(pairs:List<Pair>,id:u32)->u32 {
+    var result:u32=id;
+    for p in pairs {
+        if p.left==id {result=p.right;}
+        if p.right==id {result=p.left;}
+    }
+    return result;
+}
+fn reflected(pairs:List<Pair>,v:clip.Value)->clip.Value {
+    return clip.Value{..v,part:opposite(pairs,v.part),v:mirror(v.channel,v.v)};
+}
+fn valueOf(rows:List<clip.Value>,v:clip.Value)->Value {
+    let data=clip.get(rows,v.part,v.channel,[]);
+    return Value{kind:if length(data)==0 {0} else {if length(data)==1 {1} else {2}},values:data};
+}
+fn interpolate(base:List<clip.Value>,target:List<clip.Value>,weight:f64)->Result<List<clip.Value>,String> {
+    if weight==1f64 {return Ok(target);}
+    var keys:List<clip.Value>=base;
+    for v in target {keys=clip.put(keys,v);}
+    var out:Buffer<clip.Value>=Buffer.empty();
+    var ok:Bool=true;
+    for v in keys {
+        let blended=between(v.channel,valueOf(base,v),valueOf(target,v),weight);
+        ok=ok&&blended.valid;
+        out=out.push(clip.Value{..v,v:blended.values});
+    }
+    if !ok {return Err("Inconsistent pose channels");}
+    return Ok(out.freeze());
+}
+fn scoped(base:List<clip.Value>,target:List<clip.Value>,ids:List<u32>,weight:f64)->Result<List<clip.Value>,String> {
+    let all=base.concat(target).map(fn(v)=>v.part);
+    if length(ids)==0||!foldl(ids,true,fn(id)=>fn(ok)=>ok&&contains(all,id)) {return Err("Unknown pose part");}
+    if weight==0f64 {return Ok(base);}
+    let prior=base.filter(fn(v)=>contains(ids,v.part));
+    let selected=target.filter(fn(v)=>contains(ids,v.part));
+    let values=interpolate(prior,selected,weight)?;
+    return Ok(base.filter(fn(v)=>!contains(ids,v.part)).concat(values));
+}
+pub fn apply(s:Shelf,id:String,base:List<clip.Value>,parts:Option<List<u32>>,weight:f64,flip:Bool)->Result<List<clip.Value>,String> {
+    if !validPose(base)||!is_finite(weight)||weight<0f64||weight>1f64 {return Err("Invalid pose or influence");}
+    let v=get(s,id)?;
+    let target=if flip {v.values.map(fn(row)=>reflected(s.pairs,row))} else {v.values};
+    return parts.fold(fn(ids)=>scoped(base,target,ids,weight),fn(unit)=>if weight==0f64 {Ok(base)} else {interpolate(base,target,weight)});
 }

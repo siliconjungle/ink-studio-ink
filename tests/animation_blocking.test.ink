@@ -32,3 +32,14 @@ fn test_reject()->Bool {
         b.create(shelf(),[b.breakdown(0f64,0.5f64),a],None,30f64)==Err("Duplicate time or unbounded breakdown")&&
         b.create(shelf(),[a],Some(0.5f64),30f64)==Err("Invalid pose, landmark or duration");
 }
+fn poseShelf()->Result<Bool,String> {
+    let s=b.shelf([],[b.Pair{left:1,right:0}])?;
+    let rows=[channel("pos",[2f64,3f64,4f64]),channel("rot",[1f64,10f64,30f64]),channel("twist",[4f64])];
+    let saved=b.save(s,b.Asset{id:"reach",name:"Reach",values:rows})?;
+    let base=[c.Value{part:1,channel:"rot",v:[1f64,-20f64,0f64]},c.Value{part:2,channel:"show",v:[1f64]}];
+    let pose=b.apply(saved,"reach",base,Some([1]),0.5f64,true)?;
+    return Ok(c.get(pose,1,"pos",[])==[-1f64,1.5f64,2f64]&&c.get(pose,1,"rot",[])==[1f64,-15f64,-15f64]&&
+        c.get(pose,1,"twist",[])==[-2f64]&&c.get(pose,2,"show",[])==[1f64]&&b.remove(saved,"reach")==s&&
+        b.apply(saved,"reach",base,Some([0]),0f64,true)==Err("Unknown pose part"));
+}
+fn test_pose_shelf()->Bool {return poseShelf()==Ok(true);}

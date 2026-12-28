@@ -1,10 +1,10 @@
 # Typed geometry. Callback scheduling, metadata assembly and field queries
 # are partial where the public functions implement individual stages.
-KIT.procedural.geometry.builder partial geometry_mesh.face,geometry_mesh.quad,geometry_mesh.grouping,geometry_mesh.append,geometry_mesh.bounds -
-KIT.procedural.geometry.toKitMesh partial geometry_mesh.weld -
+KIT.procedural.geometry.builder implemented geometry_builder.builder,geometry_builder.triangle,geometry_builder.quad,geometry_builder.append,geometry_builder.finish geometry_builder.test_mirror,geometry_builder.test_concave_extrusion
+KIT.procedural.geometry.toKitMesh implemented geometry_builder.toKitMesh,geometry_mesh.weld,scene_mesh.make geometry_builder.test_kit_mesh,geometry_builder.test_concave_extrusion
 KIT.procedural.geometry.closestTrianglePoint implemented geometry_mesh.closest -
-KIT.procedural.geometry.samplePatch partial geometry_patch.cell,geometry_patch.probes,geometry_patch.decide,geometry_patch.jitter -
-KIT.procedural.geometry.triangulate2D implemented geometry_profile.triangulate -
+KIT.procedural.geometry.samplePatch implemented geometry_patch.patch,geometry_patch.samplePatch,geometry_patch.decide,geometry_patch.jitter geometry_patch.test_curve,geometry_patch.test_jitter,geometry_patch.test_budgets
+KIT.procedural.geometry.triangulate2D implemented geometry_profile.triangulate,geometry_builder.extrude geometry_builder.test_concave_extrusion
 # Clipping accepts 1–32 planes and indexed face materials. The original also
 # accepts an empty plane list and retains arbitrary group and cap metadata.
 KIT.procedural.geometry.clipConvex partial scene_mesh.clip scene_mesh.test_section_with_and_without_cap,scene_graph.test_forward_ports_and_shared_measurement
@@ -122,13 +122,13 @@ KIT.procedural.spatial.overlap implemented geometry_spatial.overlap -
 KIT.procedural.spatial.contains partial geometry_spatial.contains -
 KIT.procedural.spatial.expand implemented geometry_spatial.expand -
 KIT.procedural.spatial.rayBox implemented geometry_spatial.rayBox -
-KIT.procedural.transforms.local implemented geometry_spatial.local -
-KIT.procedural.transforms.combine implemented geometry_spatial.combine -
-KIT.procedural.transforms.point implemented geometry_spatial.point -
-KIT.procedural.transforms.normal implemented geometry_spatial.normal -
-KIT.procedural.transforms.inversePoint implemented geometry_spatial.inversePoint -
-KIT.procedural.transforms.bounds implemented geometry_spatial.bounds -
-KIT.procedural.transforms.distanceScale implemented geometry_spatial.distanceScale -
+KIT.procedural.transforms.local implemented geometry_spatial.local,geometry_builder.local geometry_builder.test_transforms
+KIT.procedural.transforms.combine implemented geometry_spatial.combine geometry_builder.test_transforms
+KIT.procedural.transforms.point implemented geometry_spatial.point geometry_builder.test_transforms
+KIT.procedural.transforms.normal implemented geometry_spatial.normal geometry_builder.test_transforms
+KIT.procedural.transforms.inversePoint implemented geometry_spatial.inversePoint geometry_builder.test_transforms
+KIT.procedural.transforms.bounds implemented geometry_spatial.bounds geometry_builder.test_transforms
+KIT.procedural.transforms.distanceScale implemented geometry_spatial.distanceScale geometry_builder.test_transforms
 KIT.procedural.surface.plane partial geometry_surface.plane,geometry_surface.planeBounds,geometry_surface.planeFrame,geometry_surface.planeProject,geometry_surface.planeClosest,geometry_surface.planeRay -
 KIT.procedural.surface.cylinder partial geometry_surface.cylinder,geometry_surface.cylinderBounds,geometry_surface.cylinderFrame,geometry_surface.cylinderProject,geometry_surface.cylinderClosest,geometry_surface.cylinderRay -
 KIT.procedural.surface.transform partial geometry_surface.projectFrame,geometry_surface.cylinderClosest -

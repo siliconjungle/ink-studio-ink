@@ -250,10 +250,14 @@ pub fn driver(d:Driver,base:List<Value>)->f64 {
     if !is_finite(v) {return 0f64;}
     return pose.driver(v,d.absolute,d.from,d.to,d.linear);
 }
-fn applyLayer(a:Layer,base:List<Value>,values:List<Value>,t:f64,dur:f64)->List<Value> {
+pub fn influence(a:Layer,t:f64,dur:f64)->f64 {
+    if !a.enabled {return 0f64;}
     let strength=timing.keys(a.weight,t,[1f64]).at_or(0,1f64);
     let stop=a.stop.fold(fn(v)=>v,fn(unit)=>dur);
-    let w=pose.influence(a.start,stop,dur,a.fade,t,strength)*a.driver.fold(fn(d)=>driver(d,base),fn(unit)=>1f64);
+    return pose.influence(a.start,stop,dur,a.fade,t,strength);
+}
+fn applyLayer(a:Layer,base:List<Value>,values:List<Value>,t:f64,dur:f64)->List<Value> {
+    let w=influence(a,t,dur)*a.driver.fold(fn(d)=>driver(d,base),fn(unit)=>1f64);
     if w==0f64 || is_nan(w) {return values;}
     let more=a.source.fold(fn(s)=>sourcePose(s,t,a.start),fn(unit)=>a.values);
     return add(values,more,w);
@@ -276,3 +280,9 @@ pub fn blendInto(a:List<Value>,b:List<Value>,w:f64,out:List<Value>)->List<Value>
     let kept=out.filter(fn(v)=>foldl(rows,true,fn(row)=>fn(ok)=>ok&&row.part!=v.part));
     return kept.concat(rows);
 }
+
+record Shot {source:Clip,cues:List<presentation.Authored>,}
+pub fn shot(c:Clip,cues:List<presentation.Authored>)->Shot {
+    return Shot{source:retime(c,c.timeline.items.concat(presentation.intervals(cues))),cues:cues};
+}
+pub fn present(s:Shot,time:f64)->presentation.State {return presentation.state(s.cues,time,s.source.timeline);}

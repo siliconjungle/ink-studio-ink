@@ -35,11 +35,64 @@ fn combine(before:j.Json,patch:j.Json)->j.Json {
         fn(i)=>fn(w)=>step(w));
     return done.current.value;
 }
+// Object.entries also enumerates dense array slots and string positions.
+// Nested arrays still replace their field, as in the ordinary object path.
+fn indexed(items:List<j.Json>)->List<j.Member> {
+    return items.map_indexed(fn(i)=>fn(v)=>d.member(d.token(f64_from_u32(i)),v));
+}
+fn entries(value:j.Json)->Result<List<j.Member>,String> {
+    if value==j.null() {return Err("Cannot convert undefined or null to object");}
+    if d.object(value) {return Ok(d.fields(value));}
+    let text=j.as_text(value).fold(fn(v)=>v,fn(e)=>"");
+    if text=="" {return Ok(indexed(j.elements(value).fold(fn(v)=>v,fn(e)=>[])));}
+    var chars:List<j.Json>=[];
+    var start:u32=0;
+    var invalid:Bool=false;
+    for unused in buffer_fill(string_byte_len(text),false).freeze() {
+        if start<string_byte_len(text) {
+            let c=r.byteAt(text,start);
+            let width:u32=if c<128 {1} else {if c<224 {2} else {if c<240 {3} else {4}}};
+            if width==4 {invalid=true;}
+            chars=chars.concat([j.text(string_slice(text,start,start+width).fold(fn(s)=>s,fn(e)=>""))]);
+            start=start+width;
+        }
+    }
+    if invalid {return Err("Cannot represent lone UTF-16 surrogate entries");}
+    return Ok(indexed(chars));
+}
+fn arrayMerge(items:List<j.Json>,fields:List<j.Member>)->Result<j.Json,String> {
+    let merged=combine(j.object(indexed(items)),j.object(fields));
+    var values:List<j.Json>=items;
+    var issue:String="";
+    for pair in fields {
+        let n=f64_from_decimal(pair.key).fold(fn(v)=>v,fn(e)=>-1f64);
+        if n>=0f64 && n<4294967295f64 && floor(n)==n && d.token(n)==pair.key {
+            let slot=u32_from_f64(n).fold(fn(v)=>v,fn(e)=>0);
+            let count=length(values);
+            let next=d.get(merged,pair.key);
+            if slot>count {issue="Sparse array patches need explicit null entries";}
+            else {values=values.take(slot).concat([next]).concat(values.drop(slot+1));}
+        } else {issue="Array patches need dense index keys";}
+    }
+    if issue!="" {return Err(issue);}
+    return Ok(j.array(values));
+}
 pub fn merge(before:j.Json,patch:j.Json)->Result<j.Json,String> {
     let base=safe.clone(before)?;
-    let fields=safe.clone(patch)?;
-    return Ok(combine(base,fields));
+    let value=safe.clone(patch)?;
+    if d.object(base) && d.object(value) {return Ok(combine(base,value));}
+    let fields=entries(value)?;
+    if length(fields)==0 {return Ok(base);}
+    if base==j.null() {return Err(string_concat("Cannot set properties of null (setting '",string_concat(fields.at_or(0,d.member("",j.null())).key,"')")));}
+    if d.object(base) {
+        let merged=combine(base,j.object(fields));
+        let names=fields.map(fn(row)=>row.key);
+        let changed=fields.map(fn(row)=>d.member(row.key,d.get(merged,row.key)));
+        return Ok(j.object(changed.concat(d.fields(base).filter(fn(row)=>!hasName(names,row.key)))));
+    }
+    return j.elements(base).fold(fn(items)=>arrayMerge(items,fields),fn(e)=>Ok(base));
 }
+fn hasName(keys:List<String>,key:String)->Bool {return length(keys.filter(fn(v)=>v==key))>0;}
 fn without(row:j.Json,key:String)->j.Json {return j.object(d.fields(row).filter(fn(pair)=>pair.key!=key));}
 fn fail(s:d.Editor,reason:String)->d.Editor {return d.Editor{..s,error:reason};}
 fn write(s:d.Editor,label:String,metadata:List<j.Member>,upserts:List<j.Member>)->d.Editor {

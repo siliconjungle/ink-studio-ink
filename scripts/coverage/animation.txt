@@ -79,42 +79,41 @@ KIT.anim.blink implemented animation_character.blink -
 KIT.anim.blinkPulse implemented animation_character.pulse -
 KIT.anim.camera implemented animation_shake.create,animation_shake.impulse,animation_shake.advance,animation_shake.seek,animation_shake.emit,animation_shake.sample,animation_shake.bind animation_camera.test_seek,animation_camera.test_effects
 KIT.anim.clip partial animation_clip.clip,animation_clip.sampleAt,animation_clip.play,animation_clip.playback,animation_clip.eventsBetween,animation_motion_layers.sample animation_clip.test_action_and_blend,animation_clip.test_cues,animation_clip.test_follow_retiming_and_events,animation_clip.test_legacy_event_order,animation_motion_layers.test_fitted_program_and_rotation
-KIT.anim.copy partial animation_pose.copy -
-KIT.anim.driver partial animation_pose.driver,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
-KIT.anim.dynamic partial animation_timing.timed,animation_timing.wave,animation_timing.channel -
+KIT.anim.copy implemented animation_controls.copy animation_controls.test_joint_copy
+KIT.anim.driver implemented animation_clip.driver,animation_pose.driver animation_character.test_driver,animation_clip.test_drivers_read_same_snapshot
+KIT.anim.dynamic implemented animation_controls.dynamic animation_controls.test_dynamics
 KIT.anim.ease implemented animation_timing.ease animation_tracks.test_missing_track_singleton_and_outgoing_curve
 KIT.anim.expr partial animation_expression.op,animation_expression.variable,animation_expression.constant,animation_expression.run animation_expression.test_numeric_graph,animation_expression.test_lazy
-KIT.anim.face partial animation_character.defaults,animation_character.face -
-KIT.anim.faceControl partial animation_character.hold -
+KIT.anim.face implemented animation_character.actor,animation_character.set,animation_character.trigger,animation_character.step animation_character.test_face
+KIT.anim.faceControl implemented animation_character.faceControl,animation_character.lockFace,animation_character.hold animation_character.test_face_control
 KIT.anim.faceDefaults implemented animation_character.defaults -
-# Fields have no enabled switch. Both force and response require prefiltered inputs.
-KIT.anim.force partial animation_character.force -
+KIT.anim.force implemented animation_character.field,animation_character.force animation_character.test_pulse
 KIT.anim.get implemented animation_clip.get animation_clip.test_action_and_blend
-KIT.anim.influence partial animation_pose.influence,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
-KIT.anim.joystick partial animation_pose.control,animation_clip.sampleAt,animation_clip.add -
+KIT.anim.influence implemented animation_clip.influence,animation_pose.influence animation_character.test_driver,animation_clip.test_drivers_read_same_snapshot
+KIT.anim.joystick implemented animation_controls.joystick animation_controls.test_joint_copy
 KIT.anim.keys implemented animation_timing.keys animation_tracks.test_vector_boundary_cut_and_no_implicit_loop,animation_tracks.test_missing_track_singleton_and_outgoing_curve
 KIT.anim.layers partial animation_pose.pass,animation_clip.layers animation_clip.test_drivers_read_same_snapshot
-KIT.anim.machine partial animation_machine.initial,animation_machine.step,animation_machine.sample_time,animation_machine.weights,animation_machine.combine -
+# Legacy and event clocks share typed graph validation. Unstructured legacy inputs remain unsupported.
+KIT.anim.machine partial animation_graph.machine,animation_graph.advance,animation_graph.frame,animation_graph.pose,animation_machine.step animation_graph.test_machine_clock
 KIT.anim.multiplies implemented animation_timing.multiplies animation_clip.test_follow_retiming_and_events
-KIT.anim.param partial animation_timing.keys -
-KIT.anim.path partial animation_timing.cardinal,animation_timing.distance,animation_timing.wrap,animation_timing.sample -
-KIT.anim.poseAt partial animation_timing.pose -
-KIT.anim.present partial animation_presentation.present,animation_presentation.elapsed -
-KIT.anim.preset partial animation_presentation.preset -
+KIT.anim.param implemented animation_controls.param animation_controls.test_dynamics
+KIT.anim.path implemented animation_controls.path,animation_controls.at animation_controls.test_path
+KIT.anim.poseAt implemented animation_controls.poseAt animation_controls.test_dynamics
+KIT.anim.present implemented animation_clip.shot,animation_clip.present,animation_presentation.state,animation_presentation.present animation_presentation.test_preset,animation_presentation.test_show
+KIT.anim.preset implemented animation_presentation.presetAt,animation_presentation.preset animation_presentation.test_preset
 KIT.anim.put implemented animation_clip.put -
-KIT.anim.response partial animation_character.response -
+KIT.anim.response implemented animation_character.response animation_character.test_pulse
 KIT.anim.route partial animation_route.grid,animation_route.axes,animation_route.bank,animation_route.vehicle,animation_route.clock,animation_route.site,animation_route.hits -
 # The expression evaluator supports numbers and booleans. Studio also returns other literal values.
 KIT.anim.run partial animation_expression.run animation_expression.test_numeric_graph,animation_expression.test_invalid_graph,animation_expression.test_lazy
 KIT.anim.shortAngle implemented animation_raised.short_angle -
-KIT.anim.show partial animation_presentation.kick,animation_presentation.palette,animation_presentation.grade -
-KIT.anim.solo partial animation_pose.solo -
-KIT.anim.soloPose partial animation_pose.solo,animation_pose.visibility -
+KIT.anim.show implemented animation_presentation.show,animation_presentation.palette animation_presentation.test_show
+KIT.anim.solo implemented animation_controls.solo animation_controls.test_swaps
+KIT.anim.soloPose implemented animation_controls.soloPose animation_controls.test_swaps
 KIT.anim.spring implemented animation_timing.spring animation_tracks.test_farmer_lag_and_sway_use_closed_form_anim_spring
 KIT.anim.steer implemented animation_character.steer -
 KIT.anim.support implemented animation_character.support -
-# An explicit zero rate uses 5.5 in Studio. Ink passes zero into the oscillator.
-KIT.anim.talk partial animation_character.talk -
+KIT.anim.talk implemented animation_character.talk animation_character.test_talk
 KIT.anim.track implemented animation_character.track -
 KIT.anim.wallTime implemented animation_presentation.wall -
 KIT.anim.wave implemented animation_timing.wave -
@@ -150,7 +149,7 @@ KIT.anim.motionLayers.mix implemented animation_motion_layers.mix,animation_moti
 KIT.anim.motionReview.create partial animation_review.schedule,animation_review.inspect,animation_review.focus,animation_review.position_fix,animation_review.loop_fix -
 KIT.anim.poseBlocking.create implemented animation_blocking.create,animation_blocking.plan,animation_blocking.track,animation_blocking.between animation_blocking.test_story,animation_blocking.test_reject
 KIT.anim.poseBlocking.heldClip implemented animation_blocking.heldClip,animation_blocking.sample animation_blocking.test_held_source_time
-KIT.anim.poseShelf.create partial animation_blocking.valid,animation_blocking.mirror,animation_blocking.between -
+KIT.anim.poseShelf.create implemented animation_blocking.shelf,animation_blocking.save,animation_blocking.get,animation_blocking.apply,animation_blocking.remove animation_blocking.test_pose_shelf
 # Baking omits the editable definition and name/ID overrides. Reports expose only typed plan data.
 KIT.anim.retarget.create partial animation_retarget_profile.profile,animation_retarget_profile.readRig,animation_retarget_clip.create,animation_retarget_clip.sample,animation_retarget_clip.landmarks,animation_retarget_clip.bake animation_retarget_clip.test_scaled,animation_retarget_clip.test_in_place,animation_retarget_clip.test_unscaled,animation_retarget_clip.test_puppet_landmarks,animation_retarget_clip.test_baked_continuity,animation_retarget_clip.test_baked_puppet_skin,animation_retarget_clip.test_report_and_invalid_inputs
 KIT.anim.sequence.create partial animation_sequence.map_times,animation_sequence.alignment,animation_sequence.handoff,animation_sequence.playback,animation_sequence.events,animation_sequence.choice -

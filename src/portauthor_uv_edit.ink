@@ -66,7 +66,7 @@ fn move(a:u.Layout,pick:u.Selection,o:Transform)->Result<s.Draft,String> {
     var changes:Buffer<s.Change>=Buffer.empty();
     for chart in a.islands {
         if t.contains(pick.ids,chart.id) {
-            let pivot=o.pivot.fold(fn(q)=>q,fn(n)=>s.middle(chart.bounds));
+            let pivot=o.pivot.fold(fn(q)=>q,fn(n)=>a.pivot.fold(fn(v)=>v,fn(z)=>s.middle(chart.bounds)));
             for c in a.corners {
                 if t.contains(chart.faces,c.face) {
                     let offset=s.sub(k.uvAt(values,t.slot(ids,c.weld)),pivot);
@@ -191,7 +191,7 @@ pub fn plan(a:u.Layout,revision:String,ops:List<Operation>)->Result<Plan,String>
             if ok {
                 let next=u.inspect(row.document,[]);
                 error=next.fold(fn(x)=>"",fn(e)=>e);
-                state=next.fold(fn(x)=>x,fn(e)=>state);
+                state=next.fold(fn(x)=>u.Layout{..x,set:a.set,pivot:a.pivot,bindings:a.bindings},fn(e)=>state);
                 ok=error=="";
             }
         }

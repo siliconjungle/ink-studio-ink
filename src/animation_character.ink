@@ -1,4 +1,5 @@
 module StudioAnimationCharacter;
+import "animation_events.ink" as eventsByTime;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
 import "js_math.ink" as js;
@@ -77,9 +78,10 @@ pub fn talk(time:f64,spans:List<Pair>,rate:f64)->f64 {
     for span in spans {
         if !found&&time>=span.x&&time<=span.y {
             let age=time-span.x;
+            let speed=if rate==0f64 {5.5f64} else {rate};
             let edge=r.min(r.smooth(age/0.06f64),r.smooth((span.y-time)/0.08f64));
-            let beat=0.5f64+0.5f64*js.sin(age*rate*r.pi()*2f64-r.pi()/2f64);
-            let difference=0.65f64+0.35f64*js.sin(age*rate*2.31f64+1.7f64);
+            let beat=0.5f64+0.5f64*js.sin(age*speed*r.pi()*2f64-r.pi()/2f64);
+            let difference=0.65f64+0.35f64*js.sin(age*speed*2.31f64+1.7f64);
             found=true;
             value=edge*beat*difference;
         }
@@ -87,13 +89,13 @@ pub fn talk(time:f64,spans:List<Pair>,rate:f64)->f64 {
     return value;
 }
 
-record Field {start:f64,duration:f64,pulse:Bool,center:List<f64>,velocity:List<f64>,direction:List<f64>,
+record Field {enabled:Bool,start:f64,duration:f64,pulse:Bool,center:List<f64>,velocity:List<f64>,direction:List<f64>,
     radius:f64,strength:f64,radial:Bool,frequency:f64,speed:f64,decay:f64,}
 fn gain(f:Field,age:f64,distance:f64)->f64 {
     let q=1f64-distance/f.radius;
     let value=q*q*f.strength;
     if f.pulse {
-        let elapsed=age-distance/f.speed;
+        let elapsed=age-distance/(if f.speed==0f64 {200f64} else {f.speed});
         return if elapsed<0f64 {0f64} else {value*js.exp(-elapsed*f.decay)};
     }
     let wave=age*f.frequency*r.pi()*2f64-distance/r.max(1f64,f.radius)*2f64;
@@ -107,7 +109,7 @@ pub fn force(fields:List<Field>,p:List<f64>,time:f64)->List<f64> {
     var out:List<f64>=p.map(fn(x)=>0f64);
     for f in fields {
         let age=time-f.start;
-        if age>=0f64&&age<=f.duration {
+        if f.enabled&&age>=0f64&&age<=f.duration {
             let d=p.map_indexed(fn(i)=>fn(v)=>v-(f.center.at_or(i,0f64)+f.velocity.at_or(i,0f64)*age));
             let distance=js.hypot_all(d);
             if distance<f.radius {
@@ -209,4 +211,66 @@ pub fn support(contacts:List<Pair>,o:Ground,prior:Support,first:Bool,dt:f64)->Su
     if first {return Support{offset:offset,angle:angle};}
     let k=1f64-js.exp(-o.response*dt);
     return Support{offset:r.mix(prior.offset,offset,k),angle:r.mix(prior.angle,angle,k)};
+}
+
+record Expression {id:String,value:Mood,}
+record Actor {definition:Definition,expressions:List<Expression>,mood:Mood,time:f64,forced:f64,current:Face,}
+pub fn expressions(v:Moods)->List<Expression> {
+    return [Expression{id:"neutral",value:v.neutral},Expression{id:"focused",value:v.focused},Expression{id:"surprised",value:v.surprised},
+        Expression{id:"sleepy",value:v.sleepy},Expression{id:"worried",value:v.worried},Expression{id:"happy",value:v.happy}];
+}
+fn moodOf(list:List<Expression>,id:String)->Result<Mood,String> {
+    let found=list.filter(fn(v)=>v.id==id);
+    if length(found)!=1 {return Err("Unknown or duplicate facial expression");}
+    return Ok(found.at_or(0,Expression{id:"",value:Mood{open:1f64,tilt:0f64}}).value);
+}
+pub fn actor(d:Definition,library:List<Expression>)->Result<Actor,String> {
+    let list=if length(library)==0 {expressions(d.expressions)} else {library};
+    let mood=moodOf(list,d.expression)?;
+    let current=Face{expressionOpen:mood.open,open:mood.open,tilt:mood.tilt,gaze:[0f64,0f64],blink:0f64};
+    return Ok(Actor{definition:d,expressions:list,mood:mood,time:0f64,forced:-js.infinity(),current:current});
+}
+pub fn set(a:Actor,id:String)->Result<Actor,String> {
+    let mood=moodOf(a.expressions,id)?;
+    return Ok(Actor{..a,mood:mood,definition:Definition{..a.definition,expression:id}});
+}
+pub fn trigger(a:Actor)->Actor {return Actor{..a,forced:a.time};}
+pub fn step(a:Actor,dt:f64,pointer:List<f64>)->Actor {
+    let d=a.definition;
+    let b=if d.automatic {d.blink} else {Blink{..d.blink,at:[]}};
+    let eye=Eye{open:a.current.expressionOpen,tilt:a.current.tilt,gaze:a.current.gaze};
+    let next=face(eye,a.mood,a.time+dt,dt,a.forced,d.response,d.gaze,pointer,b);
+    return Actor{..a,time:a.time+dt,current:next};
+}
+pub fn field(center:List<f64>,radius:f64,strength:f64)->Field {
+    return Field{enabled:true,start:0f64,duration:1e9f64,pulse:false,center:center,velocity:[],direction:[],radius:radius,
+        strength:strength,radial:false,frequency:0.8f64,speed:200f64,decay:4f64};
+}
+
+// IDs are interned in the project's collation order. Stable sorts retain
+// that order when two controls share both a start time and a priority.
+record Control {part:u32,idRank:u32,priority:f64,event:Event,clipOpen:Bool,clipTilt:Bool,clipGaze:Bool,}
+fn overrideValue(x:f64)->Override {return Override{change:true,value:x};}
+pub fn lockFace(part:u32,idRank:u32,start:f64,duration:f64)->Control {
+    let zero=overrideValue(0f64);
+    let e=Event{start:start,end:start+duration,release:0f64,open:zero,tilt:zero,blink:zero,gaze:[0f64,0f64]};
+    return Control{part:part,idRank:idRank,priority:0f64,event:e,clipOpen:true,clipTilt:true,clipGaze:false};
+}
+fn resolved(c:Control,eye:Eye,f:Face)->Event {
+    let e=c.event;
+    let blinkValue=if e.blink.value==0f64 {0f64} else {f.blink};
+    return Event{..e,open:if c.clipOpen {overrideValue(eye.open)} else {e.open},
+        tilt:if c.clipTilt {overrideValue(eye.tilt)} else {e.tilt},gaze:if c.clipGaze {eye.gaze} else {e.gaze},
+        blink:Override{..e.blink,value:blinkValue}};
+}
+fn sortedControls(rows:List<Control>,key:fn(Control)->f64)->List<Control> {
+    let fallback=lockFace(0,0,0f64,0f64);
+    return eventsByTime.order(rows.map(key)).map(fn(i)=>rows.at_or(i,fallback));
+}
+pub fn faceControl(eye:Eye,f:Face,controls:List<Control>,part:u32,time:f64)->Eye {
+    let active=controls.filter(fn(c)=>c.part==part&&time>=c.event.start&&time<c.event.end);
+    let ids=sortedControls(active,fn(c)=>f64_from_u32(c.idRank));
+    let starts=sortedControls(ids,fn(c)=>c.event.start);
+    let order=sortedControls(starts,fn(c)=>c.priority);
+    return hold(eye,f,order.map(fn(c)=>resolved(c,eye,f)),time);
 }

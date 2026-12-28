@@ -1,4 +1,5 @@
 module StudioGeometryPatch;
+import "std:binary64_decimal" as decimal;
 import "rig.ink" as r;
 import "geometry_math.ink" as m;
 import "physics_terrain.ink" as terrain;
@@ -73,4 +74,97 @@ pub fn jitter(w:Window,amount:f64,hash:u32)->UV {
     let x=(w.x0+w.x1)/2f64+(draw(seed,0)-0.5f64)*amount*(w.x1-w.x0);
     let y=(w.y0+w.y1)/2f64+(draw(seed,1)-0.5f64)*amount*(w.y1-w.y0);
     return uv(x,y);
+}
+
+record Patch {domain:Window,nx:u32,ny:u32,spacing:f64,curvature:f64,jitter:f64,seed:u32,maxDepth:u32,maxSamples:u32,}
+record Sample {point:r.Point,u:f64,v:f64,}
+record Tile {bounds:Window,depth:u32,corners:List<r.Point>,}
+record Search {stack:List<Tile>,cell:u32,visits:u32,count:u32,pending:Option<Sample>,error:String,}
+record Leaf {ready:Bool,uv:UV,mid:r.Point,}
+pub fn patch(spacing:f64)->Patch {
+    return Patch{domain:window(0f64,1f64,0f64,1f64),nx:1,ny:1,spacing:spacing,curvature:0f64,jitter:0f64,seed:0,maxDepth:24,maxSamples:1000000};
+}
+fn valid(p:Patch)->Bool {
+    let w=p.domain;
+    let finite=is_finite(w.x0)&&is_finite(w.x1)&&is_finite(w.y0)&&is_finite(w.y1);
+    return finite&&w.x0<w.x1&&w.y0<w.y1&&p.nx>0&&p.nx<=4096&&p.ny>0&&p.ny<=4096&&
+        is_finite(p.spacing)&&p.spacing>0f64&&p.curvature>=0f64&&p.curvature<=100f64&&p.jitter>=0f64&&p.jitter<=1f64&&
+        p.maxDepth>=1&&p.maxDepth<=30&&p.maxSamples>0;
+}
+fn numberText(v:f64)->String {
+    if v==0f64 {return "0";}
+    return decimal.finite(v).fold(fn(s)=>s,fn(unit)=>"0");
+}
+fn pair(x:f64,y:f64)->String {return string_concat(numberText(x),string_concat(",",numberText(y)));}
+fn tileSeed(w:Window,seed:u32)->u32 {
+    let body=string_concat(pair(w.x0,w.x1),string_concat(",",pair(w.y0,w.y1)));
+    let text=string_concat("[",string_concat(body,"]"));
+    let units=buffer_fill(string_byte_len(text),0).freeze().map_indexed(fn(i)=>fn(v)=>string_byte_at(text,i).fold(fn(b)=>b,fn(unit)=>0));
+    return hash(units,seed);
+}
+fn corners(w:Window)->List<UV> {return [uv(w.x0,w.y0),uv(w.x1,w.y0),uv(w.x1,w.y1),uv(w.x0,w.y1)];}
+fn finite(p:r.Point)->Bool {return is_finite(p.x)&&is_finite(p.y)&&is_finite(p.z);}
+fn nextCell(p:Patch,s:Search)->Search {
+    if length(s.stack)>0 {return s;}
+    let w=cell(p.domain,quot_or(s.cell,p.ny,0),rem_or(s.cell,p.ny,0),p.nx,p.ny);
+    return Search{..s,stack:[Tile{bounds:w,depth:0,corners:[]}],cell:s.cell+1};
+}
+fn split(s:Search,tile:Tile,d:Decision,points:List<r.Point>)->Search {
+    let next=d.children.map(fn(child)=>Tile{bounds:child.window,depth:tile.depth+1,corners:child.ids.map(fn(i)=>at(points,i))});
+    return Search{..s,stack:next.concat(s.stack)};
+}
+record Visit {state:Search,leaf:Leaf,}
+fn visited(p:Patch,stage:Search,tile:Tile,samples:List<r.Point>)->Visit {
+    let s=Search{..stage,stack:stage.stack.drop(1),visits:stage.visits+1};
+    let blank=Leaf{ready:false,uv:uv(0f64,0f64),mid:r.zero()};
+    if !foldl(samples,true,fn(v)=>fn(ok)=>ok&&finite(v)) {return Visit{state:Search{..s,error:"Nonfinite sample"},leaf:blank};}
+    let points=tile.corners.concat(samples);
+    let w=tile.bounds;
+    let d=decide(w,points,p.spacing,p.curvature,tile.depth,p.maxDepth);
+    if d.blocked {return Visit{state:Search{..s,error:"Patch depth budget exceeded"},leaf:blank};}
+    if length(d.children)>0 {return Visit{state:split(s,tile,d,points),leaf:blank};}
+    let pos=if p.jitter==0f64 {uv((w.x0+w.x1)/2f64,(w.y0+w.y1)/2f64)} else {jitter(w,p.jitter,tileSeed(w,p.seed))};
+    return Visit{state:s,leaf:Leaf{ready:true,uv:pos,mid:at(points,8)}};
+}
+fn emit(s:Search,coord:UV,point:r.Point)->Search {
+    if !finite(point) {return Search{..s,error:"Nonfinite sample"};}
+    return Search{..s,count:s.count+1,pending:Some(Sample{point:point,u:coord.u,v:coord.v})};
+}
+fn nextTile(s:Search)->Tile {return s.stack.at_or(0,Tile{bounds:window(0f64,0f64,0f64,0f64),depth:0,corners:[]});}
+fn queries(tile:Tile)->List<UV> {
+    let more=probes(tile.bounds);
+    return if length(tile.corners)==0 {corners(tile.bounds).concat(more)} else {more};
+}
+fn visit(p:Patch,s:Search,surface:fn(f64,f64)->r.Point,accept:fn(f64,f64)->Bool)->Search {
+    let tile=nextTile(s);
+    let v=visited(p,s,tile,queries(tile).map(fn(q)=>surface(q.u,q.v)));
+    let q=v.leaf.uv;
+    if !v.leaf.ready||!accept(q.u,q.v) {return v.state;}
+    if v.state.count>=p.maxSamples {return Search{..v.state,error:"Patch sample budget exceeded"};}
+    return emit(v.state,q,if p.jitter==0f64 {v.leaf.mid} else {surface(q.u,q.v)});
+}
+fn done(s:Search,count:u32)->Bool {return s.error!=""||(length(s.stack)==0&&s.cell==count);}
+record Batch {s:Search,out:Buffer<Sample>,}
+fn recordPoint(out:Buffer<Sample>,next:Search)->Batch {
+    let s=Search{..next,pending:None};
+    if next.pending==None {return Batch{s:s,out:out};}
+    let sample=next.pending.fold(fn(v)=>v,fn(unit)=>Sample{point:r.zero(),u:0f64,v:0f64});
+    return Batch{s:s,out:out.push(sample)};
+}
+fn finalSamples(result:Batch,count:u32)->Result<List<Sample>,String> {
+    if result.s.error!="" {return Err(result.s.error);}
+    if !done(result.s,count) {return Err("Patch work budget exceeded");}
+    return Ok(result.out.freeze());
+}
+fn begin()->Batch {
+    let initial=Search{stack:[],cell:0,visits:0,count:0,pending:None,error:""};
+    return Batch{s:initial,out:Buffer.empty()};
+}
+pub fn samplePatch(p:Patch,surface:fn(f64,f64)->r.Point,accept:fn(f64,f64)->Bool)->Result<List<Sample>,String> {
+    if !valid(p) {return Err("Invalid parametric patch");}
+    let budget:u32=if p.maxSamples>536870911 {4294967295} else {p.maxSamples*8};
+    let count=p.nx*p.ny;
+    let result=repeat_until(budget,begin(),fn(row)=>done(row.s,count),
+        fn(i)=>fn(row)=>recordPoint(row.out,visit(p,nextCell(p,row.s),surface,accept)));
+    return finalSamples(result,count);
 }

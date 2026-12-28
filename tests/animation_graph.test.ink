@@ -74,3 +74,20 @@ fn report()->Result<Bool,String> {
         action.map(fn(v)=>v.samples.map(fn(q)=>q.time))==[[0.5f64,0.2f64]]&&g.frame(end).map(fn(v)=>v.state)==["idle","exit"]);
 }
 fn test_seek_across_fade()->Bool {return report()==Ok(true);}
+fn turn(bindings:Option<List<e.Route>>)->Result<List<f64>,String> {
+    let a=asset("a",[track("rot",[0f64,170f64,0f64])],[]);
+    let b=asset("b",[track("rot",[0f64,-170f64,0f64])],[]);
+    let rule=g.Transition{..g.transition("turn","a","b"),gate:Some(0.25f64),duration:0.5f64};
+    let body=g.Layer{id:"body",enabled:true,entry:"a",states:[g.state("a","a"),g.state("b","b")],transitions:[rule]};
+    let cue=e.Legacy{time:0.1f64,name:"foot",enabled:true,typed:false};
+    let unused=asset("idle",[],[e.named("rest",0f64)]);
+    let start=g.machine([g.Asset{..a,cues:[cue]},b,unused],[body],[],bindings)?;
+    let mid=g.advance(start,0.5f64)?;
+    let values=g.pose(mid)?;
+    let frame=g.frame(mid);
+    if frame.map(fn(q)=>q.elapsed)!=[0.25f64]||frame.map(fn(q)=>q.state)!=["b"] {return Err("Exit time overshoot lost");}
+    return Ok(c.get(values,0,"rot",[]));
+}
+fn test_machine_clock()->Bool {
+    return turn(None)==Ok([0f64,0f64,0f64])&&turn(Some([]))==Ok([0f64,180f64,0f64]);
+}

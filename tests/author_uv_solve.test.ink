@@ -67,3 +67,17 @@ fn test_reject_clipped_projection()->Bool {
     return batch([all(edit.Action.Project(cam))]).fold(fn(p)=>!p.canCommit&&p.revision==p.outputRevision&&
         p.reports.map(fn(x)=>length(x.conflicts)==6&&foldl(x.conflicts,true,fn(code)=>fn(ok)=>ok&&code=="camera-depth-clip"))==[true],fn(e)=>false);
 }
+record Setup {layout:u.Layout,selection:u.Selection,}
+fn dedicated()->Result<Setup,String> {
+    let m=panel()?;
+    let original=u.inspect(m,[])?;
+    let selected=u.select(original,"islands",["f/0"])?;
+    let a=u.pivot(original,Some(uv(0f64,0f64)))?;
+    return Ok(Setup{layout:a,selection:selected});
+}
+fn scalePivot(a:u.Layout,selected:u.Selection)->Result<Bool,String> {
+    let move=edit.Action.Move(edit.Transform{..edit.transform(),scale:uv(0.5f64,0.5f64)});
+    let result=edit.plan(a,selected.revision,[edit.retained(selected,move)])?;
+    return Ok(result.outputRevision=="nu-1eg0o58-gqv56g"&&result.layout.pivot==a.pivot);
+}
+fn test_pivot_retains_selection()->Bool {return dedicated().fold(fn(q)=>scalePivot(q.layout,q.selection)==Ok(true),fn(e)=>false);}
