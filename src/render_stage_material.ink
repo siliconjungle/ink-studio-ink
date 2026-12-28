@@ -1,6 +1,7 @@
 module Studio.RenderStageMaterial;
 
 import "render_stage_stack.ink" as look;
+import "render_stage_masks.ink" as masks;
 import "render_color_stages.ink" as c;
 import "portlens_stages.ink" as stages;
 import "splats_effects.ink" as effects;
@@ -12,7 +13,10 @@ import "rig.ink" as r;
 // rule sets. A stack id identifies the authored rule, even when another
 // rule has identical steps. Owner 0 uses only global rules. Positive
 // owners add the matching surface rules in their original order.
-record Mask {axis:r.Point,offset:f64,lo:f64,hi:f64,mode:u32,invert:Bool,}
+record Mask {
+    axis:r.Point,offset:f64,lo:f64,hi:f64,mode:u32,invert:Bool,
+    source:Option<masks.Source>,world:Bool,
+}
 record Rule {stage:String,stack:c.Active,order:f64,mask:Option<Mask>,}
 record Rules {global:List<Rule>,surfaces:List<List<Rule>>,}
 record World {
@@ -35,7 +39,11 @@ pub fn axis(direction:r.Point,origin:r.Point,lo:f64,hi:f64,mode:u32,invert:Bool)
     let unit=geometry.divide(direction,len);
     let offset= -r.dot(unit,origin);
     if !(hi>lo) || !is_finite(hi-lo) || !is_finite(offset) || mode>2 {return Err("Invalid surface mask");}
-    return Ok(Mask{axis:unit,offset:offset,lo:lo,hi:hi,mode:mode,invert:invert});
+    return Ok(Mask{axis:unit,offset:offset,lo:lo,hi:hi,mode:mode,invert:invert,source:None,world:true});
+}
+pub fn projected(source:masks.Source,worldSpace:Bool,lo:f64,hi:f64,mode:u32,invert:Bool)->Result<Mask,String> {
+    if !(hi>lo) || !is_finite(hi-lo) || mode>2 {return Err("Invalid surface mask");}
+    return Ok(Mask{axis:r.zero(),offset:0f64,lo:lo,hi:hi,mode:mode,invert:invert,source:Some(source),world:worldSpace});
 }
 fn sorted(rules:List<Rule>)->List<Rule> {
     if length(rules)<2 {return rules;}
@@ -66,6 +74,7 @@ fn valid(rules:Rules,count:u32)->Bool {
     return ok;
 }
 fn batch(w:World,b:look.Book,rules:Rules,u:c.Upload)->Result<Batch,String> {
+    if !foldl(w.albedo,true,fn(v)=>fn(ok)=>ok && v<=16777216) {return Err("Invalid albedo reference");}
     let source=w.rest.fold(fn(data)=>data,fn(unit)=>w.data);
     if w.count>quot_or(length(source),16,0) {return Err("Expected 16 floats per authored splat");}
     if !valid(rules,length(b.stacks)) || !look.validBook(b) {return Err("Invalid material or lit rule set");}
@@ -76,7 +85,13 @@ fn point(v:c.Point)->r.Point {return r.point(v.x,v.y,v.z);}
 fn coverage(mask:Mask,s:c.Source)->f64 {
     let zero=c.Point{x:0f64,y:0f64,z:0f64};
     let first=s.sample.at_or(0,c.Sample{position:zero,worldPosition:zero,normal:[],time:0f64});
-    let value=effects.axis(point(first.worldPosition),mask.axis,mask.offset);
+    let p=if mask.world {point(first.worldPosition)} else {point(first.position)};
+    let reading:Option<f64>=match mask.source {
+        Some(a)=>masks.sample(a,p,first.time),
+        None=>Some(effects.axis(p,mask.axis,mask.offset)),
+    };
+    if reading==None {return 0f64;}
+    let value=reading.fold(fn(v)=>v,fn(unit)=>0f64);
     if !is_finite(value) {return 0f64;}
     return effects.coverage(value,mask.lo,mask.hi,mask.mode,mask.invert);
 }
@@ -133,11 +148,16 @@ fn rows(w:World,b:Batch)->List<c.Surface> {
     let built=repeat_until(w.count,start,fn(state)=>false,fn(i)=>fn(state)=>resolve(state,w,b,i));
     return built.out.freeze();
 }
+fn hasRules(rules:Rules)->Bool {
+    return length(rules.global)>0 || foldl(rules.surfaces,false,fn(groupRules)=>fn(ok)=>ok || length(groupRules)>0);
+}
+fn enabled(u:c.Upload)->Bool {return u.stage=="" || u.stage=="material" || u.stage=="lit";}
+fn emit(w:World,bakes:Batch,u:c.Upload)->c.Upload {
+    return c.Upload{..u,planned:true,surfaces:rows(w,bakes)};
+}
 pub fn upload(w:World,b:look.Book,rules:Rules,u:c.Upload)->Result<c.Upload,String> {
-    let has=length(rules.global)>0 || foldl(rules.surfaces,false,fn(groupRules)=>fn(ok)=>ok || length(groupRules)>0);
-    if !has {return Ok(c.Upload{..u,surfaces:[]});}
-    if u.stage!="" && u.stage!="material" && u.stage!="lit" {return Ok(c.Upload{..u,planned:true,surfaces:[]});}
-    if !foldl(w.albedo,true,fn(v)=>fn(ok)=>ok && v<=16777216) {return Err("Invalid albedo reference");}
+    if !hasRules(rules) {return Ok(c.Upload{..u,surfaces:[]});}
+    if !enabled(u) {return Ok(c.Upload{..u,planned:true,surfaces:[]});}
     let bakes=batch(w,b,rules,u)?;
-    return Ok(c.Upload{..u,planned:true,surfaces:rows(w,bakes)});
+    return Ok(emit(w,bakes,u));
 }

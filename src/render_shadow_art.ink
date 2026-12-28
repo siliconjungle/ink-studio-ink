@@ -52,23 +52,27 @@ fn named(s:String)->Bool {
 fn safe(value:f64)->Bool {
     return value>= -9007199254740991f64 && value<=9007199254740991f64 && floor(value)==value;
 }
-fn validClause(c:Clause)->Bool {
-    if c.key=="medium" || c.key=="mediumKind" {return false;}
+fn validClause(c:Clause,media:Bool)->Bool {
+    if !media && (c.key=="medium" || c.key=="mediumKind") {return false;}
     return match c.label {
         Label.Text(s)=>selectors.allowed(c.key,named(s),false),
         Label.Id(i)=>selectors.allowed(c.key,false,safe(i)),
     };
 }
-fn validRule(rule:Rule)->Bool {
-    if length(rule.fields)==0 || length(rule.fields)>9 {return false;}
+// target-selectors.js accepts media for color stages. Solid shadow
+// filters use the same label checks with those two fields excluded.
+fn targetRule(rule:Rule,media:Bool)->Bool {
+    let limit:u32=if media {11} else {9};
+    if length(rule.fields)==0 || length(rule.fields)>limit {return false;}
     var seen:List<String>=[];
     var valid:Bool=true;
     for c in rule.fields {
-        valid=valid && validClause(c) && !selectors.includes(seen,c.key);
+        valid=valid && validClause(c,media) && !selectors.includes(seen,c.key);
         seen=seen.concat([c.key]);
     }
     return valid;
 }
+fn validRule(rule:Rule)->Bool {return targetRule(rule,false);}
 fn rulesValid(rules:Option<List<Rule>>)->Bool {
     return rules.fold(fn(items)=>foldl(items,true,fn(rule)=>fn(ok)=>ok && validRule(rule)),fn(unit)=>true);
 }
@@ -152,10 +156,13 @@ pub fn unnamed()->Metadata {
     return Metadata{objects:[],materials:[],surfaces:[],targets:[],objectIds:[],materialIds:[],targetIds:[]};
 }
 record Group {object:u32,material:u32,target:u32,surface:u32,}
-fn group(meta:Metadata,surfaces:List<f32>,i:u32)->Group {
-    let slot=u32_from_f64(f64_from_f32(surfaces.at_or(8*i,0.0))).fold(fn(v)=>v,fn(unit)=>0);
+fn assignment(meta:Metadata,slot:u32,i:u32)->Group {
     return Group{object:meta.objectIds.at_or(i,0),material:meta.materialIds.at_or(i,0),
         target:meta.targetIds.at_or(i,0),surface:slot};
+}
+fn group(meta:Metadata,surfaces:List<f32>,i:u32)->Group {
+    let slot=u32_from_f64(f64_from_f32(surfaces.at_or(8*i,0.0))).fold(fn(v)=>v,fn(unit)=>0);
+    return assignment(meta,slot,i);
 }
 fn resolve(meta:Metadata,g:Group)->Target {
     let none=Label.Text("");
