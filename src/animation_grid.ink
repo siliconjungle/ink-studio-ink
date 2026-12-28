@@ -101,3 +101,31 @@ pub fn pick(rows:List<Row>,start:u32,origin:r.Point,direction:r.Point,reach:f64,
     }
     return best;
 }
+
+// Intersect the current interleaved world without rebuilding Row objects
+// for spare, transparent or parked splats. A tie keeps the first slot.
+// The reported point lies on the supplied ray.
+record Target {index:u32,t:f64,p:r.Point,part:u32,}
+// KIT.pick
+pub fn pickPacked(data:List<f32>,count:u32,parts:List<u32>,origin:r.Point,direction:r.Point,reach:f64)->Option<Target> {
+    let radius=if number.truthy(reach) {reach} else {0.16f64};
+    let capacity=wrapping_shr(length(data),4);
+    let total=if count<capacity {count} else {capacity};
+    var best:Hit=no_hit();
+    var i:u32=0;
+    while i<total limit 4096 {
+        var k:u32=0;
+        while i<total && k<65536 limit 65536 {
+            let q=i*16;
+            let density=f64_from_f32(data.at_or(q+3,0.0));
+            if !(density<1f64) {
+                let p=r.point(f64_from_f32(data.at_or(q,0.0)),f64_from_f32(data.at_or(q+1,0.0)),f64_from_f32(data.at_or(q+2,0.0)));
+                best=candidate(Row{at:p,density:density},origin,direction,radius,best,i);
+            }
+            i=i+1;
+            k=k+1;
+        }
+    }
+    if !best.found {return None;}
+    return Some(Target{index:best.index,t:best.t,p:best.p,part:parts.at_or(best.index,0)});
+}

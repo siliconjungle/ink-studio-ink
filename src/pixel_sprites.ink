@@ -4,6 +4,8 @@ import "rig.ink" as r;
 import "portpixel_material.ink" as material;
 import "portpixel_look.ink" as look;
 import "js_number.ink" as number;
+import "pixel_gpu.ink" as gpu;
+import "geometry_math.ink" as math;
 
 // KIT.pixel, kpz-sprite.js. The input sprites are K.sprite.art records,
 // with cell zero at the root. None in pats denotes a pattern without an
@@ -172,4 +174,272 @@ pub fn upload(w:World)->Upload {
     let empty=Upload{sprites:edgeTexture(table),anchors:None,instances:0};
     if !table.any {return empty;}
     return anchors(w).fold(fn(c)=>Upload{..empty,anchors:anchorTexture(c),instances:c.n},fn(unit)=>empty);
+}
+
+// Reconstruction pins the original cell winner, even after it moves to
+// another cell. Poses are indexed by dab, not by compact anchor number.
+record Motion {pivot:r.Point,shift:r.Point,rotation:Option<r.Matrix>,}
+fn xyz(data:List<f32>,i:u32)->r.Point {
+    return point(data.at_or(i,0.0),data.at_or(i+1,0.0),data.at_or(i+2,0.0));
+}
+fn vector(out:Buffer<f32>,p:r.Point)->Buffer<f32> {
+    return out.push(f32_from_f64(p.x)).push(f32_from_f64(p.y)).push(f32_from_f64(p.z));
+}
+fn carry(q:Motion,p:r.Point)->r.Point {
+    return q.rotation.fold(fn(m)=>r.add(r.add(q.pivot,q.shift),r.apply(m,r.sub(p,q.pivot))),fn(unit)=>r.add(p,q.shift));
+}
+fn move(out:Buffer<f32>,rows:List<f32>,k:u32,pose:Motion,moving:Bool)->Buffer<f32> {
+    let p=xyz(rows,k);
+    let normal=xyz(rows,k+4);
+    let turn=pose.rotation.fold(fn(m)=>r.apply(m,normal),fn(unit)=>normal);
+    let at=if moving {carry(pose,p)} else {p};
+    var data:Buffer<f32>=vector(vector(out,at).push(rows.at_or(k+3,0.0)),turn);
+    for j in 7..12 {data=data.push(rows.at_or(k+j,0.0));}
+    return data;
+}
+pub fn anchoredSprites(base:Cloud,poses:Map<u32,Motion>,hidden:List<Bool>)->Cloud {
+    let rest=Motion{pivot:r.zero(),shift:r.zero(),rotation:None};
+    let rows=base.data;
+    let count=quot_or(length(rows),12,0);
+    var data:Buffer<f32>=Buffer.empty();
+    var i:u32=0;
+    while i<base.n && i<count limit 16384 {
+        let end=i+32768;
+        while i<base.n && i<count && i<end limit 32768 {
+            let k=i*12;
+            let dab=rows.at_or(k+3,0.0);
+            let id=math.unsigned(f64_from_f32(dab));
+            if !hidden.at_or(id,false) {
+                let pose=poses.get_or(id,rest);
+                data=move(data,rows,k,pose,poses.contains(id));
+            }
+            i=i+1;
+        }
+    }
+    let n=quot_or(data.len(),12,0);
+    return Cloud{n:n,data:data.freeze()};
+}
+
+// app.js uploadWorld. The material arrays and edge slots use the same
+// pattern indices. Keep them for subsequent camera and animation frames.
+record Pass {pix:Texture,materials:gpu.Packed,edges:Upload,detail:f64,count:u32,}
+pub fn prepare(w:World,patterns:gpu.World,pixel:Bool,stream:Bool)->Result<Option<Pass>,String> {
+    if !pixel || stream || w.pix==None {return Ok(None);}
+    if w.count>wrapping_shr(length(w.data),4) {return Err("Invalid pixel world size");}
+    let height=wrapping_shr(w.count+1023,10);
+    let size=height*8192;
+    let src=w.pix.fold(fn(p)=>p.take(size),fn(unit)=>[]);
+    let padded=if length(src)==size {src} else {src.concat(buffer_fill(size-length(src),0.0).freeze())};
+    let tex=Texture{width:2048,height:height,data:padded};
+    let raw=gpu.gpu(patterns);
+    let packed=gpu.Packed{..raw,lens:gpu.outlineLens(raw)};
+    let edges=upload(w);
+    return Ok(Some(Pass{pix:tex,materials:packed,edges:edges,detail:w.detail,count:w.count}));
+}
+pub fn reconstructed(p:Pass,poses:Map<u32,Motion>,hidden:List<Bool>)->Pass {
+    let e=p.edges;
+    if e.instances==0 {return p;}
+    let source=e.anchors.fold(fn(t)=>t.data,fn(unit)=>[]);
+    let moved=anchoredSprites(Cloud{n:e.instances,data:source},poses,hidden);
+    return Pass{..p,edges:Upload{..e,anchors:anchorTexture(moved),instances:moved.n}};
+}
+
+// Rebirth SPR_VS and SPR_FS. View axes are world-to-camera rows and
+// halfHeight is tan(FOV/2) or the orthographic half height. Coordinates
+// on both the depth buffer and sprite layer start at the lower left.
+record View {
+    eye:r.Point,axes:r.Matrix,width:u32,height:u32,ortho:Bool,halfHeight:f64,
+    distance:f64,radius:f64,footprint:f64,gap:f64,time:f64,
+}
+record Card {x:f64,y:f64,depth:f64,at:r.Point,normal:r.Point,category:u32,sprite:u32,ramp:u32,band:u32,}
+record Under {depth:f64,indexPlusOne:u32,}
+fn value(a:List<f32>,i:u32)->f64 {return f64_from_f32(a.at_or(i,0.0));}
+fn index(a:List<f32>,i:u32)->u32 {return math.unsigned(trunc(value(a,i)+0.5f64));}
+fn animated(p:r.Point,data:List<f32>,i:u32,t:f64)->r.Point {
+    let k=16*i;
+    if (index(data,k+11)&15)!=11 {return p;}
+    let phase=value(data,k+12);
+    let speed=value(data,k+13);
+    let span=value(data,k+14);
+    let x=p.x+span*math.sin(t*speed+p.y*1.3f64+p.z*0.9f64+phase);
+    return r.point(x,p.y+span*0.6f64*math.sin(t*speed*1.3f64+x*1.1f64+phase),p.z);
+}
+fn orient(v:View,c:r.Point,normal:r.Point)->u32 {
+    let n=r.apply(v.axes,normal);
+    let facing=if v.ortho {-n.z} else {r.dot(n,c)/r.magnitude(c)};
+    if math.abs(facing)>0.95f64 {return 4;}
+    let x=if v.ortho {n.x} else {c.x*n.z-n.x*c.z};
+    let y=if v.ortho {n.y} else {c.y*n.z-n.y*c.z};
+    let size=sqrt(x*x+y*y);
+    if size<1e-12f64 {return 4;}
+    if y/size>0.38f64 {return 0;}
+    if y/size< -0.38f64 {return 3;}
+    return if x>0f64 {1} else {2};
+}
+fn project(v:View,lens:List<f32>,sprites:List<f32>,a:List<f32>,data:List<f32>,i:u32,keep:f64)->Option<Card> {
+    let k=i*12;
+    let e=index(a,k+8)*48;
+    if value(a,k+7)>=keep*value(sprites,e+7) {return None;}
+    let p=animated(xyz(a,k),data,index(a,k+3),v.time);
+    let c=r.apply(v.axes,r.sub(p,v.eye));
+    if c.z> -0.05f64 {return None;}
+    let normal=xyz(a,k+4);
+    let cat=orient(v,c,normal);
+    if cat==4 {return None;}
+    return selectCard(v,lens,sprites,a,k,e,p,c,normal,cat);
+}
+fn selectCard(v:View,lens:List<f32>,sprites:List<f32>,a:List<f32>,k:u32,e:u32,p:r.Point,c:r.Point,normal:r.Point,cat:u32)->Option<Card> {
+    let slot=e+(if cat==0 {0} else {if cat==3 {4} else {2}});
+    let count=index(sprites,slot+1);
+    let ramp=index(a,k+9);
+    let n=index(lens,ramp)&15;
+    if count==0 || n==0 {return None;}
+    let picked=floor(value(a,k+11)*f64_from_u32(count));
+    let s=index(sprites,slot)+math.unsigned(r.min(f64_from_u32(count-1),picked));
+    let band=math.unsigned(look.band(value(a,k+10),f64_from_u32(n)));
+    return positionCard(v,p,c,normal,cat,s,ramp,band);
+}
+fn positionCard(v:View,p:r.Point,c:r.Point,normal:r.Point,cat:u32,s:u32,ramp:u32,band:u32)->Option<Card> {
+    let h=f64_from_u32(v.height);
+    let scale=h*0.5f64/(v.halfHeight*(if v.ortho {1f64} else {-c.z}));
+    let x=floor(c.x*scale+0.5f64*f64_from_u32(v.width));
+    let y=floor(c.y*scale+0.5f64*h);
+    let d=r.sat((-c.z-(v.distance-v.radius))/(2f64*v.radius));
+    if d>=1f64 {return None;}
+    return Some(Card{x:x,y:y,depth:d,at:p,normal:normal,category:cat,sprite:s,ramp:ramp,band:band});
+}
+pub fn cards(p:Pass,data:List<f32>,v:View)->List<Card> {
+    if v.radius<=0f64 || v.halfHeight<=0f64 || v.height==0 || v.width==0 || p.count>wrapping_shr(length(data),4) {return [];}
+    let a=p.edges.anchors.fold(fn(t)=>t.data,fn(unit)=>[]);
+    let sprites=p.edges.sprites.fold(fn(t)=>t.data,fn(unit)=>[]);
+    let keep=anchorKeep(p.detail,v.footprint);
+    let out:Buffer<Card>=Buffer.empty();
+    return repeat_until(p.edges.instances,out,fn(rows)=>false,fn(i)=>fn(rows)=>
+        appendCard(rows,project(v,p.materials.lens,sprites,a,data,i,keep))).freeze();
+}
+fn appendCard(rows:Buffer<Card>,value:Option<Card>)->Buffer<Card> {
+    return match value {Some(card)=>rows.push(card),None=>rows,};
+}
+fn hit(v:View,x:f64,y:f64,center:r.Point,n:r.Point)->r.Point {
+    let h=f64_from_u32(v.height);
+    let dx=(2f64*x+1f64-f64_from_u32(v.width))*v.halfHeight/h;
+    let dy=(2f64*y+1f64-h)*v.halfHeight/h;
+    let basis=r.transpose(v.axes);
+    let eye=if v.ortho {r.add(v.eye,r.apply(basis,r.point(dx,dy,0f64)))} else {v.eye};
+    let dir=r.apply(basis,if v.ortho {r.point(0f64,0f64,-1f64)} else {r.point(dx,dy,-1f64)});
+    let den=r.dot(n,dir);
+    if math.abs(den)<=1e-6f64 {return center;}
+    let t=r.dot(n,r.sub(center,eye))/den;
+    return if t>0f64 {r.add(eye,r.scale(dir,t))} else {center};
+}
+fn passes(p:Pass,data:List<f32>,v:View,c:Card,x:f64,y:f64,under:Under,root:Bool)->Bool {
+    if under.depth>=0.995f64 {return true;}
+    if under.depth<c.depth-0.008f64 {return false;}
+    if root {return true;}
+    let slot=under.indexPlusOne&16777215;
+    let k=8*slot;
+    if slot==0 || slot>p.count || value(p.pix.data,k-8)<0.5f64 {
+        return under.depth-c.depth>v.gap/(2f64*v.radius);
+    }
+    let at=hit(v,x,y,xyz(data,16*(slot-1)),xyz(p.pix.data,k-5));
+    return math.abs(r.dot(r.sub(at,c.at),c.normal))>3f64*v.footprint+0.02f64;
+}
+fn spriteCell(sprites:List<f32>,c:Card,dx:f64,dy:f64)->u32 {
+    let k=(32+c.sprite)*48;
+    let w=value(sprites,k);
+    let h=value(sprites,k+1);
+    let sink=trunc(value(sprites,k+3)+0.5f64);
+    let side=c.category==1 || c.category==2;
+    let outward=if side {if c.category==1 {dx} else {-dx}} else {if c.category==0 {dy} else {-dy}};
+    let across=if side {if c.category==1 {-dy} else {dy}} else {dx};
+    let row=outward-1f64+sink;
+    let col=across+trunc(value(sprites,k+2)+0.5f64);
+    if row<0f64 || row>=h || col<0f64 || col>=w {return 0;}
+    return index(sprites,k+4+math.unsigned(row*w+col));
+}
+fn swatch(p:gpu.Packed,c:Card,cell:u32)->u32 {
+    let size=index(p.lens,c.ramp)&15;
+    let offset=r.min(f64_from_u32(size)-1f64,r.max(0f64,f64_from_u32(c.band+cell)-8f64));
+    let id=if cell>=100 {cell-100} else {index(p.ramps,8*c.ramp+math.unsigned(offset))};
+    return if id>63 {63} else {id};
+}
+fn pixel(p:Pass,data:List<f32>,v:View,c:Card,sprites:List<f32>,x:f64,y:f64,under:Under)->Option<u32> {
+    let dx=x-c.x;
+    let dy=y-c.y;
+    if dx< -8f64 || dx>=8f64 || dy< -8f64 || dy>=8f64 {return None;}
+    let cell=spriteCell(sprites,c,dx,dy);
+    if cell==0 {return None;}
+    let root=if c.category==0 {dy<=0f64} else {if c.category==1 {dx<=0f64} else {if c.category==2 {dx>=0f64} else {dy>=0f64}}};
+    if !passes(p,data,v,c,x,y,under,root) {return None;}
+    return Some(swatch(p.materials,c,cell));
+}
+// One sample of the edge layer. Ties keep the earlier draw (GL_LESS).
+// Return the slot, so display grading is applied once after visibility.
+pub fn sample(p:Pass,data:List<f32>,v:View,draws:List<Card>,x:u32,y:u32,under:Under)->Option<u32> {
+    if x>=v.width || y>=v.height {return None;}
+    let sprites=p.edges.sprites.fold(fn(t)=>t.data,fn(unit)=>[]);
+    var depth:f64=1f64;
+    var color:Option<u32>=None;
+    for c in draws {
+        if c.depth<depth {
+            let q=pixel(p,data,v,c,sprites,f64_from_u32(x),f64_from_u32(y),under);
+            if q!=None {color=q;depth=c.depth;}
+        }
+    }
+    return color;
+}
+
+// K.sprite.art with separate input lines. Keys use ASCII bytes, and a
+// palette entry takes precedence over the signed relative shade.
+record Key {code:u32,step:f64,palette:Option<u32>,}
+record Line {text:String,indent:u32,end:u32,ink:Bool,}
+fn glyph(s:String,i:u32)->u32 {return string_byte_at(s,i).fold(fn(a)=>a,fn(unit)=>32);}
+fn line(s:String)->Line {
+    let size=string_byte_len(s);
+    let zero:u32=0;
+    let indent=repeat_until(size,zero,fn(n)=>glyph(s,n)!=32,fn(i)=>fn(n)=>n+1);
+    let end=repeat_until(size,size,fn(n)=>glyph(s,n-1)>32,fn(i)=>fn(n)=>n-1);
+    let pigment=repeat_until(end,false,fn(ok)=>ok,fn(i)=>fn(ok)=>glyph(s,i)!=46 && glyph(s,i)!=32);
+    return Line{text:s,indent:indent,end:end,ink:pigment};
+}
+fn shade(k:Key)->u32 {
+    return k.palette.fold(fn(v)=>100+v,fn(unit)=>math.unsigned(8f64+r.max(-7f64,r.min(7f64,number.round(k.step)))));
+}
+fn code(ch:u32,keys:List<Key>)->u32 {
+    if ch==46 || ch==32 {return 0;}
+    var v:u32=99;
+    if ch==35 {v=8;}
+    if ch==43 {v=9;}
+    if ch==42 {v=10;}
+    if ch==45 {v=7;}
+    if ch==61 {v=6;}
+    for k in keys {if k.code==ch {v=shade(k);}}
+    return v;
+}
+fn ordered(lines:List<Line>,hang:Bool)->List<Line> {
+    let n=length(lines);
+    let reversed=if hang {lines} else {lines.map_indexed(fn(i)=>fn(row)=>lines.at_or(n-i-1,row))};
+    let one:u32=1;
+    let last=foldl(reversed.map_indexed(fn(i)=>fn(row)=>if row.ink {i+1} else {one}),one,
+        fn(i)=>fn(prev)=>if i>prev {i} else {prev});
+    return reversed.take(last);
+}
+pub fn art(lines:List<String>,hang:Bool,ax:Option<f64>,sink:f64,keys:List<Key>)->Result<Sprite,String> {
+    let sheet=lines.map(fn(s)=>line(s)).filter(fn(q)=>q.end>0);
+    if length(sheet)==0 {return Err("Empty sprite");}
+    let blank=Line{text:"",indent:0,end:0,ink:false};
+    let pad=foldl(sheet,sheet.at_or(0,blank).indent,fn(q)=>fn(n)=>if q.indent<n {q.indent} else {n});
+    let rows=ordered(sheet,hang);
+    let w=foldl(rows,pad,fn(q)=>fn(n)=>if q.end>n {q.end} else {n})-pad;
+    if w>7 || length(rows)>6 {return Err("Sprite exceeds 7 by 6");}
+    var cells:Buffer<u32>=Buffer.empty();
+    for q in rows {
+        for i in 0..7 {
+            if i<w {cells=cells.push(code(if i+pad<q.end {glyph(q.text,i+pad)} else {32},keys));}
+        }
+    }
+    let values=cells.freeze();
+    if length(values.filter(fn(v)=>v==99))!=0 {return Err("Unknown sprite key");}
+    return Ok(Sprite{w:w,h:length(rows),ax:ax.fold(fn(x)=>x,fn(unit)=>f64_from_u32(quot_or(w-1,2,0))),
+        sink:sink,hang:hang,cells:values});
 }

@@ -284,23 +284,33 @@ graphics {
         let w=stageLit[i];
         return Vec3<f32>(f32(w&255u),f32((w>>8u)&255u),f32((w>>16u)&255u))/255.0;
     }
-    fn stageSlice(i:u32,dx:u32,dy:u32,k:Vec2<f32>)->Vec3<f32> {
-        let a=mix(stageTexel(i),stageTexel(i+dx),k.x);
-        let b=mix(stageTexel(i+dy),stageTexel(i+dy+dx),k.x);
+    fn stageTriplet(i:u32)->Vec3<f32> {
+        return Vec3<f32>(reinterpret<f32>(stageLit[i]),reinterpret<f32>(stageLit[i+1u]),reinterpret<f32>(stageLit[i+2u]));
+    }
+    fn stageValue(first:u32,i:u32,wide:Bool)->Vec3<f32> {
+        if wide {return stageTriplet(first+3u*i);}
+        return stageTexel(first+i);
+    }
+    fn stageSlice(first:u32,i:u32,dx:u32,dy:u32,k:Vec2<f32>,wide:Bool)->Vec3<f32> {
+        let a=mix(stageValue(first,i,wide),stageValue(first,i+dx,wide),k.x);
+        let b=mix(stageValue(first,i+dy,wide),stageValue(first,i+dy+dx,wide),k.x);
         return mix(a,b,k.y);
     }
-    fn renderStageLut(color:Vec3<f32>,layer:u32)->Vec3<f32> {
+    fn stageLookup(color:Vec3<f32>,first:u32,wide:Bool)->Vec3<f32> {
         let q=clamp(color,Vec3<f32>(0.0,0.0,0.0),Vec3<f32>(1.0,1.0,1.0))*24.0;
         let r=u32(q.x);
         let g=u32(q.y);
         let b=u32(q.z);
         let k=fract(q);
-        let origin=layer*15625u+g*625u+r;
+        let origin=g*625u+r;
         let dx=min(1u,24u-r);
         let dy=625u*min(1u,24u-g);
-        let low=stageSlice(origin+b*25u,dx,dy,k.xy);
-        let high=stageSlice(origin+min(b+1u,24u)*25u,dx,dy,k.xy);
+        let low=stageSlice(first,origin+b*25u,dx,dy,k.xy,wide);
+        let high=stageSlice(first,origin+min(b+1u,24u)*25u,dx,dy,k.xy,wide);
         return mix(low,high,k.z);
+    }
+    fn renderStageLut(color:Vec3<f32>,layer:u32)->Vec3<f32> {
+        return stageLookup(color,layer*15625u,false);
     }
     // Protected swatches follow the searchable colors. The original
     // continuous rank and compact ordinal tile share the same decision.
@@ -374,6 +384,63 @@ graphics {
         if rule.x<3.0 {return rule.y*masks.z;}
         return rule.y*masks.w;
     }
+    // The voxel center convention mirrors LINEAR sampling with edge
+    // clamping. Out-of-range world positions have already been rejected.
+    fn stageVoxel(i:u32)->Vec4<f32> {
+        let w=stageLit[i];
+        return Vec4<f32>(f32(w&255u),f32((w>>8u)&255u),f32((w>>16u)&255u),f32(w>>24u))/255.0;
+    }
+    fn stagePlane(i:u32,dx:u32,dy:u32,t:Vec2<f32>)->Vec4<f32> {
+        let a=mix(stageVoxel(i),stageVoxel(i+dx),t.x);
+        let b=mix(stageVoxel(i+dy),stageVoxel(i+dy+dx),t.x);
+        return mix(a,b,t.y);
+    }
+    fn stageVolume(first:u32,base:u32,q:Vec3<f32>)->Vec4<f32> {
+        let w=stageLit[base+4u];
+        let h=stageLit[base+5u];
+        let d=stageLit[base+6u];
+        let size=Vec3<f32>(f32(w),f32(h),f32(d));
+        let p=clamp(q*size-Vec3<f32>(0.5),Vec3<f32>(0.0),size-Vec3<f32>(1.0));
+        let x=u32(p.x);
+        let y=u32(p.y);
+        let z=u32(p.z);
+        let t=fract(p);
+        let i=first+x+w*(y+h*z);
+        let dx=min(1u,w-1u-x);
+        let dy=w*min(1u,h-1u-y);
+        let dz=w*h*min(1u,d-1u-z);
+        return mix(stagePlane(i,dx,dy,t.xy),stagePlane(i+dz,dx,dy,t.xy),t.z);
+    }
+    record StageView {eye:Vec3<f32>,right:Vec3<f32>,up:Vec3<f32>,back:Vec3<f32>,camera:Vec4<f32>,ortho:Bool,}
+    fn stageMasks(base:u32,p:Vec2<u32>,size:Vec2<u32>,depth:f32,v:StageView)->Vec4<f32> {
+        let first=stageLit[base+3u];
+        if first==0u {return Vec4<f32>(0.0);}
+        let uv=(Vec2<f32>(f32(p.x),f32(p.y))+Vec2<f32>(0.5))/Vec2<f32>(f32(size.x),f32(size.y));
+        let q=stageWorldMask(uv,depth,v.eye,v.right,v.up,v.back,v.camera,v.ortho,stageTriplet(base+7u),stageTriplet(base+10u));
+        if q.w==0.0 {return Vec4<f32>(0.0);}
+        return stageVolume(first,base,q.xyz);
+    }
+    // base is Stream.control.offset. Evaluate at source resolution,
+    // before any nearest-neighbor presentation blit.
+    fn stagePresent(c:Vec3<f32>,p:Vec2<u32>,size:Vec2<u32>,depth:f32,v:StageView,base:u32)->Vec3<f32> {
+        if stageLit[base+2u]!=0u && c.x==0.0 && c.y==0.0 && c.z==0.0 {return c;}
+        let masks=stageMasks(base,p,size,depth,v);
+        let wide=stageLit[base+3u]!=0u;
+        var color=c;
+        var at=base+13u;
+        for (var i=0u;i<stageLit[base];i++) {
+            let rule=Vec2<f32>(reinterpret<f32>(stageLit[at+1u]),reinterpret<f32>(stageLit[at+2u]));
+            let amount=stageFrameWeight(rule,masks);
+            if amount>0.0 {color=mix(color,stageLookup(color,stageLit[at],wide),amount);}
+            at=at+3u;
+        }
+        for (var j=0u;j<stageLit[base+1u];j++) {
+            let info=Vec4<u32>(stageLit[at+1u],stageLit[at+2u],stageLit[at+3u],stageLit[at+4u]);
+            color=stagePalettePass(color,p,size.y,stageLit[at],info,reinterpret<f32>(stageLit[at+5u]));
+            at=at+6u;
+        }
+        return color;
+    }
     fn renderStageLit(color:Vec3<f32>,slot:f32)->Vec3<f32> {
         if slot>0.5 {return renderStageLut(color,max(1u,u32(slot))-1u);}
         return color;
@@ -406,6 +473,7 @@ pub fn defaults()->Upload {
 }
 fn noFrames()->Frames {return Frames{rules:[],layers:[],volume:None};}
 fn noPlan()->Plan {return Plan{height:1,used:false,rows:[],groups:[],reflectionSlot:0};}
+// KIT.rendering.colorStages.create
 pub fn create()->Stages {
     return Stages{active:false,post:false,blackStable:false,surfaces:noPlan(),frame:noFrames(),palettes:[],
         pool:dry(),width:0,height:0,released:false};
@@ -561,11 +629,13 @@ pub fn trace(s:Stages,p:rig.Point,c:RGB,sample:fn(u32,RGB)->RGB)->Trace {
     return Trace{rgb:color,contributions:rows.freeze()};
 }
 fn half(v:f64)->f64 {return f64_from_f32(f32_from_bits(surfaceWord(v)));}
-pub fn lookupTexel(group:List<Active>,index:u32,continuous:Bool,sample:fn(u32,RGB)->RGB)->RGB {
-    let c=foldl(group,lattice(index),fn(a)=>fn(input)=>if a.weight*a.stackAmount>0f64 {
+fn evaluate(group:List<Active>,index:u32,sample:fn(u32,RGB)->RGB)->RGB {
+    return foldl(group,lattice(index),fn(a)=>fn(input)=>if a.weight*a.stackAmount>0f64 {
         applyWeight(input,sample(a.id,input),a.weight*a.stackAmount)
     } else {input});
-    return stored(c,continuous);
+}
+pub fn lookupTexel(group:List<Active>,index:u32,continuous:Bool,sample:fn(u32,RGB)->RGB)->RGB {
+    return stored(evaluate(group,index,sample),continuous);
 }
 fn stored(c:RGB,continuous:Bool)->RGB {
     if continuous {return rgb(half(c.r),half(c.g),half(c.b));}
@@ -632,4 +702,109 @@ pub fn present(s:Stages,p:Pixel,cam:Camera,fetch:fn(u32,RGB)->RGB)->RGB {
 fn nearestSource(p:u32,source:u32,destinationSize:u32)->u32 {
     let k=(f64_from_u32(p)+0.5f64)*f64_from_u32(source)/f64_from_u32(destinationSize);
     return u32_from_f64(floor(k)).fold(fn(i)=>i,fn(u)=>0);
+}
+
+// The storage path preserves the existing lit-layer prefix. A post pass
+// appends a directory, one compact tile per palette, optional grade voxels
+// and frame layers. Each upload carries an absolute word offset so a host
+// can stream one texture row at a time in any order.
+record StagePage {offset:u32,words:List<u32>,}
+record LookupTable {offset:u32,continuous:Bool,rules:List<Active>,}
+record Volume {offset:u32,bytes:List<u32>,}
+record Stream {size:u32,control:StagePage,lit:List<LookupTable>,frame:List<LookupTable>,volume:Volume,}
+fn asWord(v:f64)->u32 {return f32_bits(f32_from_f64(v));}
+fn vector(p:rig.Point)->List<u32> {return [asWord(p.x),asWord(p.y),asWord(p.z)];}
+fn coordinate(v:f64)->u32 {return u32_from_f64(v).fold(fn(i)=>i,fn(e)=>0);}
+fn validGrade(g:spatial.Grade)->Bool {
+    let size=g.bounds.size;
+    return spatial.valid(g.bounds,g.names) && length(g.bytes)==coordinate(size.x*size.y*size.z)*4;
+}
+fn volumeHeader(g:spatial.Grade,offset:u32)->List<u32> {
+    let size=g.bounds.size;
+    let head:List<u32>=[offset,coordinate(size.x),coordinate(size.y),coordinate(size.z)];
+    return head.concat(vector(g.bounds.min)).concat(vector(spatial.context(Some(g)).invSpan));
+}
+fn head(s:Stages,offset:u32)->List<u32> {
+    let first:List<u32>=[length(s.frame.layers),length(s.palettes),choose(s.blackStable,1,0)];
+    return first.concat(s.frame.volume.fold(fn(g)=>volumeHeader(g,offset),fn(u)=>[0,0,0,0,0,0,0,0,0,0]));
+}
+fn tableSize(continuous:Bool)->u32 {return choose(continuous,46875,15625);}
+fn paletteLength(s:Stages)->f64 {
+    var total:f64=0f64;
+    for p in s.palettes {total=total+48f64+f64_from_u32(length(p.ranks));}
+    return total;
+}
+fn palettePayload(palettes:List<Palette>,offset:u32)->List<u32> {
+    var directory:Buffer<u32>=Buffer.empty();
+    var colors:Buffer<u32>=Buffer.empty();
+    var at:u32=offset;
+    for p in palettes {
+        let block=paletteWords(p);
+        directory=directory.push(at).push(p.count).push(length(p.packed)).push(p.width).push(p.height).push(asWord(p.amount));
+        for word in block {colors=colors.push(word);}
+        at=at+length(block);
+    }
+    return directory.freeze().concat(colors.freeze());
+}
+fn layerPayload(s:Stages,at:u32,wide:Bool)->List<u32> {
+    var out:Buffer<u32>=Buffer.empty();
+    var start:u32=at;
+    for row in s.frame.layers {
+        out=out.push(start).push(asWord(row.channel)).push(asWord(row.amount));
+        start=start+tableSize(wide);
+    }
+    return out.freeze();
+}
+fn withPost(s:Stages,prefix:Stream)->Result<Stream,String> {
+    let wide=s.frame.volume.fold(fn(g)=>true,fn(u)=>false);
+    let bytes=s.frame.volume.fold(fn(g)=>g.bytes,fn(u)=>[]);
+    let n=length(s.frame.layers);
+    let count=13+3*n+6*length(s.palettes);
+    let total=f64_from_u32(prefix.size)+f64_from_u32(count+tableSize(wide)*n+wrapping_shr(length(bytes),2))+paletteLength(s);
+    if total>4294967295f64 {return Err("Stage storage too large");}
+    let colors=palettePayload(s.palettes,prefix.size+count);
+    let voxels=Volume{offset:prefix.size+13+3*n+length(colors),bytes:bytes};
+    let start=voxels.offset+wrapping_shr(length(bytes),2);
+    let header=head(s,voxels.offset).concat(layerPayload(s,start,wide)).concat(colors);
+    let frame=s.frame.layers.map_indexed(fn(i)=>fn(row)=>LookupTable{offset:start+i*tableSize(wide),continuous:wide,rules:row.rules});
+    return Ok(Stream{..prefix,control:StagePage{offset:prefix.size,words:header},frame:frame,volume:voxels,
+        size:start+n*tableSize(wide)});
+}
+pub fn stream(s:Stages)->Result<Stream,String> {
+    if s.released {return Err("Color stages disposed");}
+    if length(s.surfaces.groups)>274877 {return Err("Stage storage too large");}
+    let tables=s.surfaces.groups.map_indexed(fn(i)=>fn(group)=>LookupTable{offset:i*15625,continuous:false,rules:group});
+    let end=length(tables)*15625;
+    let prefix=Stream{size:end,lit:tables,control:StagePage{offset:end,words:[]},frame:[],volume:Volume{offset:0,bytes:[]}};
+    if !s.post {return Ok(prefix);}
+    if length(s.frame.layers)>64 || length(s.palettes)>64 {return Err("Expected up to 64 render stage rules");}
+    if length(s.palettes.filter(fn(p)=> !validPalette(p)))>0 {return Err("Invalid stage palette");}
+    if !s.frame.volume.fold(fn(g)=>validGrade(g),fn(u)=>true) {return Err("Invalid stage volume");}
+    return withPost(s,prefix);
+}
+// A byte LUT uses one RGBA8 word. Each spatial layer stores the three
+// half-rounded RGB channels as f32 words, just like the surface rows.
+pub fn tablePage(job:LookupTable,first:u32,count:u32,sample:fn(u32,RGB)->RGB)->StagePage {
+    let lo=choose(first>15625,15625,first);
+    let n=choose(count>15625-lo,15625-lo,count);
+    var out:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    while i<n limit 15625 {
+        let c=evaluate(job.rules,lo+i,sample);
+        if job.continuous {out=out.push(surfaceWord(c.r)).push(surfaceWord(c.g)).push(surfaceWord(c.b));}
+        else {out=out.push(litWord(c));}
+        i=i+1;
+    }
+    return StagePage{offset:job.offset+lo*choose(job.continuous,3,1),words:out.freeze()};
+}
+fn voxel(bytes:List<u32>,k:u32)->u32 {
+    return (bytes.at_or(k,0)&255)|wrapping_shl(bytes.at_or(k+1,0)&255,8)|
+        wrapping_shl(bytes.at_or(k+2,0)&255,16)|wrapping_shl(bytes.at_or(k+3,0)&255,24);
+}
+pub fn volumePage(v:Volume,first:u32,count:u32)->StagePage {
+    let size=wrapping_shr(length(v.bytes),2);
+    let lo=choose(first>size,size,first);
+    let n=choose(count>size-lo,size-lo,count);
+    let out=buffer_fill(n,0).freeze().map_indexed(fn(i)=>fn(a)=>voxel(v.bytes,4*(lo+i)));
+    return StagePage{offset:v.offset+lo,words:out};
 }

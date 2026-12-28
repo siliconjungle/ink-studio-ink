@@ -1,6 +1,7 @@
 module Studio.PixelPaletteLookup;
 import "geometry_math.ink" as m;
 import "rig.ink" as r;
+import "pixel_look.ink" as look;
 
 // PixelPaletteLookup's two 32³ grids are stacked in one 256² RGBA8UI
 // image. One little-endian word holds up to four authored slot IDs.
@@ -225,4 +226,50 @@ pub fn webgl(previous:Resident,table:Option<Lookup>)->Upload {
     let id=table.fold(fn(p)=>p.identity,fn(unit)=>0);
     if previous.ready && (key==None || (previous.key==key && previous.identity==id)) {return Upload{resident:previous,side:0};}
     return Upload{resident:Resident{ready:true,identity:id,key:key},side:choose(key==None,1,256)};
+}
+
+// Slate setPalette and bindPost. Role additions and the candidate table
+// borrow the same sampler. Switching to additions leaves the last table
+// resident, including when an intervening scene uses a smaller palette.
+record Palette {base:List<u32>,display:List<u32>,count:u32,}
+record State {cache:Cache,texture:Resident,}
+record Binding {next:State,table:Option<Lookup>,side:u32,additionRows:u32,}
+pub fn initial()->State {return State{cache:emptyCache(),texture:cold()};}
+// A supplied worldCount is the native world's original palette length.
+// Authored extension slots still participate in direct sprite lookups.
+pub fn setPalette(colors:List<u32>,worldCount:Option<u32>,grade:look.Plan)->Result<Palette,String> {
+    let size=worldCount.fold(fn(i)=>i,fn(unit)=>length(colors));
+    let n=if size>64 {64} else {size};
+    let raw=colors.take(64).map(fn(word)=>word&16777215);
+    let output=look.colorGrade(raw,[],grade)?;
+    let display=if length(output)==0 {raw} else {look.gradePalette(output)};
+    return Ok(Palette{base:raw,display:display,count:n});
+}
+pub fn bindPost(s:State,p:Palette,contours:Bool,additionRows:u32)->Result<Binding,String> {
+    if !contours || additionRows!=0 || p.count<minColors() {
+        return Ok(Binding{next:s,table:None,side:0,additionRows:additionRows});
+    }
+    let plan=compileCached(s.cache,p.base,p.count)?;
+    let upload=webgl(s.texture,Some(plan.table));
+    return Ok(Binding{next:State{cache:plan.cache,texture:upload.resident},table:Some(plan.table),
+        side:upload.side,additionRows:0});
+}
+// SPR_FS returns a direct palette slot. Never quantize that slot twice.
+// For ordinary pixels, compare against ungraded colors before display.
+pub fn resolve(p:Palette,b:Binding,slot:Option<u32>,rgb:r.Point,solid:Bool)->u32 {
+    if slot!=None {return p.display.at_or(slot.fold(fn(i)=>i,fn(unit)=>0),0);}
+    let id=b.table.fold(fn(plan)=>nearest(plan,rgb,solid),fn(unit)=>linear(p,rgb,solid));
+    return p.display.at_or(id,0);
+}
+fn linear(p:Palette,rgb:r.Point,solid:Bool)->u32 {
+    let c=m.f32Point(rgb);
+    var best:u32=if solid && p.count>1 {1} else {0};
+    var score:f32=1000000000.0;
+    var i:u32=best;
+    while i<p.count limit 64 {
+        let d=distance(c,color(p.base.at_or(i,0)));
+        if d<score {score=d;best=i;}
+        i=i+1;
+    }
+    return best;
 }

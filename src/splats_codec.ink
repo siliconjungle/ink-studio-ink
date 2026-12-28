@@ -305,4 +305,153 @@ pub fn decodeLimited(bytes:List<u32>,maxRows:u32,expectedCount:Option<u32>)->Res
     for col in descriptors {data=unpack(bytes,col,data);}
     return Ok(Decoded{count:count,data:data.freeze()});
 }
+// KIT.procedural.splatCodec.decode
 pub fn decode(bytes:List<u32>)->Result<Decoded,String> {return decodeLimited(bytes,4000000,None);}
+
+// IRC1 writer. The active count may be smaller than the capacity of
+// a world. Preserve all 32 bits in every lane that takes the exact path.
+record Options {maxPositionError:f64,maxCovarianceError:f64,}
+pub fn options()->Options {
+    return Options{maxPositionError:0.0001f64,maxCovarianceError:0.004f64};
+}
+fn putWord(bytes:Buffer<u32>,v:u32)->Buffer<u32> {
+    return bytes.push(v&255).push(wrapping_shr(v,8)&255).push(wrapping_shr(v,16)&255).push(wrapping_shr(v,24));
+}
+fn putPlanes(bytes:Buffer<u32>,words:List<u32>,n:u32)->Buffer<u32> {
+    var out:Buffer<u32>=bytes;
+    var p:u32=0;
+    while p<n limit 4 {
+        for w in words {out=out.push(wrapping_shr(w,p*8)&255);}
+        p=p+1;
+    }
+    return out;
+}
+fn lane(data:List<f32>,start:u32,i:u32)->u32 {
+    return f32_bits(data.at_or(start+i*16,0.0));
+}
+fn varying(data:List<f32>,start:u32,rows:u32)->Bool {
+    let first=lane(data,start,0);
+    var i:u32=1;
+    while i<rows && lane(data,start,i)==first limit 2048 {i=i+1;}
+    return i<rows;
+}
+fn gather(data:List<f32>,start:u32,rows:u32,mask:List<u32>)->List<u32> {
+    var words:Buffer<u32>=Buffer.empty();
+    var i:u32=0;
+    while i<rows limit 2048 {
+        if length(mask)==0 || !masked(mask,0,i) {words=words.push(lane(data,start,i));}
+        i=i+1;
+    }
+    return words.freeze();
+}
+fn putPosition(bytes:Buffer<u32>,words:List<u32>,tolerance:f64)->Buffer<u32> {
+    let values=words.map(fn(w)=>f64_from_f32(f32_from_bits(w)));
+    var lo:f64=values.at_or(0,0f64);
+    var hi:f64=lo;
+    for value in values {
+        if value<lo {lo=value;}
+        if value>hi {hi=value;}
+    }
+    let codes=quantize(values,lo,hi,tolerance);
+    if length(codes)==0 {return putPlanes(bytes.push(1),words,4);}
+    let minWord=f32_bits(f32_from_f64(lo));
+    let maxWord=f32_bits(f32_from_f64(hi));
+    let start=putWord(putWord(bytes.push(2),minWord),maxWord);
+    return putPlanes(start,codes.map(fn(c)=>number.uint32(c)),2);
+}
+fn putLane(bytes:Buffer<u32>,data:List<f32>,start:u32,rows:u32,position:Bool,tolerance:f64)->Buffer<u32> {
+    if !varying(data,start,rows) {return putWord(bytes.push(0),lane(data,start,0));}
+    let words=gather(data,start,rows,[]);
+    if position && rows>4 && tolerance>0f64 {return putPosition(bytes,words,tolerance);}
+    return putPlanes(bytes.push(1),words,4);
+}
+fn fields()->List<u32> {return [4,5,6,8,9,10];}
+fn exactBytes(data:List<f32>,start:u32,rows:u32)->u32 {
+    var size:u32=0;
+    for f in fields() {size=size+1+choose(varying(data,start+f,rows),rows*4,4);}
+    return size;
+}
+fn valueAt(data:List<f32>,at:u32)->f64 {return f64_from_f32(data.at_or(at,0.0));}
+fn fitRow(data:List<f32>,at:u32,tolerance:f64)->List<f64> {
+    return axial(valueAt(data,at+4),valueAt(data,at+5),valueAt(data,at+6),
+        valueAt(data,at+8),valueAt(data,at+9),valueAt(data,at+10),tolerance);
+}
+record Codes {dir:u32,plane:u32,axis:u32,}
+record Axes {mask:List<u32>,codes:List<Codes>,}
+fn fitted(data:List<f32>,start:u32,rows:u32,tolerance:f64)->Axes {
+    var mask:Buffer<u32>=buffer_fill(maskSize(rows),0);
+    var codes:Buffer<Codes>=Buffer.empty();
+    var i:u32=0;
+    while i<rows limit 2048 {
+        let fitValues=fitRow(data,start+16*i,tolerance);
+        if length(fitValues)==3 {
+            let index=wrapping_shr(i,3);
+            let bits=mask.at_or(index,0)|wrapping_shl(1,i&7);
+            mask=mask.set(index,bits);
+            codes=codes.push(Codes{dir:number.uint32(fitValues.at_or(0,0f64)),
+                plane:number.uint32(fitValues.at_or(1,0f64)),axis:number.uint32(fitValues.at_or(2,0f64))});
+        }
+        i=i+1;
+    }
+    return Axes{mask:mask.freeze(),codes:codes.freeze()};
+}
+// A column group only wins when the mask, seven compact byte planes
+// and the unfitted rows together beat all six independent exact lanes.
+fn axesFor(data:List<f32>,start:u32,rows:u32,tolerance:f64)->List<u32> {
+    if tolerance==0f64 || rows<8 {return [];}
+    let exact=exactBytes(data,start,rows);
+    if 1+maskSize(rows)+7*rows>=exact {return [];}
+    let fitData=fitted(data,start,rows,tolerance);
+    let n=length(fitData.codes);
+    if n==0 || 1+maskSize(rows)+7*n+24*(rows-n)>=exact {return [];}
+    var out:Buffer<u32>=buffer([3].concat(fitData.mask));
+    out=putPlanes(out,fitData.codes.map(fn(c)=>c.dir),3);
+    out=putPlanes(out,fitData.codes.map(fn(c)=>c.plane),2);
+    out=putPlanes(out,fitData.codes.map(fn(c)=>c.axis),2);
+    if n<rows {
+        for f in fields() {out=putPlanes(out,gather(data,start+f,rows,fitData.mask),4);}
+    }
+    return out.freeze();
+}
+fn writeBlock(bytes:Buffer<u32>,data:List<f32>,start:u32,rows:u32,o:Options)->Buffer<u32> {
+    let group=axesFor(data,start,rows,o.maxCovarianceError);
+    var out:Buffer<u32>=bytes;
+    for f in 0..16 {
+        if f==4 {for b in group {out=out.push(b);}}
+        if length(group)==0 || f<4 || f==7 || f>10 {
+            out=putLane(out,data,start+f,rows,f<3,o.maxPositionError);
+        }
+    }
+    return out;
+}
+fn validPositions(data:List<f32>,start:u32,rows:u32)->Bool {
+    var i:u32=0;
+    while i<rows && finiteWord(lane(data,start,i)) && finiteWord(lane(data,start+1,i)) &&
+        finiteWord(lane(data,start+2,i)) limit 2048 {i=i+1;}
+    return i==rows;
+}
+pub fn encodeWith(data:List<f32>,count:u32,o:Options)->Result<List<u32>,String> {
+    if count>4000000 || count*16>length(data) {return Err("Splat codec needs native rows and a valid count");}
+    if !is_finite(o.maxPositionError) || o.maxPositionError<0f64 {
+        return Err("Splat codec position error must be finite and nonnegative");
+    }
+    if !is_finite(o.maxCovarianceError) || o.maxCovarianceError<0f64 || o.maxCovarianceError>0.05f64 {
+        return Err("Splat codec covariance error must be in [0, 0.05]");
+    }
+    var bytes:Buffer<u32>=putWord(buffer([73,82,67,49]),count);
+    var first:u32=0;
+    var valid:Bool=true;
+    while first<count && valid limit 1954 {
+        let rows=choose(count-first>2048,2048,count-first);
+        valid=validPositions(data,first*16,rows);
+        if valid {bytes=writeBlock(bytes,data,first*16,rows,o);}
+        first=first+rows;
+    }
+    if !valid {return Err("Splat position must be finite");}
+    return Ok(bytes.freeze());
+}
+// KIT.procedural.splatCodec.encode
+pub fn encode(data:List<f32>)->Result<List<u32>,String> {
+    if (length(data)&15)!=0 {return Err("Splat codec needs native rows and a valid count");}
+    return encodeWith(data,wrapping_shr(length(data),4),options());
+}

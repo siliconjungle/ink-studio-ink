@@ -116,3 +116,10 @@ fn test_reject_stale_source_and_invalid_effect_ranges()->Bool {
         u.stream(l,buffer_fill(16,0.0),prior,[1],[span(0,1),span(0,1)]).fold(fn(q)=>false,fn(e)=>true) &&
         u.stream(l,buffer_fill(32,0.0),prior,[1],[]).fold(fn(q)=>false,fn(e)=>true);
 }
+
+fn test_competing_draws()->Bool {
+    return u.shares([830,830],830)==[415,415] && u.shares([830,301],830)==[529,301] &&
+        u.shares([301,830],830)==[301,529] && u.shares([0,52,52,52],52)==[0,17,17,18] &&
+        u.shares([3,1,4],30)==[3,1,4] && u.shares([0,1,0,2],1)==[0,0,0,1] &&
+        u.shares([],1)==[] && u.shares([2,4],0)==[0,0];
+}

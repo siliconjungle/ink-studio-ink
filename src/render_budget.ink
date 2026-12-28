@@ -179,3 +179,48 @@ pub fn cameraClip(projection:List<f32>,view:List<f32>)->Result<List<f64>,String>
     }
     return Ok(words.freeze());
 }
+
+// The mesh counterpart of visibleIndices. One pose may own several
+// contiguous draw blocks. Compact only the (pose, block, view) directory,
+// preserving input order even for eyes with disjoint visibility. Each
+// halfword holds a 12-bit pose address, two block bits and two view bits.
+record ViewGroup {offset:u32,blocks:u32,mask:u32,}
+record Directory {count:u32,words:Buffer<u32>,pending:u32,}
+fn pushView(d:Directory,id:u32)->Directory {
+    if (d.count & 1)==0 {return Directory{count:d.count+1,words:d.words,pending:id};}
+    let pair=d.pending | wrapping_shl(id,16);
+    return Directory{count:d.count+1,words:d.words.push(pair),pending:0};
+}
+fn addBlock(d:Directory,base:u32,mask:u32)->Directory {
+    var next:Directory=d;
+    for eye in 0..4 {
+        if (mask & wrapping_shl(1,eye))!=0 {next=pushView(next,base+eye);}
+    }
+    return next;
+}
+// First word drives an instanced draw. The second is the directory
+// start in words. Return None before any write to the immutable atlas
+// if a packet would exceed the reserved prefix or the source budget.
+pub fn packedViews(rows:List<u32>,groups:List<ViewGroup>,limit:u32)->Option<List<u32>> {
+    let start=2+length(rows);
+    if start>limit || start<=4 {return None;}
+    var d:Directory=Directory{count:0,words:Buffer.empty(),pending:0};
+    var valid:Bool=true;
+    for g in groups {
+        if g.offset>=length(rows) || g.offset>4093 || g.blocks>4 || g.mask>15 {valid=false;}
+        if valid {
+            for block in 0..4 {
+                if block<g.blocks {d=addBlock(d,16*(2+g.offset)+4*block,g.mask);}
+            }
+        }
+    }
+    if !valid || start+wrapping_shr(d.count+1,1)>limit {return None;}
+    let words=if (d.count & 1)!=0 {d.words.push(d.pending)} else {d.words};
+    return Some([d.count,start].concat(rows).concat(words.freeze()));
+}
+
+graphics {
+    fn viewGroupEntry(pair:u32,job:u32)->u32 {
+        return (pair>>(16u*(job&1u)))&65535u;
+    }
+}

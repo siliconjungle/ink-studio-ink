@@ -81,6 +81,12 @@ pub fn materials()->List<Material> {
     ];
 }
 record Rule {a:String,b:String,first:String,second:String,chance:f64,}
+// Additions to the authored material and reaction tables belong to one
+// grid in Ink. This keeps two attached worlds independent. Runtime
+// overrides from spec.mats are applied only after name discovery.
+record Catalog {materials:List<Material>,reactions:List<Rule>,}
+pub fn standard()->Catalog {return Catalog{materials:[],reactions:[]};}
+pub fn entries(c:Catalog)->List<Material> {return materials().concat(c.materials);}
 pub fn rule(a:String,b:String,first:String,second:String,chance:f64)->Rule {
     return Rule{a:a,b:b,first:first,second:second,chance:chance};
 }
@@ -157,32 +163,44 @@ fn products(names:List<String>,m:Material)->List<String> {
 // belong to the later runtime stage and do not alter this traversal.
 // An empty result flags an unknown material, as valid lists start with air.
 pub fn gridNames(used:List<String>)->List<String> {
-    let entries=materials();
-    let pairs=reactions();
+    return namesWith(used,standard());
+}
+fn expandProducts(table:List<Material>,used:List<String>)->List<String> {
+    var names:List<String>=used;
+    var cursor:u32=2;
+    while cursor<length(names) && length(names)<=256 limit 256 {
+        let current=names;
+        let found=find(table,names.at_or(cursor,""));
+        names=found.fold(fn(m)=>products(current,m),fn(unit)=>[]);
+        cursor=cursor+1;
+    }
+    return names;
+}
+fn expandPairs(used:List<String>,pairs:List<Rule>)->List<String> {
+    var names:List<String>=used;
+    for r in pairs {
+        if idOf(names,r.a)>=0 && idOf(names,r.b)>=0 {
+            names=append(append(names,r.first),r.second);
+        }
+    }
+    return names;
+}
+pub fn namesWith(used:List<String>,catalog:Catalog)->List<String> {
+    let table=entries(catalog);
+    let pairs=reactions().concat(catalog.reactions);
     var names:List<String>=["air","wall"];
     var valid:Bool=true;
     for key in used.concat(["fire","smoke","steam","water","ice","snow","acid","gravel","dust"]) {
-        if !find(entries,key).fold(fn(m)=>true,fn(unit)=>false) {valid=false;}
+        if !find(table,key).fold(fn(m)=>true,fn(unit)=>false) {valid=false;}
         names=append(names,key);
     }
     if !valid {return [];}
     var before:u32=0;
-    var cursor:u32=2;
-    while before!=length(names) limit 32 {
+    while before!=length(names) && length(names)>0 && length(names)<=256 limit 256 {
         before=length(names);
-        while cursor<length(names) limit 32 {
-            let key=names.at_or(cursor,"");
-            let current=names;
-            names=find(entries,key).fold(fn(m)=>products(current,m),fn(unit)=>current);
-            cursor=cursor+1;
-        }
-        for r in pairs {
-            if idOf(names,r.a)>=0 && idOf(names,r.b)>=0 {
-                names=append(append(names,r.first),r.second);
-            }
-        }
+        names=expandPairs(expandProducts(table,names),pairs);
     }
-    return names;
+    return if length(names)<=256 {names} else {[]};
 }
 
 record Row {

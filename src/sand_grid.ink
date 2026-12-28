@@ -16,7 +16,7 @@ record Ramp { name:String,values:List<u32>, }
 record Grid {
     n:Size,at:r.Point,cell:f64,amb:f64,names:List<String>,
     material:List<u32>,temp:List<f64>,baked:List<u32>,
-    sources:List<Source>,heaters:List<Heater>,sinks:List<Sink>,ramps:List<Ramp>,
+    sources:List<Source>,heaters:List<Heater>,sinks:List<Sink>,ramps:List<Ramp>,catalog:mat.Catalog,
     sun:r.Point,tool:String,open:Bool,rate:f64,seed:f64,
 }
 record Spec { field:Grid,table:mat.Resolved,colors:List<List<u32>>,wall:mat.Row, }
@@ -84,8 +84,14 @@ pub fn grid(at:r.Point,size:r.Point,spacing:f64,ambient:Option<f64>)->Result<Gri
     let clear:u32=0;
     return Ok(Grid{n:dim,at:at,cell:cell,amb:amb,names:["air","wall"],material:border(dim,total),
         temp:buffer_fill(total,single(amb)).freeze(),baked:buffer_fill(total,clear).freeze(),
-        sources:[],heaters:[],sinks:[],ramps:[],sun:r.point(-0.5f64,0.7f64,-0.5f64),
+        sources:[],heaters:[],sinks:[],ramps:[],catalog:mat.standard(),sun:r.point(-0.5f64,0.7f64,-0.5f64),
         tool:"flame",open:true,rate:30f64,seed:1f64});
+}
+// Register before painting. Cells take their initial temperature from
+// the current table, while the final table drives subsequent simulation.
+pub fn register(g:Grid,materials:List<mat.Material>,reactions:List<mat.Rule>)->Grid {
+    let catalog=mat.Catalog{materials:g.catalog.materials.concat(materials),reactions:g.catalog.reactions.concat(reactions)};
+    return Grid{..g,catalog:catalog};
 }
 pub fn population(g:Grid,name:String)->u32 {
     let code=mat.idOf(g.names,name);
@@ -99,7 +105,7 @@ pub fn source(g:Grid,name:String,at:r.Point)->Source {
     return Source{material:name,at:at,radius:g.cell,every:1,amount:1,velocity:None,temp:None};
 }
 pub fn emitter(g:Grid,s:Source)->Result<Grid,String> {
-    if !mat.find(mat.materials(),s.material).fold(fn(m)=>true,fn(unit)=>false) {
+    if !mat.find(mat.entries(g.catalog),s.material).fold(fn(m)=>true,fn(unit)=>false) {
         return Err("Unknown sandbox source material");
     }
     let next=if mat.idOf(g.names,s.material)<0 {g.names.concat([s.material])} else {g.names};
@@ -164,7 +170,7 @@ fn centre(g:Grid,c:Size)->r.Point {
     return mid(g,f64_from_u32(c.x),f64_from_u32(c.y),f64_from_u32(c.z));
 }
 fn edit(g:Grid,solid:Bool,f:fn(r.Point,String)->String)->Result<Grid,String> {
-    let values=mat.materials();
+    let values=mat.entries(g.catalog);
     var c:Size=Size{x:0,y:0,z:0};
     var i:u32=0;
     var s:MapEdit=begin(g);
@@ -238,7 +244,7 @@ pub fn walls(g:Grid,sdf:fn(r.Point)->f64,inset:Option<f64>,kind:fn(r.Point)->Str
     let shape=blockShape(g.n);
     let distances=seq.indices(volume(shape)).map(fn(i)=>sdf(blockCentre(g,blockOrigin(shape,i))));
     let blocks=candidates(g,shape,distances,edge);
-    let values=mat.materials();
+    let values=mat.entries(g.catalog);
     var s:MapEdit=begin(g);
     for b in blocks {
         for k in 0..64 {
@@ -254,7 +260,7 @@ fn paletteFor(ramps:List<Ramp>,name:String)->Option<List<u32>> {
     return found;
 }
 fn rampsFor(g:Grid,names:List<String>,palette:Option<List<u32>>)->List<List<u32>> {
-    let values=mat.materials();
+    let values=mat.entries(g.catalog);
     var bands:Buffer<List<u32>>=Buffer.empty();
     for key in names {
         let custom=paletteFor(g.ramps,key);
@@ -264,8 +270,9 @@ fn rampsFor(g:Grid,names:List<String>,palette:Option<List<u32>>)->List<List<u32>
     return bands.freeze();
 }
 pub fn spec(g:Grid,palette:Option<List<u32>>,overrides:List<mat.Material>,extra:List<mat.Rule>)->Result<Spec,String> {
-    let names=mat.gridNames(g.names);
-    let props=mat.resolve(names,g.amb,overrides,extra);
+    let rules=g.catalog.reactions.concat(extra);
+    let names=mat.namesWith(g.names,g.catalog);
+    let props=mat.resolve(names,g.amb,g.catalog.materials.concat(overrides),rules);
     if !props.valid || length(names)<2 || length(names)>256 {return Err("Invalid sandbox material list");}
     let normalized=Grid{..g,names:names,rate:choose(n.truthy(g.rate),g.rate,30f64),seed:choose(n.truthy(g.seed),g.seed,1f64)};
     let wall=mat.resolveRow(names,g.amb,mat.base("wall",1,0f64,0f64,0f64,[]));

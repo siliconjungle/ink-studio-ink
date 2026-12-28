@@ -76,3 +76,29 @@ fn test_retained_output()->Bool {
     return plan.visibleInto(packed,clip,[0,0,0,0,0,0,0,0,19],1f64,1.025f64,0.35f64)==
         Ok(plan.Selection{indices:[2,3,4,5,6,7,8,9,19],count:8});
 }
+fn test_shared_pose_and_split_view_directory()->Bool {
+    let rows:List<u32>=[20,21,22,23,24,25,26,27];
+    let groups=[plan.ViewGroup{offset:0,blocks:2,mask:5},plan.ViewGroup{offset:4,blocks:1,mask:8}];
+    let packet=plan.packedViews(rows,groups,13);
+    return packet==Some([5,10,20,21,22,23,24,25,26,27,32+34*65536,36+38*65536,99]) &&
+        plan.packedViews(rows,groups,12)==None &&
+        plan.packedViews(rows,[plan.ViewGroup{offset:0,blocks:5,mask:3}],99)==None;
+}
+fn test_full_split_group_limit()->Bool {
+    // 126 two-part groups plus a three-part group, all drawn to four
+    // eyes, reach the 255-block limit of the current hedge header.
+    let poses:Buffer<u32>=buffer_fill(1016,7);
+    let blank:Buffer<u32>=buffer_fill(127,0);
+    let groups=blank.freeze().map_indexed(fn(i)=>fn(v)=>plan.ViewGroup{offset:i*8,blocks:choose(i==126,3,2),mask:15});
+    let words=plan.packedViews(poses.freeze(),groups,2048).fold(fn(v)=>v,fn(u)=>[]);
+    return length(words)==1528 && words.take(2)==[1020,1018] &&
+        words.at_or(1018,0)==32+33*65536 && words.at_or(1527,0)==16170+16171*65536;
+}
+fn test_three_poses_visible_in_second_eye()->Bool {
+    let poses:Buffer<u32>=buffer_fill(24,0);
+    let groups=[plan.ViewGroup{offset:0,blocks:3,mask:2},plan.ViewGroup{offset:8,blocks:3,mask:2},
+        plan.ViewGroup{offset:16,blocks:3,mask:2}];
+    let words=plan.packedViews(poses.freeze(),groups,2048).fold(fn(v)=>v,fn(u)=>[]);
+    return words.take(2)==[9,26] && length(words)==31 &&
+        words.drop(26)==[33+37*65536,41+161*65536,165+169*65536,289+293*65536,297];
+}

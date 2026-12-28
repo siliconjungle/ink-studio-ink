@@ -2,6 +2,8 @@ module Studio.Sandbox;
 
 import "rig.ink" as r;
 import "splats_frames.ink" as splats;
+import "animation_grid.ink" as grid;
+import "render_budget.ink" as budget;
 import "sand_grid.ink" as g;
 import "sand_state.ink" as st;
 import "sand_owners.ink" as owners;
@@ -23,7 +25,7 @@ record Index {offsets:List<u32>,items:List<u32>,hidden:List<owners.Opacity>,}
 record System {
     spec:g.Spec,options:Options,block:owners.Layout,initial:u32,tool:String,
     index:Index,origin:Option<f64>,sim:Option<engine.State>,stats:Option<engine.Stats>,
-    started:Bool,busy:Bool,queue:List<Cast>,
+    started:Bool,busy:Bool,queue:List<Cast>,listeners:List<u32>,
 }
 record World {
     scene:splats.World,count:u32,sandbox:Option<g.Spec>,moving:Bool,rows:List<u32>,tool:String,
@@ -32,7 +34,12 @@ record World {
 record Update {world:World,post:Option<Request>,events:List<st.Blast>,}
 
 pub fn world(scene:splats.World,spec:Option<g.Spec>)->World {
-    return World{scene:scene,count:wrapping_shr(length(scene.data),4),sandbox:spec,moving:false,
+    return worldPrefix(scene,wrapping_shr(length(scene.data),4),spec);
+}
+// A packed scene can have spare capacity after its live count. Preserve
+// the payload, then park all unclaimed slots when the stage takes over.
+pub fn worldPrefix(scene:splats.World,count:u32,spec:Option<g.Spec>)->World {
+    return World{scene:scene,count:count,sandbox:spec,moving:false,
         rows:[],tool:"",system:None,ticket:0};
 }
 pub fn options(inWindow:Bool)->Options {
@@ -42,19 +49,21 @@ fn system(w:World,s:System)->World {return World{..w,system:Some(s)};}
 fn idle(w:World)->Update {return Update{world:w,post:None,events:[]};}
 fn begin(w:World,spec:g.Spec,o:Options)->Result<World,String> {
     if w.moving {return Err("sandbox: attach before anything else sets the world moving");}
-    if w.count>268034048 || length(w.scene.data)!=w.count*16 {
+    if w.count>268034048 || (length(w.scene.data)&15)!=0 || length(w.scene.data)<w.count*16 {
         return Err("Invalid packed splat count");
     }
     let block=owners.layout(w.count,spec.field.n,o.slots);
+    if length(w.scene.data)>block.count*16 {return Err("Invalid packed splat count");}
     let data=owners.initialize(buffer(w.scene.data),w.count,block).freeze();
     let scene=splats.World{..w.scene,data:data,base:data};
     let index=Index{offsets:[],items:[],hidden:[]};
     let s=System{spec:spec,options:o,block:block,initial:w.count,tool:spec.field.tool,
-        index:index,origin:None,sim:None,stats:None,started:false,busy:false,queue:[]};
+        index:index,origin:None,sim:None,stats:None,started:false,busy:false,queue:[],listeners:[]};
     let rows:Buffer<u32>=buffer_fill(wrapping_shr(block.count,9),0);
     return Ok(World{..w,scene:scene,count:block.count,moving:true,rows:rows.freeze(),
         tool:spec.field.tool,system:Some(s)});
 }
+// KIT.sandbox.attach
 pub fn attach(w:World,o:Options)->Result<World,String> {
     return w.sandbox.fold(fn(spec)=>begin(w,spec,o),fn(unit)=>Ok(w));
 }
@@ -81,6 +90,37 @@ fn touch(w:World,p:r.Point,s:System)->World {
 }
 pub fn poke(w:World,hit:Option<r.Point>)->World {
     return hit.fold(fn(p)=>w.system.fold(fn(s)=>touch(w,p,s),fn(unit)=>w),fn(unit)=>w);
+}
+record Tap {world:World,hit:Option<grid.Target>,}
+pub fn pick(w:World,origin:r.Point,direction:r.Point)->Option<grid.Target> {
+    if w.system==None {return None;}
+    return grid.pickPacked(w.scene.data,w.count,w.scene.bid,origin,direction,0.16f64);
+}
+pub fn pokeRay(w:World,origin:r.Point,direction:r.Point)->Tap {
+    let hit=pick(w,origin,direction);
+    return Tap{world:hit.fold(fn(h)=>poke(w,Some(h.p)),fn(unit)=>w),hit:hit};
+}
+
+// Keep stable listener ids in the scene so the host can supply callbacks
+// without storing closures in worker messages or scene snapshots.
+pub fn onBlast(w:World,id:u32)->World {
+    return w.system.fold(fn(s)=>system(w,System{..s,listeners:s.listeners.concat([id])}),fn(unit)=>w);
+}
+pub fn deliver<T>(frame:Update,initial:T,notify:fn(T,u32,st.Blast)->T)->T {
+    let listeners=frame.world.system.fold(fn(s)=>s.listeners,fn(u)=>[]);
+    var value:T=initial;
+    for blast in frame.events {
+        for id in listeners {value=notify(value,id,blast);}
+    }
+    return value;
+}
+
+// The stage batches 512-slot rows across at most one clean row. A
+// failed upload retains the failed range and every subsequent one.
+record Upload {world:World,completed:List<budget.Span>,error:Option<String>,}
+pub fn upload(w:World,write:fn(budget.Span)->Option<String>)->Upload {
+    let result=budget.submitRows(w.rows,1,write);
+    return Upload{world:World{..w,rows:result.rows},completed:result.completed,error:result.error};
 }
 
 // Restore the editable and rest copies together. Only the solid's

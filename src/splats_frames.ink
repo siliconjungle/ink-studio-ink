@@ -286,3 +286,35 @@ pub fn interpolateVisible(previous:List<f32>,current:List<f32>,alpha:f64,visible
 pub fn interpolatePose(previous:List<f32>,current:List<f32>,alpha:f64)->Result<List<f32>,String> {
     return interpolateVisible(previous,current,alpha,fn(endpoint)=>true);
 }
+
+// Downsample an ordered visible list without aliasing a periodic
+// material (Slate's bright flecks occur every eighth source row).
+// Use the midpoint rule within each material and retain source order.
+fn subset(rows:List<u32>,keep:u32)->List<u32> {
+    let n=length(rows);
+    if keep>=n {return rows;}
+    if keep==0 {return [];}
+    var out:Buffer<u32>=Buffer.empty();
+    var error:u32=quot_or(n-1,2,0);
+    for i in rows {
+        if error>=n-keep {
+            out=out.push(i);
+            error=error-(n-keep);
+        } else {error=error+keep;}
+    }
+    return out.freeze();
+}
+pub fn visibleSamples(rows:List<u32>,keep:u32,period:u32)->List<u32> {
+    let n=length(rows);
+    if keep>=n {return rows;}
+    if keep==0 {return [];}
+    if period<=1 {return subset(rows,keep);}
+    var accents:Buffer<u32>=Buffer.empty();
+    var rest:Buffer<u32>=Buffer.empty();
+    for i in rows {
+        if rem_or(i,period,0)==0 {accents=accents.push(i);} else {rest=rest.push(i);}
+    }
+    let ratio=f64_from_u32(accents.len())*f64_from_u32(keep)/f64_from_u32(n);
+    let bright=u32_from_f64(floor(ratio+0.5f64)).fold(fn(x)=>x,fn(unit)=>0);
+    return subset(accents.freeze(),bright).concat(subset(rest.freeze(),keep-bright)).sort();
+}

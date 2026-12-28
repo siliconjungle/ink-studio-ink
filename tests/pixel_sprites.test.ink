@@ -1,5 +1,7 @@
 module Studio.PixelSpritesTests;
 import "../src/pixel_sprites.ink" as px;
+import "../src/pixel_gpu.ink" as gpu;
+import "../src/rig.ink" as r;
 
 // ee23e527e767bd90a47edc8a817c6774dbfd7a83, kpz-sprite.js
 // K.sprite.art("#+"), K.sprite.art("=*",{hang:true}) and K.pixel.edge.
@@ -116,3 +118,78 @@ fn test_anchor_texture_row_boundary_and_padding()->Bool {
     return q.instances==257 && q.anchors.fold(fn(t)=>t.width==768 && t.height==2 &&
         t.data.drop(3072)==last.concat(buffer_fill(3060,0.0).freeze()),fn(unit)=>false);
 }
+
+// K.sprite.art('.o.\n#+-', {sink:1,key:{o:{pal:12}}}) in kpz-sprite.js
+fn stamp()->px.Sprite {
+    return px.Sprite{w:3,h:2,ax:1f64,sink:1f64,hang:false,cells:[8,9,7,0,112,0]};
+}
+fn test_sprite_authorship()->Bool {
+    let key=px.Key{code:111,palette:Some(12),step:0f64};
+    let art=px.art(["","  ...","  .o.  ","  #+-"," "],false,None,1f64,[key]);
+    let down=px.art(["  #+-","  .o.","  ..."],true,Some(2f64),0f64,[key]);
+    return art==Ok(stamp()) && down==Ok(px.Sprite{..stamp(),hang:true,ax:2f64,sink:0f64}) &&
+        px.art(["@","-"],false,None,0f64,[])==Err("Unknown sprite key") &&
+        px.art(["........"],false,None,0f64,[])==Err("Sprite exceeds 7 by 6") &&
+        px.art([" "],false,None,0f64,[])==Err("Empty sprite");
+}
+fn plank()->px.World {
+    let e=px.Edge{..px.edge(),up:[stamp()],side:[stamp()],down:[stamp()],share:1f64};
+    return px.World{count:1,detail:12f64,data:buffer_fill(16,0.0).freeze(),
+        pix:Some([1.0,0.5,1.0,0.0,1.0,0.0,0.0,0.0]),pats:[Some(e)]};
+}
+fn base()->gpu.World {return gpu.World{pats:[gpu.pattern("plain")],ramps:[[2,7,9],[7,9]],rampOff:[true]};}
+fn view()->px.View {
+    return px.View{eye:r.point(0f64,0f64,4f64),axes:r.identity(),width:32,height:32,ortho:true,halfHeight:4f64,
+        distance:4f64,radius:2f64,footprint:0.01f64,gap:0.3f64,time:0f64};
+}
+fn checkPass(f:fn(px.Pass)->Bool)->Bool {
+    return px.prepare(plank(),base(),true,false).fold(fn(plan)=>plan.fold(f,fn(unit)=>false),fn(e)=>false);
+}
+fn prepared(p:px.Pass)->Bool {
+    return p.edges.instances==1 && p.pix.height==1 && p.pix.width==2048 && length(p.pix.data)==8192 &&
+        p.pix.data.at_or(8,1.0)==0.0 && p.materials.lens.at_or(0,0.0)==51.0 &&
+        length(px.cards(p,plank().data,px.View{..view(),footprint:0.05f64}))==0;
+}
+fn test_shared_world_upload()->Bool {
+    return checkPass(fn(p)=>prepared(p)) && px.prepare(plank(),base(),false,false)==Ok(None) &&
+        px.prepare(plank(),base(),true,true)==Ok(None);
+}
+fn moved(p:px.Pass)->Bool {
+    let poses:Map<u32,px.Motion>=Map.empty();
+    let q=px.Motion{pivot:r.zero(),shift:r.point(1f64,2f64,0f64),rotation:Some(r.axes(
+        r.point(0f64,-1f64,0f64),r.point(1f64,0f64,0f64),r.point(0f64,0f64,1f64)))};
+    let next=px.reconstructed(p,poses.set(0,q),[]);
+    let row:List<f32>=[1.0,2.0,0.0,0.0,-1.0,0.0,0.0,0.9892276525497437,0.0,0.0,0.5,0.26659882068634033];
+    let cards=px.cards(next,plank().data,view());
+    return next.edges.anchors.fold(fn(t)=>t.data.take(12)==row,fn(unit)=>false) &&
+        px.sample(next,plank().data,view(),cards,19,24,px.Under{depth:1f64,indexPlusOne:0})==Some(12) &&
+        px.reconstructed(p,Map.empty(),[true]).edges.instances==0;
+}
+fn test_reconstruction_pins_winner()->Bool {return checkPass(fn(p)=>moved(p));}
+fn shading(p:px.Pass)->Bool {
+    let v=view();
+    let data=plank().data;
+    let cards=px.cards(p,data,v);
+    let own=px.Under{depth:0.5f64,indexPlusOne:1};
+    let air=px.Under{depth:1f64,indexPlusOne:0};
+    return length(cards)==1 && px.sample(p,data,v,cards,16,16,own)==Some(9) &&
+        px.sample(p,data,v,cards,15,16,own)==Some(7) && px.sample(p,data,v,cards,17,16,own)==Some(2) &&
+        px.sample(p,data,v,cards,16,17,own)==None && px.sample(p,data,v,cards,16,17,air)==Some(12) &&
+        px.sample(p,data,v,cards,16,16,px.Under{depth:0.49f64,indexPlusOne:0})==None &&
+        px.sample(p,data,v,cards,16,17,px.Under{depth:0.57f64,indexPlusOne:0})==None &&
+        px.sample(p,data,v,cards,16,17,px.Under{depth:0.58f64,indexPlusOne:0})==Some(12);
+}
+fn test_depth_and_root_sinking()->Bool {return checkPass(fn(p)=>shading(p));}
+
+// Slate SPR_VS uses the low nibble of row 2.w, then feeds the displaced
+// x back into y. At t=0 this gives (.6,.2844,0), or (18,17) in this lens.
+fn windy(p:px.Pass)->Bool {
+    let data=buffer(plank().data).set(11,27.0).set(12,1.57079637).set(14,0.6).freeze();
+    let v=px.View{..view(),ortho:false,halfHeight:1f64};
+    let draws=px.cards(p,data,v);
+    let air=px.Under{depth:1f64,indexPlusOne:0};
+    return px.sample(p,data,v,draws,18,18,air)==Some(12) &&
+        px.sample(p,data,v,draws,16,17,air)==None &&
+        px.sample(p,data,v,px.cards(p,data,px.View{..v,eye:r.point(0f64,0f64,-1f64)}),18,18,air)==None;
+}
+fn test_perspective_wind_and_behind_eye()->Bool {return checkPass(fn(p)=>windy(p));}

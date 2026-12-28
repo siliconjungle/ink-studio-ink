@@ -120,3 +120,15 @@ fn test_matrix_palette_isolation()->Bool {
     return f.create(w,0f64,[0,1,2,0]).fold(fn(v)=>batch(v),fn(e)=>false)&&
         f.create(truncated,0f64,[0,1,2,0]).fold(fn(v)=>batch(v),fn(e)=>false);
 }
+
+fn test_two_bursts_keep_bright_paint()->Bool {
+    var lanes:Buffer<u32>=Buffer.empty();
+    for i in 0..830 {lanes=lanes.push(i);}
+    let rows=lanes.freeze();
+    let picked=f.visibleSamples(rows,415,8);
+    let bright=picked.filter(fn(i)=>(i&7)==0);
+    return length(picked)==415 && length(bright)==52 && picked==picked.sort() &&
+        bright.at_or(0,0)==8 && bright.at_or(51,0)==824 &&
+        f.visibleSamples([0,1,2,3],2,0)==[1,3] && f.visibleSamples([0,8,16,24],2,8)==[8,24] &&
+        f.visibleSamples([0,8,16,19],4,8)==[0,8,16,19] && f.visibleSamples(rows,0,8)==[];
+}

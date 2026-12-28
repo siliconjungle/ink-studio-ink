@@ -1,6 +1,7 @@
 module Studio.PixelPaletteLookupTests;
 import "../src/pixel_palette_lookup.ink" as lookup;
 import "../src/rig.ink" as r;
+import "../src/pixel_look.ink" as look;
 fn test_duplicate_background()->Bool {
     return lookup.compile([0,0xffffff,0,0xffffff],4).fold(fn(p)=>p.all==[0,1] && p.solid==[1,2] &&
         lookup.nearest(p,r.zero(),false)==0 && lookup.nearest(p,r.zero(),true)==2,fn(e)=>false);
@@ -77,4 +78,33 @@ fn test_eviction_and_rebind()->Bool {
         hit.table.identity==a.table.identity && replaced.table.identity!=b.table.identity &&
         lookup.webgl(first.resident,Some(b.table)).side==0 &&
         lookup.webgl(first.resident,Some(replaced.table)).side==256;
+}
+
+fn transition()->Result<Bool,String> {
+    let colors:List<u32>=[0x060911,0x111722,0x1b232e,0x253443,0x304255,0x40546a,0x52677d,0x66798d,
+        0x80919e,0xa2aeb3,0x202820,0x2b3325,0x363e2e,0x414a34,0x4d5739,0x5c653e,0xf6dc91];
+    let contrast=look.Step{..look.step("contrast",1.06f64),pivot:0.35f64};
+    let grade=look.Plan{..look.empty(),steps:[look.step("saturation",0.87f64),contrast]};
+    let p=lookup.setPalette(colors,Some(16),grade)?;
+    let short=lookup.setPalette(colors,Some(15),look.empty())?;
+    return switchViews(p,short);
+}
+fn switchViews(p:lookup.Palette,short:lookup.Palette)->Result<Bool,String> {
+    let a=lookup.bindPost(lookup.initial(),p,false,0)?;
+    let b=lookup.bindPost(a.next,p,true,0)?;
+    let c=lookup.bindPost(b.next,p,true,4)?;
+    let d=lookup.bindPost(c.next,short,true,0)?;
+    let e=lookup.bindPost(d.next,p,true,0)?;
+    return Ok(a.side==0 && a.next.cache.last==0 && b.side==256 && c.table==None && c.additionRows==4 &&
+        d.table==None && e.side==0 && e.table==b.table && p.count==16 && graded(p,short,a,b,d,e));
+}
+fn graded(p:lookup.Palette,short:lookup.Palette,a:lookup.Binding,b:lookup.Binding,d:lookup.Binding,e:lookup.Binding)->Bool {
+    let at=r.point(0.25f64,0.33f64,0.416f64);
+    return
+        lookup.resolve(p,e,Some(16),at,false)==0xfbe39e &&
+        lookup.resolve(p,b,None,at,false)==0x415368 && lookup.resolve(p,a,None,at,false)==0x415368 &&
+        lookup.resolve(short,d,Some(16),at,false)==0xf6dc91;
+}
+fn test_addition_sampler_preserves_original_palette_and_direct_grades()->Bool {
+    return transition()==Ok(true);
 }

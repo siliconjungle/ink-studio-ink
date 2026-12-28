@@ -239,3 +239,30 @@ pub fn drawEnd(b:Band,distance:f64,frost:f64)->u32 {
     let visible=f64_from_u32(b.count)*(1f64-0.946f64*r.sat(frost))*level*level*(3f64-2f64*level);
     return b.start+u32_from_f64(floor(visible+0.5f64)).fold(fn(n)=>n,fn(e)=>0);
 }
+
+// Assign a fixed upload to independent visible spans. Satisfy short
+// requests first and split remaining slots evenly in original draw order.
+// No summed capacity is needed, even when the requests exceed u32.
+pub fn shares(requests:List<u32>,capacity:u32)->List<u32> {
+    var room:u32=capacity;
+    var left:u32=length(requests);
+    var capped:Bool=false;
+    for n in requests.sort() {
+        if !capped && n<=quot_or(room,left,0) {
+            room=room-n;
+            left=left-1;
+        } else {capped=true;}
+    }
+    if !capped {return requests;}
+    let base=quot_or(room,left,0);
+    let small=left-rem_or(room,left,0);
+    var index:u32=0;
+    var out:Buffer<u32>=Buffer.empty();
+    for n in requests {
+        if n<=base {out=out.push(n);} else {
+            out=out.push(if index<small {base} else {base+1});
+            index=index+1;
+        }
+    }
+    return out.freeze();
+}

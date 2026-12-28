@@ -19,7 +19,7 @@ fn sample()->g.Frame {
     let ids=seq.indices(300);
     let zero:u32=0;
     let empty=buffer_fill(300,zero).freeze();
-    let base=g.Grid{n:n,at:r.point(2f64,-3f64,1f64),cell:0.25f64,amb:20f64,names:names,
+    let base=g.Grid{n:n,at:r.point(2f64,-3f64,1f64),cell:0.25f64,amb:20f64,names:names,catalog:mat.standard(),
         material:ids.map(fn(i)=>side(i)),temp:ids.map(fn(i)=>20f64),baked:empty,
         sources:[],heaters:[],sinks:[],ramps:[],sun:r.point(-0.5f64,0.7f64,-0.5f64),tool:"flame",open:true,rate:30f64,seed:1f64};
     let ramps=seq.indices(8).map(fn(i)=>[10*i,10*i+1,10*i+2,10*i+3,10*i+4]);

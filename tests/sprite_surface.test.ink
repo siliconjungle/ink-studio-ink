@@ -70,3 +70,58 @@ fn test_geometry_validation_and_window()->Bool {
         s.geometryUpdatesSince(h,33f64)==Some([]) && s.markGeometryDirty(h,vertices,None)==bad &&
         s.markGeometryDirty(h,vertices,Some(s.Range{first:1,count:3}))==bad;
 }
+
+// Slate render/sprite-surfaces.js:3663-3718. Record bufferSubData in
+// bytes/floats, and convert stream.update's vertex arguments to words.
+fn mesh()->s.Mesh {
+    return s.Mesh{atlas:blank(),vertices:buffer_fill(90,0.0).freeze(),normalPixels:[],geometry:s.freshGeometry()};
+}
+fn lanes(stream:Bool)->s.Channels {
+    let rope=s.Rope{revision:1f64,start:60,words:30,moving:15,bound:true};
+    return s.Channels{..s.channels(19),actors:Some([s.Range{first:3,count:3},s.Range{first:9,count:3}]),
+        dynamic:[s.Range{first:0,count:3}],treasure:[s.Range{first:6,count:3}],rope:Some(rope),
+        live:true,stream:stream,normalWords:54,playerCorners:3,travelerRevision:1f64,
+        paintVersion:1f64,paintRegion:Some(second()),authoredKey:true};
+}
+fn prior()->s.Resident {
+    return s.Resident{surface:19,cycle:0,geometry:0f64,pixels:0f64,traveler:0f64,paint:0f64,rope: -1f64};
+}
+fn changes(stream:Bool)->Result<s.Plan,String> {
+    let m=mesh();
+    let g=s.markGeometryDirty(m.geometry,m.vertices,Some(s.Range{first:3,count:3}))?;
+    let atlas=writes()?;
+    return s.refresh(s.Mesh{..m,geometry:g,atlas:atlas},lanes(stream),Some(prior()));
+}
+fn offsets(q:s.Plan)->Bool {
+    return q.linear && !q.replace && q.normals.map(fn(w)=>w.byteOffset)==[36,108] &&
+        q.normals.map(fn(w)=>w.firstWord)==[9,27] && q.normals.map(fn(w)=>w.words)==[9,9] &&
+        q.geometry.map(fn(w)=>w.byteOffset)==[60,180,0,120,240] &&
+        q.paint==Some(second()) && q.pixels==[first(),second()];
+}
+fn test_live_pose_uses_vertex_zero_only_in_the_stream()->Bool {
+    return changes(false).fold(fn(q)=>offsets(q) && q.geometry.map(fn(w)=>w.firstWord)==[15,45,0,30,0] &&
+        q.geometry.map(fn(w)=>w.words)==[15,15,15,15,30],fn(e)=>false) &&
+        changes(true).fold(fn(q)=>offsets(q) && q.geometry.map(fn(w)=>w.firstWord)==[0,0,0,30,0] &&
+        q.geometry.map(fn(w)=>w.words)==[15,15,15,15,15] &&
+        q.geometry.map(fn(w)=>w.source)==["traveler","traveler","vertices","vertices","rope"],fn(e)=>false);
+}
+fn replay()->Result<Bool,String> {
+    let m=mesh();
+    let c=lanes(false);
+    let start=s.refresh(m,c,None)?;
+    let idle=s.refresh(m,c,Some(start.next))?;
+    let rope=s.Rope{revision:2f64,start:60,words:30,moving:15,bound:true};
+    let tug=s.refresh(m,s.Channels{..c,rope:Some(rope)},Some(idle.next))?;
+    let next=s.refresh(m,s.Channels{..c,cycle:3},Some(tug.next))?;
+    return Ok(start.replace && start.geometry.map(fn(w)=>w.words)==[90,30] &&
+        idle.geometry==[] && idle.pixels==[] && idle.paint==None && idle.normals==[] &&
+        tug.geometry.map(fn(w)=>w.words)==[15] && next.replace && next.geometry==start.geometry &&
+        next.pixels==[s.whole(3,2)]);
+}
+fn test_idle_rope_and_cycle_reset()->Bool {return replay()==Ok(true);}
+fn test_latest_strided_patch_and_bounds()->Bool {
+    let bad=s.Channels{..s.channels(1),actors:Some([s.Range{first:4294967295,count:3}])};
+    return writes().fold(fn(a)=>s.patch(a.image,first())==Ok(s.Raster{width:2,height:2,
+        pixels:[0x04030201,0x08070605,0x000201ff,0x100f0e0d]}),fn(e)=>false) &&
+        s.refresh(mesh(),bad,None)==Err("Invalid surface buffers");
+}
