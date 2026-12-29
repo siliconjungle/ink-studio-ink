@@ -388,6 +388,15 @@
       "excerpt": "monitored>original+8f64",
       "overlap": "Both use the full 8192-frame centered 65 Hz and 1100 Hz signals at 16 kHz, with a separate 1100 Hz mono focus. Both require a relative focus gain above 8 dB, less than 0.5 dB absolute loss, and a mix level fall above 8 dB.",
       "residual": "The opposite-polarity case runs separately in Ink and checks all 8192 folded samples, monoSilent and correlation. The focus case also checks source immutability, rounded readings and the default upper cutoff."
+    },
+    {
+      "id": "tests/production-mix-tools.test.js:55:1",
+      "title": "matched audition preserves subtraction across headroom changes and pads the tail",
+      "assertion": "assert.equal(mixerMonitor.compare({value:tiny},{value:tiny}).report.matching,'rmsDbFS')",
+      "candidate": "tests/media_graph_match.test.ink:test_identical_quiet_prints_match_rms_and_null_exactly",
+      "excerpt": "matching==\"rmsDbFS\"",
+      "overlap": "Both compare identical 960-sample prints of a 0.00003 amplitude 700 Hz probe at 48000 Hz and require RMS matching. Ink additionally verifies the rounded matching level and zero processed-minus-bypass audio.",
+      "residual": "The associated full mixer render and long tail are separate. A shorter 2400-frame direct print with 200-frame padding exercises level agreement, an inverse headroom factor and an audible raw effect. Another direct comparison checks every sample after shared trim."
     }
   ]
 }
