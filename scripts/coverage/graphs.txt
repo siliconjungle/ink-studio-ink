@@ -165,19 +165,19 @@ KIT.procedural.mediaGraph.operations["audio.detectTransients"].run partial portm
 KIT.procedural.mediaGraph.operations["audio.stemControls"].instantiate partial portmedia_core.stem_energy,portmedia_core.envelope,portmedia_core.follow,portmedia_core.release -
 
 # Input and event validation, edits and cursor comparisons, not graph event delivery.
-KIT.procedural.mediaGraph.actions partial portmedia_core.action,portmedia_core.binding -
-KIT.procedural.mediaGraph.recording partial portmedia_core.valid_event,portmedia_core.within -
-KIT.procedural.mediaGraph.recorder partial portmedia_core.within,portmedia_core.valid_event -
-KIT.procedural.mediaGraph.editRecording partial portmedia_core.edit -
-KIT.procedural.mediaGraph.inputReplay partial portmedia_core.before -
+KIT.procedural.mediaGraph.actions implemented media_graph_actions.actions media_graph_actions.test_axis_dead_zone_and_signed_levels,media_graph_actions.test_modifier_chords_do_not_capture_unmodified_state,media_graph_actions.test_duplicate_bindings_and_profile_limits
+KIT.procedural.mediaGraph.recording implemented media_graph_input.recording,media_graph_input.control media_graph_input.test_recorder_appends_atomically_and_sorts_only_on_snapshot,media_graph_input.test_reject_malformed_channels_payloads_and_version,media_graph_input.test_control_depth_utf16_and_container_bounds
+KIT.procedural.mediaGraph.recorder implemented media_graph_input.recorder,media_graph_input.append,media_graph_input.appendBatch,media_graph_input.snapshot media_graph_input.test_recorder_appends_atomically_and_sorts_only_on_snapshot,media_graph_input.test_reject_union_over_channel_limit
+KIT.procedural.mediaGraph.editRecording implemented media_graph_input.editRecording media_graph_input.test_recording_edit_stable_indices_and_deleted_rows
+KIT.procedural.mediaGraph.inputReplay implemented media_graph_replay.inputReplay,media_graph_replay.sample media_graph_input.test_same_time_event_order_pulses_seek_and_interval,media_graph_input.test_replay_numeric_collision_and_exact_instant
 KIT.procedural.mediaGraph.makeMusicalEvents partial portmedia_core.valid_cue,portmedia_core.detected -
 KIT.procedural.mediaGraph.editMusicalEvents partial portmedia_core.edit -
 KIT.procedural.mediaGraph.musicalEventTrack partial portmedia_core.before -
 KIT.procedural.mediaGraph.cueTrackCompiler partial portmedia_core.cue_budget,portmedia_core.step -
-KIT.procedural.mediaGraph.operations["input.actions"].run partial portmedia_core.action,portmedia_core.binding -
-KIT.procedural.mediaGraph.operations["input.recording"].run partial portmedia_core.valid_event,portmedia_core.within -
-KIT.procedural.mediaGraph.operations["input.editRecording"].run partial portmedia_core.edit -
-KIT.procedural.mediaGraph.operations["input.replay"].instantiate partial portmedia_core.before -
+KIT.procedural.mediaGraph.operations["input.actions"].run implemented media_graph_actions.inputActions media_graph_actions.test_graph_boolean_and_equal_magnitude_keep_device_order
+KIT.procedural.mediaGraph.operations["input.recording"].run implemented media_graph_input.inputRecording media_graph_input.test_recorder_appends_atomically_and_sorts_only_on_snapshot
+KIT.procedural.mediaGraph.operations["input.editRecording"].run implemented media_graph_input.inputEditRecording media_graph_input.test_replay_graph_exact_take_boundary_rewind_and_replacement
+KIT.procedural.mediaGraph.operations["input.replay"].instantiate implemented media_graph_replay.instantiate,media_graph_replay.evaluate media_graph_input.test_replay_graph_exact_take_boundary_rewind_and_replacement
 KIT.procedural.mediaGraph.operations["audio.editEvents"].run partial portmedia_core.edit -
 
 # Sample regions, joins and catalogue work on typed recordings.

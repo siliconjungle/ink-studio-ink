@@ -82,6 +82,51 @@
       "excerpt": "p.prepare(takes(),range,ctx)==Err(\"Audio print range is outside a selected tap\")",
       "overlap": "Both reject the same requested frame range of 16 to 500 against a 256-frame dry and 480-frame wet tap.",
       "residual": "The Ink check exercises the graph preparation error directly. It does not create an output directory or check file-level conflicts."
+    },
+    {
+      "id": "tests/audio-automation-graph.test.js:87:1",
+      "title": "recorded controls preserve same-time order, pulses and stateless seeking",
+      "assertion": "assert.equal(previous.events.length, 2)",
+      "candidate": "tests/media_graph_input.test.ink:test_same_time_event_order_pulses_seek_and_interval",
+      "excerpt": "count==2",
+      "overlap": "Two set events arrive at 0.2 seconds and a pulse at 0.3 seconds. The same frame at 10 fps with origin 0.2 owns exactly the two simultaneous sets.",
+      "residual": "The Ink checks use the graph recording directly. They do not run the CLI's asynchronous input recording adapter."
+    },
+    {
+      "id": "tests/live-modulation.test.js:102:1",
+      "title": "editing imported recordings changes only addressed rows and honors exact takes after rewind",
+      "assertion": "assert.equal(at(1).pulses.length, 1)",
+      "candidate": "tests/media_graph_input.test.ink:test_replay_graph_exact_take_boundary_rewind_and_replacement",
+      "excerpt": "count==1",
+      "overlap": "Both move a pulse to 1001/30000, set the first channel and insert a new event. After seeking forward and back, take frame 1 returns one pulse.",
+      "residual": "The Ink test supplies the two original recorded rows directly and calls the edit and replay ports without a whole graph session or live device."
+    },
+    {
+      "id": "tests/procedural-input-actions.test.js:5:1",
+      "title": "the same physical control has independent semantic actions across contexts",
+      "assertion": "assert.throws(()=>inputActions.compile({edit:{select:['key:Enter'],undo:['key:Enter']}}),/already/)",
+      "candidate": "tests/media_graph_actions.test.ink:test_duplicate_bindings_and_profile_limits",
+      "excerpt": "a.actions(state,bad,\"edit\").fold(fn(x)=>false,fn(e)=>true)",
+      "overlap": "The same edit profile assigns key:Enter twice in one context. The graph actions function rejects it when compiling the profile.",
+      "residual": "The comparison checks rejection only. Independent context lookup and binding immutability are separate behaviors."
+    },
+    {
+      "id": "tests/procedural-input-actions.test.js:17:1",
+      "title": "independent devices combine without dead-zone drift or doubling the same action",
+      "assertion": "assert.deepEqual(map.sample('edit',[{'pad:RightX':-.625,'pad:LeftX':-.3}]),{rotate:.5,pan:-.3})",
+      "candidate": "tests/media_graph_actions.test.ink:test_axis_dead_zone_and_signed_levels",
+      "excerpt": "levels==expected",
+      "overlap": "Both apply the same 0.25 dead zone, inverted scale and two raw axes to return rotate 0.5 and pan -0.3.",
+      "residual": "The graph sample has a single combined state, so the other original assertions involving separate devices and the direct resolve method are outside this pair."
+    },
+    {
+      "id": "tests/procedural-input-actions.test.js:30:1",
+      "title": "modifier combinations are exact, order independent and scoped to their context",
+      "assertion": "assert.deepEqual(map.sample('edit',[{'key:KeyX':1}]),{focus:0,inspect:1})",
+      "candidate": "tests/media_graph_actions.test.ink:test_modifier_chords_do_not_capture_unmodified_state",
+      "excerpt": "actual==expected",
+      "overlap": "An unmodified key:KeyX sample reaches inspect only. The Shift plus Alt binding for focus stays inactive in both profiles.",
+      "residual": "The pair covers sampling, with direct modifier resolution, mutation of the original binding and channel ownership checked separately in the source."
     }
   ]
 }
