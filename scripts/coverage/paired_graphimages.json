@@ -793,6 +793,51 @@
       "excerpt": "a.valid(damaged)==false",
       "overlap": "Both read a wrapped field from the graph ports, check one region and stable seeded map values, then reject the same inserted label 2 at index 2.",
       "residual": "Ink uses the serialized array storage type directly. This comparison excludes JSON encoding and editable project I/O."
+    },
+    {
+      "id": "tests/material-layering.test.js:20:1",
+      "title": "height dominance and shared coverage drive maps at their own resolutions",
+      "assertion": "near(samples(result, 'height'), [.8, .34])",
+      "candidate": "tests/graph_images_layers.test.ink:test_original_height_dominance_and_per_map_resolution",
+      "excerpt": "f.near(samples(result,\"height\"),[0.8f64,0.34f64],1e-7f64)",
+      "overlap": "Both compare the height, roughness, ambient occlusion and edge-mask samples under identical mixed-resolution height gating. The pivot, physical pitch and added map metadata also agree.",
+      "residual": "Ink checks the returned layer patch directly. The unchanged channel references are owned by the outer packet operation."
+    },
+    {
+      "id": "tests/material-layering.test.js:47:1",
+      "title": "UV transforms place layer and base masks with correctly weighted transparent borders",
+      "assertion": "near(samples(edged, 'roughness'), [.5, .6, .25, .35])",
+      "candidate": "tests/graph_images_layers.test.ink:test_original_layer_and_base_masks_at_transparent_borders",
+      "excerpt": "f.near(samples(edged,\"roughness\"),[0.5f64,0.6f64,0.25f64,0.35f64],1e-7f64)",
+      "overlap": "Both place the same four roughness samples under a transparent fractional translation and test base versus layer masks and the wrapped case.",
+      "residual": "Ink observes changed map samples before rebuilding a material packet."
+    },
+    {
+      "id": "tests/material-layering.test.js:61:1",
+      "title": "normals share Ink composition, honor orientation and rotate with tangent relief and UV flow",
+      "assertion": "near(samples(rotated, 'normal'), [0, -.6, .8])",
+      "candidate": "tests/graph_images_layers.test.ink:test_original_flow_and_tangent_normals_transform_in_opposite_directions",
+      "excerpt": "f.near(samples(turned,\"normal\"),[0f64,-0.6f64,0.8f64],1e-7f64)",
+      "overlap": "Both check a 90 degree tangent normal rotation and forward UV flow, mirrored sampling, the invariant world normal and rejection of mixed spaces.",
+      "residual": "DirectX detail under the three composition modes runs separately."
+    },
+    {
+      "id": "tests/material-layering.test.js:86:1",
+      "title": "pigment blends in linear light and preserves base precision, alpha and HDR",
+      "assertion": "near(samples(merged, 'baseColor'), [.735356983, .735356983, .735356983])",
+      "candidate": "tests/graph_images_layers.test.ink:test_original_linear_light_compositing_preserves_hdr_and_premultiplication",
+      "excerpt": "f.near(samples(merged,\"baseColor\"),[0.735356983f64,0.735356983f64,0.735356983f64],1e-7f64)",
+      "overlap": "Both check the same half-covered sRGB white over black, floating-point emission values, exact linear premultiplied output and association tag.",
+      "residual": "The Ink check composes the image maps directly without a packet wrapper."
+    },
+    {
+      "id": "tests/material-layering.test.js:100:1",
+      "title": "layer is available in saved editable projects and overrides touch only the named map",
+      "assertion": "near(samples(result, 'roughness'), [.2])",
+      "candidate": "tests/graph_images_layers.test.ink:test_original_keep_and_overrides_only_return_changes",
+      "excerpt": "f.near(samples(changed,\"roughness\"),[0.2f64],1e-7f64)",
+      "overlap": "Both use a keep default and explicitly copy the replacement roughness value. Zero opacity, an unknown channel rule and an out-of-range mask are also checked.",
+      "residual": "The Ink check passes the replaced map directly. It excludes editable projects, graph planning and raw untyped packet I/O."
     }
   ]
 }
