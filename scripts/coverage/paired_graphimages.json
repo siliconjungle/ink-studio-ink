@@ -388,6 +388,51 @@
       "excerpt": "result.descriptor.units==\"art-px\"",
       "overlap": "A 3 by 3 uniform negative height passes through the Gaussian and high-pass runners. Both check native art-px units, the height descriptor and zero detail.",
       "residual": "Ink compares node outputs before the project JSON export."
+    },
+    {
+      "id": "tests/graph-image-morphology.test.js:43:1",
+      "title": "typed distance uses pixel or aspect-preserving normalized units and reports caps and missing seeds",
+      "assertion": "assert.equal(normalized.value.descriptor.units, 'normalized')",
+      "candidate": "tests/graph_images_morphology.test.ink:test_original_distance_owner_validity_and_normalized_cap",
+      "excerpt": "normalized.value.descriptor.units==\"normalized\"",
+      "overlap": "Both compare distances on the same 4 by 2 tiled feature mask, including the float32 normalized cap, nearest sites, unorm8 validity, pivot and pixel pitch.",
+      "residual": "The no-seed sentinel and invalid-unit checks are separate."
+    },
+    {
+      "id": "tests/graph-image-morphology.test.js:64:1",
+      "title": "nearest propagation retains exact typed source codes and follows both periodic seams",
+      "assertion": "assert.deepEqual(filled.descriptor, paint.descriptor)",
+      "candidate": "tests/graph_images_morphology.test.ink:test_original_propagate_preserves_16_bit_premultiplied_codes",
+      "excerpt": "filled.descriptor==paint.descriptor",
+      "overlap": "Both propagate the red and blue premultiplied unorm16 pixels from the right edge with U wrapping, checking every code and descriptor equality.",
+      "residual": "An independent fixture rejects fractional, unpaired negative and misaligned sites."
+    },
+    {
+      "id": "tests/graph-image-morphology.test.js:81:1",
+      "title": "signed distances, dilation, erosion and outline distinguish wrapped and open borders",
+      "assertion": "assert.equal(outline.inner.raster.data[0], .5)",
+      "candidate": "tests/graph_images_morphology.test.ink:test_original_wrapped_dilation_and_feathered_outline",
+      "excerpt": "outline.inner.raster.data.at_or(0,0f64)==0.5f64",
+      "overlap": "Both grow a wrapped 3 by 3 corner seed in pixel and normalized units, then check inner, outer and combined coverage at a two-pixel feather.",
+      "residual": "Transparent-border erosion and signed cap behavior run in a separate test."
+    },
+    {
+      "id": "tests/graph-image-morphology.test.js:100:1",
+      "title": "Sobel and Scharr measure wrapped edges and respect typed alpha selection",
+      "assertion": "assert.deepEqual(values(wrapped.magnitude), [0, .5, 0, .5])",
+      "candidate": "tests/graph_images_morphology.test.ink:test_original_sobel_scharr_and_alpha_selection",
+      "excerpt": "wrapped.magnitude.raster.data==[0f64,0.5f64,0f64,0.5f64]",
+      "overlap": "Both check wrapped Sobel magnitudes and masks, clamped Scharr magnitudes, default alpha selection and unorm16 mask output.",
+      "residual": "Explicit red-channel selection and height units have additional tests."
+    },
+    {
+      "id": "tests/graph-image-morphology.test.js:113:1",
+      "title": "an editable material graph reuses nearest owners for source propagation and signed distance exports",
+      "assertion": "assert.deepEqual(values(result.outputs.painted), [65535, 16384, 32768, 65535, 16384, 32768])",
+      "candidate": "tests/graph_images_morphology.test.ink:test_original_distance_graph_reuses_owners_and_signed_result",
+      "excerpt": "painted.raster.data==[65535f64,16384f64,32768f64,65535f64,16384f64,32768f64]",
+      "overlap": "The distance runner supplies the owner plane to the propagation runner. Both check all six native color codes and the signed distance pair.",
+      "residual": "Ink reads the signed height directly before JSON export."
     }
   ]
 }

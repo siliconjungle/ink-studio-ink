@@ -127,13 +127,6 @@ KIT.procedural.graphImages.advancedHeight.heightFrequency partial portimages_cor
 KIT.procedural.graphImages.advancedTexture.scanCleanup partial portimages_core.cleanup -
 KIT.procedural.graphImages.advancedTexture.seamRepair partial portimages_core.seams -
 KIT.procedural.graphImages.advancedTexture.slopeBlur partial portimages_core.trailBlur -
-KIT.procedural.graphImages.morphology.distance partial portimages_core.euclidean,portimages_core.limitDistances -
-KIT.procedural.graphImages.morphology.signedDistance partial portimages_core.euclidean,portimages_core.limitDistances -
-KIT.procedural.graphImages.morphology.propagate partial portimages_core.euclidean,portimages_core.propagate -
-KIT.procedural.graphImages.morphology.dilate partial portimages_core.euclidean,portimages_core.radiusMask -
-KIT.procedural.graphImages.morphology.erode partial portimages_core.euclidean,portimages_core.radiusMask -
-KIT.procedural.graphImages.morphology.edgeDetect partial portimages_core.edgeField -
-KIT.procedural.graphImages.morphology.outline partial portimages_core.outlines -
 KIT.procedural.graphImages.regions.floodRegions partial portimages_patterns.flood -
 KIT.procedural.graphImages.regions.regionMap partial portimages_patterns.mapRegions -
 KIT.procedural.graphImages.scatterMappers.surface partial portimages_patterns.associations -
