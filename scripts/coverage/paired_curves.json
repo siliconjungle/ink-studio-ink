@@ -93,6 +93,15 @@
       "residual": "The mutable option snapshot and invalid torus frequency floor are separate checks."
     },
     {
+      "id": "tests/curve-analysis.test.js:61:1",
+      "title": "interpolated camera rails use the same sampled curve without a second smoothing pass",
+      "assertion": "vec(V.mad(camera.target,[Math.sin(camera.yaw)*Math.cos(camera.pitch),Math.sin(camera.pitch),Math.cos(camera.yaw)*Math.cos(camera.pitch)],camera.dist),path.at(path.length*.37).p,1e-9)",
+      "candidate": "tests/geometry_curve_consumers.test.ink:test_interpolated_camera",
+      "excerpt": "m.dist(eye,expected)<=1e-9f64",
+      "overlap": "The orbit from a compiled camera on the original four-point adaptive rail reconstructs its eye at 37 percent of arc length within 1e-9. The station is also checked against the pinned world position.",
+      "residual": "Ink supplies an already sampled rail to a typed shot. Parsing the nested JavaScript interpolated descriptor remains outside this comparison."
+    },
+    {
       "id": "tests/curve-analysis.test.js:69:1",
       "title": "curvature normals remain scale invariant and adaptive interpolation has its own budget",
       "assertion": "near(bend.value,1e10,2e4)",
@@ -163,6 +172,15 @@
       "excerpt": "error<=1e-10f64",
       "overlap": "The same hundred samples satisfy the fourth-power implicit equation for radii two and one within the original error bound.",
       "residual": "Ink compares the maximum residual across the samples. The separate five-petal symmetry example is outside this pair."
+    },
+    {
+      "id": "tests/curve-families.test.js:47:1",
+      "title": "the same curve drives SDF sweeps, route motion, particle emission and camera rails",
+      "assertion": "assert(solid.sd(...curve.points[0])<0)",
+      "candidate": "tests/geometry_curve_consumers.test.ink:test_superellipse_sweep",
+      "excerpt": "distance<0f64",
+      "overlap": "A round section swept over the same 64-segment superellipse has negative signed distance at the first sample. Ink checks the pinned value there and at sample ten, then feeds the rail to a camera.",
+      "residual": "The typed sweep evaluates the field directly. Builder attachment, route motion and particle emission remain separate consumers."
     },
     {
       "id": "tests/curve-families.test.js:54:1",
