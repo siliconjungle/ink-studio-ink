@@ -361,6 +361,15 @@
       "excerpt": "error<0.01f64",
       "overlap": "Both match the same quiet synthetic mono donors, ranges, seed 93 and 210-sample crossfade into 7400 frames at 8000 Hz. Both require a difference below 0.01 dB between the output and reference levels.",
       "residual": "The same Ink check verifies smooth joins, repeatability, individual gains, selected samples and the absolute level. Separate tests cover stereo rotation and invalid or silent selections."
+    },
+    {
+      "id": "tests/audio-post-production.test.js:25:1",
+      "title": "SCENE and TAKE relink separates polyphonic boom and lav and aligns externally marked ADR",
+      "assertion": "assert.equal(linked.selected,'boom')",
+      "candidate": "tests/media_graph_relink.test.ink:test_roll_relink_extracts_boom_lav_and_named_adr_without_replacing_guide",
+      "excerpt": "selected==\"boom\"",
+      "overlap": "Both use the same 8000 Hz session, scene 24C and take 02, two recorder channels and an explicit ADR alternate. They select boom on the matching link.",
+      "residual": "Ink also checks the alignment methods and pins, extracted PCM, preserved guide and ADR trim. A second test checks switching all three aligned takes and retaining boom on a missing roll. Broadcast Wave metadata is supplied in a typed bank, without disk I/O."
     }
   ]
 }
