@@ -48,6 +48,17 @@ fn test_adaptive_seam()->Bool {
         curve.fold(fn(c)=>c.sampling.evaluations==513 && m.abs(c.path.rail.distance-12.56510900373112f64)<1e-10f64 &&
             m.abs(c.sampling.maxError-0.0006023626075918365f64)<1e-12f64,fn(err)=>false);
 }
+fn test_circle_deviation()->Bool {
+    let curve=radial();
+    let tree=curve.map(fn(x)=>p.index(x.path));
+    var within:Bool=true;
+    for i in 0..1000 {
+        let point=around(f64_from_u32(i)/1000f64);
+        let projection=tree.fold(fn(t)=>p.closest(t,point),fn(err)=>Err(err));
+        within=within && projection.fold(fn(hit)=>hit.distance<=0.00201f64,fn(err)=>false);
+    }
+    return within;
+}
 fn test_periodic_interpolation()->Bool {
     let pts=[v.zero(),v.point(2f64,0f64,0f64),v.point(3f64,2f64,1f64),v.point(0f64,3f64,0f64),v.point(-1f64,1f64,-1f64)];
     let budget=a.Budget{..a.defaults(),tolerance:0.002f64};
