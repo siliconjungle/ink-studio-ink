@@ -111,6 +111,24 @@
       "residual": "The implicit JavaScript array shape is represented as a list of planar UV values."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:589:1",
+      "title": "a profile section fits endpoint heights to an oblique affine chart and grade bound",
+      "assertion": "assert(near[1]>near[0]+1.4)",
+      "candidate": "tests/geometry_routes_profile.test.ink:test_oblique_chart",
+      "excerpt": "near.y>near.x+1.4f64",
+      "overlap": "The nearest feasible endpoint pair rises by more than 1.4. The test checks reversal, both endpoint values and every sampled cross-section corner for the closest pair and all four vertices.",
+      "residual": "The infeasible grades and oversized width have their own Ink test."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:613:1",
+      "title": "level profile sections expose a height line and reject oversized guards",
+      "assertion": "assert.equal(result.heights.length,2)",
+      "candidate": "tests/geometry_routes_profile.test.ink:test_level_section",
+      "excerpt": "length(fit0.heights)==2",
+      "overlap": "Zero grade reduces the height polygon to a line. Its two endpoints are level, [1, 2] projects to the expected upper end and the origin stays fixed. An oversized guard is rejected.",
+      "residual": "Ink returns an optional typed profile and a separate closest query."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:625:1",
       "title": "an elevation frame retains moving guide sections and reserves the prism at every height",
       "assertion": "assert(Math.abs((b[1]-a[1])/Math.hypot(b[0]-a[0],b[2]-a[2])-limit)<1e-8)",
