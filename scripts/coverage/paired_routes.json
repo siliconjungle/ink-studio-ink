@@ -57,6 +57,51 @@
       "residual": "The separate visibility path around the pair of obstacles is outside this hull test."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:259:1",
+      "title": "swept clearance probes both sides and headroom along a sloping span",
+      "assertion": "assert.equal(tight.status,'blocked')",
+      "candidate": "tests/geometry_routes_sweep.test.ink:test_tunnel",
+      "excerpt": "tight.status==\"blocked\"",
+      "overlap": "The widened sloped section strikes the tunnel wall. Ink checks the first impact point and signed distance, a separate headroom failure, the open section and the zero-sample budget rejection.",
+      "residual": "The Ink callback receives a typed world point."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:292:1",
+      "title": "path section clearance probes the exposed corner join under a shared sample limit",
+      "assertion": "assert.equal(blocked.status,'blocked')",
+      "candidate": "tests/geometry_routes_sweep.test.ink:test_exposed_join",
+      "excerpt": "blocked.status==\"blocked\"",
+      "overlap": "Each straight span clears the obstacle while the exposed join hits it at the same sample and world point.",
+      "residual": "The unobstructed and shared-budget variants have a separate Ink join budget test."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:307:1",
+      "title": "section bands reserve a deck and a single rail on the oriented side of a sloped run",
+      "assertion": "assert.equal(reversed.status,'blocked')",
+      "candidate": "tests/geometry_routes_sweep.test.ink:test_one_sided_rail",
+      "excerpt": "reversed.status==\"blocked\"",
+      "overlap": "The oriented deck and rail fit in the forward direction. The reversed span hits the low obstruction at the expected side, sample and point.",
+      "residual": "The malformed interval is checked separately. Affine profile feasibility is a separate operation."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:324:1",
+      "title": "banded joins reserve rail height on the outside corner only when that side has a rail",
+      "assertion": "assert.equal(hit.status,'blocked')",
+      "candidate": "tests/geometry_routes_sweep.test.ink:test_outside_rail",
+      "excerpt": "blocked.status==\"blocked\"",
+      "overlap": "The two straight spans fit, but the outside rail at the bend hits the post above 0.58. Ink checks the exact location and 6574 probes.",
+      "residual": "The matching inside rail is covered by a separate positive test."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:336:1",
+      "title": "section height bands climb a curved guide under a ceiling that only clears one rail side",
+      "assertion": "assert.deepEqual(fit.stations.filter(s=>s.keep).map(s=>s.point),path)",
+      "candidate": "tests/geometry_routes_heights.test.ink:test_keep_bends",
+      "excerpt": "retained==path()",
+      "overlap": "The asymmetric deck and rail keep the three original planar stations. Ink checks the 47 stations, 1480 probes and bend height interval.",
+      "residual": "The fitted profile, final sweep, reversed rails and budget controls are exercised by separate tests in the same file."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:458:1",
       "title": "bounded footprint simplification keeps the entire rounded clearance hull inside",
       "assertion": "assert.equal(coarse.length,16)",
