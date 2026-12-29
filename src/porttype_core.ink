@@ -747,27 +747,24 @@ fn commandPoints(last:XY,cmd:Command,tolerance:f64)->List<XY> {
     if cmd.kind==3 {return curvePoints(last,cmd.a,cmd.b,cmd.c,true,tolerance);}
     return [cmd.a];
 }
+record LoopState {used:u32,count:u32,last:XY,overflow:Bool,}
 pub fn flattenLoop(commands:List<Command>,tolerance:f64,budget:u32)->Outline {
     var points:Buffer<XY>=Buffer.empty();
-    var used:u32=0;
-    var count:u32=0;
-    var last:XY=XY{x:0f64,y:0f64};
-    var overflow:Bool=false;
+    var state:LoopState=LoopState{used:0,count:0,last:XY{x:0f64,y:0f64},overflow:false};
     for cmd in commands {
-        let samples:List<XY>=if overflow {[]} else {commandPoints(last,cmd,tolerance)};
+        let samples:List<XY>=if state.overflow {[]} else {commandPoints(state.last,cmd,tolerance)};
         for q in samples {
-            if !overflow {
-                used=used+1;
-                overflow=count>=65536 || used>budget;
-                if !overflow && (count==0 || distance(q.x,q.y,last.x,last.y)>1e-10f64) {
-                    points=points.push(q);
-                    count=count+1;
-                }
-                last=q;
+            if !state.overflow {
+                let full=state.count>=65536 || state.used>=budget;
+                let add=!full && (state.count==0 || distance(q.x,q.y,state.last.x,state.last.y)>1e-10f64);
+                if add {points=points.push(q);}
+                state=LoopState{last:q,count:if add {state.count+1} else {state.count},used:state.used+1,overflow:full};
             }
         }
     }
-    let result=points.freeze();
+    return finishLoop(points.freeze(),state.last,state.count,state.used,state.overflow);
+}
+fn finishLoop(result:List<XY>,last:XY,count:u32,used:u32,overflow:Bool)->Outline {
     let a=result.at_or(0,last);
     let b=result.at_or(if count>0 {count-1} else {0},last);
     let close=count>1 && distance(a.x,a.y,b.x,b.y)<1e-10f64;
@@ -1167,6 +1164,9 @@ pub fn layout(text:String,f:Font,o:LayoutOptions)->Result<TextRun,String> {
     if !within(spacing,1e-5f64,1e6f64) {return Err("invalid line height");}
     let align=choose(o.align=="center",1f64,choose(o.align=="right",2f64,0f64));
     let spec=TextSpec{scale:scale,tracking:o.tracking,align:align,leading:spacing,ascender:p.ascender,descender:p.descender};
+    return arrange(chars,text,f,o,spec);
+}
+fn arrange(chars:List<String>,text:String,f:Font,o:LayoutOptions,spec:TextSpec)->Result<TextRun,String> {
     var rows:Buffer<List<Metric>>=Buffer.empty();
     var row:Buffer<Metric>=Buffer.empty();
     var labels:Buffer<String>=Buffer.empty();
@@ -1189,11 +1189,12 @@ pub fn layout(text:String,f:Font,o:LayoutOptions)->Result<TextRun,String> {
         cr=ch=="\r";
     }
     let result=placeText(rows.push(row.freeze()).freeze(),spec);
-    let names=labels.freeze();
-    let glyphs=entries.freeze();
+    return Ok(finishRun(text,f,o,spec.scale,result,labels.freeze(),entries.freeze()));
+}
+fn finishRun(text:String,f:Font,o:LayoutOptions,scale:f64,result:Layout,names:List<String>,glyphs:List<Glyph>)->TextRun {
     let empty=letter("",0f64,[]);
     let placed=result.glyphs.map_indexed(fn(i)=>fn(v)=>positioned(i,names.at_or(i,""),glyphs.at_or(i,empty),v,scale));
-    return Ok(TextRun{font:f,text:text,size:o.size,glyphs:placed,lines:result.lines,width:result.width,height:result.height});
+    return TextRun{font:f,text:text,size:o.size,glyphs:placed,lines:result.lines,width:result.width,height:result.height};
 }
 
 

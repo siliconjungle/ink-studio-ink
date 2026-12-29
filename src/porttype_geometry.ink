@@ -54,8 +54,8 @@ pub fn coverage(loops:List<List<XY>>,origin:r.Point,samples:List<XY>)->List<f64>
     return samples.map(fn(p)=>project(path,origin,p));
 }
 pub fn alpha(value:f64,progress:f64,coverage:f64,opacity:f64)->f64 {
-    let t=m.min(1f64,m.max(0f64,(progress-coverage)/0.025f64));
-    let u=if progress==0f64 || progress==1f64 {progress} else {t*t*(3f64-2f64*t)};
+    let fraction=m.min(1f64,m.max(0f64,(progress-coverage)/0.025f64));
+    let u=if progress==0f64 || progress==1f64 {progress} else {fraction*fraction*(3f64-2f64*fraction)};
     return value*(u*opacity);
 }
 pub fn bounds(values:List<f64>,scale:f64)->Bounds {
@@ -181,6 +181,9 @@ pub fn pose(run:t.TextRun,time:f64,o:Options)->Result<List<Frame>,String> {
         pathLength>0f64 && o.fit,run.glyphs.map(fn(g)=>g.x));
     let chars=o.scramble.fold(fn(s)=>t.characters(s.chars),fn(e)=>[]);
     let plan=t.planGlyphs(run.glyphs.map(fn(g)=>glyphInput(g)),stage,animation(o,time),substitutions(o,length(chars)));
+    return sampleFrames(run,o,stage,chars,plan);
+}
+fn sampleFrames(run:t.TextRun,o:Options,stage:t.Stage,chars:List<String>,plan:List<t.Placement>)->Result<List<Frame>,String> {
     var frames:Buffer<Frame>=Buffer.empty();
     var error:String="";
     for g in run.glyphs {
@@ -193,7 +196,7 @@ pub fn pose(run:t.TextRun,time:f64,o:Options)->Result<List<Frame>,String> {
             let transform=matrix.fold(fn(f)=>f,fn(e)=>r.Transform{axes:r.identity(),offset:r.zero()});
             let ch=animated(g.ch,chars,s.substitute);
             let glyph=if ch==g.ch && ch!="\t" {g.glyph} else {t.glyph(run.font,ch).fold(fn(item)=>item,fn(e)=>g.glyph)};
-            let distance:Option<f64>=if pathLength>0f64 {Some(s.distance)} else {None};
+            let distance:Option<f64>=if stage.path>0f64 {Some(s.distance)} else {None};
             frames=frames.push(Frame{index:g.index,ch:ch,glyph:glyph,transform:transform,progress:s.progress,
                 opacity:choose(s.visible,v.opacity,0f64),scale:g.scale,pathDistance:distance});
         }
