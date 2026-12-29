@@ -302,10 +302,10 @@ KIT.procedural.sceneGraph.operations["scene.diorama"].run partial portsky_dioram
 # Editorial change detection, rhythm projection and listening review.
 KIT.procedural.mediaGraph.audioEditorial.reconform partial portmedia_editorial.compare -
 KIT.procedural.mediaGraph.audioEditorial.revise partial portmedia_editorial.command -
-KIT.procedural.mediaGraph.audioEditorial.render partial portmedia_editorial.peak,portmedia_editorial.headroom,portmedia_editorial.normalize -
+KIT.procedural.mediaGraph.audioEditorial.render implemented media_graph_mix.render media_graph_mix.test_clock_mapped_word_renders_at_edited_sample_with_original_coordinates,media_graph_mix.test_fade_and_equal_power_comp_hold_relative_to_the_unclipped_take,media_graph_mix.test_graph_stem_peak_sets_one_gain_for_every_output
 KIT.procedural.mediaGraph.operations["audio.reconformEditorial"].run partial portmedia_editorial.compare -
 KIT.procedural.mediaGraph.operations["audio.reviseEditorial"].run partial portmedia_editorial.command -
-KIT.procedural.mediaGraph.operations["audio.renderEditorial"].run partial portmedia_editorial.peak,portmedia_editorial.headroom,portmedia_editorial.normalize -
+KIT.procedural.mediaGraph.operations["audio.renderEditorial"].run implemented media_graph_mix.renderEditorial media_graph_mix.test_graph_stem_peak_sets_one_gain_for_every_output,media_graph_mix.test_graph_requires_explicit_unresolved_preview_and_checks_output_budget
 KIT.procedural.mediaGraph.postProduction.reviewPicture partial portmedia_post.change,portmedia_post.attention -
 KIT.procedural.mediaGraph.postProduction.matchRoom partial portmedia_post.bands,portmedia_post.shape,portmedia_post.template,portmedia_post.join,portmedia_post.levels -
 KIT.procedural.mediaGraph.rhythmProjection.project partial portmedia_rhythm.voice,portmedia_rhythm.kit,portmedia_rhythm.foley -

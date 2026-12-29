@@ -77,7 +77,8 @@ fn test_graph_rejects_unknown_alternate_even_when_unselected_and_invalid_fades()
     let fades=j.object([v.whole("inSamples",100),v.whole("outSamples",120),v.str("curve","equal-power")]);
     let tooWide=d.overlay(fades,[v.whole("outSamples",121)]);
     let comp=section("bright",0f64,3f64,2);
-    return bad(d.overlay(row,[d.member("takes",options)])) && bad(d.overlay(row,[v.str("take","unknown")])) &&
+    return edit.inspectEditorial(fx.session([row]),[])==Err("Missing audio source main") &&
+        bad(d.overlay(row,[d.member("takes",options)])) && bad(d.overlay(row,[v.str("take","unknown")])) &&
         !bad(d.overlay(row,[d.member("fades",fades)])) && bad(d.overlay(row,[d.member("fades",tooWide)])) &&
         bad(d.overlay(row,[v.num("gain",4.01f64)])) && bad(d.overlay(row,[v.num("offsetSamples",0.5f64)])) &&
         bad(alternate([comp])) && bad(alternate([section("original",0f64,3f64,1)])) &&
@@ -94,4 +95,18 @@ fn test_session_names_counts_and_unloaded_assets()->Bool {
         edit.inspect(session,x.concat(x))==Err("Expected distinct editorial asset names") &&
         edit.inspect(d.overlay(session,[d.member("sourceEdits",j.object([v.whole("bad.id",1)]))]),x)==Err("Invalid source edit table") &&
         edit.inspect(session,x.concat([unused])).fold(fn(o)=>length(v.rows(o,"clips"))==1,fn(e)=>false);
+}
+
+fn lane(i:u32)->j.Json {
+    let id=string_concat("lane",d.token(f64_from_u32(i)));
+    return d.overlay(pcm.withTake(id,fx.frame(0),pcm.source("main",0)),[v.str("track",id)]);
+}
+fn test_track_budget_counts_distinct_names_in_first_seen_order()->Bool {
+    let rows=buffer_fill(49,0).freeze().map_indexed(fn(i)=>fn(x)=>lane(i));
+    let same=d.overlay(lane(49),[v.str("track","lane1")]);
+    let allowed=fx.session(rows.take(48).concat([same]));
+    let sources=[pcm.asset("main",pcm.mono(8000,[0.5f64]))];
+    let plan=edit.compile(allowed,sources);
+    return plan.fold(fn(x)=>length(x.tracks)==48 && x.tracks.at_or(2,"")=="lane2" && length(x.clips)==49,fn(e)=>false) &&
+        edit.inspect(fx.session(rows),sources)==Err("Editorial exceeds its track budget");
 }

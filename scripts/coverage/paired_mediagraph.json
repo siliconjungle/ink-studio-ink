@@ -289,6 +289,15 @@
       "excerpt": "sample==5672f64",
       "overlap": "The same five placements use an 8000 Hz session, 16000 Hz source, 24000/1001 shot sequence and source frame 19 in door. Both require sample 5672 for the marked shot.",
       "residual": "The Ink fixture supplies a validated source document for marker 201 directly. Separate tests exercise creating and editing sample documents. The same inspection test also checks the exact ratio, source range and event, frame, beat and sample anchors."
+    },
+    {
+      "id": "tests/clock-mapping.test.js:64:1",
+      "title": "audio editorial and an exact scene timeline preserve source time while playing at edited positions",
+      "assertion": "assert.equal(spot.sample,mapped.cues[1].at.sample)",
+      "candidate": "tests/media_graph_mix.test.ink:test_clock_mapped_word_renders_at_edited_sample_with_original_coordinates",
+      "excerpt": "placed==v.index(d.get(row,\"at\"),\"sample\")",
+      "overlap": "Both render the phrase word cue using a 30000/1001 picture rate, 48000 Hz output and a tap at source sample 12, then compare the resolved sample with the imported cue coordinate.",
+      "residual": "Ink starts from the pinned clock projection of that word. It verifies the original 13230 coordinate, the 28809 placement and the stereo tap independently. World recording and the later scene timeline are not covered by this check."
     }
   ]
 }
