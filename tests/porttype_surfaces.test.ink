@@ -21,7 +21,7 @@ fn emptySprites()->g.Sprites {
     let image=surface.Raster{width:0,height:0,pixels:[]};
     let mesh=surface.Mesh{atlas:surface.Atlas{image:image,history:surface.fresh()},vertices:[],
         normalPixels:[],geometry:surface.freshGeometry()};
-    return g.Sprites{mesh:mesh,tiles:[],range:surface.Range{first:0,count:0}};
+    return g.Sprites{mesh:mesh,tiles:[],range:surface.Range{first:0,count:0},next:g.Cursor{x:0,y:0,shelf:0}};
 }
 fn scrambled(run:t.TextRun,time:f64)->List<g.Frame> {
     let s=g.Scramble{..g.scramble(),chars:"VA",seed:6f64};
@@ -175,4 +175,42 @@ fn test_baked_outline_contract()->Bool {
         g.extrude(run,g.ExtrudeOptions{..o,position:r.point(nan,0f64,0f64)})==Err("expected positive depth/resolution and a finite position") &&
         g.extrude(run,g.ExtrudeOptions{..o,tolerance:Some(-1f64)})==Err("invalid outline tolerance") &&
         g.extrude(run,g.ExtrudeOptions{..o,firstJoint:4294967295})==Err("glyph joint range overflow");
+}
+
+fn spriteStyle()->g.SpriteOptions {
+    return g.SpriteOptions{..g.spriteDefaults(),width:14,pixelsPerEm:8f64};
+}
+fn firstGroup()->g.Sprites {
+    let blue=g.SpriteOptions{..spriteStyle(),color:0x336699};
+    return g.sprites(bitmapRun("A"),blue).fold(fn(v)=>v,fn(e)=>emptySprites());
+}
+fn secondGroup(first:g.Sprites)->g.Sprites {
+    return g.appendSprites(bitmapRun("AV"),spriteStyle(),first.mesh,first.next).fold(fn(v)=>v,fn(e)=>emptySprites());
+}
+fn moved(group:g.Sprites,mesh:surface.Mesh,text:String,delta:r.Point)->g.Sprites {
+    let bound=g.bindSprites(group,mesh).fold(fn(v)=>v,fn(e)=>emptySprites());
+    let frames=g.pose(bitmapRun(text),0f64,g.Options{..g.defaults(),position:delta}).fold(fn(v)=>v,fn(e)=>[]);
+    return update(bound,frames);
+}
+fn test_shared_atlas_geometry_ranges()->Bool {
+    let a=firstGroup();
+    let b=secondGroup(a);
+    let first=moved(a,b.mesh,"A",r.point(0f64,0.25f64,0f64));
+    let second=moved(b,first.mesh,"AV",r.point(0.5f64,0f64,0f64));
+    let output=second.mesh.vertices;
+    let history=[surface.GeometryChange{revision:1f64,first:0,count:6},surface.GeometryChange{revision:2f64,first:6,count:12}];
+    return b.range.first==6 && b.range.count==12 && b.mesh.atlas.image.height==18 &&
+        first.mesh.vertices.drop(30)==b.mesh.vertices.drop(30) && output.take(30)==first.mesh.vertices.take(30) &&
+        output.take(5)==[-0.1,1.05,0.0,0.5,0.5] && output.drop(30).take(5)==[0.4,0.8,0.0,7.5,0.5] &&
+        output.drop(60).take(5)==[1.0,0.8,0.0,0.5,9.5] && second.mesh.atlas==b.mesh.atlas &&
+        surface.geometryUpdatesSince(second.mesh.geometry,0f64)==Some(history);
+}
+fn test_shared_atlas_rejections()->Bool {
+    let a=firstGroup();
+    let b=secondGroup(a);
+    let start=g.Cursor{..a.next,x:15};
+    let bad=g.SpriteOptions{..spriteStyle(),width:15};
+    return g.bindSprites(b,a.mesh)==Err("invalid sprite geometry range") &&
+        g.appendSprites(bitmapRun("AV"),spriteStyle(),a.mesh,start)==Err("invalid sprite packing cursor") &&
+        g.appendSprites(bitmapRun("AV"),bad,a.mesh,a.next)==Err("invalid sprite atlas");
 }

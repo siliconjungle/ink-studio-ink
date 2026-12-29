@@ -264,8 +264,9 @@ record SpriteOptions {
     width:u32,limit:u32,pixelsPerEm:f64,padding:u32,color:u32,position:r.Point,scrambleChars:String,
 }
 record Tile {ch:String,rect:Rect,bounds:List<f64>,}
-record Sprites {mesh:surface.Mesh,tiles:List<Tile>,range:surface.Range,}
-record Sheet {image:surface.Raster,tiles:List<Tile>,}
+record Cursor {x:u32,y:u32,shelf:u32,}
+record Sprites {mesh:surface.Mesh,tiles:List<Tile>,range:surface.Range,next:Cursor,}
+record Sheet {image:surface.Raster,tiles:List<Tile>,next:Cursor,}
 pub fn spriteDefaults()->SpriteOptions {
     return SpriteOptions{width:1024,limit:4096,pixelsPerEm:32f64,padding:1,color:0xffffff,
         position:r.zero(),scrambleChars:""};
@@ -292,11 +293,12 @@ fn reserveTile(s:Cache,ch:String,p:t.Image,o:SpriteOptions)->Cache {
 }
 // The sprite painter only consumes alpha as a mask. Raster at one sample,
 // so each cached pixel is either the opaque requested RGB or fully clear.
-fn sheet(run:t.TextRun,o:SpriteOptions)->Result<Sheet,String> {
+fn sheet(run:t.TextRun,o:SpriteOptions,start:Cursor,prior:List<u32>)->Result<Sheet,String> {
     if o.width==0 || o.limit==0 || o.width>4194304 {return Err("expected positive atlas dimensions");}
     let chars=t.characters(run.text).map(fn(c)=>if c=="\n" || c=="\r" || c=="\t" {" "} else {c});
     let opts=t.RasterOptions{pixelsPerEm:o.pixelsPerEm,padding:o.padding,color:o.color,samples:1};
-    var s:Cache=Cache{tiles:[],images:Buffer.empty(),x:0f64,y:0f64,shelf:0f64,issue:""};
+    var s:Cache=Cache{tiles:[],images:Buffer.empty(),x:f64_from_u32(start.x),y:f64_from_u32(start.y),
+        shelf:f64_from_u32(start.shelf),issue:""};
     for ch in chars.concat(t.characters(o.scrambleChars)) {
         if s.issue=="" && cached(s.tiles,ch).ch=="" {
             s=match t.raster(run.font,ch,opts) {
@@ -306,11 +308,14 @@ fn sheet(run:t.TextRun,o:SpriteOptions)->Result<Sheet,String> {
         }
     }
     if s.issue!="" {return Err(s.issue);}
-    let rows=n.uint32(m.max(1f64,s.y+s.shelf));
-    return Ok(assembleSheet(o.width,rows,s.tiles,s.images.freeze()));
+    let next=Cursor{x:n.uint32(s.x),y:n.uint32(s.y),shelf:n.uint32(s.shelf)};
+    return Ok(assembleSheet(o.width,next,s.tiles,s.images.freeze(),prior));
 }
-fn assembleSheet(width:u32,rows:u32,tiles:List<Tile>,images:List<t.Image>)->Sheet {
+fn assembleSheet(width:u32,next:Cursor,tiles:List<Tile>,images:List<t.Image>,prior:List<u32>)->Sheet {
+    let rows=if next.y+next.shelf==0 {1} else {next.y+next.shelf};
     var pixels:Buffer<u32>=buffer_fill(width*rows*4,0);
+    var previous:u32=0;
+    for byte in prior {pixels=pixels.set(previous,byte);previous=previous+1;}
     var index:u32=0;
     for image in images {
         let rect=tiles.at_or(index,blankTile()).rect;
@@ -324,7 +329,7 @@ fn assembleSheet(width:u32,rows:u32,tiles:List<Tile>,images:List<t.Image>)->Shee
         }
         index=index+1;
     }
-    return Sheet{image:surface.Raster{width:width,height:rows,pixels:pixels.freeze()},tiles:tiles};
+    return Sheet{image:surface.Raster{width:width,height:rows,pixels:pixels.freeze()},tiles:tiles,next:next};
 }
 fn quadValues(tile:Tile,f:Frame)->List<f32> {
     let quad=face(bounds(tile.bounds,f.scale),f.transform);
@@ -340,7 +345,7 @@ fn quadValues(tile:Tile,f:Frame)->List<f32> {
     }
     return values.freeze();
 }
-fn initialMesh(cache:Sheet,frames:List<Frame>)->Result<Sprites,String> {
+fn initialMesh(cache:Sheet,frames:List<Frame>,base:surface.Mesh)->Result<Sprites,String> {
     var vertices:Buffer<f32>=Buffer.empty();
     var complete:Bool=true;
     for f in frames {
@@ -350,12 +355,48 @@ fn initialMesh(cache:Sheet,frames:List<Frame>)->Result<Sprites,String> {
     }
     if !complete {return Err("missing glyph region");}
     let atlas=surface.Atlas{image:cache.image,history:surface.fresh()};
-    let mesh=surface.Mesh{atlas:atlas,vertices:vertices.freeze(),normalPixels:[],geometry:surface.freshGeometry()};
-    return Ok(Sprites{mesh:mesh,tiles:cache.tiles,range:surface.Range{first:0,count:length(frames)*6}});
+    let extra=length(cache.image.pixels)-length(base.atlas.image.pixels);
+    let clear:u32=0;
+    let normals:List<u32>=if length(base.normalPixels)==0 {[]} else {base.normalPixels.concat(buffer_fill(extra,clear).freeze())};
+    let mesh=surface.Mesh{atlas:atlas,vertices:base.vertices.concat(vertices.freeze()),normalPixels:normals,
+        geometry:surface.freshGeometry()};
+    let range=surface.Range{first:quot_or(length(base.vertices),5,0),count:length(frames)*6};
+    return Ok(Sprites{mesh:mesh,tiles:cache.tiles,range:range,next:cache.next});
+}
+fn buildSprites(run:t.TextRun,o:SpriteOptions,base:surface.Mesh,start:Cursor)->Result<Sprites,String> {
+    let initial=pose(run,0f64,Options{..defaults(),position:o.position});
+    return initial.fold(fn(frames)=>sheet(run,o,start,base.atlas.image.pixels).fold(
+        fn(cache)=>initialMesh(cache,frames,base),fn(e)=>Err(e)),fn(e)=>Err(e));
 }
 pub fn sprites(run:t.TextRun,o:SpriteOptions)->Result<Sprites,String> {
-    let initial=pose(run,0f64,Options{..defaults(),position:o.position});
-    return initial.fold(fn(frames)=>sheet(run,o).fold(fn(cache)=>initialMesh(cache,frames),fn(e)=>Err(e)),fn(e)=>Err(e));
+    let image=surface.Raster{width:o.width,height:0,pixels:[]};
+    let base=surface.Mesh{atlas:surface.Atlas{image:image,history:surface.fresh()},
+        vertices:[],normalPixels:[],geometry:surface.freshGeometry()};
+    return buildSprites(run,o,base,Cursor{x:0,y:0,shelf:0});
+}
+// Extend the builder before animation. Supply the cursor returned by the
+// previous group, including the partially occupied final shelf.
+pub fn appendSprites(run:t.TextRun,o:SpriteOptions,base:surface.Mesh,start:Cursor)->Result<Sprites,String> {
+    let image=base.atlas.image;
+    if o.width!=image.width || image.width==0 || image.height==0 || image.height>o.limit ||
+        image.width>quot_or(4194304,image.height,0) || length(image.pixels)!=image.width*image.height*4 ||
+        (length(base.normalPixels)!=0 && length(base.normalPixels)!=length(image.pixels)) ||
+        rem_or(length(base.vertices),15,0)!=0 {return Err("invalid sprite atlas");}
+    let empty=start.x==0 && start.y==0 && start.shelf==0 && image.height==1;
+    if !empty && (start.x>image.width || start.y>=image.height || start.shelf!=image.height-start.y) {
+        return Err("invalid sprite packing cursor");
+    }
+    return buildSprites(run,o,base,start);
+}
+// Pick the final shared mesh before applying this group's frames. The caller
+// threads the updated mesh to the next group, preserving its change history.
+pub fn bindSprites(s:Sprites,mesh:surface.Mesh)->Result<Sprites,String> {
+    let count=quot_or(length(mesh.vertices),5,0);
+    if mesh.atlas.image.width!=s.mesh.atlas.image.width || mesh.atlas.image.height<s.mesh.atlas.image.height ||
+        rem_or(length(mesh.vertices),15,0)!=0 || s.range.first>count || s.range.count>count-s.range.first {
+        return Err("invalid sprite geometry range");
+    }
+    return Ok(Sprites{..s,mesh:mesh});
 }
 pub fn updateSprites(s:Sprites,frames:List<Frame>)->Result<Sprites,String> {
     if !validFrames(frames,quot_or(s.range.count,6,0)) {return Err("expected one finite, ordered pose per glyph");}
