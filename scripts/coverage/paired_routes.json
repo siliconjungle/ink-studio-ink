@@ -237,6 +237,24 @@
       "residual": "The implicit JavaScript array shape is represented as a list of planar UV values."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:500:1",
+      "title": "guide profiles preserve planar corners within continuous flights and report projected crossings",
+      "assertion": "assert.equal(result.flights.length,3)",
+      "candidate": "tests/geometry_routes_flights.test.ink:test_continuous_flights",
+      "excerpt": "length(result.flights)==3",
+      "overlap": "The pinned five-corner guide crosses one prism in three flights. Corners, exact flight indices, crossing interval, heights, grade and length are checked.",
+      "residual": "The reversed guide, short maximum length and projection and search budgets are separate checks."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:526:1",
+      "title": "a guide preserves separate entries into one obstacle and reports an obstructed pin",
+      "assertion": "assert.equal(result.crossings.length,2)",
+      "candidate": "tests/geometry_routes_flights.test.ink:test_repeat_crossings",
+      "excerpt": "length(result.crossings)==2",
+      "overlap": "The same U-shaped guide enters one overhead slab twice, descends to 1.2, and reports an obstructed starting pin inside the slab.",
+      "residual": "This fixture contains a single prism. test_merge separately checks overlapping equal-height solids."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:589:1",
       "title": "a profile section fits endpoint heights to an oblique affine chart and grade bound",
       "assertion": "assert(near[1]>near[0]+1.4)",
