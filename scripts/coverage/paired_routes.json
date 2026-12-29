@@ -39,6 +39,15 @@
       "residual": "The matrix and rejection of shear and stretch are separate checks. Vertical-only pins have their own test."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:140:1",
+      "title": "spline fitting rounds safe corners while retaining a corner that would enter a keep-out",
+      "assertion": "assert.equal(rounded.work.retained, 1)",
+      "candidate": "tests/geometry_routes_spline.test.ink:test_keep_corner",
+      "excerpt": "result.work.retained==1",
+      "overlap": "The exclusion keeps the first corner sharp while the second rounds. The fitted pins, quadratic controls, 475 probes and all 301 sampled points match the registration.",
+      "residual": "A negative clearance field has its own Ink test."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:191:1",
       "title": "shared convex footprints reserve a disk margin around unordered and acute samples",
       "assertion": "assert.deepEqual(routes.convexFootprint(samples), [[-1, -1], [3, 0], [-1, 1]])",
