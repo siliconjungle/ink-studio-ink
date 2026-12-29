@@ -237,6 +237,15 @@
       "residual": "The orthogonal grid basis has a separate Ink test."
     },
     {
+      "id": "tests/procedural-street-layouts.test.js:21:1",
+      "title": "seeded road agents join crossing streets at shared nodes and honor their segment limit",
+      "assertion": "assert.deepEqual(grown.edges.map(e=>[e.a,e.b]),routes.growStreets(seeds,opts).edges.map(e=>[e.a,e.b]))",
+      "candidate": "tests/geometry_routes_growth.test.ink:test_shared_junction",
+      "excerpt": "pairs(grown)==pairs(repeated)",
+      "overlap": "Both seeded runs produce the same road order. The split occurs at the shared center, where the three incident edges keep the expected identifiers. Ink checks all route endpoints and the final world point.",
+      "residual": "The one-segment cap, pre-split cap and comparison limit are checked separately."
+    },
+    {
       "id": "tests/procedural-terrain-routes.test.js:12:1",
       "title": "terrain routing preserves exact off-grid pins, clears a solid and an authored exclusion, and fits pieces",
       "assertion": "assert(result.gridPoints > result.route.points.length)",
