@@ -316,6 +316,15 @@
       "excerpt": "at(rendered,1280)==0.8f64",
       "overlap": "Both insert a take pinned at source sample 220, trim its head to sample 50 and use the [-3,9) comp with a two-sample fade. The selected pin at output frame 1280 must have amplitude 0.8.",
       "residual": "Ink checks the pin exactly and also checks both fade boundaries. Overlap rejection and switching the whole take are separate graph tests."
+    },
+    {
+      "id": "tests/audio-editorial.test.js:93:1",
+      "title": "reconform reports shifted, fixed and removed spots and new collisions with paired audio",
+      "assertion": "assert.deepEqual(collisions.map(row=>row.clips),[['cut','latch']])",
+      "candidate": "tests/media_graph_reconform.test.ink:test_reconform_pairs_moved_fixed_and_removed_spots_and_new_collisions",
+      "excerpt": "collisions==[j.array([j.text(\"cut\"),j.text(\"latch\")])]",
+      "overlap": "Both use the same five clips, move the door in-point, remove a world event and remap bolt. Both require only the new collision between cut and latch, with IDs sorted.",
+      "residual": "The same Ink test checks statuses, sample shifts, reasons, equal-length preview buffers and aligned pins. A separate test checks that unresolved spots require preview permission."
     }
   ]
 }
