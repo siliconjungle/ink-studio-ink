@@ -83,12 +83,16 @@ pub fn clean(s:String,limit:u32)->Bool {
 pub fn optionalText(row:j.Json,key:String,limit:u32)->Bool {
     return !d.has(row,key) || label(d.text(row,key),limit);
 }
-pub fn distinct(names:List<String>)->Bool {
+// ASCII identifiers used by graph ports sort in byte order.
+pub fn order(names:List<String>)->List<u32> {
     let encoded=names.map(fn(s)=>buffer_fill(string_byte_len(s),0).freeze().map_indexed(fn(i)=>fn(z)=>text.byte(s,i)));
+    return keys.orderedKeys(encoded);
+}
+pub fn distinct(names:List<String>)->Bool {
     var seen:Bool=false;
     var previous:String="";
     var ok:Bool=true;
-    for slot in keys.orderedKeys(encoded) {
+    for slot in order(names) {
         let s=names.at_or(slot,"");
         ok=ok && (!seen || previous!=s);
         previous=s;
@@ -163,11 +167,10 @@ pub fn jsonSize(value:j.Json)->f64 {
 // Assign equal names the same nonzero slot, even when the caller deletes
 // and re-adds an ID. The slot is internal and never defines event order.
 pub fn slots(names:List<String>)->List<u32> {
-    let encoded=names.map(fn(s)=>buffer_fill(string_byte_len(s),0).freeze().map_indexed(fn(i)=>fn(z)=>text.byte(s,i)));
     var n:u32=0;
     var last:String="";
     var out:Buffer<u32>=buffer_fill(length(names),0);
-    for i in keys.orderedKeys(encoded) {
+    for i in order(names) {
         let name=names.at_or(i,"");
         if n==0 || name!=last {n=n+1;}
         out=out.set(i,n);

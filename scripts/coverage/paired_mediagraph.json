@@ -271,6 +271,15 @@
       "excerpt": "length(data)==1",
       "overlap": "Both invoke the split graph operation on one mono 0.25 sample at 8000 Hz with default settings and check that the harmonic result contains exactly one sample.",
       "residual": "The paired term does not exercise the dense example or editorial transposition. Separate Ink comparisons cover default split values, invalid median widths and a stereo synthetic session."
+    },
+    {
+      "id": "tests/audio-world-events.test.js:8:1",
+      "title": "named sources preserve cue identity and pulse payloads through filtering, offsets, and exact trims",
+      "assertion": "assert.deepEqual(timeline.events.at(-1).detail.value, { level: .8 })",
+      "candidate": "tests/media_graph_tracks.test.ink:test_named_track_filter_original_pulse_indices_and_exact_shift",
+      "excerpt": "payload==expected",
+      "overlap": "Both use the same three-row stem recording and drums-only filter, and verify that pulse-2 retains its original level payload. The shifted first-track cue is also checked at 1/6.",
+      "residual": "The Ink test covers the cue-track compiler output before nested clip transforms. The original also compiles the containing timeline, trims the clip and delivers a cue on a take boundary."
     }
   ]
 }
