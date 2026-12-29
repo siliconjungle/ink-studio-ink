@@ -352,6 +352,15 @@
       "excerpt": "attention==[action]",
       "overlap": "Both shorten the approach shot from twelve frames to nine at an in-point of eleven in the same fractional-rate session. Only temp loses its shot source frame and must be respotted or removed.",
       "residual": "The Ink test also checks the trimmed and moved shot reports, hinge source frame 40 and its retained 21-sample nudge. Separate tests rebuild the revised print from stems and check offset sample 667 belongs to frame two."
+    },
+    {
+      "id": "tests/audio-post-production.test.js:65:1",
+      "title": "matched tone stays on its sample grid and approaches the quiet reference level across loop joins",
+      "assertion": "assert(Math.abs(result.report.referenceDbFS-result.report.outputDbFS)<.01)",
+      "candidate": "tests/media_graph_room.test.ink:test_seeded_room_match_repeats_and_reaches_reference_across_loop_joins",
+      "excerpt": "error<0.01f64",
+      "overlap": "Both match the same quiet synthetic mono donors, ranges, seed 93 and 210-sample crossfade into 7400 frames at 8000 Hz. Both require a difference below 0.01 dB between the output and reference levels.",
+      "residual": "The same Ink check verifies smooth joins, repeatability, individual gains, selected samples and the absolute level. Separate tests cover stereo rotation and invalid or silent selections."
     }
   ]
 }
