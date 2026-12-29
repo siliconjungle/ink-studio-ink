@@ -73,6 +73,24 @@
       "excerpt": "cells==[3,2,1,2,1,2,1,2,1,2,1,2]",
       "overlap": "Both recall the same two weighted patterns for nine sweeps at fraction 0.38. All twelve states agree, including the locked conflicting fragment.",
       "residual": "Ink stores cells and masks as immutable unsigned lists. The original uses mutable copies of typed arrays."
+    },
+    {
+      "id": "tests/glyph-grid.test.js:96:1",
+      "title": "atlas and custom glyphs produce matching raster ink and world-space splat positions",
+      "assertion": "assert.deepEqual(pixel(rgba, 36, 17, 1), [0, 255, 0, 255])",
+      "candidate": "tests/glyph_paint.test.ink:test_original_atlas_and_custom",
+      "excerpt": "green==[0,255,0,255]",
+      "overlap": "The same red atlas A, green custom diamond and blank third cell give a green pixel at (17,1) in the twofold raster. Ink also compares all RGBA bytes by digest at scales one and two.",
+      "residual": "Raster data only. Separate Ink cases exercise 3D point placement and draw limits. The JS world renderer and WebGL texture path are outside this comparison."
+    },
+    {
+      "id": "tests/cellular-lattices.test.js:90:1",
+      "title": "voxel locks, edits, slices, and snapshots use packed XYZ order",
+      "assertion": "assert.equal(K.glyphGrid.paint({ mode: 'pixel', tiles: [null, { color: '#ffffff' }] }).raster(slice).h, 4)",
+      "candidate": "tests/glyph_paint.test.ink:test_original_voxel_slice_pixel_height",
+      "excerpt": "height==4",
+      "overlap": "Both paint layer 3 of a 3 by 4 by 5 lattice with the same locked cell, odd-layer rule and two pixel tiles. The slice raster is four pixels high. Ink also checks the locked hole and its white neighbor.",
+      "residual": "The original mutates the detached slice. Ink values are immutable. The comparison covers the packed slice and its pixel raster."
     }
   ]
 }

@@ -133,8 +133,11 @@ pub fn best(scores:List<f64>,previous:f64,temperature:f64,noise:List<f64>)->f64 
 pub fn paintPosition(origin:r.Point,across:r.Point,down:r.Point,x:f64,y:f64)->r.Point {
     return r.add(r.add(origin,r.scale(across,x+0.5f64)),r.scale(down,y+0.5f64));
 }
-pub fn width(across:r.Point,down:r.Point)->f64 {return 0.43f64*m.min(r.magnitude(across),r.magnitude(down));}
-pub fn area(across:r.Point,down:r.Point)->f64 {return r.magnitude(r.cross(across,down));}
+// KIT.V.len uses Math.hypot. Scale before squaring so a short, valid
+// axis retains its width even if the other axis is very long.
+fn magnitude(v:r.Point)->f64 {return m.hypot_all([v.x,v.y,v.z]);}
+pub fn width(across:r.Point,down:r.Point)->f64 {return 0.43f64*m.min(magnitude(across),magnitude(down));}
+pub fn area(across:r.Point,down:r.Point)->f64 {return magnitude(r.cross(across,down));}
 pub fn color(red:f64,green:f64,blue:f64)->r.Point {return r.point(red/255f64,green/255f64,blue/255f64);}
 pub fn opacity(density:f64,alpha:f64)->f64 {return density*(alpha/255f64);}
 
