@@ -155,3 +155,16 @@ fn test_original_editable_relief_graph_outputs()->Bool {
         normal.raster.data.at_or(2,0f64)==0.999750018119812f64 &&
         shadow.raster.data.at_or(12,1f64)==0f64 && emboss.raster.data.at_or(0,0f64)==0.5136569738388062f64;
 }
+fn test_physical_graph_feeds_frequency_bands_into_wear()->Bool {
+    let grid=g.raster(3,3,1,[-1f64,0f64,1f64,2f64,0f64,1f64,3f64,1f64,-2f64]);
+    let spec=g.Settings{..g.settings("height"),units:Some("mm"),pixelPitchMm:Some(g.pair(0.5f64,0.6f64))};
+    let z=f.image(g.declare(grid,spec));
+    let border=g.Border{u:Some("wrap"),v:Some("mirror")};
+    let split=a.Frequency{..a.frequencyOptions(),fineRadius:1,coarseRadius:2,midGain:0.7f64,border:border};
+    let channels=bands(a.runHeightFrequency(z,split));
+    let chips=a.Wear{..a.wearOptions(),threshold:0.09f64,depth:0.46f64,border:border};
+    let result=worn(a.runEdgeWear(channels.value,None,chips));
+    return result.value.raster.data==[0f64,0f64,1f64,1f64,0f64,1f64,1f64,0.9983769059181213f64,0f64] &&
+        f.close(result.height.raster.data.at_or(7,0f64),0.5074191518074507f64,1e-12f64) &&
+        f.close(result.height.raster.data.at_or(8,0f64),-1.5573571635783647f64,1e-12f64);
+}

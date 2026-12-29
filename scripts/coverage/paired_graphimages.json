@@ -487,6 +487,42 @@
       "excerpt": "freq.fine.descriptor.units==\"art-px\"",
       "overlap": "Both run uniform mask through bevel, frequency split, wear, normal and shadow, checking the fine band units, normal intent and shadow intent.",
       "residual": "The Ink runner test adds original numeric samples and emboss. It does not deserialize the project file."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:16:1",
+      "title": "slope blur follows a signed path and supports mean, minimum and maximum accumulation",
+      "assertion": "assert.equal(read(slopeBlur(source, ramp, { ...options, mode: 'min' }))[4], 4)",
+      "candidate": "tests/graph_images_texture.test.ink:test_original_signed_slope_trails_and_stopped_paths",
+      "excerpt": "lo.raster.data.at_or(4,0f64)==4f64",
+      "overlap": "Both sample the same seven-pixel height ramp with minimum, maximum and mean trails. The tests reverse direction, cross the wrapped seam and preserve a stationary result.",
+      "residual": "A separate test covers mismatched map resolution and linear-light transfer."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:50:1",
+      "title": "seam repair matches opposing samples, keeps the interior and blends alpha in linear light",
+      "assertion": "assert.deepEqual(read(seamRepair(rgba, { axes: 'u' })), [0,0,255,128, 10,20,30,255, 0,0,255,128])",
+      "candidate": "tests/graph_images_texture.test.ink:test_original_seam_edges_interior_and_alpha",
+      "excerpt": "joined.raster.data==[0f64,0f64,255f64,128f64,10f64,20f64,30f64,255f64,0f64,0f64,255f64,128f64]",
+      "overlap": "Both compare opposing edges and an unchanged center on the height grid, then verify that hidden red is suppressed at the blue alpha seam.",
+      "residual": "Ink checks descriptor equality and native samples. Reference identity is outside the typed comparison."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:87:1",
+      "title": "scan cleanup removes isolated dust while preserving connected marks and authored protection",
+      "assertion": "assert.equal(result.repaired.raster.data[26],1)",
+      "candidate": "tests/graph_images_texture.test.ink:test_original_cleanup_removes_dust_and_keeps_strokes_and_protection",
+      "excerpt": "result.repaired.raster.data.at_or(26,0f64)==1f64",
+      "overlap": "The same seven-square scan loses a lone bright speck at index 26, keeps the connected stroke at 22 and honors an authored protection mask.",
+      "residual": "The graph-node fixture also exercises a fractional repair amount."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:101:1",
+      "title": "scan cleanup applies measured linear illumination without changing alpha or HDR contract",
+      "assertion": "assert.deepEqual(read(corrected.value),[1,.4,3,.5,4,0,0,0])",
+      "candidate": "tests/graph_images_texture.test.ink:test_original_hdr_illumination_keeps_alpha_and_hidden_color",
+      "excerpt": "corrected.value.raster.data==[1f64,0.4f64,3f64,0.5f64,4f64,0f64,0f64,0f64]",
+      "overlap": "Both compensate an HDR pixel at half coverage, preserving hidden red, the source descriptor and an empty repair mask.",
+      "residual": "An additional Ink test checks rejection only for visible, selected illumination samples."
     }
   ]
 }

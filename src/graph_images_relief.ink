@@ -111,10 +111,14 @@ pub fn frequencyOptions()->Frequency {
     return Frequency{fineRadius:2,coarseRadius:12,fineGain:1f64,midGain:1f64,coarseGain:1f64,precision:"float64",border:g.inherit()};
 }
 record Bands {value:g.Image,fine:g.Image,mid:g.Image,coarse:g.Image,}
-fn blur(image:g.Image,radius:u32,border:g.Border)->Result<List<f64>,String> {
-    let opts=filters.Options{..filters.options(),border:border,precision:Some("float64")};
-    let low=filters.gaussianBlur(image,filters.gaussian(radius),opts)?;
-    return Ok(low.raster.data);
+// An already validated height plane is a scalar float working buffer.
+// Reuse the same Gaussian taps and budgets without an intermediate image.
+fn blur(input:Frame,radius:u32)->Result<List<f64>,String> {
+    let plans=k.gaussianPlans(radius,filters.standard(radius));
+    let allowed=filters.checkWork(input.grid,"float64",filters.cost(plans),3)?;
+    let values=k.filterPasses(input.image.raster.data,input.grid,plans,1f64);
+    if !g.finite(values) {return Err("Image conversion needs finite samples");}
+    return Ok(values);
 }
 fn band(image:g.Image,a:List<f64>,b:List<f64>,o:Frequency,part:u32)->Result<g.Image,String> {
     let values=k.band(image.raster.data,a,b,o.fineGain,o.midGain,o.coarseGain,part);
@@ -126,8 +130,8 @@ pub fn heightFrequency(source:g.Image,o:Frequency)->Result<Bands,String> {
         return Err("Height frequency needs two increasing Gaussian radii and bounded band gains");
     }
     let input=frame(source,o.border)?;
-    let a=blur(input.image,o.fineRadius,o.border)?;
-    let b=blur(input.image,o.coarseRadius,o.border)?;
+    let a=blur(input,o.fineRadius)?;
+    let b=blur(input,o.coarseRadius)?;
     let fine=band(input.image,a,b,o,1)?;
     let mid=band(input.image,a,b,o,2)?;
     let coarse=band(input.image,a,b,o,3)?;
@@ -161,7 +165,7 @@ pub fn edgeWear(source:g.Image,o:Wear,mask:Option<g.Image>)->Result<Worn,String>
     }
     let input=frame(source,o.border)?;
     let gate=mask.fold(fn(v)=>selection(input.image,v),fn(u)=>Ok(Selection{values:[],scale:1f64}))?;
-    let low=blur(input.image,o.radius,o.border)?;
+    let low=blur(input,o.radius)?;
     let values=k.wear(input.image.raster.data,low,gate.values,gate.scale,o.threshold,o.softness,o.amount,mode);
     let value=morph.mask(input.image,values,"float32")?;
     let height=cut(input.image,value,o.depth)?;
