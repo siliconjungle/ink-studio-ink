@@ -208,7 +208,15 @@ fn codes(mode:samples.Codec,paths:List<Fragment>,combine:u32)->Result<List<f64>,
     let pixel=resolve(mode,paths,combine);
     return if pixel.native {Ok(pixel.values)} else {samples.write(mode,pixel.values)};
 }
-fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>)->Result<List<f64>,String> {
+// Region charts supply one precomputed UV per output texel. They share
+// the normal gather, association and native-copy paths at level zero.
+fn direct(layout:Layout,uv:k.UV)->List<Read> {
+    if !maps.valid(uv) {return [Read{failed:false,native:true,taps:[]}];}
+    let linear=layout.policy.linear;
+    return [Read{failed:false,native:!linear,taps:addresses(level(layout,0),linear,uv,1f64,!linear)}];
+}
+fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>,lookup:List<k.UV>)->Result<List<f64>,String> {
+    let points=buffer(lookup);
     let data=buffer(raw);
     let count=layout.extent.width*layout.extent.height;
     let lanes=mode.lanes;
@@ -216,7 +224,7 @@ fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>)->Result<List<f64>,Stri
     var issue:String="";
     for p in k.seq(count) {
         if issue=="" {
-            let paths=requests(layout,p);
+            let paths=if length(lookup)==0 {requests(layout,p)} else {direct(layout,points.at_or(p,maps.outside()))};
             let hits=paths.map(fn(q)=>Fragment{failed:q.failed,native:q.native,taps:q.taps.map(fn(t)=>Tap{
                 weight:t.weight,straight:t.straight,values:lanes.map(fn(c)=>data.at_or(t.offset+c,0f64))})});
             let result=codes(mode,hits,layout.geometry.combine);
@@ -228,14 +236,22 @@ fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>)->Result<List<f64>,Stri
     if issue!="" {return Err(issue);}
     return Ok(out.freeze());
 }
-fn render(reader:Reader)->Result<List<f64>,String> {
+fn render(reader:Reader,points:List<k.UV>)->Result<List<f64>,String> {
     let atlas=bank(reader);
-    return stream(atlas.layout,reader.mode,atlas.data);
+    return stream(atlas.layout,reader.mode,atlas.data,points);
 }
-fn resample(frame:Frame,geometry:maps.Geometry)->Result<g.Image,String> {
-    let input=reader(frame,geometry)?;
-    let data=render(input)?;
+fn finish(frame:Frame,data:List<f64>)->Result<g.Image,String> {
     let dst=frame.surface;
     let r=g.Raster{..frame.source.raster,width:dst.extent.width,height:dst.extent.height,pivot:dst.pivot,data:data};
     return Ok(g.wrap(r,dst.target));
+}
+fn resample(frame:Frame,geometry:maps.Geometry)->Result<g.Image,String> {
+    let input=reader(frame,geometry)?;
+    let data=render(input,[])?;
+    return finish(frame,data);
+}
+fn atPoints(frame:Frame,points:List<k.UV>)->Result<g.Image,String> {
+    let input=reader(frame,maps.one(maps.Path.Project(maps.unchanged())))?;
+    let data=render(input,points)?;
+    return finish(frame,data);
 }

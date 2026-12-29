@@ -730,6 +730,69 @@
       "excerpt": "prefix==[0f64,0f64,0f64,77f64,128f64,179f64]",
       "overlap": "Both drive a two-pixel shift with a half-strength intensity mask and check the first six display codes, including the empty leading pixel.",
       "residual": "The Ink test directly composes the typed image and display ports without saving the project."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:16:1",
+      "title": "both wrapped axes produce one compact unwrapped chart for a region at all four corners",
+      "assertion": "assert.equal(field.labels.raster.data[34], 1)",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_four_corners_make_one_unwrapped_chart",
+      "excerpt": "result.labels.raster.data.at_or(34,0f64)==1f64",
+      "overlap": "Both join all four corners of the same 7 by 5 image, check the last label, both chart centers, wrapped bounds, seam flags, physical pitch and independent border overrides.",
+      "residual": "A separate test checks local coordinates, normalized bounds and area."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:34:1",
+      "title": "diagonal connections across a corner obey four- versus eight-neighbor connectivity",
+      "assertion": "assert.equal(open.regions.length, 2)",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_four_or_eight_neighbors_across_a_corner",
+      "excerpt": "length(open.regions)==2",
+      "overlap": "Both compare four and eight neighbors on the same opposite diagonal corners, then check the oriented gradient and single-cell fallback.",
+      "residual": "Ink uses an explicit tolerance on the diagonal orientation."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:49:1",
+      "title": "closed paths around the tile report winding and keep a deterministic chart on other axes",
+      "assertion": "assert.equal(r.area, 8)",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_winding_axes_and_single_texel_chart",
+      "excerpt": "r.area==8",
+      "overlap": "Both verify horizontal winding and vertical seam crossing, an eight-texel chart, its top-left local coordinates and a 1 by 1 winding on both axes.",
+      "residual": "Ink represents each pair of winding flags with named X and Y fields."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:62:1",
+      "title": "stable IDs and seeded values ignore the removal or filtering of unrelated regions",
+      "assertion": "assert.deepEqual(raw(b.labels), raw(c.labels))",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_stable_ids_survive_removal_and_area_filtering",
+      "excerpt": "removed.labels==filtered.labels",
+      "overlap": "Both check stable IDs 1 and 14, identical remaining labels after deletion or filtering, and seed 31 versus 31 plus 2 to the power 32.",
+      "residual": "Ink checks the exact reference random values and compares the label descriptors too. Palette codes run separately."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:77:1",
+      "title": "lookup maps fit a texture across the seam and preserve exact UNORM output samples",
+      "assertion": "assert.deepEqual(mixed.slice(0,4), [51,101,152,65535])",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_region_lookup_preserves_native_codes_across_seam",
+      "excerpt": "sample(mixed,0,4)==[51f64,101f64,152f64,65535f64]",
+      "overlap": "Both check the full native 16-bit texture across a wrapped seam, exact first filtered color, center versus seed, pitch and tiling.",
+      "residual": "The Ink check also samples unwrapped positions."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:93:1",
+      "title": "selection decodes source alpha by default and can threshold another channel explicitly",
+      "assertion": "assert.deepEqual(raw(floodRegions(rgba).labels), [1,0,3,3])",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_alpha_luminance_explicit_red_and_inverted_selection",
+      "excerpt": "alpha.labels.raster.data==[1f64,0f64,3f64,3f64]",
+      "overlap": "The same 16-bit colors give identical label arrays for alpha, red, luminance and inverted selection. Both check empty gradient output at threshold two.",
+      "residual": "Ink also validates the empty region packet."
+    },
+    {
+      "id": "tests/material-flood-region-maps.test.js:132:1",
+      "title": "a region field round-trips through editable graph exports and rejects mismatched records",
+      "assertion": "assert.equal(valid(stored), false)",
+      "candidate": "tests/graph_images_regions.test.ink:test_original_graph_ports_accept_serialized_labels_and_reject_damage",
+      "excerpt": "a.valid(damaged)==false",
+      "overlap": "Both read a wrapped field from the graph ports, check one region and stable seeded map values, then reject the same inserted label 2 at index 2.",
+      "residual": "Ink uses the serialized array storage type directly. This comparison excludes JSON encoding and editable project I/O."
     }
   ]
 }
