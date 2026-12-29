@@ -30,6 +30,42 @@
       "residual": "PNG creation and decoding are not part of this typed raster test."
     },
     {
+      "id": "tests/palette-lighting.test.js:12:1",
+      "title": "suggestions choose ordered source swatches and keep the base anchor fixed",
+      "assertion": "assert.deepEqual(draft.palette,source.palette)",
+      "candidate": "tests/portcolor_palette_lighting.test.ink:test_ordered_candidates_preserve_fixed_base",
+      "excerpt": "draft.map(fn(d)=>d.palette)==Ok(names)",
+      "overlap": "The same 40 source colors and four material descriptions retain the palette and base slots. The six selected indices per material also match the pinned suggestion output.",
+      "residual": "The sparse palette and invalid candidate cases are separate tests. Input roles are ordered Ink records."
+    },
+    {
+      "id": "tests/palette-lighting.test.js:32:1",
+      "title": "approval keeps authored overrides and exports directly consumable material roles",
+      "assertion": "assert.deepEqual(approved.roles['stone.highlight'],[26])",
+      "candidate": "tests/portcolor_palette_lighting.test.ink:test_authored_override_exports_roles_and_reviewable_ramp",
+      "excerpt": "r.indices(roles,\"stone.highlight\")==[26]",
+      "overlap": "The same edited stone highlight and bounce position survive approval. The test checks the resulting packed palette indices, existing roles, neutralizer, and ascending ramp.",
+      "residual": "The checked role colors feed an Ink ramp review. The original also invokes a scene shading pass."
+    },
+    {
+      "id": "tests/ramp-review.test.js:15:1",
+      "title": "ramp review reports uneven steps, reversals, missing midtones and resolved collapses",
+      "assertion": "assert.deepEqual(flags(report,'reversal').map(row=>row.indices),[[1,2]])",
+      "candidate": "tests/portcolor_palette_review.test.ink:test_reversals_gaps_and_collapses",
+      "excerpt": "reversals==[[1,2]]",
+      "overlap": "The same four authored colors and resolved substitutions yield the same reversal, uneven steps, missing midtones and resolved duplicate.",
+      "residual": "The Ink test focuses on indices and the zero resolved delta. It does not check midpoint bounds here."
+    },
+    {
+      "id": "tests/ramp-review.test.js:29:1",
+      "title": "spacing follows authored positions and accepts naturally descending ramps",
+      "assertion": "assert.equal(report.direction,'descending')",
+      "candidate": "tests/portcolor_palette_review.test.ink:test_positioned_descending_and_duplicate_stops",
+      "excerpt": "report.map(fn(r)=>r.direction)==Ok(\"descending\")",
+      "overlap": "The same four grays and lightness-derived positions yield descending direction, no flags, and deviation below 1e-12. The repeated gray pair is flat and collapses after resolution.",
+      "residual": "Ink stores authored positions separately. Mixed positional encodings cannot be represented in the typed definition."
+    },
+    {
       "id": "tests/reference-palette.test.js:17:1",
       "title": "indexed PNG usage preserves duplicate, unused, and transparent slots in table order",
       "assertion": "assert.deepEqual(report.palette,['#d22c21','#d22c21','#3151a6','#a28d52','#000000'])",

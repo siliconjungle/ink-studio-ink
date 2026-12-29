@@ -56,3 +56,35 @@ pub fn parsePalette(values:List<String>)->Result<List<List<f64>>,String> {
     if !checked(colors) {return Err("Expected #rrggbb");}
     return Ok(colors);
 }
+
+pub fn series(count:u32)->List<u32> {
+    return buffer_fill(count,0).freeze().map_indexed(fn(i)=>fn(n)=>i);
+}
+pub fn increasing(at:List<f64>,count:u32)->Bool {
+    if length(at)!=count {return false;}
+    var prior:f64= -1f64;
+    var valid:Bool=true;
+    for x in at {valid=valid && core.unit(x) && x>prior;prior=x;}
+    return valid;
+}
+// Stable argsort for nonnegative measurements. Keep every mantissa bit,
+// even for pairs separated by less than the precision of the RGB8 chart.
+pub fn order(values:List<f64>)->List<u32> {
+    let keys=values.map(fn(n)=>f64_bits(if n==0f64 {0f64} else {n}));
+    let sorted=keys.sort();
+    var starts:Map<u64,u32>=Map.empty();
+    var at:u32=0;
+    for key in sorted {
+        if starts.get_or(key,length(keys))==length(keys) {starts=starts.set(key,at);}
+        at=at+1;
+    }
+    var ids:Buffer<u32>=buffer_fill(length(keys),0);
+    var i:u32=0;
+    for key in keys {
+        let dest=starts.get_or(key,0);
+        ids=ids.set(dest,i);
+        starts=starts.set(key,dest+1);
+        i=i+1;
+    }
+    return ids.freeze();
+}
