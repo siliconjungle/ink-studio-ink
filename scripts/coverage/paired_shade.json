@@ -91,6 +91,33 @@
       "excerpt": "length(a.reflectance)==36",
       "overlap": "The 380 and 730 nm endpoints with absorption [1,3] and scattering [2,2] produce 36 reflectances. Ink additionally checks every resampled absorption.",
       "residual": "The exact input integers are supplied through the Ink document boundary. JavaScript typed-array identity is outside the test."
+    },
+    {
+      "id": "tests/pbr-materials.test.js:228:1",
+      "title": "PBR lighting ramps reuse strict surface ramp validation",
+      "assertion": "assert.equal(pbr.prepare(definition,[],options).materials[0].diffuseRamp.interpolation,'step')",
+      "candidate": "tests/shade_pbr.test.ink:test_original_palette_role_step_ramp_and_inactive_highlight_guards",
+      "excerpt": "mode==\"step\"",
+      "overlap": "The sea palette, role indices and authored positions compile to the original step ramp. The test also checks the knot boundary and rejects nonzero inactive highlight weights.",
+      "residual": "A separate Ink test checks alias resolution and per-finish overrides. Error strings omit the material and layer prefix."
+    },
+    {
+      "id": "tests/pbr-materials.test.js:309:1",
+      "title": "portable bindings validate and a swatch is driven by the highlight response",
+      "assertion": "assert.deepEqual(lit.map(n=>Math.round(n*255)),[96,215,206])",
+      "candidate": "tests/shade_lighting.test.ink:test_original_cobalt_swatch_and_sideways_light",
+      "excerpt": "f.hex(lit.color)==0x60d7ce",
+      "overlap": "The cobalt material and frontal sample reproduce the three encoded bytes 96, 215 and 206. The sideways light returns black, and another test checks the four-tap footprint.",
+      "residual": "Diorama building and editor diagnostics are separate operations. This pair covers the CPU shader output."
+    },
+    {
+      "id": "tests/pbr-materials.test.js:342:1",
+      "title": "PBR band strokes move diffuse thresholds, preserve full occlusion and survive editor history",
+      "assertion": "assert.deepEqual(swatch(-1),[37,55,66])",
+      "candidate": "tests/shade_lighting.test.ink:test_original_band_thresholds_and_full_occlusion",
+      "excerpt": "dark==0x253742",
+      "overlap": "The two signed strokes use the same world position and distinct rest points. The dark, neutral and bright swatches and the fully occluded bright point match the reference.",
+      "residual": "The Ink test supplies the resulting ordered strokes directly. Editor history, undo and redo are outside the PBR operation."
     }
   ]
 }

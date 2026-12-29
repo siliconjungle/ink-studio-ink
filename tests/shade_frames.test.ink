@@ -62,7 +62,8 @@ fn test_curve_stations_flip_axial_and_binormal_offsets_in_round_and_profiled_spa
     let flipped=strand(false,true);
     let invalid=frames.World{..plain.splats,data:buffer(plain.splats.data).set(12,0.0).freeze()};
     let fallback=carriers.World{..plain,splats:invalid};
-    return reconstructed(plain,p)==r.point(5f64,6.000000059604645f64,6f64) && reconstructed(flipped,p)==r.point(1f64,1.9999999403953552f64,6f64) &&
+    let transform=carriers.restTransform(plain,0,frame(plain));
+    return carriers.restPoint(transform,p)==r.point(5f64,6.000000059604645f64,6f64) && reconstructed(flipped,p)==r.point(1f64,1.9999999403953552f64,6f64) &&
         reconstructed(strand(true,false),p)==r.point(5f64,6.000000059604645f64,6f64) && reconstructed(strand(true,true),p)==r.point(1f64,1.9999999403953552f64,6f64) &&
         reconstructed(plain,r.point(1f64,2f64,3f64))==r.point(3f64,4f64,5f64) && reconstructed(fallback,p)==p;
 }
@@ -78,7 +79,8 @@ fn test_rest_atlas_is_lazy_and_offsets_measure_four_lane_texels()->Bool {
     let raw=row(0.25,1.0,2.0,0.0);
     let scene=world(raw.concat(raw).concat(raw).concat(raw));
     let plan=f.plan(pbr.prepare(f.band(),None,pbr.options()));
-    let data=atlas(scene,plan);
+    let base=frame(scene);
+    let data=carriers.restTable(scene,plan,fn(i)=>shift(base,i),fn(i)=>if i==2 {0} else {1});
     let disabled=f.plan(pbr.prepare(f.band(),None,pbr.Options{..pbr.options(),paintShadowBands:false}));
     let blank=carriers.RestTable{offsets:None,transforms:[]};
     return data.offsets==Some([0.0,0.0,0.0,0.0,4.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,7.0,0.0,0.0,0.0]) &&

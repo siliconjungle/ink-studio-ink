@@ -20,7 +20,7 @@ fn test_footprint_quantizes_before_adding_quarter_pixel_offsets()->Bool {
 fn test_original_cobalt_swatch_and_sideways_light()->Bool {
     let plan=f.plan(pbr.prepare(f.cobalt(),None,pbr.options()));
     let sideways=f.plan(pbr.prepare(f.cobalt(),Some(f.json("[{\"direction\":[1,0,0]}]")),pbr.options()));
-    let lit=shade(plan,sample());
+    let lit=light.shade(plan,plan.defaultId,sample(),fn(i,p,n)=>1f64);
     let dark=shade(sideways,sample());
     return f.hex(lit.color)==0x60d7ce && lit.directSpecular.x>0.1f64 && dark.color==r.zero() && dark.directSpecular==r.zero();
 }
@@ -42,7 +42,8 @@ fn between(value:f64,lo:f64,hi:f64)->Bool {return value>lo && value<hi;}
 fn test_original_four_taps_preserve_misses_and_partial_pixel_coverage()->Bool {
     let p=f.load("{\"materials\":{\"cobalt\":{\"baseColor\":\"#263247\",\"roughness\":0.35,\"highlight\":{\"color\":\"#60d7ce\",\"threshold\":0.1},\"lightingRamp\":{\"stops\":[[0,\"#000000\"],[1,\"#000000\"]]}}},\"default\":\"cobalt\",\"environment\":{\"intensity\":0},\"lights\":[{\"direction\":[0,0,1],\"intensity\":2}],\"specularSampling\":true}");
     let t:Option<light.Tap>=Some(tap());
-    let full=covered(p,[t,t,t,t]);
+    let taps=light.Sample{..sample(),highlightSamples:Some([t,t,t,t])};
+    let full=light.shade(p,p.defaultId,taps,fn(i,point,n)=>1f64);
     let partial=covered(p,[t,None,None,None]);
     let missed=covered(p,[None,None,None,None]);
     let a=partial.color;
@@ -58,7 +59,9 @@ fn swatch(plan:pbr.Plan,x:f64,visibility:f64)->u32 {
 }
 fn test_original_band_thresholds_and_full_occlusion()->Bool {
     let plan=f.plan(pbr.prepare(f.band(),None,pbr.options()));
-    let dark=swatch(plan,-1f64,1f64);
+    let receiver=light.Sample{..sample(),position:r.point(4f64,0f64,0f64),restPosition:Some(r.point(-1f64,0f64,0f64))};
+    let shadow=light.shade(plan,plan.defaultId,receiver,fn(i,p,n)=>1f64);
+    let dark=f.hex(shadow.color);
     let neutral=swatch(plan,0f64,1f64);
     let bright=swatch(plan,1f64,1f64);
     return dark==0x253742 && neutral==0xb97652 && bright==0xf5cc8b && swatch(plan,1f64,0f64)==dark &&
@@ -103,7 +106,7 @@ fn sampled()->light.Sample {
 fn test_anisotropy_coating_and_painted_hue_have_distinct_linear_outputs()->Bool {
     let definition=enamel("");
     let plan=f.load(definition);
-    let raw=detailed(plan,detail());
+    let raw=light.shade(plan,1,detail(),fn(i,p,n)=>visible(i,p,n));
     let styled=detailed(plan,painted());
     return f.near(raw.color,r.point(0.1665567940024515f64,0.22467825114862844f64,0.32012462138177783f64)) &&
         f.near(raw.directSpecular,r.point(0.0017812141753285782f64,0.0014476325249890628f64,0.002245951507975615f64)) &&
@@ -113,7 +116,7 @@ fn test_anisotropy_coating_and_painted_hue_have_distinct_linear_outputs()->Bool 
 fn test_sampled_lobes_spread_and_shadow_normal_visibility_are_per_tap()->Bool {
     let definition=enamel(",\"lightingRamp\":{\"stops\":[[0.12,[0.6,0.3,0.2]],[1,\"#b9d084\"]],\"interpolation\":\"smooth\",\"weights\":[0.5,0.8]},\"wrap\":1,\"highlight\":{\"lightingRamp\":{\"stops\":[[0.12,[0.6,0.3,0.2]],[1,\"#b9d084\"]],\"interpolation\":\"bezier\",\"weights\":[0,0.8]},\"strength\":0.7},\"rampStrength\":0.8");
     let plan=f.load(definition);
-    let shaded=detailed(plan,sampled());
+    let shaded=light.shade(plan,1,sampled(),fn(i,p,n)=>visible(i,p,n));
     let bypass=detailed(plan,light.Sample{..sampled(),receiveShadow:false});
     return f.near(shaded.color,r.point(0.4062166361709543f64,0.33677606362122403f64,0.4294514454448464f64)) &&
         f.near(shaded.directSpecular,r.point(0.009089205547051083f64,0.009280534241585054f64,0.0030729525640728964f64)) &&
@@ -123,8 +126,8 @@ fn test_sampled_lobes_spread_and_shadow_normal_visibility_are_per_tap()->Bool {
 fn test_projected_base_coat_and_emission_precede_painted_finish()->Bool {
     let definition=studio("{}",",\"projections\":[{\"material\":\"test\",\"origin\":[-1,-1,0],\"u\":[2,0,0],\"v\":[0,2,0],\"reach\":0.2,\"feather\":0.5,\"opacity\":0.25,\"channels\":{\"baseColor\":\"#231249\",\"roughness\":0.05,\"metalness\":0.9,\"coating\":0.8,\"emission\":[0.1,0.2,0.3]}},{\"material\":\"test\",\"origin\":[-1,-1,0],\"u\":[2.2,0.5,0],\"v\":[0,2,0],\"reach\":0.2,\"feather\":0.5,\"opacity\":0.3,\"channels\":{\"baseColor\":\"#337dfd\",\"metalness\":0.45}}]");
     let plan=f.load(definition);
-    let raw=detailed(plan,detail());
-    let shaded=detailed(plan,sampled());
+    let raw=light.shade(plan,1,detail(),fn(i,p,n)=>visible(i,p,n));
+    let shaded=light.shade(plan,1,sampled(),fn(i,p,n)=>visible(i,p,n));
     return f.near(raw.color,r.point(0.2620721568642908f64,0.18508830725602368f64,0.3827963188695036f64)) &&
         f.near(shaded.color,r.point(0.2953986655609502f64,0.4081284507675509f64,0.4642237518585312f64)) &&
         f.near(shaded.directSpecular,r.point(0.008744019412932057f64,0.012646304945820495f64,0.009634696446488462f64));
@@ -134,7 +137,7 @@ fn test_subpixel_highlights_are_exposure_capped_and_center_lobes_are_not()->Bool
     let t:Option<light.Tap>=Some(tap());
     let full=covered(plan,[t,t,t,t]);
     let quarter=covered(plan,[t,None,None,None]);
-    let center=shade(plan,sample());
+    let center=light.shade(plan,plan.defaultId,sample(),fn(i,p,n)=>1f64);
     let off=pbr.Plan{..plan,specularSampling:false};
     return full.directSpecular==r.scale(white(),0.5f64) && quarter.directSpecular==r.scale(white(),0.125f64) &&
         center.directSpecular.x>1000f64 && covered(off,[None,None,None,None])==center;
