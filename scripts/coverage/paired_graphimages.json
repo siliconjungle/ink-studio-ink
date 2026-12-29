@@ -433,6 +433,60 @@
       "excerpt": "painted.raster.data==[65535f64,16384f64,32768f64,65535f64,16384f64,32768f64]",
       "overlap": "The distance runner supplies the owner plane to the propagation runner. Both check all six native color codes and the signed distance pair.",
       "residual": "Ink reads the signed height directly before JSON export."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:29:1",
+      "title": "bevel profiles have signed height, seam-aware centered distances and editable placement",
+      "assertion": "assert.deepEqual(read(wrapped), [3, 1, 0, 0, 1])",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_bevel_inside_outside_and_seam",
+      "excerpt": "wrapped.raster.data==[3f64,1f64,0f64,0f64,1f64]",
+      "overlap": "Both compare linear bevel heights across a U seam on a five-sample mask along with negative height, outside placement and a round profile.",
+      "residual": "The comparison uses typed profile settings in Ink."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:41:1",
+      "title": "emboss uses the selected light, normal spacing and a neutral baseline for flat areas",
+      "assertion": "assert.deepEqual(read(emboss(height(5, 5, 5))), [.5, .5, .5])",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_emboss_light_spacing_and_baseline",
+      "excerpt": "flat.raster.data==[0.5f64,0.5f64,0.5f64]",
+      "overlap": "Both expect neutral midgray from a constant plane, opposite contrast from reversing azimuth, and a shallower response to larger spacing.",
+      "residual": "The separate pitch check compares physical millimeters and explicit spacing."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:64:1",
+      "title": "directional height shadows trace occluders, bound the reach and cross wrapped seams",
+      "assertion": "assert.deepEqual(read(heightShadow(ridge, light)), [1,1,0,0,0])",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_shadow_direction_reach_and_penumbra",
+      "excerpt": "forward.raster.data==[1f64,1f64,0f64,0f64,0f64]",
+      "overlap": "Both trace the central height-three ridge in two directions and check a one-pixel reach limit and partial penumbra.",
+      "residual": "The transparent and wrapped seam assertions run in a second Ink case."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:76:1",
+      "title": "height bands reconstruct exactly by default and independently retain signed detail",
+      "assertion": "assert.deepEqual(read(result.value), read(source))",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_signed_height_bands_and_gain_reconstruction",
+      "excerpt": "result.value.raster.data==source.raster.data",
+      "overlap": "Both split the signed millimeter profile at radii 1 and 3, compare exact identity and summed bands, and isolate the coarse output.",
+      "residual": "The Ink case additionally checks the stored physical pitch."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:110:1",
+      "title": "wear distinguishes convex and concave edges and exposes the actual depth cut",
+      "assertion": "assert.equal(convex.height.raster.data[2],1.5)",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_edge_wear_response_depth_and_mask",
+      "excerpt": "convex.height.raster.data.at_or(2,0f64)==1.5f64",
+      "overlap": "Both check the displaced peak after a half-unit depth cut, selective convex and concave wear, a flat surface and a protected peak.",
+      "residual": "The typed optional gate is also tested with fractional unorm8 coverage."
+    },
+    {
+      "id": "tests/material-advanced-texture-filters.test.js:123:1",
+      "title": "the advanced filters replay as an editable graph with height, normal and mask outputs",
+      "assertion": "assert.equal(outputs.fine.descriptor.units,'art-px')",
+      "candidate": "tests/graph_images_relief.test.ink:test_original_editable_relief_graph_outputs",
+      "excerpt": "freq.fine.descriptor.units==\"art-px\"",
+      "overlap": "Both run uniform mask through bevel, frequency split, wear, normal and shadow, checking the fine band units, normal intent and shadow intent.",
+      "residual": "The Ink runner test adds original numeric samples and emboss. It does not deserialize the project file."
     }
   ]
 }

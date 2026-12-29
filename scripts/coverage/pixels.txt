@@ -119,11 +119,6 @@ KIT.procedural.graphImages.shape partial portimages_patterns.bake,portimages_pat
 KIT.procedural.graphImages.shapeSplatter partial portimages_patterns.splat,portimages_patterns.extrusion,portimages_patterns.advance -
 KIT.procedural.graphImages.tileGenerator partial portimages_patterns.tileLine,portimages_patterns.tilePixels -
 KIT.procedural.graphImages.tileSampler partial portimages_patterns.tileLine,portimages_patterns.local,portimages_patterns.tilePixels -
-KIT.procedural.graphImages.advancedHeight.bevel partial portimages_core.bevel -
-KIT.procedural.graphImages.advancedHeight.emboss partial portimages_core.emboss -
-KIT.procedural.graphImages.advancedHeight.edgeWear partial portimages_core.wear,portimages_core.removeWear -
-KIT.procedural.graphImages.advancedHeight.heightShadow partial portimages_core.shadow -
-KIT.procedural.graphImages.advancedHeight.heightFrequency partial portimages_core.band -
 KIT.procedural.graphImages.advancedTexture.scanCleanup partial portimages_core.cleanup -
 KIT.procedural.graphImages.advancedTexture.seamRepair partial portimages_core.seams -
 KIT.procedural.graphImages.advancedTexture.slopeBlur partial portimages_core.trailBlur -
