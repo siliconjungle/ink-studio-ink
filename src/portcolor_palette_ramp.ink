@@ -74,36 +74,55 @@ fn position(model:Model,i:f64,count:f64)->f64 {
 fn constrained(raw:List<f64>,palette:List<List<f64>>,search:List<f64>)->List<f64> {
     return if length(palette)>0 {palette.at_or(d.nearest(search,raw),[])} else {raw};
 }
+fn readModel(config:d.Definition,palette:List<List<f64>>,reference:List<List<f64>>,layout:List<d.Control>)->Result<Model,String> {
+    if config.kind=="grayscale" {return grayscale(config,palette,reference);}
+    if config.kind=="primary" {return primary(config.controls,layout);}
+    return spectrum(config.controls,layout);
+}
 fn make(config:d.Definition,reference:List<List<f64>>,layout:List<d.Control>)->Result<Frame,String> {
     let steps=config.steps.fold(fn(v)=>v,fn(n)=>[]);
     let count=steps.at_or(0,0);
-    if config.steps!=None && (length(steps)!=1 || count<2 || count>48) {
-        return Err("Palette ramp steps must be an integer from 2 to 48");
-    }
     let palette=d.get(config.controls,"palette").colors;
     let search=d.flatten(if length(reference)>0 {reference} else {palette});
-    let model=(if config.kind=="grayscale" {grayscale(config,palette,reference)} else {
-        if config.kind=="primary" {primary(config.controls,layout)} else {spectrum(config.controls,layout)}
-    })?;
+    let model=readModel(config,palette,reference,layout)?;
     // Keep the base accent slot and full-turn layout stable when keys move
     // the accent or change the hue span. Match against the original sites.
     let n=f64_from_u32(count);
-    let output=if count==0 {palette} else {c.series(count).map(fn(i)=>
-        constrained(paint(model,position(model,f64_from_u32(i),n)),palette,search))};
+    var swatches:Buffer<List<f64>>=Buffer.empty();
+    for i in c.series(count) {
+        let t=position(model,f64_from_u32(i),n);
+        let rgb=paint(model,t);
+        swatches=swatches.push(constrained(rgb,palette,search));
+    }
+    let output=if count==0 {palette} else {swatches.freeze()};
     return Ok(Frame{kind:config.kind,model:model,outputPalette:output,search:search,steps:count});
 }
 fn validate(prior:Result<Bool,String>,track:d.Timeline,k:d.Key)->Result<Bool,String> {
     let ok=prior?;
-    return make(d.Definition{..track.base,controls:k.controls},track.reference,track.base.controls).map(fn(v)=>true);
+    // The base fixes the step count. Validate each key's model eagerly,
+    // then compute the actual swatches only when the frame is requested.
+    let config=d.Definition{..track.base,controls:k.controls};
+    let palette=d.get(k.controls,"palette").colors;
+    return readModel(config,palette,track.reference,track.base.controls).map(fn(v)=>true);
 }
-pub fn ramp(definition:d.Definition)->Result<Program,String> {
+fn prepare(definition:d.Definition)->Result<d.Timeline,String> {
     let kind=definition.kind;
     if kind!="primary" && kind!="spectrum" && kind!="grayscale" {return Err("Unknown palette ramp type or controls");}
     let track=d.prepare(definition)?;
-    let base=make(track.base,[],track.base.controls)?;
-    if length(track.keys)==0 {return Ok(Program{first:base,timeline:track,duration:0f64});}
-    let start:Result<Bool,String>=Ok(true);
-    let checked=foldl(track.keys,start,fn(k)=>fn(out)=>validate(out,track,k))?;
+    let steps=definition.steps.fold(fn(v)=>v,fn(n)=>[]);
+    let count=steps.at_or(0,0);
+    if definition.steps!=None && (length(steps)!=1 || count<2 || count>48) {
+        return Err("Palette ramp steps must be an integer from 2 to 48");
+    }
+    if length(track.keys)>0 {
+        let base=readModel(track.base,d.get(track.base.controls,"palette").colors,[],track.base.controls)?;
+        let start:Result<Bool,String>=Ok(true);
+        let checked=foldl(track.keys,start,fn(k)=>fn(out)=>validate(out,track,k))?;
+    }
+    return Ok(track);
+}
+pub fn ramp(definition:d.Definition)->Result<Program,String> {
+    let track=prepare(definition)?;
     let config=d.at(track,0f64)?;
     let first=make(config,track.reference,track.base.controls)?;
     return Ok(Program{first:first,timeline:track,duration:track.duration});

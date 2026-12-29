@@ -135,3 +135,40 @@ fn test_animated_steps_keep_authored_layout_and_grayscale_sites()->Bool {
         measured.map(fn(row)=>row.index)==Ok(0) && measured.map(fn(row)=>row.color)==Ok(c.rgb(0xffffff)) &&
         measured.map(fn(row)=>row.error)==Ok(0f64) && measured.map(fn(row)=>row.swatchLightness>0.99f64)==Ok(true);
 }
+fn primaryKey(i:u32)->d.Key {
+    let odd=(i&1)==1;
+    let at=if odd {0.87f64} else {0.25f64};
+    let shadow:u32=if odd {0x201050} else {0x002781};
+    let accent:u32=if odd {0x884030} else {0xff007e};
+    return d.key(f64_from_u32(i),[d.scalar("accentAt",at),d.color("shadow",c.rgb(shadow)),d.color("accent",c.rgb(accent))]);
+}
+fn fullStrip()->d.Definition {
+    let controls=primaryKey(0).controls.concat([d.color("highlight",c.rgb(0xccf8aa))]);
+    let keys=c.series(128).map(fn(i)=>primaryKey(i));
+    let clip=d.Animation{..d.animation(keys),playback:"pingpong",protect:[d.named("accent")]};
+    return d.Definition{..d.definition("primary",controls),steps:Some([48]),animation:Some(clip)};
+}
+fn visibleStops(program:Result<p.Program,String>,seconds:f64)->List<u32> {
+    let frame=at(program,seconds);
+    let slots:List<u32>=[0,1,10,12,24,46,47];
+    let colors=frame.fold(fn(f)=>f.outputPalette,fn(e)=>[]);
+    return slots.map(fn(i)=>c.packed(colors.at_or(i,[])));
+}
+fn test_full_strip_reuses_the_protected_accent_at_each_seek()->Bool {
+    let program=p.ramp(fullStrip());
+    let halfway:List<u32>=[0x101c69,0x1b1f6a,0x6a3174,0xff007e,0xe91d7d,0xd2f0a8,0xccf8aa];
+    return program.map(fn(q)=>q.duration)==Ok(127f64) && program.map(fn(q)=>length(q.first.outputPalette))==Ok(48) &&
+        visibleStops(program,127f64)==[0x201050,0x251251,0x511f5d,0xff007e,0x9c266e,0xdfdca3,0xccf8aa] &&
+        visibleStops(program,63.5f64)==halfway && visibleStops(program,127.5f64)==halfway &&
+        visibleStops(program,-0.5f64)==halfway;
+}
+fn test_late_invalid_accent_and_overridden_invalid_base_still_fail_at_prepare()->Bool {
+    let spec=fullStrip();
+    let badKeys=c.series(128).map(fn(i)=>if i==112 {d.key(112f64,[d.scalar("accentAt",1f64)])} else {primaryKey(i)});
+    let invalid=d.Definition{..spec,animation:Some(d.animation(badKeys))};
+    let broken=spec.controls.map(fn(v)=>if v.name=="accentAt" {d.scalar("accentAt",0f64)} else {v});
+    let tooLong=d.animation(c.series(129).map(fn(i)=>primaryKey(i)));
+    let issue="Primary accent position must be between 0 and 1";
+    return p.ramp(invalid)==Err(issue) && p.ramp(d.Definition{..spec,controls:broken})==Err(issue) &&
+        p.ramp(d.Definition{..spec,animation:Some(tooLong)})==Err("Invalid palette field animation settings");
+}
