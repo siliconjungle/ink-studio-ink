@@ -72,13 +72,14 @@ pub fn increasing(at:List<f64>,count:u32)->Bool {
 pub fn order(values:List<f64>)->List<u32> {
     let keys=values.map(fn(n)=>f64_bits(if n==0f64 {0f64} else {n}));
     let sorted=keys.sort();
+    let count=length(keys);
     var starts:Map<u64,u32>=Map.empty();
     var at:u32=0;
     for key in sorted {
-        if starts.get_or(key,length(keys))==length(keys) {starts=starts.set(key,at);}
+        if starts.get_or(key,count)==count {starts=starts.set(key,at);}
         at=at+1;
     }
-    var ids:Buffer<u32>=buffer_fill(length(keys),0);
+    var ids:Buffer<u32>=buffer_fill(count,0);
     var i:u32=0;
     for key in keys {
         let dest=starts.get_or(key,0);

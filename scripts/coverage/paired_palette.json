@@ -3,6 +3,42 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/palette-charts.test.js:11:1",
+      "title": "swatch grids retain original indices, including duplicates and transparent gaps",
+      "assertion": "assert.deepEqual(raster.slots.slice(0,5),[0,0,null,1,1])",
+      "candidate": "tests/portcolor_palette_chart.test.ink:test_original_indices_transparent_gaps_and_duplicate",
+      "excerpt": "first==[Some(0),Some(0),None,Some(1),Some(1)]",
+      "overlap": "The same five swatches with a duplicated first color retain slot identity on both the first and last scanlines with transparent gaps.",
+      "residual": "Ink slots are immutable options. The original mutates a returned copy."
+    },
+    {
+      "id": "tests/palette-charts.test.js:25:1",
+      "title": "bars use OKLab lightness and HSV saturation, and pairs are ranked in OKLab",
+      "assertion": "assert.equal(brightness[1].pixels,104)",
+      "candidate": "tests/portcolor_palette_chart.test.ink:test_oklab_bars_hsv_saturation_and_ranked_pairs",
+      "excerpt": "widths==Ok([Some(0),Some(104),Some(59),Some(59),Some(104)])",
+      "overlap": "The five swatches produce full-width white bars at 104 pixels, matching saturation measurements, and the same two closest pairs.",
+      "residual": "The Ink regression checks all five quantized bar widths and the leading ranked pairs."
+    },
+    {
+      "id": "tests/palette-charts.test.js:39:1",
+      "title": "dither tiles preserve authored pair order and Bayer coverage",
+      "assertion": "assert.throws(()=>K.palette.chart({type:'dither-pairs',palette,pairs:[[2,2]]}),/distinct/)",
+      "candidate": "tests/portcolor_palette_chart.test.ink:test_invalid_pairs_labels_palette_and_budget",
+      "excerpt": "p.chart(fixture(),same)==Err(\"A dither pair needs two distinct palette indices\")",
+      "overlap": "Dither pairs with repeated index 2 are rejected against the same four-color palette.",
+      "residual": "Positive Bayer coverage and authored order have a separate named Ink test."
+    },
+    {
+      "id": "tests/palette-charts.test.js:58:1",
+      "title": "the same top-left indexed asset projects with its own palette and transparent slots",
+      "assertion": "assert.equal(sample(1.5,.5)[3],0)",
+      "candidate": "tests/portcolor_palette_display.test.ink:test_top_left_chart_as_projected_indexed_asset",
+      "excerpt": "gap==Ok(0f64)",
+      "overlap": "The same three-by-three chart feeds the indexed projection reader. The center gap in the bottom row is transparent, the corner colors match, and index 9 is rejected.",
+      "residual": "The Ink test exercises the indexed projection reader directly in surface coordinates."
+    },
+    {
       "id": "tests/palette-distributions.test.js:17:1",
       "title": "distributions count visible pixels in shared bins and attribute each tonal group to hue families",
       "assertion": "assert.equal(report.brightness.length,8)",
@@ -46,6 +82,51 @@
       "excerpt": "r.indices(roles,\"stone.highlight\")==[26]",
       "overlap": "The same edited stone highlight and bounce position survive approval. The test checks the resulting packed palette indices, existing roles, neutralizer, and ascending ramp.",
       "residual": "The checked role colors feed an Ink ramp review. The original also invokes a scene shading pass."
+    },
+    {
+      "id": "tests/palette-pair-review.test.js:14:1",
+      "title": "pair review detects exact RGB8 duplicates and ranks perceptual and lightness separation independently",
+      "assertion": "assert.equal(report.counts.pairs,15)",
+      "candidate": "tests/portcolor_palette_pairs.test.ink:test_duplicate_and_independent_ranks",
+      "excerpt": "review.map(fn(v)=>v.report.counts.pairs)==Ok(15)",
+      "overlap": "The six swatches yield 15 unordered pairs and the same duplicate, nearest pairs, and independent lightness ranks, including the chromatic red and green pair.",
+      "residual": "This assertion compares the count. The Ink test additionally checks pair order and classifications."
+    },
+    {
+      "id": "tests/palette-pair-review.test.js:35:1",
+      "title": "native and scaled comparisons retain palette bytes on both sides of every pair",
+      "assertion": "assert.deepEqual([native.w,native.h,viewing.w,viewing.h],[5,5,40,40])",
+      "candidate": "tests/portcolor_palette_pairs.test.ink:test_native_and_eightfold_preview",
+      "excerpt": "[a.w,a.h,b.w,b.h]==[5,5,40,40]",
+      "overlap": "The first five pairs in two columns give matching native and eightfold dimensions. The Ink check also compares all scaled pixels to their native counterparts.",
+      "residual": "The original reads each native color using the palette. Ink checks the first native row bytes and visibility and compares the full scaled preview."
+    },
+    {
+      "id": "tests/palette-pair-review.test.js:53:1",
+      "title": "pair review handles empty palettes and analyzes all slots in a 256-entry palette",
+      "assertion": "assert.equal(many.report.counts.pairs,32640)",
+      "candidate": "tests/portcolor_palette_pairs.test.ink:test_empty_and_complete_256_slot_reports",
+      "excerpt": "many.map(fn(r)=>r.report.counts.pairs)==Ok(32640)",
+      "overlap": "The 256-entry sequence yields all 32,640 pairs even when the preview is limited to two. Both tests cover an empty input and reject zero scale.",
+      "residual": "The invalid threshold check lives in the separate limit regression."
+    },
+    {
+      "id": "tests/palette-plot.test.js:7:1",
+      "title": "RGB cube follows RGB axes and OKLab plot keeps a common scale on all axes",
+      "assertion": "assert.deepEqual(rgb.points.map(row=>row.position),[[-1,-1,-1],[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]])",
+      "candidate": "tests/portcolor_palette_plot.test.ink:test_rgb_cube_and_perceptual_scale",
+      "excerpt": "rgb.map(fn(v)=>v.points.map(fn(row)=>row.position))==Ok(points)",
+      "overlap": "The palette of black, white and three primaries gives the same five cube positions at size two. The test also checks axis labels and common OKLab scale.",
+      "residual": "Ink uses XYZ point records and separates invalid settings into their own test."
+    },
+    {
+      "id": "tests/palette-plot.test.js:21:1",
+      "title": "plot geometry emits true swatches at a translated and scaled position with optional frame metadata",
+      "assertion": "assert.equal(world.count,2)",
+      "candidate": "tests/portcolor_palette_plot.test.ink:test_emit_translated_swatches_and_metadata",
+      "excerpt": "world.count==2",
+      "overlap": "The frame-off plot emits exactly two swatches, including red at (5,1,1), into the native builder with the expected packed color, flags and object name.",
+      "residual": "The native builder has no metadata field. Ink returns tag ranges beside the builder. A separate test checks the box and axis labels."
     },
     {
       "id": "tests/ramp-review.test.js:15:1",
