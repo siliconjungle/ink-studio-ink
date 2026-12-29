@@ -3,6 +3,78 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/animated-palette-fields.test.js:11:1",
+      "title": "a spectrum sweeps through actual hue turns and closes its authored loop",
+      "assertion": "assert.deepEqual(definition.raster(18,2,1),definition.frame(1).raster(18,2))",
+      "candidate": "tests/portcolor_palette_ramp.test.ink:test_animated_spectrum_loop_and_negative_time",
+      "excerpt": "image==single",
+      "overlap": "A full hue turn closes over two seconds. The sampled 18 by 2 image at one second equals the frame raster and negative time samples blue.",
+      "residual": "Ink computes immutable frames on demand without relying on object identity or a last-frame cache."
+    },
+    {
+      "id": "tests/animated-palette-fields.test.js:27:1",
+      "title": "animated fields recolor stable slots and preserve selected named and numbered swatches",
+      "assertion": "assert.deepEqual(first.indices,half.indices)",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_animated_slots_preserve_named_and_indexed_colors",
+      "excerpt": "ids(first)==ids(half)",
+      "overlap": "The same custom spark resolver and numeric lock preserve two swatches. All 576 indices remain unchanged at the middle and final frames while the displayed colors change.",
+      "residual": "Ink retains labels beside resolved triples. Invalid changes and protection keys are covered in a separate test."
+    },
+    {
+      "id": "tests/animated-palette-fields.test.js:46:1",
+      "title": "a key can hold a protected primary accent and clamp or ping pong in any sample order",
+      "assertion": "assert.deepEqual(track.frame(3).outputPalette,track.frame(1).outputPalette)",
+      "candidate": "tests/portcolor_palette_ramp.test.ink:test_protected_accent_pingpong_and_step_hold",
+      "excerpt": "at(track,3f64).map(fn(f)=>f.outputPalette)==at(track,1f64).map(fn(f)=>f.outputPalette)",
+      "overlap": "The five-step primary track holds the protected accent and returns the same palette on both sides of the pingpong turn. Step interpolation holds until two seconds and then clamps.",
+      "residual": "Playback seeks are immutable frame evaluations. No live scene binding is used here."
+    },
+    {
+      "id": "tests/chroma-fields.test.js:16:1",
+      "title": "complements oppose the source hue and can pass through a specific neutral",
+      "assertion": "assert.deepEqual(field.sample(0,1),[217/255,122/255,64/255])",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_chroma_opposite_explicit_neutral_and_shadow_endpoints",
+      "excerpt": "start==[217f64/255f64,122f64/255f64,64f64/255f64]",
+      "overlap": "The authored orange stays exact at the corner. The automatic opposite retains lightness and opposes its hue. The middle is neutral at 0.64 and full shade reaches the named shadow.",
+      "residual": "Ink supplies the colors as normalized triples."
+    },
+    {
+      "id": "tests/chroma-fields.test.js:31:1",
+      "title": "directed hue arcs retain chroma and meet the same two authored endpoints",
+      "assertion": "assert.notDeepEqual(a.sample(.5,1),b.sample(.5,1))",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_directed_hue_arcs_and_incompatible_neutral",
+      "excerpt": "left!=right",
+      "overlap": "Increasing and decreasing routes between the same two colors have distinct chromatic middles and exact endpoints. A directed route rejects neutral lightness.",
+      "residual": "The Ink check additionally compares the red channel of each middle to the pinned implementation."
+    },
+    {
+      "id": "tests/chroma-fields.test.js:46:1",
+      "title": "desaturation preserves lightness by default and exports indexed bands when constrained",
+      "assertion": "assert.throws(()=>K.palette.chromaField({...options,steps:[1,4]}),/steps/)",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_desaturation_bands_emit_palette_bytes_and_indices",
+      "excerpt": "p.chromaField(bad)==Err(\"Chroma field steps need two integers from 2 to 48\")",
+      "overlap": "A one-step axis fails. Valid five-by-three bands on a ten-by-six raster give the same indexed pattern and palette bytes, with preserved lightness in the continuous version.",
+      "residual": "The Ink test checks the full expected index array and two sample coordinates. The original compares each coordinate to its corresponding index."
+    },
+    {
+      "id": "tests/grayscale-ramps.test.js:11:1",
+      "title": "grayscale matching separates neutral color distance from perceived lightness",
+      "assertion": "assert.equal(nearest.index(.53),0)",
+      "candidate": "tests/portcolor_palette_ramp.test.ink:test_grayscale_nearest_and_lightness_measurement",
+      "excerpt": "index(nearest,0.53f64)==Ok(0)",
+      "overlap": "Weighted neutral matching selects the first gray while OKLab lightness selects red. The same errors, lightness, duplicate tie and restricted range are checked.",
+      "residual": "Invalid range and coordinate checks are separate from this measurement test."
+    },
+    {
+      "id": "tests/hue-brightness.test.js:7:1",
+      "title": "hue–brightness samples exact swatches, wraps hue and gives neutral saturation a uniform row",
+      "assertion": "assert.deepEqual([0,1/3,2/3,1].map(hue => field.index(hue,1)),[3,4,5,3])",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_hue_brightness_wrap_clamp_and_neutral_rows",
+      "excerpt": "choices==[3,4,5,3]",
+      "overlap": "Black, white, gray and the three primaries give the same indices across the hue turn. The test checks the seam, uniform neutral rows, restricted brightness and black endpoint.",
+      "residual": "The coordinate and size rejections are tested separately. Ink returns a fresh RGB value."
+    },
+    {
       "id": "tests/palette-charts.test.js:11:1",
       "title": "swatch grids retain original indices, including duplicates and transparent gaps",
       "assertion": "assert.deepEqual(raster.slots.slice(0,5),[0,0,null,1,1])",
@@ -37,6 +109,42 @@
       "excerpt": "gap==Ok(0f64)",
       "overlap": "The same three-by-three chart feeds the indexed projection reader. The center gap in the bottom row is transparent, the corner colors match, and index 9 is rejected.",
       "residual": "The Ink test exercises the indexed projection reader directly in surface coordinates."
+    },
+    {
+      "id": "tests/palette-coverage.test.js:8:1",
+      "title": "the boundary is the true distance to the bisector inside the slice",
+      "assertion": "close(row.boundary,(.3*.4+.55*.6)/(2*Math.sqrt(.85)))",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_coverage_weighted_bisector_and_parallel_competitors",
+      "excerpt": "near(row.boundary,(0.3f64*0.4f64+0.55f64*0.6f64)/(2f64*sqrt(0.85f64)))",
+      "overlap": "The black and white sites give the same weighted plane distance at (0.3,0.2), exact tie, and infinite distance when all other sites are parallel to the slice normal.",
+      "residual": "Ink records the slice basis as three numeric vectors and checks for a degenerate plane."
+    },
+    {
+      "id": "tests/palette-coverage.test.js:23:1",
+      "title": "boundary distance examines all competitors even when the second-nearest cannot overtake",
+      "assertion": "close(row.boundary,.01*Math.sqrt(.3))",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_boundary_considers_every_competitor",
+      "excerpt": "near(row.boundary,0.01f64*sqrt(0.3f64))",
+      "overlap": "At the same offset slice and query, the third site gives the true boundary even though a closer site cannot change the planar cell.",
+      "residual": "This verifies the scalar measurement for that query. Raster diagnostic behavior is covered separately."
+    },
+    {
+      "id": "tests/palette-coverage.test.js:33:1",
+      "title": "an OKLab slice reuses the perceptual conversion and retains indices under visual changes",
+      "assertion": "assert.deepEqual(nearest.indices,report.indices)",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_oklab_slice_keeps_metrics_under_diagnostic_recoloring",
+      "excerpt": "ids(nearest)==ids(report)",
+      "overlap": "The red-origin OKLab slice produces identical indices, errors and boundary distances for nearest and diagnostic rendering, while the RGB image changes.",
+      "residual": "This compares the 7 by 7 field raster outside the surface renderer."
+    },
+    {
+      "id": "tests/palette-coverage.test.js:46:1",
+      "title": "material lead lines and diagnostic ramps use the same boundary readings as the chart",
+      "assertion": "assert.deepEqual(read(layer,1,1).slice(0,3),[1,0,0])",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_edge_slot_and_diagnostic_output_are_distinct_from_site_index",
+      "excerpt": "sample(nearest,0.5f64,0.5f64)==Ok(Some([1f64,0f64,0f64]))",
+      "overlap": "A red edge of width 0.003 on the black-white bisector is visible at the tile center, including when using the boundary diagnostic ramp.",
+      "residual": "Ink samples normalized field coordinates. The original also tests an off-tile projected material."
     },
     {
       "id": "tests/palette-distributions.test.js:17:1",
@@ -129,6 +237,24 @@
       "residual": "The native builder has no metadata field. Ink returns tag ranges beside the builder. A separate test checks the box and axis labels."
     },
     {
+      "id": "tests/polar-colour.test.js:7:1",
+      "title": "angle selects hue and either brightness or saturation can grow outward",
+      "assertion": "assert.equal(value.index(.5,.5),0)",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_polar_brightness_saturation_and_rotation",
+      "excerpt": "pick(value,0.5f64,0.5f64)==0",
+      "overlap": "The center of the brightness disk selects black. The test also checks edge colors, rotation, inverted range and a saturation radius.",
+      "residual": "Invalid fixed-axis and endpoint controls are covered in the guard test."
+    },
+    {
+      "id": "tests/polar-colour.test.js:25:1",
+      "title": "export keeps a round disk in a wide raster and distinguishes black paint from transparency",
+      "assertion": "assert.equal(field.sample(0,0,out),null)",
+      "candidate": "tests/portcolor_palette_fields.test.ink:test_wide_disk_black_and_transparency",
+      "excerpt": "sample(field,0f64,0f64)==Ok(None)",
+      "overlap": "A corner has no color. A 17 by 9 raster has the same central disk as the 9 by 9 raster, with opaque black at the center and transparent padding.",
+      "residual": "Ink models an absent sample as None and has no mutable output argument."
+    },
+    {
       "id": "tests/ramp-review.test.js:15:1",
       "title": "ramp review reports uneven steps, reversals, missing midtones and resolved collapses",
       "assertion": "assert.deepEqual(flags(report,'reversal').map(row=>row.indices),[[1,2]])",
@@ -181,6 +307,24 @@
       "excerpt": "reduced.map(fn(r)=>r.palette)==Ok([\"#0000ef\",\"#f70000\"])",
       "overlap": "The same nine RGBA pixels produce the same exact and reduced palettes, weights and tie order, including when reversed.",
       "residual": "Ink uses a checked list of integer samples in place of Uint8ClampedArray."
+    },
+    {
+      "id": "tests/spectrum-ramps.test.js:9:1",
+      "title": "spectrum strips sweep in either direction and cycle without a repeated band",
+      "assertion": "near(full.sample(0),[1,0,0])",
+      "candidate": "tests/portcolor_palette_ramp.test.ink:test_two_way_spectrum_and_no_repeated_turn_band",
+      "excerpt": "near(paint(full,0f64,0f64),[1f64,0f64,0f64])",
+      "overlap": "The spectrum begins and ends at red. Tests check both hue directions, six distinct full-turn steps and every byte in the three identical raster rows.",
+      "residual": "Out-of-range hue spans are rejected in a separate test."
+    },
+    {
+      "id": "tests/spectrum-ramps.test.js:25:1",
+      "title": "primary ramps hit the endpoints and accent with or without even steps",
+      "assertion": "near(smooth.sample(.7),accent)",
+      "candidate": "tests/portcolor_palette_ramp.test.ink:test_primary_stops_accent_and_limited_output",
+      "excerpt": "near(paint(smooth,0f64,0.7f64),accent)",
+      "overlap": "Primary ramps hit the authored accent at 0.7 both continuously and with twelve steps. Black and white endpoints clamp, and constrained samples select the three supplied swatches.",
+      "residual": "The constrained test samples 32 pixel centers. The original reads packed raster bytes."
     }
   ]
 }
