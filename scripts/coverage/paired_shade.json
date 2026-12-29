@@ -1,0 +1,96 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/paint-mixing.test.js:5:1",
+      "title": "RGB swatches reconstruct smooth displayable spectra and identify estimates explicitly",
+      "assertion": "assert.equal(paint.reflectance.length,36)",
+      "candidate": "tests/shade_paint.test.ink:test_blue_fit_and_identity",
+      "excerpt": "length(blue.reflectance)==36",
+      "overlap": "The blue preset uses the same #2d55a6 estimate and produces 36 bands. Ink also checks three reflectances and the maximum RGB error against the original output.",
+      "residual": "This assertion covers one of the six colors. JS object freezing has no corresponding mutation on the persistent Ink record."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:10:1",
+      "title": "Kubelka–Munk absorption and scattering mix by physical concentration",
+      "assertion": "assert(green.rgb[1]>green.rgb[0]*1.6&&green.rgb[1]>green.rgb[2]*1.2)",
+      "candidate": "tests/shade_paint.test.ink:test_blue_yellow_is_green_and_reordering_conserves_pigment",
+      "excerpt": "mid>red*1.6f64 && mid>last*1.2f64",
+      "overlap": "The equal blue and yellow mixture must satisfy both green dominance ratios. Ink also compares the RGB values with the original mixture.",
+      "residual": "A separate Ink test checks the closed-form reflectance for 0.25 and 0.75 with equal scattering."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:21:1",
+      "title": "scattering and tinting strength affect mixtures while preserving a pure paint color",
+      "assertion": "assert.notDeepEqual(blend(flat,white,.5).rgb,blend(dense,white,.5).rgb)",
+      "candidate": "tests/shade_paint.test.ink:test_associative_concentrations_and_strength",
+      "excerpt": "a.rgb!=b.rgb",
+      "overlap": "The same two paints with reflectance 0.4 and scattering 1 versus 4 have matching pure colors and produce different equal-weight mixtures with white.",
+      "residual": "The separate fit-cache test covers strength 4 on estimated blue with white. The original uses yellow for its strength comparison."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:25:1",
+      "title": "tint and shade use separate paint constituents, have exact endpoints and change lightness",
+      "assertion": "assert(light(p.tint(paint,.5))>light(paint))",
+      "candidate": "tests/shade_paint.test.ink:test_tint_shade_and_custom_endpoints",
+      "excerpt": "light(tint)>light(blue)",
+      "overlap": "Both measure the increase in OKLab lightness from tinting blue halfway with the default white. The Ink test also checks shade, endpoints and overrides.",
+      "residual": "The original repeats the lightness check on yellow and red as well."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:35:1",
+      "title": "swatch books resolve reusable recipes, support nesting, and snapshot solved spectra",
+      "assertion": "assert.throws(()=>p.book({a:'b',b:'a'}),/cyclic/)",
+      "candidate": "tests/shade_book.test.ink:test_cycles_unknown_names_and_invalid_recipes",
+      "excerpt": "books.book(f.json(\"{\\\"a\\\":\\\"b\\\",\\\"b\\\":\\\"a\\\"}\")).fold(fn(v)=>false,fn(e)=>true)",
+      "overlap": "The two-entry alias cycle must fail. Other comparisons in the Ink check explicitly require the cyclic diagnostic for a longer cycle and a self-reference.",
+      "residual": "The named blue, yellow, leaf and pale recipe and its solved snapshot are exercised in a separate Ink test."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:40:1",
+      "title": "pigment gradients preserve stops and support smooth and step concentration progress",
+      "assertion": "assert.equal(g.sample(.4),yellow)",
+      "candidate": "tests/shade_ramp.test.ink:test_steps_preserve_the_solved_paint_at_a_jump",
+      "excerpt": "ramp.sample(g,0.4f64)==Ok(yellow)",
+      "overlap": "The same three-color step gradient returns the full solved yellow swatch exactly at its 0.4 discontinuity.",
+      "residual": "Ink checks all fields by value. JavaScript checks reference identity. Separate Ink assertions exercise smooth sampling and snapshots."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:49:1",
+      "title": "mixture tables preserve zero-paint edges, pure paints and normalized concentrations",
+      "assertion": "assert.equal(table.data.length,9**(paints.length-1)*3)",
+      "candidate": "tests/shade_table.test.ink:test_four_paint_grid_preserves_edges_and_matches_a_trilinear_color_lut",
+      "excerpt": "length(t.data)==2187",
+      "overlap": "The 9 by 9 by 9 blue, yellow, red and white table has 2187 RGB channels. Ink checks the four corners, zero-paint edge, normalized mixture and texture bytes.",
+      "residual": "The other dimensions have separate lower-dimensional Ink fixtures with different paint choices and sizes."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:63:1",
+      "title": "invalid inputs, empty mixtures and corrupted baked data fail explicitly",
+      "assertion": "assert.throws(()=>p.restoreTable(data))",
+      "candidate": "tests/shade_table.test.ink:test_bad_weights_formats_and_corrupt_data_are_rejected",
+      "excerpt": "tables.restoreTable(bad).fold(fn(v0)=>false,fn(e)=>true)",
+      "overlap": "The first channel of a two-paint, size-three snapshot is replaced by NaN. Both restorers reject the corrupted data.",
+      "residual": "The Ink fixture uses two flat reflectances for the unaffected channels. The original uses blue and yellow."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:69:1",
+      "title": "baked ramp snapshots restore without spectral work and sparse inputs are rejected",
+      "assertion": "assert.throws(()=>restored.sample(.5,new Float32Array(2)))",
+      "candidate": "tests/shade_ramp.test.ink:test_restore_rejects_short_output_and_damaged_snapshots",
+      "excerpt": "ramp.sampleInto(restored,0.5f64,[0f64,0f64]).fold(fn(v)=>false,fn(e)=>true)",
+      "overlap": "A restored 33-step ramp rejects a two-component destination when sampled at the midpoint.",
+      "residual": "The Ink ramp uses black and white with a persistent numeric list. Sparse JavaScript array holes cannot be represented in that list."
+    },
+    {
+      "id": "tests/paint-mixing.test.js:83:1",
+      "title": "typed spectra and weight vectors work with rendering buffers",
+      "assertion": "assert.equal(a.reflectance.length,36)",
+      "candidate": "tests/shade_paint.test.ink:test_scalar_and_typed_spectrum_roundtrip",
+      "excerpt": "length(a.reflectance)==36",
+      "overlap": "The 380 and 730 nm endpoints with absorption [1,3] and scattering [2,2] produce 36 reflectances. Ink additionally checks every resampled absorption.",
+      "residual": "The exact input integers are supplied through the Ink document boundary. JavaScript typed-array identity is outside the test."
+    }
+  ]
+}
