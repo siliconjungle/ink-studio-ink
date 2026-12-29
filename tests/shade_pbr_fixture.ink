@@ -18,7 +18,11 @@ fn missing()->pbr.Plan {
 fn plan(result:Result<Option<pbr.Plan>,String>)->pbr.Plan {
     return result.fold(fn(value)=>value.fold(fn(p)=>p,fn(unit)=>missing()),fn(e)=>missing());
 }
-fn load(text:String)->pbr.Plan {return plan(pbr.prepare(json(text),None,pbr.options()));}
+fn load(text:String)->pbr.Plan {
+    let input=json(text);
+    let prepared=pbr.prepare(input,None,pbr.options());
+    return plan(prepared);
+}
 fn close(a:f64,b:f64)->Bool {return math.abs(a-b)<1e-11f64;}
 fn near(a:r.Point,b:r.Point)->Bool {return close(a.x,b.x) && close(a.y,b.y) && close(a.z,b.z);}
 fn hex(p:r.Point)->u32 {

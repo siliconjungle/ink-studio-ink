@@ -23,7 +23,10 @@ fn validRole(definition:j.Json,p:surface.Palette)->Bool {
 fn compile(definition:j.Json,p:surface.Palette,specular:Bool)->Result<light.Ramp,String> {
     if !validRole(definition,p) {return Err("Lighting ramp needs a palette role with at least two swatches");}
     let ramp=light.prepare(definition,p)?;
-    if specular && ramp.amount!=None && light.response(ramp,0f64).amount!=0f64 {
+    // Positions lie in [0,1] and the curve clamps left of its first
+    // stop. Its amount at zero is exactly the first authored weight.
+    let inactive=ramp.amount.fold(fn(path)=>path.first.value.r,fn(e)=>0f64);
+    if specular && inactive!=0f64 {
         return Err("Lighting ramp must give zero weight to an inactive highlight");
     }
     return Ok(ramp);

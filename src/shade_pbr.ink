@@ -71,7 +71,14 @@ fn optional(fields:List<j.Member>,key:String,label:String)->Result<f64,String> {
     if !v.has(fields,key) {return Ok(-1f64);}
     return inRange(v.number(v.get(fields,key)),label,0f64,1f64);
 }
-fn decode(rgb:List<f64>)->List<f64> {return rgb.map(fn(value)=>color.linear(value));}
+fn decode(rgb:List<f64>)->List<f64> {
+    var linear:Buffer<f64>=Buffer.empty();
+    for value in rgb {
+        let channel=color.linear(value);
+        linear=linear.push(channel);
+    }
+    return linear.freeze();
+}
 fn defaultColor(fields:List<j.Member>,key:String,hex:String)->Result<r.Point,String> {
     let channels=controls.color(fallback(fields,key,j.text(hex)))?;
     return Ok(point(decode(channels)));
@@ -139,7 +146,7 @@ fn collectMaterials(entries:List<j.Member>,override:j.Json,config:Options)->Resu
         if error=="" {
             let item=material(row,override,config);
             error=item.fold(fn(value)=>"",fn(e)=>e);
-            result=item.fold(fn(value)=>result.push(linearMaterial(value)),fn(e)=>result);
+            result=match item {Ok(value)=>result.push(linearMaterial(value)),Err(e)=>result,};
         }
     }
     if error!="" {return Err(error);}
@@ -271,7 +278,7 @@ fn projections(names:List<String>,raw:j.Json)->Result<List<packed.Projection>,St
         if issue=="" {
             let item=projection(names,entry);
             issue=item.fold(fn(value)=>"",fn(e)=>e);
-            output=item.fold(fn(value)=>output.push(linearProjection(value)),fn(e)=>output);
+            output=match item {Ok(value)=>output.push(linearProjection(value)),Err(e)=>output,};
         }
     }
     if issue!="" {return Err(issue);}
@@ -283,33 +290,36 @@ fn sampling(fields:List<j.Member>,config:Options)->Result<Bool,String> {
     if raw!=j.boolean(true) && raw!=j.boolean(false) {return Err("PBR specularSampling needs a boolean");}
     return Ok(raw==j.boolean(true));
 }
-record Registry {names:List<String>,materials:List<Material>,bindings:List<Binding>,defaultId:u32,}
-fn registry(fields:List<j.Member>,config:Options)->Result<Registry,String> {
+fn namedEntries(fields:List<j.Member>)->Result<List<j.Member>,String> {
     let value=v.get(fields,"materials");
     if !doc.object(value) {return Err("Named PBR materials needs an object");}
     let entries=v.fields(value);
     if length(entries)==0 || length(entries)>16 {return Err("PBR needs one to 16 named materials");}
-    let ordered=keys.ordered(entries);
-    let override=ramps.overrides(config.surfaceLightRamps)?;
-    let materials=collectMaterials(ordered,override,config)?;
-    let names=ordered.map(fn(row)=>row.key);
-    let defaultId=assigned(names,fields,"default")?;
-    let rules=bindings(names,v.get(fields,"bindings"))?;
-    return Ok(Registry{names:names,materials:materials,defaultId:defaultId,bindings:rules});
+    return Ok(keys.ordered(entries));
 }
 pub fn prepare(definition:j.Json,lightsOverride:Option<j.Json>,config:Options)->Result<Option<Plan>,String> {
     if definition==j.null() || definition==j.boolean(false) {return Ok(None);}
     if !doc.object(definition) {return Err("PBR recipe needs an object");}
     let fields=v.fields(definition);
-    let library=registry(fields,config)?;
+    let ordered=namedEntries(fields)?;
+    let override=ramps.overrides(config.surfaceLightRamps)?;
+    let materials=collectMaterials(ordered,override,config)?;
+    let names=ordered.map(fn(row)=>row.key);
+    let plan=assemble(fields,lightsOverride,config,names,materials)?;
+    let layers=projections(names,v.get(fields,"projections"))?;
+    return Ok(Some(Plan{..plan,projections:layers}));
+}
+fn assemble(fields:List<j.Member>,lightsOverride:Option<j.Json>,config:Options,names:List<String>,
+        materials:List<Material>)->Result<Plan,String> {
+    let defaultId=assigned(names,fields,"default")?;
+    let rules=bindings(names,v.get(fields,"bindings"))?;
     let lamps=lights(v.get(fields,"lights"),lightsOverride)?;
     let env=environment(v.get(fields,"environment"))?;
     let exposure=number(fields,"exposure",1f64,"PBR exposure",0f64,32f64)?;
     let specular=sampling(fields,config)?;
-    let layers=projections(library.names,v.get(fields,"projections"))?;
-    let active=foldl(library.materials,false,fn(m)=>fn(any)=>any || length(m.ramps.marks)>0);
-    return Ok(Some(Plan{names:library.names,materials:library.materials,bindings:library.bindings,defaultId:library.defaultId,
-        lights:lamps,environment:env,exposure:exposure,projections:layers,specularSampling:specular,hasBands:active}));
+    let active=foldl(materials,false,fn(m)=>fn(any)=>any || length(m.ramps.marks)>0);
+    return Ok(Plan{names:names,materials:materials,bindings:rules,defaultId:defaultId,
+        lights:lamps,environment:env,exposure:exposure,projections:[],specularSampling:specular,hasBands:active});
 }
 fn materialAt(plan:Plan,index:u32)->Option<Material> {
     if index==0 || index>length(plan.materials) {return None;}
