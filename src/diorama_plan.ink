@@ -106,7 +106,9 @@ fn clip(state:State,row:j.Json,ctx:Context)->Result<State,String> {
     let a=top(state,0);
     let before=line(state,a);
     let box=allocate(ctx,j.null(),state.nextGroup);
-    let mask=geo.clip(length(state.lines),before,row,box.options)?;
+    // Guide reach uses the target's original spacing through the stack.
+    let res=shape.number(a.source,"res",ctx.res);
+    let mask=geo.clip(length(state.lines),before,row,box.options,res)?;
     let o=allocate(ctx,j.null(),box.next);
     let result=geo.join(before,a.root,mask,row,o.options,true);
     // The guide box is an implementation detail. Clip stages in the

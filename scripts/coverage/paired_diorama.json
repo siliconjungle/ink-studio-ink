@@ -46,6 +46,15 @@
       "excerpt": "near(f.direction(frame,axes.x),axes.y)",
       "overlap": "The first retained grid stamp applies its authored rotation to local X, yielding world Y.",
       "residual": "The transform comes from the pinned plan. The editor grid planning, publication and undo are outside the frame assertion."
+    },
+    {
+      "id": "tests/sculpt-split.test.js:127:1",
+      "title": "retains the same sculpt bump phase on both sides of the common boundary",
+      "assertion": "assert(Math.abs(left.distance(left.output, point) - Math.max(source, x - .12)) < 1e-8)",
+      "candidate": "tests/diorama_trace.test.ink:test_noise_phase_preserves_both_sides_of_the_shared_plane_for_sixty_points",
+      "excerpt": "worst<1e-8f64",
+      "overlap": "The retained complementary masks reproduce both max operations on the 60 original probes with the shared authored bump phase.",
+      "residual": "Uses the masks produced by the pinned editor. Creating a split in the editor is outside the trace test."
     }
   ]
 }

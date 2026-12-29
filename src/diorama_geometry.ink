@@ -100,11 +100,11 @@ fn draw(index:u32,s:shape.Shape,row:j.Json,o:Options)->Line {
     let b=Body{center:s.model.center,radius:s.model.bound,tight:s.tight,bump:None,reach:s.reach};
     return node(index,index,Op.Draw(s),b,o,material(j.null()),row,true);
 }
-fn clip(index:u32,a:Line,row:j.Json,o:Options)->Result<Line,String> {
+fn clip(index:u32,a:Line,row:j.Json,o:Options,res:f64)->Result<Line,String> {
     if a.body.radius>=1e8f64 {return Err("A guide clip needs a bounded operand");}
     let at=shape.vector(row,"at");
     let n=g.unit(shape.vector(row,"normal"));
-    let side=g.dist(a.body.center,at)+a.body.radius+a.options.res*2f64;
+    let side=g.dist(a.body.center,at)+a.body.radius+res*2f64;
     let x=g.perp(n);
     let ax=r.axes(x,r.cross(n,x),n);
     let half=shape.uniform(side);
