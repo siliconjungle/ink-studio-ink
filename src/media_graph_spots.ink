@@ -104,7 +104,7 @@ fn locate(c:Clock,kind:String,details:List<j.Member>,point:tc.Ratio)->Result<j.J
     };
     if frame<0f64 || frame>=c.cut.frames || sample<0f64 || sample>=c.cut.end {return Ok(issue("outside-picture"));}
     let code=d.get(pos,"timecode");
-    let musical=tempo.sample(c.musical,code)?;
+    let musical=tempo.samplePoint(c.musical,point,None)?;
     return Ok(j.object([v.str("kind",kind)].concat(details).concat([v.num("sample",sample),v.num("frame",frame),
         d.member("timecode",code),v.num("beat",musical.beat)])));
 }
@@ -183,8 +183,9 @@ pub fn spot(c:Clock,row:j.Json,offset:f64)->Result<j.Json,String> {
     if sample<0f64 || sample>=c.cut.end {
         return Ok(j.object([v.str("issue","offset-outside-picture"),v.num("anchorSample",original),v.num("offsetSamples",offset)]));
     }
-    let code=time.pack(tc.div(time.number(sample),c.cut.rates.audio))?;
-    let musical=tempo.sample(c.musical,code)?;
+    let point=tc.div(time.number(sample),c.cut.rates.audio);
+    let code=time.pack(point)?;
+    let musical=tempo.samplePoint(c.musical,point,None)?;
     return Ok(d.overlay(at,[v.num("sample",sample),v.num("frame",owner(c.cut,sample)),d.member("timecode",code),
         v.num("beat",musical.beat),v.num("anchorSample",original),v.num("anchorFrame",v.value(at,"frame")),v.num("offsetSamples",offset)]));
 }

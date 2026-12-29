@@ -280,6 +280,15 @@
       "excerpt": "payload==expected",
       "overlap": "Both use the same three-row stem recording and drums-only filter, and verify that pulse-2 retains its original level payload. The shifted first-track cue is also checked at 1/6.",
       "residual": "The Ink test covers the cue-track compiler output before nested clip transforms. The original also compiles the containing timeline, trims the clip and delivers a cue on a take boundary."
+    },
+    {
+      "id": "tests/audio-editorial.test.js:17:1",
+      "title": "resolves source markers, rational picture frames, world ticks and tempo changes on the PCM grid",
+      "assertion": "assert.equal(shot.spot.sample,5672)",
+      "candidate": "tests/media_graph_editorial.test.ink:test_exact_marker_picture_world_beat_and_sample_positions",
+      "excerpt": "sample==5672f64",
+      "overlap": "The same five placements use an 8000 Hz session, 16000 Hz source, 24000/1001 shot sequence and source frame 19 in door. Both require sample 5672 for the marked shot.",
+      "residual": "The Ink fixture supplies a validated source document for marker 201 directly. Separate tests exercise creating and editing sample documents. The same inspection test also checks the exact ratio, source range and event, frame, beat and sample anchors."
     }
   ]
 }

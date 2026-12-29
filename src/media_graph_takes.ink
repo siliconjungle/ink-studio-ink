@@ -55,6 +55,34 @@ fn markerTable(loaded:Loaded)->Result<j.Json,String> {
     let marks=j.object(v.rows(doc,"markers").map(fn(row)=>d.member(v.key(row),d.get(row,"at"))));
     return Ok(d.overlay(state.markers,[d.member(name,marks)]));
 }
+// Validate source documents once for the takes that name a marker. Keeping
+// this stage independent of the clip and comp loops also bounds call depth.
+fn markersFor(state:Cache,asset:String)->Result<Cache,String> {
+    let source=load(state,asset)?;
+    let indexed=markerTable(source)?;
+    return Ok(Cache{..source.state,markers:indexed});
+}
+pub fn indexMarkers(state:Cache,clips:List<j.Json>)->Result<Cache,String> {
+    if length(d.fields(state.docs))==0 {return Ok(state);}
+    var current:Cache=state;
+    var error:String="";
+    for clip in clips {
+        let rows=d.fields(d.get(clip,"takes"));
+        if length(rows)<=16 {
+            for entry in rows {
+                let source=entry.value;
+                let asset=d.text(source,"asset");
+                if error=="" && d.has(d.get(source,"sync"),"marker") && !d.has(current.markers,asset) {
+                    let next=markersFor(current,asset);
+                    error=next.fold(fn(x)=>"",fn(e)=>e);
+                    for item in next.fold(fn(x)=>[x],fn(e)=>[]) {current=item;}
+                }
+            }
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(current);
+}
 record Trim {
     state:Cache,asset:String,pcm:audio.Audio,handles:j.Json,from:f64,to:f64,pin:f64,marker:String,step:f64,ratio:tc.Ratio,
 }
