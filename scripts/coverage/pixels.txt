@@ -118,10 +118,6 @@ KIT.procedural.graphImages.shape partial portimages_patterns.bake,portimages_pat
 KIT.procedural.graphImages.shapeSplatter partial portimages_patterns.splat,portimages_patterns.extrusion,portimages_patterns.advance -
 KIT.procedural.graphImages.tileGenerator partial portimages_patterns.tileLine,portimages_patterns.tilePixels -
 KIT.procedural.graphImages.tileSampler partial portimages_patterns.tileLine,portimages_patterns.local,portimages_patterns.tilePixels -
-KIT.procedural.graphImages.scatterMappers.surface partial portimages_patterns.associations -
-KIT.procedural.graphImages.scatterMappers.inspect partial portimages_patterns.select,portimages_patterns.inspect -
-KIT.procedural.graphImages.scatterMappers.edit partial portimages_patterns.replacements -
-KIT.procedural.graphImages.scatterMappers.mask partial portimages_patterns.select -
 KIT.procedural.graphImages.scatterMappers.grayscale partial portimages_patterns.gray,portimages_patterns.scatter -
 KIT.procedural.graphImages.scatterMappers.color partial portimages_patterns.blend,portimages_patterns.scatter -
 

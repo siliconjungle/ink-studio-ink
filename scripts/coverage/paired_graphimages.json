@@ -838,6 +838,33 @@
       "excerpt": "f.near(samples(changed,\"roughness\"),[0.2f64],1e-7f64)",
       "overlap": "Both use a keep default and explicitly copy the replacement roughness value. Zero opacity, an unknown channel rule and an out-of-range mask are also checked.",
       "residual": "The Ink check passes the replaced map directly. It excludes editable projects, graph planning and raw untyped packet I/O."
+    },
+    {
+      "id": "tests/material-scatter-mappers.test.js:20:1",
+      "title": "scatter selections intersect, invert among visible stamps, and keep exact fractional coverage",
+      "assertion": "assert.deepEqual(selected.selection.ids,[3])",
+      "candidate": "tests/graph_images_scatter.test.ink:test_original_surface_and_intersecting_selection",
+      "excerpt": "selected.selection.ids==[3]",
+      "overlap": "Both intersect shape ID 1 with instance range 2 through 3, compare the exact selected ID and fractional coverage plane, then invert the shape selector over visible texels only.",
+      "residual": "A separate test compares seeded subsets and saved selection reuse."
+    },
+    {
+      "id": "tests/material-scatter-mappers.test.js:69:1",
+      "title": "inspection yields portable stamp statistics, precise sample coordinates and status",
+      "assertion": "assert.equal(value.coverageSum,1.5)",
+      "candidate": "tests/graph_images_scatter.test.ink:test_original_inspection_includes_precise_sample_and_visible_bounds",
+      "excerpt": "value.coverageSum==1.5f64",
+      "overlap": "The shared two-row fixture gives the same stamp count, coverage, bounds, IDs, texel, UV, height, decoded normal and mask for the second pixel.",
+      "residual": "Ink restores a serialized ID plane directly. The other image planes retain their native storage tags."
+    },
+    {
+      "id": "tests/material-scatter-mappers.test.js:113:1",
+      "title": "scatter maps reject incompatible descriptors, IDs and selections",
+      "assertion": "assert.throws(()=>mapper.mask(fixture(),{instanceRange:[3,1]}),/invalid scatter/i)",
+      "candidate": "tests/graph_images_scatter.test.ink:test_rejects_invalid_selection_and_inspection_coordinates",
+      "excerpt": "a.mask(surface,a.Query.Filter(reversed),0f64)==Err(bad)",
+      "overlap": "Both reject a descending 3 to 1 range and a pixel at the first out-of-bounds column of the original surface.",
+      "residual": "Surface and mapper validation are checked separately."
     }
   ]
 }
