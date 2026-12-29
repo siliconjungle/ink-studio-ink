@@ -2,7 +2,7 @@ module Studio.TypeBitmapTests;
 import "../src/porttype_core.ink" as t;
 import "../src/js_math.ink" as m;
 
-fn emptyFont()->t.Font {return t.Font{provider:"dictionary",metrics:t.metrics(1f64,1f64,0f64),glyphs:[],pairs:[]};}
+fn emptyFont()->t.Font {return t.Font{provider:t.Provider.Dictionary,metrics:t.metrics(1f64,1f64,0f64),glyphs:[],pairs:[]};}
 fn blank()->t.Image {return t.Image{width:0,height:0,rgba:[],bounds:[],pixelsPerEm:0f64};}
 fn ring()->t.Font {
     let bits:List<u32>=[1,1,1,1,0,1,1,1,1];
@@ -31,10 +31,11 @@ fn test_diagonal_cells_keep_distinct_loops()->Bool {
 }
 fn test_invalid_bitmap()->Bool {
     let o=t.bitmapDefaults();
+    let invalid=t.bitmapFont([t.Bitmap{ch:"A",bits:[1,0]}],o).fold(fn(v)=>v,fn(e)=>emptyFont());
     return t.bitmapFont([],t.BitmapOptions{..o,width:0})==Err("invalid bitmap font") &&
         t.bitmapFont([],t.BitmapOptions{..o,height:257})==Err("invalid bitmap font") &&
         t.bitmapFont([],t.BitmapOptions{..o,baseline:8.1f64})==Err("invalid bitmap font") &&
-        t.bitmapFont([t.Bitmap{ch:"A",bits:[1,0]}],o)==Err("invalid bitmap glyph");
+        t.canRead(invalid,"A")==Err("invalid bitmap glyph") && t.glyph(invalid,"A")==Err("invalid bitmap glyph");
 }
 fn square()->t.Font {
     let commands=[t.move(0f64,0f64),t.line(600f64,0f64),t.line(600f64,700f64),t.line(0f64,700f64),t.close()];
@@ -84,7 +85,7 @@ fn test_ink_sans()->Bool {
     let fallback=t.outline(f,"😀",None).fold(fn(v)=>v,fn(e)=>[]);
     let glyph=t.outline(f,"Q",None).fold(fn(v)=>v,fn(e)=>[]);
     return f.metrics.name=="Ink Sans" && a.advance==680f64 && length(a.commands)==13 &&
-        lower.commands==a.commands && lower.id=="a" && t.kerning(f,"A","V")== -95f64 && t.kerning(f,"a","v")==0f64 &&
+        lower.commands==a.commands && lower.id=="a" && t.kerning(f,"A","V")==Ok(-95f64) && t.kerning(f,"a","v")==Ok(0f64) &&
         omega.advance==660f64 && length(omega.commands)==58 && fallback.map(fn(v)=>length(v))==[8,4,6,8,4] &&
         glyph.map(fn(v)=>length(v))==[68,36,4] && glyph.at_or(2,[]).at_or(2,t.xy(0f64,0f64))==t.xy(635f64,-100f64);
 }

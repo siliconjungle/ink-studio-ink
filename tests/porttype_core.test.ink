@@ -69,7 +69,7 @@ fn portable()->t.Font {
     let spec=t.FontMetrics{..t.metrics(1000f64,800f64,-200f64),lineGap:100f64};
     let glyphs=[t.letter("A",700f64,square()),t.letter("V",650f64,square()),t.letter("😀",1000f64,square()),
         t.letter(" ",300f64,[]),t.letter("?",600f64,square())];
-    return t.font(spec,glyphs,[t.pair("A","V",-100f64)]).fold(fn(v)=>v,fn(e)=>t.Font{provider:"dictionary",metrics:spec,glyphs:[],pairs:[]});
+    return t.font(spec,glyphs,[t.pair("A","V",-100f64)]).fold(fn(v)=>v,fn(e)=>t.Font{provider:t.Provider.Dictionary,metrics:spec,glyphs:[],pairs:[]});
 }
 fn render(text:String,o:t.LayoutOptions)->t.TextRun {
     let f=portable();
@@ -90,7 +90,7 @@ fn test_unicode_layout()->Bool {
 fn test_kerning_and_fallback()->Bool {
     let f=portable();
     let noKern=t.LayoutOptions{..t.layoutDefaults(),kerning:false};
-    let empty=t.Font{provider:"dictionary",metrics:t.metrics(500f64,400f64,-100f64),glyphs:[],pairs:[]};
+    let empty=t.Font{provider:t.Provider.Dictionary,metrics:t.metrics(500f64,400f64,-100f64),glyphs:[],pairs:[]};
     return near(render("AV",noKern).width,1.35f64) && near(render("AV",t.layoutDefaults()).width,1.25f64) &&
         t.glyph(f,"Ж")==t.glyph(f,"?") && !t.has(f,"Ж") && t.has(f,"😀") &&
         t.glyph(empty,"Z")==Ok(t.letter(".notdef",300f64,[])) &&
@@ -114,20 +114,22 @@ fn test_font_snapshot()->Bool {
     let p=t.metrics(1000f64,800f64,-200f64);
     var a:t.Glyph=t.letter("A",700f64,square());
     var k:t.Pair=t.pair("A","A",-30f64);
-    let f=t.font(p,[a],[k]).fold(fn(v)=>v,fn(e)=>t.Font{provider:"dictionary",metrics:p,glyphs:[],pairs:[]});
+    let f=t.font(p,[a],[k]).fold(fn(v)=>v,fn(e)=>t.Font{provider:t.Provider.Dictionary,metrics:p,glyphs:[],pairs:[]});
     a=t.letter("A",99f64,[]);
     k=t.pair("A","A",30f64);
     let stored=t.glyph(f,"A").fold(fn(g)=>g,fn(e)=>a);
     return stored.advance==700f64 && stored.commands.at_or(1,t.close()).a.x==600f64 &&
-        t.kerning(f,"A","A")== -30f64 && k.value==30f64 && a.advance==99f64;
+        t.kerning(f,"A","A")==Ok(-30f64) && k.value==30f64 && a.advance==99f64;
 }
 fn test_invalid_font()->Bool {
     let p=t.metrics(1000f64,800f64,-200f64);
+    let bad=t.font(p,[t.letter("A",-1f64,[]),t.letter("B",500f64,[])],[t.pair("A","V",1e10f64)]);
+    let face=bad.fold(fn(v)=>v,fn(e)=>t.bitmap());
     return t.font(t.metrics(0f64,1f64,0f64),[],[])==Err("invalid font metrics") &&
         t.font(t.FontMetrics{..p,lineGap:-1f64},[],[])==Err("invalid line gap") &&
-        t.font(p,[t.letter("A",-1f64,[])],[])==Err("invalid glyph advance") &&
+        t.canRead(face,"A")==Err("invalid glyph advance") && t.has(face,"B") &&
         t.font(p,[t.letter("A",1f64,[t.close()])],[])==Err("outline must start with M") &&
-        t.font(p,[],[t.pair("A","V",1e10f64)])==Err("invalid kerning");
+        t.kerning(face,"A","V")==Err("invalid kerning") && t.kerning(face,"B","A")==Ok(0f64);
 }
 fn test_invalid_layout()->Bool {
     let o=t.layoutDefaults();
@@ -145,4 +147,30 @@ fn test_scalar_limit_precedes_newline_normalization()->Bool {
     let f=portable();
     let n=t.layout(text,f,t.layoutDefaults()).fold(fn(v)=>length(v.lines),fn(e)=>0);
     return n==2049 && t.layout(string_concat(text,"😀"),f,t.layoutDefaults())==Err("expected a font and at most 4096 characters");
+}
+
+fn test_invalid_portable_raster()->Bool {
+    let o=t.RasterOptions{..t.rasterDefaults(),pixelsPerEm:0f64};
+    return t.raster(portable(),"A",o)==Err("invalid glyph raster options");
+}
+fn test_numeric_glyph_ids()->Bool {
+    let p=t.metrics(1000f64,800f64,-200f64);
+    let letter=t.letter("A",600f64,square());
+    let a=t.Glyph{..letter,numericId:Some(-42f64)};
+    let f=t.font(p,[a],[]).fold(fn(v)=>v,fn(e)=>t.bitmap());
+    let fractional=t.Glyph{..letter,numericId:Some(1.5f64)};
+    let large=t.Glyph{..letter,numericId:Some(9007199254740992f64)};
+    let badFraction=t.font(p,[fractional],[]).fold(fn(v)=>v,fn(e)=>t.bitmap());
+    let badLarge=t.font(p,[large],[]).fold(fn(v)=>v,fn(e)=>t.bitmap());
+    return t.glyph(f,"A")==Ok(a) && t.glyph(badFraction,"A")==Err("invalid glyph ID") &&
+        t.glyph(badLarge,"A")==Err("invalid glyph ID");
+}
+
+fn test_stroke_extra_coordinates()->Bool {
+    let points=[[0f64,0f64,20f64],[0f64,0f64,0f64],[3f64,4f64,10f64]];
+    let pens=t.strokePath([points],0.25f64).fold(fn(v)=>v,fn(e)=>[]);
+    let nan=f64_from_bits(0x7ff8000000000000);
+    return length(pens)==1 && endpoint(pens,0)==[1.5f64,2f64,5f64] &&
+        t.strokePath([points],nan)==Err("write-on progress must be 0..1") &&
+        t.strokePath([points],-1f64)==Err("write-on progress must be 0..1");
 }

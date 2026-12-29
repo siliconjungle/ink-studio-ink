@@ -1058,9 +1058,12 @@ pub fn flatten(cs:List<Command>,tolerance:f64)->Result<List<List<XY>>,String> {
     if failed {return Err("outline subdivision budget exceeded");}
     return Ok(contours.freeze());
 }
-pub fn checkedStrokes(loops:List<List<XY>>,amount:f64)->Result<List<Stroke>,String> {
+pub fn strokePath(loops:List<List<List<f64>>>,amount:f64)->Result<List<Stroke>,String> {
     if !within(amount,0f64,1f64) {return Err("write-on progress must be 0..1");}
-    return Ok(strokes(loops.map(fn(l)=>l.map(fn(p)=>[p.x,p.y])),amount));
+    return Ok(strokes(loops,amount));
+}
+pub fn checkedStrokes(loops:List<List<XY>>,amount:f64)->Result<List<Stroke>,String> {
+    return strokePath(loops.map(fn(l)=>l.map(fn(p)=>[p.x,p.y])),amount);
 }
 
 
@@ -1084,14 +1087,16 @@ pub fn characters(s:String)->List<String> {
     return out.freeze();
 }
 record FontMetrics {name:String,unitsPerEm:f64,ascender:f64,descender:f64,lineGap:f64,fallback:String,}
-record Glyph {ch:String,id:String,advance:f64,commands:List<Command>,}
+record Glyph {ch:String,id:String,numericId:Option<f64>,advance:f64,commands:List<Command>,}
 record Pair {left:String,right:String,value:f64,}
-record Font {provider:String,metrics:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>,}
+record BitmapSource {bitmaps:List<Bitmap>,options:BitmapOptions,}
+enum Provider {Dictionary,Atlas,Sans,Cells(BitmapSource),TrueType(sf.Face),}
+record Font {provider:Provider,metrics:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>,}
 pub fn metrics(units:f64,asc:f64,desc:f64)->FontMetrics {
     return FontMetrics{name:"Outline font",unitsPerEm:units,ascender:asc,descender:desc,lineGap:0f64,fallback:"?"};
 }
 pub fn letter(ch:String,advance:f64,commands:List<Command>)->Glyph {
-    return Glyph{ch:ch,id:ch,advance:advance,commands:commands};
+    return Glyph{ch:ch,id:ch,numericId:None,advance:advance,commands:commands};
 }
 pub fn pair(left:String,right:String,value:f64)->Pair {return Pair{left:left,right:right,value:value};}
 fn metricError(p:FontMetrics)->String {
@@ -1099,42 +1104,92 @@ fn metricError(p:FontMetrics)->String {
     if !within(p.lineGap,0f64,1e6f64) {return "invalid line gap";}
     return "";
 }
-// Value records snapshot the authored glyphs and pair adjustments. Validate
-// dictionary data eagerly, before any shape can be handed to the rasterizer.
+// Snapshot authored commands at construction. Advance, ID and pair values
+// are checked on use, including when a glyph is selected as a fallback.
 pub fn font(p:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>)->Result<Font,String> {
-    var error:String=metricError(p);
-    for g in glyphs {
-        if error=="" {
-            error=commandError(g.commands);
-            if !single(g.ch) {error="expected one Unicode code point";}
-            if !within(g.advance,0f64,1e7f64) {error="invalid glyph advance";}
-        }
-    }
-    for k in pairs {
-        if error=="" && !within(k.value,-1e9f64,1e9f64) {error="invalid kerning";}
-    }
-    if error!="" {return Err(error);}
-    return Ok(Font{provider:"dictionary",metrics:p,glyphs:glyphs,pairs:pairs});
+    var issue:String=metricError(p);
+    for g in glyphs {if issue=="" {issue=commandError(g.commands);}}
+    if issue!="" {return Err(issue);}
+    return Ok(Font{provider:Provider.Dictionary,metrics:p,glyphs:glyphs,pairs:pairs});
 }
-fn findGlyph(f:Font,ch:String)->Option<Glyph> {
-    if f.provider=="atlas" {return bitmapEntry(ch);}
-    if f.provider=="sans" {return Some(sansEntry(f,ch));}
+fn authoredGlyph(g:Glyph)->Result<Option<Glyph>,String> {
+    if !within(g.advance,0f64,1e7f64) {return Err("invalid glyph advance");}
+    if g.numericId.fold(fn(id)=>!within(id,-9007199254740991f64,9007199254740991f64) || floor(id)!=id,fn(e)=>false) {
+        return Err("invalid glyph ID");
+    }
+    return Ok(Some(g));
+}
+fn dictionary(f:Font,ch:String)->Result<Option<Glyph>,String> {
     var found:Option<Glyph>=None;
     for g in f.glyphs {if g.ch==ch {found=Some(g);}}
-    return found;
+    return found.fold(fn(g)=>authoredGlyph(g),fn(e)=>Ok(None));
 }
-pub fn has(f:Font,ch:String)->Bool {return findGlyph(f,ch).fold(fn(g)=>true,fn(e)=>false);}
-fn resolved(f:Font,ch:String)->Glyph {
-    return findGlyph(f,ch).fold(fn(g)=>g,fn(e)=>findGlyph(f,f.metrics.fallback).fold(
-        fn(g)=>g,fn(missing)=>letter(".notdef",f.metrics.unitsPerEm*0.6f64,[])));
+// Keep the parsed face immutable. Decode glyphs on demand so unsupported
+// characters can follow the same fallback path as dictionary-based fonts.
+fn imported(face:sf.Face,name:String,overrides:List<Pair>)->Result<Font,String> {
+    let p=FontMetrics{..metrics(face.unitsPerEm,face.ascender,face.descender),name:name,lineGap:face.lineGap};
+    return Ok(Font{provider:Provider.TrueType(face),metrics:p,glyphs:[],pairs:overrides});
+}
+pub fn trueTypeWith(bytes:List<u32>,name:String,overrides:List<Pair>)->Result<Font,String> {
+    return sf.read(bytes).fold(fn(face)=>imported(face,name,overrides),fn(e)=>Err(e));
+}
+pub fn trueType(bytes:List<u32>)->Result<Font,String> {return trueTypeWith(bytes,"TrueType",[]);}
+fn trueTypeLetter(ch:String,shape:sf.Shape)->Result<Option<Glyph>,String> {
+    var path:Buffer<Command>=Buffer.empty();
+    for chain in sf.outlines(shape) {
+        // The segment that closes the ring ends at the first on-curve point.
+        let end=chain.at_or(length(chain)-1,sf.Segment{kind:0,x:0f64,y:0f64,u:0f64,v:0f64});
+        let start=if end.kind==1 {move(end.x,end.y)} else {move(end.u,end.v)};
+        path=path.push(start);
+        for q in chain {
+            let cmd=if q.kind==1 {line(q.x,q.y)} else {quadratic(xy(q.x,q.y),xy(q.u,q.v))};
+            path=path.push(cmd);
+        }
+        path=path.push(close());
+    }
+    let cs=path.freeze();
+    let issue=commandError(cs);
+    if issue!="" {return Err(issue);}
+    let g=Glyph{..letter(ch,shape.advance,cs),numericId:Some(f64_from_u32(shape.id))};
+    return Ok(Some(g));
+}
+fn importedGlyph(face:sf.Face,ch:String,id:u32)->Result<Option<Glyph>,String> {
+    if id==0 {return Ok(None);}
+    return sf.readGlyph(face,id).fold(fn(shape)=>trueTypeLetter(ch,shape),fn(e)=>Err(e));
+}
+fn findGlyph(f:Font,ch:String)->Result<Option<Glyph>,String> {
+    return match f.provider {
+        Provider.Dictionary=>dictionary(f,ch),
+        Provider.Atlas=>Ok(bitmapEntry(ch)),
+        Provider.Sans=>Ok(Some(sansEntry(f,ch))),
+        Provider.Cells(sheet)=>cellGlyph(sheet,ch),
+        Provider.TrueType(face)=>sf.glyphId(face,ch).fold(fn(id)=>importedGlyph(face,ch,id),fn(e)=>Err(e)),
+    };
+}
+pub fn canRead(f:Font,ch:String)->Result<Bool,String> {
+    return findGlyph(f,ch).fold(fn(v)=>Ok(v!=None),fn(e)=>Err(e));
+}
+pub fn has(f:Font,ch:String)->Bool {return canRead(f,ch)==Ok(true);}
+fn fallback(f:Font)->Result<Glyph,String> {
+    let missing=letter(".notdef",f.metrics.unitsPerEm*0.6f64,[]);
+    return findGlyph(f,f.metrics.fallback).fold(fn(found)=>Ok(found.fold(fn(g)=>g,fn(e)=>missing)),fn(e)=>Err(e));
 }
 pub fn glyph(f:Font,ch:String)->Result<Glyph,String> {
     if !single(ch) {return Err("expected one Unicode code point");}
-    return Ok(resolved(f,ch));
+    return findGlyph(f,ch).fold(fn(v)=>v.fold(fn(g)=>Ok(g),fn(e)=>fallback(f)),fn(e)=>Err(e));
 }
-pub fn kerning(f:Font,left:String,right:String)->f64 {
-    var value:f64=0f64;
-    for p in f.pairs {if p.left==left && p.right==right {value=p.value;}}
+fn kernValue(f:Font,left:String,right:String)->Result<f64,String> {
+    var override:Option<f64>=None;
+    for p in f.pairs {if p.left==left && p.right==right {override=Some(p.value);}}
+    if override!=None {return Ok(override.fold(fn(v)=>v,fn(e)=>0f64));}
+    return match f.provider {
+        Provider.TrueType(face)=>sf.horizontal(face,left,right),
+        Provider.Dictionary=>Ok(0f64),Provider.Atlas=>Ok(0f64),Provider.Sans=>Ok(0f64),Provider.Cells(sheet)=>Ok(0f64),
+    };
+}
+pub fn kerning(f:Font,left:String,right:String)->Result<f64,String> {
+    let value=kernValue(f,left,right);
+    if value.fold(fn(v)=>!within(v,-1e9f64,1e9f64),fn(e)=>false) {return Err("invalid kerning");}
     return value;
 }
 pub fn outline(f:Font,ch:String,tolerance:Option<f64>)->Result<List<List<XY>>,String> {
@@ -1166,30 +1221,38 @@ pub fn layout(text:String,f:Font,o:LayoutOptions)->Result<TextRun,String> {
     let spec=TextSpec{scale:scale,tracking:o.tracking,align:align,leading:spacing,ascender:p.ascender,descender:p.descender};
     return arrange(chars,text,f,o,spec);
 }
+record Word {
+    rows:Buffer<List<Metric>>,row:Buffer<Metric>,labels:Buffer<String>,entries:Buffer<Glyph>,
+    previous:String,cr:Bool,issue:String,
+}
+fn letterMetric(f:Font,o:LayoutOptions,ch:String,state:Word)->Word {
+    let tab=ch=="\t";
+    let item=glyph(f,choose(tab," ",ch));
+    let adjustment:Result<f64,String>=if state.previous!="" && o.kerning {kerning(f,state.previous,ch)} else {Ok(0f64)};
+    let issue=item.fold(fn(v)=>adjustment.fold(fn(k)=>"",fn(e)=>e),fn(e)=>e);
+    let g=item.fold(fn(v)=>v,fn(e)=>letter("",0f64,[]));
+    let kern=adjustment.fold(fn(v)=>v,fn(e)=>0f64);
+    let metric=Metric{advance:g.advance,tab:tab,kern:kern};
+    return Word{rows:state.rows,row:state.row.push(metric),labels:state.labels.push(ch),
+        entries:state.entries.push(g),previous:ch,cr:false,issue:issue};
+}
 fn arrange(chars:List<String>,text:String,f:Font,o:LayoutOptions,spec:TextSpec)->Result<TextRun,String> {
-    var rows:Buffer<List<Metric>>=Buffer.empty();
-    var row:Buffer<Metric>=Buffer.empty();
-    var labels:Buffer<String>=Buffer.empty();
-    var entries:Buffer<Glyph>=Buffer.empty();
-    var previous:String="";
-    var cr:Bool=false;
+    var state:Word=Word{rows:Buffer.empty(),row:Buffer.empty(),labels:Buffer.empty(),entries:Buffer.empty(),
+        previous:"",cr:false,issue:""};
     for ch in chars {
-        if ch=="\r" || ch=="\n" {
-            if ch!="\n" || !cr {rows=rows.push(row.freeze());row=Buffer.empty();}
-            previous="";
-        } else {
-            let tab=ch=="\t";
-            let g=resolved(f,choose(tab," ",ch));
-            let kern=if previous!="" && o.kerning {kerning(f,previous,ch)} else {0f64};
-            row=row.push(Metric{advance:g.advance,tab:tab,kern:kern});
-            labels=labels.push(ch);
-            entries=entries.push(g);
-            previous=ch;
+        if state.issue=="" {
+            if ch=="\r" || ch=="\n" {
+                if ch=="\n" && state.cr {state=Word{..state,cr:false};}
+                else {
+                    state=Word{rows:state.rows.push(state.row.freeze()),row:Buffer.empty(),labels:state.labels,
+                        entries:state.entries,previous:"",cr:ch=="\r",issue:""};
+                }
+            } else {state=letterMetric(f,o,ch,state);}
         }
-        cr=ch=="\r";
     }
-    let result=placeText(rows.push(row.freeze()).freeze(),spec);
-    return Ok(finishRun(text,f,o,spec.scale,result,labels.freeze(),entries.freeze()));
+    if state.issue!="" {return Err(state.issue);}
+    let result=placeText(state.rows.push(state.row.freeze()).freeze(),spec);
+    return Ok(finishRun(text,f,o,spec.scale,result,state.labels.freeze(),state.entries.freeze()));
 }
 fn finishRun(text:String,f:Font,o:LayoutOptions,scale:f64,result:Layout,names:List<String>,glyphs:List<Glyph>)->TextRun {
     let empty=letter("",0f64,[]);
@@ -1216,15 +1279,21 @@ pub fn bitmapFont(bitmaps:List<Bitmap>,o:BitmapOptions)->Result<Font,String> {
     if o.width==0 || o.width>256 || o.height==0 || o.height>256 || !within(o.baseline,0f64,h) {
         return Err("invalid bitmap font");
     }
-    var shapes:Buffer<Glyph>=Buffer.empty();
-    var wrongSize:Bool=false;
-    for b in bitmaps {
-        wrongSize=wrongSize || length(b.bits)!=o.width*o.height;
-        if !wrongSize {shapes=shapes.push(tracedGlyph(b,o));}
-    }
-    if wrongSize {return Err("invalid bitmap glyph");}
     let spec=FontMetrics{..metrics(h,o.baseline,o.baseline-h),name:o.name};
-    return font(spec,shapes.freeze(),[]);
+    let sheet=BitmapSource{bitmaps:bitmaps,options:o};
+    return Ok(Font{provider:Provider.Cells(sheet),metrics:spec,glyphs:[],pairs:[]});
+}
+fn readCell(b:Bitmap,o:BitmapOptions)->Result<Option<Glyph>,String> {
+    if length(b.bits)!=o.width*o.height {return Err("invalid bitmap glyph");}
+    let shape=tracedGlyph(b,o);
+    let issue=commandError(shape.commands);
+    if issue!="" {return Err(issue);}
+    return Ok(Some(shape));
+}
+fn cellGlyph(sheet:BitmapSource,ch:String)->Result<Option<Glyph>,String> {
+    var found:Option<Bitmap>=None;
+    for b in sheet.bitmaps {if b.ch==ch {found=Some(b);}}
+    return found.fold(fn(b)=>readCell(b,sheet.options),fn(e)=>Ok(None));
 }
 
 record RasterOptions {pixelsPerEm:f64,padding:u32,samples:u32,color:u32,}
@@ -1252,7 +1321,7 @@ pub fn raster(f:Font,ch:String,o:RasterOptions)->Result<Image,String> {
 // requested glyphs, keeping the same row order and missing-character fallback.
 pub fn bitmap()->Font {
     let spec=FontMetrics{..metrics(8f64,7f64,-1f64),name:"Bitmap"};
-    return Font{provider:"atlas",metrics:spec,glyphs:[],pairs:[]};
+    return Font{provider:Provider.Atlas,metrics:spec,glyphs:[],pairs:[]};
 }
 fn bitmapIndex(code:u32)->u32 {
     if code>=32 && code<=126 {return code-32;}
@@ -1371,7 +1440,7 @@ pub fn sans()->Font {
     let pairs=[pair("A","V",-95f64),pair("A","W",-70f64),pair("A","Y",-95f64),pair("V","A",-95f64),
         pair("W","A",-70f64),pair("Y","A",-95f64),pair("T","A",-55f64),pair("L","T",-65f64),
         pair("L","V",-75f64),pair("L","Y",-80f64),pair("F","A",-35f64)];
-    return Font{provider:"sans",metrics:spec,glyphs:letters,pairs:pairs};
+    return Font{provider:Provider.Sans,metrics:spec,glyphs:letters,pairs:pairs};
 }
 fn upper(ch:String)->String {
     let code=sf.codepoint(ch);
