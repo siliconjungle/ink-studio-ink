@@ -16,7 +16,7 @@ scripts/build.sh --shaders
 
 The check runs the source boundary, Ink tests and shader compilation. Run `scripts/check.sh --sources` to check the source boundary alone. Use a fresh output directory or set `OUT` for an isolated build. Native hosts expect artifacts in `build/`.
 
-The scene and color pipeline tests compose several transforms in one call. The check script runs those suites with a larger test stack. To replay a scene test directly, use `ink test --deep-tests tests/render_stage_scene.test.ink`.
+Several scene, material, lighting and sculpt preview tests compose enough transforms in a single call to exceed the default evaluation depth. The check script runs those suites with a larger test stack. To replay a scene test directly, use `ink test --deep-tests tests/render_stage_scene.test.ink`.
 
 The [cellular sandbox](src/sandbox.ink) accepts a packed splat scene and a [grid specification](src/sand_grid.ink). Use `attach` before animation starts. Call `update` with time in seconds and clear dirty rows once uploaded. Local mode advances in place on the caller's tick. In worker mode, deliver each request to `serve` in order and pass returned packets to `receive`. The host owns the worker and timer. The [checkpoint and display tests](tests/sandbox.test.ink) cover both modes. The full check runs two longer sandbox traces with a separate interpreter budget.
 

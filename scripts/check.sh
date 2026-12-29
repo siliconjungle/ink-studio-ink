@@ -27,7 +27,12 @@ for file in tests/*.test.ink; do
     case "$file" in
         tests/render_stage_scene.test.ink|tests/render_stage_composition.test.ink|\
         tests/render_stage_sources.test.ink|tests/render_stage_curves.test.ink|\
-        tests/render_stage_curve_space.test.ink|tests/render_effect_materials.test.ink)
+        tests/render_stage_curve_space.test.ink|tests/render_effect_materials.test.ink|\
+        tests/render_effect_coated.test.ink|tests/render_effect_emission.test.ink|\
+        tests/render_effect_live.test.ink|tests/render_effect_palette_path.test.ink|\
+        tests/render_effect_registry.test.ink|tests/render_effect_water.test.ink|\
+        tests/render_relight_frame.test.ink|tests/render_splat_scene.test.ink|\
+        tests/sculpt_preview.test.ink)
             "$ink" test --deep-tests "$file" ;;
         *) "$ink" test "$file" ;;
     esac

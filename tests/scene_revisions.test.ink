@@ -3,6 +3,7 @@ import "../src/geometry_interchange.ink" as io;
 import "../src/scene_revisions.ink" as rev;
 import "../src/geometry_profile.ink" as p;
 import "../src/scene_sections.ink" as sec;
+import "../src/scene_mesh.ink" as mesh;
 import "../src/geometry_curve.ink" as curve;
 import "../src/portscene_services.ink" as svc;
 import "../src/rig.ink" as r;
@@ -14,10 +15,14 @@ fn source()->rev.Source {
         anchors:[rev.Attachment{id:"tag",section:"section-1",u:0.125f64}]};
 }
 fn test_section_revision()->Bool {return rev.revision(source())=="i0-144xf6i-10mt9c6";}
+fn straightCage(src:rev.Source)->Result<sec.Cage,String> {
+    let points=src.frames.map(fn(v)=>[v.p.x,v.p.y,v.p.z]);
+    let path=mesh.path(points,mesh.PathOptions{..mesh.pathOptions(),mode:"linear",closed:src.closed})?;
+    return sec.cage(path,src.options);
+}
 fn test_mesh_revision()->Bool {
     let src=source();
-    let c=sec.assemble(src.frames.map(fn(v)=>v.p),false,true,src.options);
-    return c.fold(fn(q)=>rev.meshRevision(src,q)=="5xg-d9v4ci-12xyio6",fn(u)=>false);
+    return straightCage(src).fold(fn(q)=>rev.meshRevision(src,q)=="5xg-d9v4ci-12xyio6",fn(u)=>false);
 }
 
 // ee23e527, sectionMeshes.plan, one width change and a material and crease
