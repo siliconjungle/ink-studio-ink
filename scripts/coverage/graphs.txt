@@ -230,8 +230,8 @@ KIT.procedural.mediaGraph.instrumentSession.auditionTakes partial portmedia_sess
 KIT.procedural.mediaGraph.instrumentFit.fit partial portmedia_fit.isolate,portmedia_fit.scans,portmedia_fit.harmonic,portmedia_mix.fit_plan -
 KIT.procedural.mediaGraph.prepareImpulseResponse partial portmedia_session.prepare -
 KIT.procedural.mediaGraph.mixer.render partial portmedia_mix.peak,portmedia_mix.headroom,portmedia_mix.scale -
-KIT.procedural.mediaGraph.mixerMonitor.meter partial portmedia_core.powers,portmedia_core.stereo,portmedia_core.loudness -
-KIT.procedural.mediaGraph.mixerMonitor.peaks partial portmedia_core.sample_peak,portmedia_core.reconstructed -
+KIT.procedural.mediaGraph.mixerMonitor.meter implemented media_graph_meter.meter media_graph_meter.test_inter_sample_over_in_limiter_input,media_graph_meter.test_lufs_uses_gated_overlapping_blocks_and_excludes_partial_hop,media_graph_meter.test_empty_window_silence_and_missing_right_energy_use_nulls,media_graph_meter.test_rejects_invalid_window_shape_rate_and_unnormalized_meter_input
+KIT.procedural.mediaGraph.mixerMonitor.peaks implemented media_graph_meter.peaks media_graph_meter.test_decoded_peaks_are_unrounded_multichannel_and_include_overs,media_graph_meter.test_peak_reader_enforces_float_and_interleaving_limits
 KIT.procedural.mediaGraph.mixerMonitor.match partial portmedia_core.match_floor,portmedia_core.gain_db -
 KIT.procedural.mediaGraph.postProduction.verify implemented media_graph_post.verify media_graph_post.test_reviewed_stems_rebuild_print_and_offset_owns_its_floored_frame,media_graph_post.test_verification_tracks_rms_and_first_worst_interleaved_frame,media_graph_post.test_verification_rejects_misaligned_invalid_or_empty_lane_sets
 KIT.procedural.mediaGraph.operations["audio.analyzeInstrumentSamples"].run partial portmedia_core.analyze_take,portmedia_core.instrument_take -
@@ -242,7 +242,7 @@ KIT.procedural.mediaGraph.operations["audio.buildInstrumentSession"].run partial
 KIT.procedural.mediaGraph.operations["audio.auditionInstrumentSessionTakes"].run partial portmedia_session.audition -
 KIT.procedural.mediaGraph.operations["audio.fitInstrument"].run partial portmedia_fit.isolate,portmedia_fit.scans,portmedia_fit.harmonic,portmedia_mix.fit_plan -
 KIT.procedural.mediaGraph.operations["audio.renderMixer"].run partial portmedia_mix.peak,portmedia_mix.headroom,portmedia_mix.scale -
-KIT.procedural.mediaGraph.operations["audio.meterMix"].run partial portmedia_core.powers,portmedia_core.stereo,portmedia_core.loudness -
+KIT.procedural.mediaGraph.operations["audio.meterMix"].run implemented media_graph_meter.meterMix media_graph_meter.test_graph_window_isolated_from_adjacent_stereo_samples,media_graph_meter.test_empty_window_silence_and_missing_right_energy_use_nulls,media_graph_meter.test_rejects_invalid_window_shape_rate_and_unnormalized_meter_input
 
 # Pad sequencing, alignment, spotting and timbre features.
 KIT.procedural.mediaGraph.sampleKit.route partial portmedia_rhythm.route -

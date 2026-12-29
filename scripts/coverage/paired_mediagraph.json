@@ -370,6 +370,15 @@
       "excerpt": "selected==\"boom\"",
       "overlap": "Both use the same 8000 Hz session, scene 24C and take 02, two recorder channels and an explicit ADR alternate. They select boom on the matching link.",
       "residual": "Ink also checks the alignment methods and pins, extracted PCM, preserved guide and ADR trim. A second test checks switching all three aligned takes and retaining boom on a missing roll. Broadcast Wave metadata is supplied in a typed bank, without disk I/O."
+    },
+    {
+      "id": "tests/mixing-essentials.test.js:72:1",
+      "title": "a true-peak limiter catches inter-sample overs, releases, and reports join compensation",
+      "assertion": "assert(before.samplePeakDbFS< -3 && before.truePeakDbTP> -1)",
+      "candidate": "tests/media_graph_meter.test.ink:test_inter_sample_over_in_limiter_input",
+      "excerpt": "sample< -3f64 && peak> -1f64",
+      "overlap": "Both measure the same 4096-sample 16000 Hz burst before limiting and require a peak below -3 dBFS and an intersample peak above -1 dBTP. Ink also checks the two exact rounded peaks, integrated loudness, crest factor and RMS.",
+      "residual": "This checks the meter input stage only. Limiter response, latency, wet validation and parallel routing compensation need mixer integration."
     }
   ]
 }
