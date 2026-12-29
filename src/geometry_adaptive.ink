@@ -28,6 +28,17 @@ fn unique(values:List<f64>)->List<f64> {
     }
     return out.freeze();
 }
+// Only the mandatory knots need to be sorted. Count distinct evaluator
+// inputs directly, treating signed zeros as one key as in JS Map.
+fn evaluations(values:List<f64>)->u32 {
+    var seen:Map<u64,Bool>=Map.empty();
+    var count:u32=0;
+    for u in values {
+        let key=if u==0f64 {0} else {f64_bits(u)};
+        if !seen.get_or(key,false) {seen=seen.set(key,true);count=count+1;}
+    }
+    return count;
+}
 fn retained(rows:List<Sample>,priorRaw:Bool)->List<Sample> {
     var out:Buffer<Sample>=Buffer.empty();
     var previous:v.Point=v.zero();
@@ -160,7 +171,7 @@ pub fn adaptive(evaluate:fn(f64)->v.Point,b:Budget,closed:Bool,up:v.Point,breaks
     let w=run.w;
     let visited=run.visited.freeze();
     let kept=sampledKnots(run.out,w,closed)?;
-    let final=Sampling{..w.report,evaluations:length(unique(seeds.concat(visited)))};
+    let final=Sampling{..w.report,evaluations:evaluations(seeds.concat(visited))};
     return build(kept,closed,up,seeds,final,"Curve analysis: closed curve needs distinct interior samples");
 }
 pub fn evaluateAt(evaluate:fn(f64)->v.Point,u:f64)->Result<v.Point,String> {
