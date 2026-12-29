@@ -1,0 +1,15 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/audio-automation-graph.test.js:53:1",
+      "title": "fractional video boundaries partition sample frames exactly and support padding",
+      "assertion": "assert.equal(report.firstSample, -2)",
+      "candidate": "tests/media_graph_audio.test.ink:test_frame_padding_and_trim",
+      "excerpt": "first==-2f64",
+      "overlap": "Both select channel 1 from the same 8 Hz stereo source at frame 1, 2 fps, offset 0.75 seconds and check the signed sample boundary.",
+      "residual": "The padding, trim, mix and silent frame checks are separate comparisons. The 100-frame series exercises different timing."
+    }
+  ]
+}

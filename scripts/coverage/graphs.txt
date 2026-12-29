@@ -146,19 +146,19 @@ KIT.procedural.sceneGraph.operations["rig.pose"].run partial portscene_core.pose
 KIT.procedural.sceneGraph.operations["rig.skinSprite"].run partial portscene_core.placeJoints,portscene_core.skinSites -
 
 # Media clocks, data bounds and signal kernels. A node needs more than its kernel.
-KIT.procedural.mediaGraph.clock partial portmedia_core.clock,portmedia_core.valid_clock -
-KIT.procedural.mediaGraph.audio partial portmedia_core.valid_audio,portmedia_core.normalized -
-KIT.procedural.mediaGraph.audioWindow partial portmedia_core.boundary,portmedia_core.span,portmedia_core.extract -
-KIT.procedural.mediaGraph.analyze partial portmedia_core.accumulate,portmedia_core.stats,portmedia_core.level -
+KIT.procedural.mediaGraph.clock implemented media_graph_clock.clock media_graph_clock.test_clock_defaults_and_snapped_frames,media_graph_clock.test_clock_validates_fps_and_index,media_graph_clock.test_take_priority_and_local_clock_override,media_graph_clock.test_sample_boundary_large_negative_product
+KIT.procedural.mediaGraph.audio implemented media_graph_audio.audio media_graph_audio.test_normalized_interleaved_audio_and_buffer_validation
+KIT.procedural.mediaGraph.audioWindow implemented media_graph_audio.audioWindow media_graph_audio.test_frame_padding_and_trim,media_graph_audio.test_window_layout_offset_and_sample_budget
+KIT.procedural.mediaGraph.analyze implemented media_graph_audio.analyze media_graph_audio.test_graph_frame_energy_includes_padded_silence,media_graph_audio.test_frame_padding_and_trim
 KIT.procedural.mediaGraph.fft partial portmedia_core.plan,portmedia_core.spectrum,portmedia_core.dominant,portmedia_core.band -
 KIT.procedural.mediaGraph.series partial portmedia_core.frames,portmedia_core.boundary,portmedia_core.span -
-KIT.procedural.mediaGraph.pcmReader partial portmedia_core.read_range,portmedia_core.playback,portmedia_core.filter -
+KIT.procedural.mediaGraph.pcmReader implemented media_graph_audio.pcmReader,media_graph_audio.read media_graph_audio.test_pcm_exact_reads_downsampling_and_isolated_region
 KIT.procedural.mediaGraph.yinPitchLag partial portmedia_core.differences,portmedia_core.pitch -
 KIT.procedural.mediaGraph.detectTransients partial portmedia_samples.attacks,portmedia_core.flux,portmedia_core.onset -
 KIT.procedural.mediaGraph.stemControls partial portmedia_core.stem_energy,portmedia_core.envelope,portmedia_core.follow,portmedia_core.release -
-KIT.procedural.mediaGraph.operations["audio.buffer"].run partial portmedia_core.valid_audio,portmedia_core.normalized -
-KIT.procedural.mediaGraph.operations["audio.window"].run partial portmedia_core.boundary,portmedia_core.span,portmedia_core.extract -
-KIT.procedural.mediaGraph.operations["audio.analyze"].run partial portmedia_core.accumulate,portmedia_core.stats,portmedia_core.level -
+KIT.procedural.mediaGraph.operations["audio.buffer"].run implemented media_graph_audio.audioBuffer media_graph_audio.test_normalized_interleaved_audio_and_buffer_validation
+KIT.procedural.mediaGraph.operations["audio.window"].run implemented media_graph_audio.window media_graph_audio.test_frame_padding_and_trim
+KIT.procedural.mediaGraph.operations["audio.analyze"].run implemented media_graph_audio.analyzeFrame media_graph_audio.test_graph_frame_energy_includes_padded_silence
 KIT.procedural.mediaGraph.operations["audio.fft"].run partial portmedia_core.plan,portmedia_core.spectrum,portmedia_core.dominant,portmedia_core.band -
 KIT.procedural.mediaGraph.operations["audio.series"].run partial portmedia_core.frames,portmedia_core.boundary,portmedia_core.span -
 KIT.procedural.mediaGraph.operations["audio.detectTransients"].run partial portmedia_samples.attacks,portmedia_core.flux,portmedia_core.onset -
