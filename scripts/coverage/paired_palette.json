@@ -327,6 +327,15 @@
       "residual": "This check concerns the path assertion. Recipe animation uses separate sampling tests."
     },
     {
+      "id": "tests/palette-recipes.test.js:23:1",
+      "title": "two-color recipes allocate stable roles and keep independent role curves",
+      "assertion": "assert.deepEqual(a.roles.glow,[8,9,10])",
+      "candidate": "tests/portcolor_palette_recipe.test.ink:test_duotone_named_slots_and_independent_lightness_curve",
+      "excerpt": "glow==Ok([8,9,10])",
+      "overlap": "With the same primary, accent and lightness override, the glow role begins at slot eight, after background and seven stone shades. The packed glow ramp agrees with the original.",
+      "residual": "Role indices are immutable ordered records in Ink."
+    },
+    {
       "id": "tests/palette-recipes.test.js:28:1",
       "title": "reference transfer preserves its profile, aligns the pivot, and survives a JSON round trip",
       "assertion": "assert.equal(a.inspect(.45).hex,0xd88b64)",
@@ -334,6 +343,42 @@
       "excerpt": "inspect(a,0.45f64).map(fn(v)=>v.hex)==Ok(0xd88b64)",
       "overlap": "The four-color reference aligns to the exact chosen anchor at 0.45. Shadows and highlights straddle the pivot and recompiling its snapshot reproduces all five samples.",
       "residual": "Snapshots use typed definitions. The test checks the full thirteen-swatch preview and a separate regression covers zero strength."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:34:1",
+      "title": "compiled paths and reference transfers can be assigned to roles and serialized",
+      "assertion": "assert.deepEqual(a.palette,b.palette)",
+      "candidate": "tests/portcolor_palette_recipe.test.ink:test_extracted_reference_to_compiled_role_and_snapshot",
+      "excerpt": "recipe.map(fn(v)=>v.palette)==copy.map(fn(v)=>v.palette)",
+      "overlap": "The original reference ramp is extracted from an indexed table, transferred and sampled into a nine-shade stone role. Recompiling the typed snapshot reproduces the palette, including its constant lamp.",
+      "residual": "Ink uses editable path and recipe definitions for serialization. JSON parsing is outside this assertion."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:69:1",
+      "title": "invalid recipes, curves, roles and animation layouts fail explicitly",
+      "assertion": "assert.throws(()=>p.recipe({anchors:{a:'#123456'},roles:{a:{anchor:'a',steps:32},b:{anchor:'a',steps:32}}}),/48/)",
+      "candidate": "tests/portcolor_palette_recipe.test.ink:test_role_and_slot_budget_includes_background",
+      "excerpt": "overflow==Err(\"Recipes allow up to 48 slots including background\")",
+      "overlap": "Two roles of 32 shades each exceed the 48-slot budget. A missing anchor is rejected as well. The Ink test also fills the exact 48-slot limit.",
+      "residual": "Channel shape and invalid animation layouts have separate Ink tests."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:75:1",
+      "title": "reference roles apply default transfer options and expose truthful channel diagnostics",
+      "assertion": "assert.equal(d.hex,0x9f85ca)",
+      "candidate": "tests/portcolor_palette_recipe.test.ink:test_default_reference_role_and_constant_inspection",
+      "excerpt": "stone.map(fn(v)=>v.hex)==Ok(0x9f85ca)",
+      "overlap": "The default transfer aligns the middle stone shade to the same anchor. The constant ink role has finite RGB and the saved recipe rebuilds the same packed palette.",
+      "residual": "The Ink test additionally checks the full ramp, role name and clamped constant inspection."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:87:1",
+      "title": "default recipes preserve the chosen anchors at the central shade",
+      "assertion": "assert.equal(cyan.ramps.primary[3],0x4caaa7)",
+      "candidate": "tests/portcolor_palette_recipe.test.ink:test_default_duotone_places_exact_anchors_at_center",
+      "excerpt": "primary.map(fn(v)=>v.at_or(3,0))==Ok(0x4caaa7)",
+      "overlap": "Both seven-color ramps preserve the chosen center swatches. All fifteen packed slots, including the background, match the pinned palette.",
+      "residual": "The typed test checks normalized triples alongside packed colors."
     },
     {
       "id": "tests/polar-colour.test.js:7:1",
