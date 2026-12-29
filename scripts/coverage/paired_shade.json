@@ -93,6 +93,24 @@
       "residual": "The exact input integers are supplied through the Ink document boundary. JavaScript typed-array identity is outside the test."
     },
     {
+      "id": "tests/pbr-materials.test.js:146:1",
+      "title": "shared materials relight five carriers and preserve named projections on the art grid",
+      "assertion": "assert.notDeepEqual(edited.texel,lit.texel)",
+      "candidate": "tests/shade_carriers.test.ink:test_five_carriers_relight_but_only_the_named_texel_responds_to_a_metalness_edit",
+      "excerpt": "edited.texel!=lit.texel",
+      "overlap": "The pinned texel changes from [255,244,135] to [207,157,127] when its metalness is edited from one to zero. The test also checks the untouched mesh, decal, disc and strand, both lights and the named projection.",
+      "residual": "The Ink test uses material samples at the original headless pixel positions. It supplies the edited texel attributes and omits geometry baking and final framebuffer composition."
+    },
+    {
+      "id": "tests/pbr-materials.test.js:194:1",
+      "title": "painted PBR bands follow posed receivers in headless and WebGL",
+      "assertion": "assert.deepEqual(band.background,bandOff.background)",
+      "candidate": "tests/shade_carriers.test.ink:test_painted_band_moves_with_the_plate_disc_and_strand_and_leaves_the_background_alone",
+      "excerpt": "band.background==bandOff.background",
+      "overlap": "The original background is unbound and remains [17,25,35] with and without paint. All five bound materials enter the dark band. The plate, disc and strand remain in that band after a 0.8-unit lift.",
+      "residual": "The CPU test uses the original sample coordinates and the moved plate rest point. It reconstructs both moved splat rest points in Ink. It omits camera rasterization and WebGL."
+    },
+    {
       "id": "tests/pbr-materials.test.js:228:1",
       "title": "PBR lighting ramps reuse strict surface ramp validation",
       "assertion": "assert.equal(pbr.prepare(definition,[],options).materials[0].diffuseRamp.interpolation,'step')",
