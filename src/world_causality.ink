@@ -247,7 +247,8 @@ pub fn query(by:String,value:String,tick:u32)->Query {
     return Query{by:by,value:value,system:"",entity:"",direction:"",atTick:tick,maxDepth:32,limit:256};
 }
 fn matchField(data:json.Json,key:String,value:String)->Bool {
-    return json.lookup(data,key).fold(fn(x)=>json.as_text(x).fold(fn(s)=>s==value,fn(e)=>false),fn(unit)=>false);
+    let item:Option<json.Json>=json.get(data,key).fold(fn(found)=>found,fn(issue)=>None);
+    return item.fold(fn(x)=>json.as_text(x).fold(fn(s)=>s==value,fn(e)=>false),fn(unit)=>false);
 }
 fn matches(n:Node,q:Query,context:Context)->Bool {
     if n.tick>q.atTick || (q.system!="" && n.system!=q.system) {return false;}

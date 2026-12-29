@@ -56,7 +56,7 @@ fn test_fragment_keeps_rotation_induced_velocity()->Bool {
     return bent.y==0.25f64 && d.unbendPoint(parent,bent)==point &&
         d.unbendNormal(parent,point,Some(r.identity().y))==Some(r.point(0.25f64,1f64,0f64)) &&
         split.position==r.point(1f64,2.25f64,3f64) && split.velocity==r.point(0.5f64,1f64,1f64) &&
-        split.bend==Some(d.Bend{axis:0,offsets:[r.scale(offset,0.5f64),r.zero(),r.scale(offset,-0.5f64)]}) &&
+        split.bend==Some(d.Bend{axis:0,offsets:[r.point(0f64,0.25f64,0f64),r.zero(),r.point(0f64,-0.25f64,0f64)]}) &&
         d.fragment(parent,child,1,r.identity().x)==child;
 }
 fn test_joint_reversal_and_backlash()->Bool {
@@ -74,14 +74,21 @@ fn test_joint_reversal_and_backlash()->Bool {
 // Fixed-start beam on the local Y axis rotated 90 degrees around Z.
 // The load falls past the tip. Clamp its lever arm before computing stress.
 fn test_rotated_cantilever_caps_creep_and_uses_the_fixed_end()->Bool {
-    let rotation=r.axes(r.identity().y,r.point(-1f64,0f64,0f64),r.identity().z);
+    // KIT.M.app and r.apply store rows. Local +Y points towards world -X.
+    let rotation=r.axes(r.point(0f64,-1f64,0f64),r.identity().x,r.identity().z);
     let frame=d.Body{..body(),half:r.point(0.5f64,2f64,0.5f64),rotation:rotation};
     let plastic=d.Plastic{threshold:1f64,creep:1f64,limit:0.25f64};
     let s=d.Structure{..spec(),axis:1,bearings:"fixed-start",plastic:Some(plastic)};
     let load=d.Load{point:r.point(-8f64,2f64,3f64),force:r.identity().y};
     let result=d.beam(d.beamInitial(s),frame,s,law(),[load],0.5f64);
     let bent=d.Body{..frame,bend:result.bend};
-    return result.hot==0 && result.next.cells.map(fn(cell)=>cell.stress.x)==[24f64,12f64,0f64] &&
+    // With the opposite rotation, the same load lies beyond the fixed
+    // end. The original clamps its lever arm to zero at all stations.
+    let opposite=d.Body{..frame,rotation:r.transpose(rotation)};
+    let unloaded=d.beam(d.beamInitial(s),opposite,s,law(),[load],0.5f64);
+    return unloaded.bend==None && d.physicalAt(opposite,1,1f64)==r.point(3f64,2f64,3f64) &&
+        unloaded.next.cells.map(fn(cell)=>cell.stress.x)==[0f64,0f64,0f64] &&
+        result.hot==0 && result.next.cells.map(fn(cell)=>cell.stress.x)==[24f64,12f64,0f64] &&
         result.next.cells.map(fn(cell)=>cell.curvature.x)==[0.25f64,0.25f64,0f64] &&
         d.physicalAt(bent,1,1f64)==r.point(-1f64,2.4375f64,3f64);
 }

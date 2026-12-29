@@ -171,6 +171,6 @@ pub fn beam(row:Beam,body:Body,s:Structure,material:Material,loads:List<Load>,dt
         yielded:foldl(stations,row.yielded,fn(v)=>fn(any)=>any || v.yielded)};
     let update=foldl(stations,false,fn(v)=>fn(any)=>any || v.changed ||
         (body.bend==None && core.magnitude(v.cell.curvature)>1e-8f64));
-    let bend=if update {Some(Bend{axis:s.axis,offsets:core.offsets(cells.map(fn(c)=>c.curvature),h,ends)})} else {body.bend};
+    let bend:Option<Bend>=if update {Some(Bend{axis:s.axis,offsets:core.offsets(cells.map(fn(c)=>c.curvature),h,ends)})} else {body.bend};
     return Response{next:next,bend:bend,hot:hot};
 }
