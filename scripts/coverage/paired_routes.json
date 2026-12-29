@@ -255,6 +255,15 @@
       "residual": "The Ink test also checks finite fragment counts and work. Other blocks and degenerate clip boundaries are outside this comparison."
     },
     {
+      "id": "tests/procedural-street-layouts.test.js:50:1",
+      "title": "medial paths stay inside a holed boundary and report clearance",
+      "assertion": "assert(medial.edges.length > 20)",
+      "candidate": "tests/geometry_routes_medial.test.ink:test_hole",
+      "excerpt": "length(graph.edges)>20",
+      "overlap": "The original holed block at spacing 0.4 and radius 0.2 passes the edge count, radius and 16 samples per route checks. Ink also reproduces 84 edges, 84 nodes, the first links and total lengths.",
+      "residual": "The shared check covers this two-ring shape. Larger triangulations and more holes may consume additional execution fuel."
+    },
+    {
       "id": "tests/procedural-terrain-routes.test.js:12:1",
       "title": "terrain routing preserves exact off-grid pins, clears a solid and an authored exclusion, and fits pieces",
       "assertion": "assert(result.gridPoints > result.route.points.length)",
