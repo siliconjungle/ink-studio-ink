@@ -246,7 +246,7 @@ KIT.procedural.mediaGraph.operations["audio.meterMix"].run partial portmedia_cor
 
 # Pad sequencing, alignment, spotting and timbre features.
 KIT.procedural.mediaGraph.sampleKit.route partial portmedia_rhythm.route -
-KIT.procedural.mediaGraph.padPattern.perform partial portmedia_rhythm.program -
+KIT.procedural.mediaGraph.padPattern.perform implemented media_graph_pattern.perform media_graph_pattern.test_pinned_pattern_rolls_replacement_overlay_and_decisions,media_graph_pattern.test_reject_steps_ramps_gate_and_window_overrun
 KIT.procedural.mediaGraph.padPattern.capture implemented media_graph_pad_edit.capture media_graph_pads.test_capture_routes_keep_exact_times_and_skipped_pulse_indices,media_graph_pads.test_reject_bad_route_pulse_controls_documents_and_budgets
 KIT.procedural.mediaGraph.padPattern.edit implemented media_graph_pad_edit.edit media_graph_pads.test_id_edits_merge_play_delete_nulls_and_preserve_original,media_graph_pads.test_reinserted_ties_and_atomic_edit_validation
 KIT.procedural.mediaGraph.extractGroove partial portmedia_rhythm.observe -
@@ -256,7 +256,7 @@ KIT.procedural.mediaGraph.timbreComposition.compare partial portmedia_core.match
 KIT.procedural.mediaGraph.timbreEvolution.analyze partial portmedia_evolution.markers,portmedia_evolution.model -
 KIT.procedural.mediaGraph.timbreEvolution.plan partial portmedia_evolution.layout,portmedia_evolution.automate -
 KIT.procedural.mediaGraph.operations["music.routeSampleKit"].run partial portmedia_rhythm.route -
-KIT.procedural.mediaGraph.operations["music.programPads"].run partial portmedia_rhythm.program -
+KIT.procedural.mediaGraph.operations["music.programPads"].run implemented media_graph_pattern.programPads media_graph_pattern.test_graph_seed_decisions_survive_an_unrelated_insert,media_graph_pattern.test_exact_cut_edges_and_reordered_trace,media_graph_pattern.test_cycle_fill_id_and_render_validation
 KIT.procedural.mediaGraph.operations["music.capturePadPerformance"].run implemented media_graph_pad_edit.capturePadPerformance media_graph_pads.test_capture_routes_keep_exact_times_and_skipped_pulse_indices,media_graph_pads.test_reject_bad_route_pulse_controls_documents_and_budgets
 KIT.procedural.mediaGraph.operations["music.editPadPerformance"].run implemented media_graph_pad_edit.editPadPerformance media_graph_pads.test_id_edits_merge_play_delete_nulls_and_preserve_original,media_graph_pads.test_reject_bad_route_pulse_controls_documents_and_budgets
 KIT.procedural.mediaGraph.operations["music.fitGroove"].run partial portmedia_rhythm.fit -

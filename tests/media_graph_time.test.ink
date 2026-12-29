@@ -37,3 +37,12 @@ fn test_subnormal_seconds_and_portable_precision()->Bool {
     let point=t.number(tiny);
     return t.seconds(point)==tiny && t.pack(point)==Err("Exact timecode exceeds its portable precision");
 }
+fn test_billionths_reduce_only_when_exactly_roundtrippable()->Bool {
+    let missed=pair("12500000000000003","100000000000000000");
+    let high=pair("9999999999999999","10000000000");
+    let low=pair("10000000000000003","10000000000000000000000000");
+    return t.pack(t.number(1e-9f64))==Ok(numbers(1f64,1e9f64)) && t.pack(t.number(0.125f64))==Ok(numbers(1f64,8f64)) &&
+        t.pack(t.number(-0.006f64))==Ok(numbers(-3f64,500f64)) && t.pack(t.number(999999.999999999f64))==Ok(numbers(999999999999999f64,1e9f64)) &&
+        t.pack(t.number(0.12500000000000003f64))==Ok(missed) && t.pack(t.number(999999.9999999999f64))==Ok(high) &&
+        t.pack(t.number(1.0000000000000003e-9f64))==Ok(low);
+}

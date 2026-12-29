@@ -42,8 +42,29 @@ fn part(token:String,separator:u32)->f64 {
     }
     return f64_from_u32(point)*choose(sign==45,-1f64,1f64);
 }
+fn billionths(scaled:f64,negative:Bool)->tc.Ratio {
+    var n:f64=scaled;
+    var q:f64=1e9f64;
+    // The scale is 2^9 * 5^9. The numerator is a safe integer below 10^15.
+    while floor(n/2f64)==n/2f64 && floor(q/2f64)==q/2f64 limit 9 {
+        n=n/2f64;
+        q=q/2f64;
+    }
+    while floor(n/5f64)==n/5f64 && floor(q/5f64)==q/5f64 limit 9 {
+        n=n/5f64;
+        q=q/5f64;
+    }
+    return tc.Ratio{n:time.digits(choose(negative,-n,n)),d:time.digits(q)};
+}
 pub fn number(x:f64)->tc.Ratio {
     if !is_finite(x) || tc.safe_index(x) {return time.read(x);}
+    // Below a million seconds, distinct billionths are farther apart than
+    // one binary64 rounding interval. If this decimal grid round-trips,
+    // reduction gives the same rational as the shortest printed decimal.
+    if math.abs(x)<1e6f64 {
+        let scaled=floor(math.abs(x)*1e9f64+0.5f64);
+        if scaled/1e9f64==math.abs(x) {return billionths(scaled,x<0f64);}
+    }
     let token=d.token(x);
     let n=string_byte_len(token);
     let separator=string_find(token,"e",0).fold(fn(i)=>i,fn(u)=>n);

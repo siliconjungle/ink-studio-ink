@@ -199,6 +199,15 @@
       "excerpt": "hits==[\"pulse-0\",\"pulse-3\"]",
       "overlap": "Both route only hat pulses in the same five-event recording and verify that the two captured IDs preserve the original indices after skipping an unknown route, a false pulse and a state change.",
       "residual": "The paired term covers ID selection. Other Ink comparisons verify the exact 1/3 timestamp, merged gate, pan and send settings, and later ID-based edits."
+    },
+    {
+      "id": "tests/pad-pattern.test.js:13:1",
+      "title": "pad programs keep beat-exact rolls, named replace/add fills, and stable condition decisions",
+      "assertion": "assert.deepEqual(rolls(1),[0,1])",
+      "candidate": "tests/media_graph_pattern.test.ink:test_pinned_pattern_rolls_replacement_overlay_and_decisions",
+      "excerpt": "cut==[0,1]",
+      "overlap": "Both run the same 16-cycle program with seed 22 and a four-step roll. The replace fill on cycle 1 suppresses subdivisions 2 and 3 but retains 0 and 1.",
+      "residual": "Ink separately checks all 93 resulting event IDs against the report, exact gate fractions, the additive fill, and stable choices after insertion. The paired term checks only the cut roll."
     }
   ]
 }
