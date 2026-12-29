@@ -174,6 +174,69 @@
       "residual": "PNG creation and decoding are not part of this typed raster test."
     },
     {
+      "id": "tests/palette-dither-fit.test.js:22:1",
+      "title": "fits every authorized pair, including pairs that omit the closest solid swatch",
+      "assertion": "assert.deepEqual(report.fit.colors, ['#172940', '#486182'])",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_best_pair_omits_nearest_solid_and_ignores_rule_order",
+      "excerpt": "a.map(fn(v)=>v.report.fit.colors)==Ok([\"#172940\",\"#486182\"])",
+      "overlap": "The 48 by 24 fixture selects the same two colors, half coverage and linear-light average. Reversing the rules and endpoints leaves the report and indexed tile unchanged.",
+      "residual": "Ink directly counts second pixels and checks the total, with optional slot values for indexed projection."
+    },
+    {
+      "id": "tests/palette-dither-fit.test.js:38:1",
+      "title": "finds only coverages that the actual native crop can draw, with ties favoring a solid",
+      "assertion": "assert.equal(partial.report.fit.secondPixels, 3)",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_native_crop_attainability_and_solid_fallback",
+      "excerpt": "crop.map(fn(v)=>v.report.fit.secondPixels)==Ok(3)",
+      "overlap": "A three by three Bayer crop realizes exactly three white pixels for the gray target. The single-pixel case falls back to the solid and the checker case covers five pixels.",
+      "residual": "The Ink test checks the entire checker tile and the count and fraction for Bayer."
+    },
+    {
+      "id": "tests/palette-dither-fit.test.js:60:1",
+      "title": "scene roles and lightness gates limit mixes while reserved matches remain exact",
+      "assertion": "assert.deepEqual(solve('#bcbcbc').fit.colors, ['#000000', '#ffffff'])",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_scene_roles_lightness_and_reserved_exact_match",
+      "excerpt": "open.map(fn(v)=>v.report.fit.colors)==Ok([\"#000000\",\"#ffffff\"])",
+      "overlap": "The same gray role endpoints pass the authored lightness gate. The reserved red stays exact and disabled or absent pairs cannot mix.",
+      "residual": "Typed role assignments supply the scene and malformed requests return Ink errors."
+    },
+    {
+      "id": "tests/palette-dither-fit.test.js:75:1",
+      "title": "seeded blue noise is reproducible with coverage measured from the exported tile",
+      "assertion": "assert.equal(a.indexed().slots.filter(slot => slot === 1).length, a.report.fit.secondPixels)",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_seeded_blue_noise_matches_the_native_crop",
+      "excerpt": "pixels==a.map(fn(v)=>v.report.fit.secondPixels)",
+      "overlap": "Seed three and the ten by eight crop produce the original 80 binary slots and count. The number of second slots equals the report.",
+      "residual": "The test compares against the pinned tile directly. A separate scratch comparison checks all 1024 ranks for multiple seeds."
+    },
+    {
+      "id": "tests/palette-dither-fit.test.js:117:1",
+      "title": "review compares every attainable pair with the same solid and separates gain from texture",
+      "assertion": "assert.equal(result.report.solid.color,'#909090')",
+      "candidate": "tests/portcolor_palette_dither_review.test.ink:test_error_gain_texture_and_independent_flags",
+      "excerpt": "result.map(fn(v)=>v.report.solid.color)==Ok(\"#909090\")",
+      "overlap": "The same six-color fixture compares three pairs against the same solid. Coverage, error gains, adjacency counts, texture flags and tightened limits agree.",
+      "residual": "Ink compares edge totals with the original counted transitions and checks indexed slots in separate tests."
+    },
+    {
+      "id": "tests/palette-dither-fit.test.js:142:1",
+      "title": "a requested share snaps to the crop and the review reports why pairs are unavailable",
+      "assertion": "assert.deepEqual(result.indexed(pair.index).slots,[1,0,1,0,1,0,1,0,1])",
+      "candidate": "tests/portcolor_palette_dither_review.test.ink:test_share_snaps_to_crop_and_unavailable_rows_have_no_tiles",
+      "excerpt": "slots==Ok([1,0,1,0,1,0,1,0,1])",
+      "overlap": "A requested half share snaps to five ninths with the exact checker slots. The review also explains excluded, single-pixel, disabled and protected cases.",
+      "residual": "Unavailable previews use the typed error path. Invalid share settings are tested independently."
+    },
+    {
+      "id": "tests/palette-dither-scale.test.js:24:1",
+      "title": "fade reduces the number of visible dots even at an exact swatch midpoint",
+      "assertion": "assert.deepEqual(fit.indexed().slots, [1,1,0,0, 1,1,0,0, 0,0,1,1, 0,0,1,1])",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_checker_scale_projection_and_transparent_preview",
+      "excerpt": "image.map(fn(v)=>slots(v))==Ok([1,1,0,0,1,1,0,0,0,0,1,1,0,0,1,1])",
+      "overlap": "The checker grid at scale two yields the same four by four fitted slots, which Ink also projects as an indexed asset.",
+      "residual": "This overlap covers the fit assertion. Interactive camera fade in PixelLook is a separate renderer operation."
+    },
+    {
       "id": "tests/palette-lighting.test.js:12:1",
       "title": "suggestions choose ordered source swatches and keep the base anchor fixed",
       "assertion": "assert.deepEqual(draft.palette,source.palette)",
@@ -253,6 +316,15 @@
       "excerpt": "sample(field,0f64,0f64)==Ok(None)",
       "overlap": "A corner has no color. A 17 by 9 raster has the same central disk as the 9 by 9 raster, with opaque black at the center and transparent padding.",
       "residual": "Ink models an absent sample as None and has no mutable output argument."
+    },
+    {
+      "id": "tests/protected-swatches.test.js:50:1",
+      "title": "fitting and graded palette resolve keep the exact swatch lock",
+      "assertion": "assert.deepEqual(fit('#838383').fit.colors, [dark, accent])",
+      "candidate": "tests/portcolor_palette_dither.test.ink:test_reservation_matching_and_mixing_are_independent",
+      "excerpt": "fitted.map(fn(v)=>v.report.fit.colors)==Ok([\"#202020\",\"#b0b0b0\"])",
+      "overlap": "The dither-only reservation can mix with the dark endpoint and keeps its exact swatch lock. The match-only reservation can win as a solid.",
+      "residual": "This covers offline fitting. The live graded resolve assertions exercise PixelLook independently."
     },
     {
       "id": "tests/ramp-review.test.js:15:1",
