@@ -39,6 +39,33 @@
       "residual": "The matrix and rejection of shear and stretch are separate checks. Vertical-only pins have their own test."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:191:1",
+      "title": "shared convex footprints reserve a disk margin around unordered and acute samples",
+      "assertion": "assert.deepEqual(routes.convexFootprint(samples), [[-1, -1], [3, 0], [-1, 1]])",
+      "candidate": "tests/geometry_routes_hull.test.ink:test_acute_hull",
+      "excerpt": "bare==[p.uv(-1f64,-1f64),p.uv(3f64,0f64),p.uv(-1f64,1f64)]",
+      "overlap": "The repeated, unordered acute samples form exactly the original three vertices. All 64 margin directions at each sample lie inside the expanded hull.",
+      "residual": "The separate visibility path around the pair of obstacles is outside this hull test."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:458:1",
+      "title": "bounded footprint simplification keeps the entire rounded clearance hull inside",
+      "assertion": "assert.equal(coarse.length,16)",
+      "candidate": "tests/geometry_routes_hull.test.ink:test_support_planes",
+      "excerpt": "length(coarse)==16",
+      "overlap": "A 128-point ellipse expanded by 0.18 gives a 16-sided conservative hull. Each of the 136 dense vertices satisfies every support edge at the original tolerance.",
+      "residual": "The implicit JavaScript array shape is represented as a list of planar UV values."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:625:1",
+      "title": "an elevation frame retains moving guide sections and reserves the prism at every height",
+      "assertion": "assert(Math.abs((b[1]-a[1])/Math.hypot(b[0]-a[0],b[2]-a[2])-limit)<1e-8)",
+      "candidate": "tests/geometry_routes_hull.test.ink:test_elevation_frame",
+      "excerpt": "m.abs(grade-1.2f64)<1e-8f64",
+      "overlap": "The adjusted grade produces the same world grade. Each corner of the prism stays inside the projected footprint at five elevations, and projecting then lifting preserves the point.",
+      "residual": "Nonfinite drift is exercised by the separate Ink frame limits test."
+    },
+    {
       "id": "tests/procedural-routes-styles.test.js:7:1",
       "title": "polyline routes measure 3D length and return usable frames and closest points",
       "assertion": "near(route.length, 7)",
