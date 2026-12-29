@@ -255,6 +255,24 @@
       "residual": "This fixture contains a single prism. test_merge separately checks overlapping equal-height solids."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:538:1",
+      "title": "guide detours replace only blocked station intervals and keep their clearance corridor",
+      "assertion": "assert.equal(result.splices.length,2)",
+      "candidate": "tests/geometry_routes_detours.test.ink:test_two_repairs",
+      "excerpt": "length(result.splices)==2",
+      "overlap": "Two repairs on the same reserved corridor retain the exact untouched prefixes, middle corner and endpoints. The 41 samples per splice segment clear both walls and the reserved area.",
+      "residual": "Work exhaustion, excessive deviation, pins and unchanged guides are separate cases."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:576:1",
+      "title": "guide detours cannot jump across the gap between two legs of a bent corridor",
+      "assertion": "assert(result.points.length>4)",
+      "candidate": "tests/geometry_routes_detours.test.ink:test_bent_corridor",
+      "excerpt": "length(result.points)>4",
+      "overlap": "The bent contour needs seven vertices. All 101 samples per segment lie within the original 0.35 clearance radius of the guide.",
+      "residual": "The additional reserved-only and zero-lead checks extend the single-obstruction fixture."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:589:1",
       "title": "a profile section fits endpoint heights to an oblique affine chart and grade bound",
       "assertion": "assert(near[1]>near[0]+1.4)",
