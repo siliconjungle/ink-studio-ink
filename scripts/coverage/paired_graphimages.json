@@ -28,6 +28,78 @@
       "excerpt": "changed.raster.data.at_or(0,0f64)==7.25f64",
       "overlap": "Both plan a heightImage from a scalar art-px descriptor and run the 3 by 2 uniform node with -2.75 and 7.25, preserving the first output.",
       "residual": "The Ink port accepts the bound scalar as a one-element tuple. This check omits project serialization and export artifacts."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:23:1",
+      "title": "height derivatives respect physical pitch, top-left coordinates and wrapped neighbors",
+      "assertion": "assert.deepEqual(samples(heightToNormal(height([9]), { strength: 0, precision: 'unorm8' })), [128, 128, 255])",
+      "candidate": "tests/graph_images_height.test.ink:test_original_height_derivatives_share_physical_pitch",
+      "excerpt": "flat.raster.data==[128f64,128f64,255f64]",
+      "overlap": "Both check the exact neutral 8-bit normal for zero strength on height 9. The Ink check also compares all three center derivatives of the original millimeter ramp.",
+      "residual": "Wrapped edges and negative strength are covered by a separate test."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:42:1",
+      "title": "normal import treats encoded RGB as data and orientation conversion flips the green codes only",
+      "assertion": "assert.deepEqual(samples(gl), [25, 90, 212, 47, 152, 3, 1, 238])",
+      "candidate": "tests/graph_images_normals.test.ink:test_original_normal_import_flip_only_green",
+      "excerpt": "gl.raster.data==[25f64,90f64,212f64,47f64,152f64,3f64,1f64,238f64]",
+      "overlap": "The original two RGBA texels are imported as DirectX normals and converted to OpenGL. Both check every resulting code, including the unchanged alpha values.",
+      "residual": "This pair checks normal conversion directly. It excludes the channel splitter."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:60:1",
+      "title": "normalize, inversion and right-handed rotation preserve the intended vector and coverage",
+      "assertion": "assert.throws(() => normalRotate(value, { axis: [0, 0, 0] }), /nonzero/)",
+      "candidate": "tests/graph_images_normals.test.ink:test_normal_rejects_degenerate_axes_and_invalid_precision",
+      "excerpt": "n.normalRotate(image,r.zero(),0f64,None)==Err(\"Normal rotation needs a nonzero XYZ axis and finite degrees\")",
+      "overlap": "The original pair of four-lane normals rejects a zero rotation axis with the same nonzero-axis diagnostic.",
+      "residual": "The positive rotation and fallback normalization comparisons run separately."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:71:1",
+      "title": "RNM preserves a flat detail, uses the base tangent, and gates coverage only on contribution",
+      "assertion": "assert.throws(() => normalCombine(world, world), /method/)",
+      "candidate": "tests/graph_images_height.test.ink:test_normal_combine_detail_coverage_and_world_constraints",
+      "excerpt": "n.normalCombine(world,world,n.combine(),None)==Err(\"Normal combine needs aligned maps in the same space, a valid method and amount in [0, 1]\")",
+      "overlap": "Both reject the default reorientation method for the same world-space vector and accept linear interpolation.",
+      "residual": "Flat-detail, opposite-pole and mask comparisons use a separate Ink test."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:86:1",
+      "title": "world and tangent conversion use the orthonormal frame in each direction",
+      "assertion": "assert.equal(world.descriptor.normalSpace, 'world')",
+      "candidate": "tests/graph_images_height.test.ink:test_original_uniform_frame_orthogonal_round_trip",
+      "excerpt": "world.descriptor.normalSpace==Some(\"world\")",
+      "overlap": "The same tangent normal, nonorthogonal axes and negative handedness produce a world-space tag, clear the orientation, and round-trip to DirectX.",
+      "residual": "The rejection of degenerate frames is checked separately."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:101:1",
+      "title": "per-texel surface frames honor UV handedness and survive a round trip",
+      "assertion": "assert.throws(() => normalSpace(local, {}, surfaces, tangents, mask([0])), /aligned scalar/)",
+      "candidate": "tests/graph_images_height.test.ink:test_original_per_texel_handedness_and_missing_maps",
+      "excerpt": "n.normalSpace(local,n.frame(),wrong)==Err(\"Handedness needs an aligned scalar sign image\")",
+      "overlap": "Both reject a one-texel handedness mask for the original two-texel frame. The valid signed map also round-trips.",
+      "residual": "This checks typed inputs directly without graph project compilation."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:113:1",
+      "title": "controlled height blending returns the same soft selector that moves the relief",
+      "assertion": "assert.equal(mixed.weight.descriptor.intent, 'mask')",
+      "candidate": "tests/graph_images_height.test.ink:test_original_height_blend_emits_matching_mask",
+      "excerpt": "mixed.weight.descriptor.intent==\"mask\"",
+      "overlap": "The same height ramp against a flat base with softness 2 emits a mask, five reference weights and the corresponding signed heights.",
+      "residual": "The mismatched-unit rejection is checked separately."
+    },
+    {
+      "id": "tests/material-height-normal-filters.test.js:126:1",
+      "title": "editable graphs keep typed normal outputs and export tagged OpenGL and DirectX PNGs",
+      "assertion": "assert.equal(result.outputs.dx.descriptor.normalOrientation, 'directx')",
+      "candidate": "tests/graph_images_normals.test.ink:test_original_normal_output_precision_and_tags",
+      "excerpt": "dx.descriptor.normalOrientation==Some(\"directx\")",
+      "overlap": "Both execute the DirectX orientation node for the same tangent normal and check the tag. Ink also checks the complementary green codes and unchanged blue at 16 bits.",
+      "residual": "Ink compares the native reencoded samples before PNG export and does not reopen the editable graph."
     }
   ]
 }

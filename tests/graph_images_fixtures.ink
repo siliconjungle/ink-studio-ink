@@ -27,3 +27,11 @@ fn p3()->g.Image {
     let r=g.Raster{..g.raster(1,1,4,[16384f64,8192f64,0f64,32768f64]),storage:"unorm16"};
     return image(g.declare(r,g.Settings{..g.settings("color"),colorSpace:Some("display-p3"),alpha:Some("premultiplied")}));
 }
+fn value(result:Result<g.Value,String>)->g.Image {return result.fold(fn(v)=>v.value,fn(e)=>empty());}
+fn height(data:List<f64>,units:String)->g.Image {
+    return image(g.declare(g.raster(length(data),1,1,data),g.Settings{..g.settings("height"),units:Some(units)}));
+}
+fn normals(data:List<f64>,channels:u32,settings:g.Settings)->g.Image {
+    return image(g.declare(g.raster(quot_or(length(data),channels,0),1,channels,data),settings));
+}
+fn normal(data:List<f64>)->g.Image {return normals(data,3,g.settings("normal"));}

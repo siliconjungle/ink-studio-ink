@@ -311,3 +311,26 @@ pub fn resize(source:Image,width:u32,height:u32)->Result<Image,String> {
     let pivot:Option<Pair>=r.pivot.fold(fn(p)=>Some(pivotAt(p,width,height,r.width,r.height)),fn(u)=>None);
     return declare(Raster{..r,width:width,height:height,data:data,pivot:pivot,storage:d.precision},exact(d));
 }
+
+// A missing pivot or physical pitch is a wildcard only for operations
+// allowing differently annotated inputs. Channel packing requires equality.
+fn alignedPair(a:Option<Pair>,b:Option<Pair>,allowMissing:Bool)->Bool {
+    return a==b || (allowMissing && (a==None || b==None));
+}
+fn aligned(a:Image,b:Image,allowMissing:Bool)->Bool {
+    return a.raster.width==b.raster.width && a.raster.height==b.raster.height &&
+        alignedPair(a.raster.pivot,b.raster.pivot,allowMissing) &&
+        alignedPair(a.descriptor.pixelPitchMm,b.descriptor.pixelPitchMm,allowMissing);
+}
+fn unit(x:f64)->Bool {return is_finite(x) && x>=0f64 && x<=1f64;}
+record Border {u:Option<String>,v:Option<String>,}
+pub fn inherit()->Border {return Border{u:None,v:None};}
+pub fn border(mode:String)->Border {return Border{u:Some(mode),v:Some(mode)};}
+fn borders(b:Border,fallback:Tiling)->Result<Tiling,String> {
+    let t=edges(get(b.u,fallback.u),get(b.v,fallback.v));
+    if !edge(t.u) || !edge(t.v) {return Err("Unknown image border policy");}
+    return Ok(t);
+}
+fn retag(r:Raster,d:Descriptor,p:Option<String>)->Result<Descriptor,String> {
+    return descriptor(r,Settings{..exact(d),precision:Some(get(p,d.precision)),domain:None});
+}
