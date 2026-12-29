@@ -32,6 +32,15 @@ pub fn field(row:j.Json,key:String,fallback:j.Json)->j.Json {
 pub fn read(row:j.Json,key:String,fallback:f64)->f64 {
     return j.lookup(d.fields(row),key).fold(fn(v)=>d.number(v),fn(u)=>fallback);
 }
+// Nullish defaults are opt-in. An explicitly null edit can clear a setting.
+pub fn coalesce(row:j.Json,key:String,fallback:j.Json)->j.Json {
+    let item=d.get(row,key);
+    return if item==j.null() {fallback} else {item};
+}
+pub fn orNumber(row:j.Json,key:String,fallback:f64)->f64 {
+    let item=d.get(row,key);
+    return if item==j.null() {fallback} else {d.number(item)};
+}
 pub fn value(row:j.Json,key:String)->f64 {return d.number(d.get(row,key));}
 pub fn key(row:j.Json)->String {return d.text(row,"id");}
 pub fn inSet(s:String,names:List<String>)->Bool {return foldl(names,false,fn(x)=>fn(hit)=>hit || s==x);}
