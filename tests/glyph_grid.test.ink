@@ -26,14 +26,11 @@ fn blink()->Result<List<List<u32>>,String> {
     let value=g.get(last,2,1,0)?;
     return Ok([lit(a.cells),lit(b.cells),[value],lit(last.cells)]);
 }
-fn right(grid:g.Grid)->Result<g.Grid,String> {
-    return g.stepWith(grid,1,fn(c)=>c.neighbors.at_or(0,0));
-}
 fn copyRight(boundary:String)->Result<List<u32>,String> {
     let q=g.Options{..g.options(3,1),boundary:boundary,initial:g.Initial.Cells([1,0,1]),
         neighborhood:g.Neighborhood.Offsets([[1f64,0f64]])};
     let start=g.create(q)?;
-    let after=right(start)?;
+    let after=g.stepWith(start,1,fn(c)=>c.neighbors.at_or(0,0))?;
     return Ok(after.cells);
 }
 fn test_synchronous_neighborhood_edges_and_pins()->Bool {
@@ -71,13 +68,10 @@ fn splitReplay(q:g.Grid,after:g.Grid,again:g.Grid)->Result<Bool,String> {
         after.revision==1f64 && again.revision==3f64 && split.revision==2f64 && reset.revision==4f64 &&
         g.snapshot(after)==g.snapshot(again) && g.snapshot(after)==g.snapshot(split) && g.snapshot(reset)==original);
 }
-fn invalidBatch(q:g.Grid)->Result<g.Grid,String> {
-    return g.stepWith(q,2,fn(c)=>choose(c.tick==1f64,4,5));
-}
 fn test_seeded_branch_and_atomic_rejection()->Bool {
     let original=g.Options{..g.options(5,4),states:Some(5),seed:14f64};
     let seed=g.createWith(original,fn(p)=>n.uint32(floor(p.random.value*5f64)));
-    let failed=seed.fold(fn(q)=>invalidBatch(q),fn(e)=>Err(e));
+    let failed=seed.fold(fn(q)=>g.stepWith(q,2,fn(c)=>choose(c.tick==1f64,4,5)),fn(e)=>Err(e));
     return failed.fold(fn(v)=>false,fn(e)=>e=="Glyph grid: a rule must return a valid cell state") &&
         seed.fold(fn(q)=>yes(branching(q)),fn(e)=>false);
 }
@@ -120,3 +114,13 @@ fn noisy()->Result<Bool,String> {
         c.revision==batch.revision+2f64 && g.snapshot(c).blocked==Some([0,1,0,0,0,0,0,0,0,0,0,0]));
 }
 fn test_temperature_and_partial_sweeps_exclude_obstacles()->Bool {return yes(noisy());}
+
+fn composed()->Result<Bool,String> {
+    let q=g.Options{..g.options(3,1),initial:g.Initial.Cells([1,0,1]),
+        boundary:"wrap",neighborhood:g.Neighborhood.Offsets([[1f64,0f64]])};
+    let grid=g.create(q)?;
+    let first=g.stepWith(grid,1,fn(c)=>c.neighbors.at_or(0,0))?;
+    let last=g.stepWith(first,1,fn(c)=>if c.x==0 {1} else {c.neighbors.at_or(0,0)})?;
+    return Ok(first.cells==[0,1,1] && last.cells==[1,1,0] && last.tick==2f64 && last.revision==2f64);
+}
+fn test_two_inline_rules_in_one_function()->Bool {return yes(composed());}

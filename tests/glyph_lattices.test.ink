@@ -64,11 +64,7 @@ fn temporary()->Result<Bool,String> {
 fn test_cyclic_brain_charge_and_temporary_rule()->Bool {return ok(brain()) && ok(chargeCycle()) && ok(temporary());}
 fn spread(q:g.Options)->Result<g.Grid,String> {
     let a=g.createWith(q,fn(p)=>choose(p.x==2 && p.y==2 && (q.depth==1 || p.z==2),1,0))?;
-    return spreadOnce(a);
-}
-fn anyNeighbors(c:g.Context)->u32 {return choose(population(c.neighbors)>0,1,0);}
-fn spreadOnce(a:g.Grid)->Result<g.Grid,String> {
-    return g.stepWith(a,1,fn(c)=>anyNeighbors(c));
+    return g.stepWith(a,1,fn(c)=>choose(population(c.neighbors)>0,1,0));
 }
 fn adjacent(hex:g.Grid,p:Vec2<u32>,center:r.Point)->Result<Bool,String> {
     let q=g.position(hex,p.x,p.y,0)?;

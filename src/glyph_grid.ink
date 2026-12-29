@@ -390,7 +390,8 @@ pub fn back(g:Grid,count:u32)->Result<Grid,String> {return backRule(g,count,g.la
 
 // Build the previous generation once. An empty neighbor row marks a
 // locked or blocked cell. All active neighborhoods have positive arity.
-fn contexts(g:Grid,cells:List<u32>,tick:f64)->List<Context> {
+fn contexts(g:Grid,cells:List<u32>,generation:u32)->List<Context> {
+    let tick=g.tick+f64_from_u32(generation)+1f64;
     let l=g.layout;
     let scope=n.uint32(atTick("glyph-grid/rule/",l.seed,tick));
     let degree=length(l.offsets);
@@ -418,29 +419,35 @@ fn contexts(g:Grid,cells:List<u32>,tick:f64)->List<Context> {
     return out.freeze();
 }
 record Batch {valid:Bool,values:Buffer<u32>,}
-fn append(out:Batch,value:u32,states:u32)->Batch {
+fn appendState(out:Batch,value:u32,states:u32)->Batch {
     return Batch{valid:value<states,values:out.values.push(value)};
 }
 fn validated(out:Batch)->List<u32> {
     return if out.valid {out.values.freeze()} else {[]};
 }
-fn nextCells(ready:Grid,cells:List<u32>,i:u32,update:fn(Context)->u32)->List<u32> {
-    let input=contexts(ready,cells,ready.tick+f64_from_u32(i)+1f64);
-    let start=Batch{valid:true,values:Buffer.empty()};
-    return validated(fold_until(input,start,fn(c)=>fn(out)=>!out.valid,
-        fn(c)=>fn(out)=>if out.valid {
-            append(out,if length(c.neighbors)>0 {update(c)} else {c.state},ready.layout.states)
-        } else {out}));
+// Validate once before planning any work. Keep the callback in a single
+// higher-order function so two stepWith calls compose on the pinned compiler.
+record Schedule {ready:Grid,end:f64,}
+fn schedule(g:Grid,count:u32)->Result<Schedule,String> {
+    let end=endTick(g,count,size(g.layout)*(length(g.layout.offsets)+1),false)?;
+    return Ok(Schedule{ready:connected(g),end:end});
+}
+fn finishSteps(plan:Schedule,cells:List<u32>)->Result<Grid,String> {
+    if length(cells)==0 {return Err("Glyph grid: a rule must return a valid cell state");}
+    return Ok(complete(plan.ready,cells,plan.end));
 }
 pub fn stepWith(g:Grid,count:u32,update:fn(Context)->u32)->Result<Grid,String> {
-    let end=endTick(g,count,size(g.layout)*(length(g.layout.offsets)+1),false)?;
-    let ready=connected(g);
-    // A valid generation is always nonempty. Stop at the first invalid
-    // state and leave the caller's original grid untouched.
+    let plan=schedule(g,count)?;
+    // A valid generation always has cells. The first invalid state
+    // terminates this generation and prevents subsequent rule calls.
     let cells=repeat_until(count,g.cells,fn(values)=>length(values)==0,
-        fn(i)=>fn(values)=>nextCells(ready,values,i,update));
-    if length(cells)==0 {return Err("Glyph grid: a rule must return a valid cell state");}
-    return Ok(complete(ready,cells,end));
+        fn(i)=>fn(values)=>validated(fold_until(
+            contexts(plan.ready,values,i),Batch{valid:true,values:Buffer.empty()},
+            fn(c)=>fn(out)=>!out.valid,
+            fn(c)=>fn(out)=>if out.valid {
+                appendState(out,if length(c.neighbors)>0 {update(c)} else {c.state},g.layout.states)
+            } else {out})));
+    return finishSteps(plan,cells);
 }
 pub fn recall(g:Grid,count:u32,fraction:f64,temperature:f64)->Result<Grid,String> {
     if length(g.patterns)==0 || !(fraction>0f64 && fraction<=1f64 && temperature>=0f64 && temperature<=1f64) {

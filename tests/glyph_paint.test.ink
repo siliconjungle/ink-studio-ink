@@ -99,9 +99,6 @@ fn test_world_splats_background_limits_and_callback()->Bool {
 }
 
 // One slice of the original voxel grid in tests/cellular-lattices.test.js.
-fn oddLayers(grid:g.Grid)->Result<g.Grid,String> {
-    return g.stepWith(grid,1,fn(c)=>rem_or(c.z,2,0));
-}
 fn sliceFixture(grid:g.Grid)->Result<g.Frame,String> {
     let saved=g.snapshot(grid);
     let slice=g.slice(grid,3)?;
@@ -118,7 +115,7 @@ fn sliceFixture(grid:g.Grid)->Result<g.Frame,String> {
 fn sliceFrame()->Result<g.Frame,String> {
     let q=g.create(g.Options{..g.options(3,4),depth:5})?;
     let locked=g.edit(q,[g.Edit{..g.change(1,2),z:Some(3),state:Some(0),locked:Some(true)}])?;
-    let grid=oddLayers(locked)?;
+    let grid=g.stepWith(locked,1,fn(c)=>rem_or(c.z,2,0))?;
     return sliceFixture(grid);
 }
 fn test_original_voxel_slice_pixel_height()->Bool {

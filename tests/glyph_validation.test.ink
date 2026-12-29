@@ -50,9 +50,6 @@ fn test_wrong_rules_and_malformed_permutations()->Bool {
         rejects(g.create(g.line(4,256))) &&
         rejects(g.create(g.Options{..row,neighborhood:g.Neighborhood.Offsets([[1f64,0f64],[-1f64,0f64]])}));
 }
-fn proveLock(grid:g.Grid)->Result<g.Grid,String> {
-    return g.stepWith(grid,1,fn(c)=>if c.x==1 {9} else {0});
-}
 fn invalidEdits(q:g.Grid,p:g.Edit)->Result<Bool,String> {
     let unchanged=g.edit(q,[])?;
     let noEdit=g.edit(q,[g.Edit{..p,state:Some(2)},g.Edit{..p,state:Some(3)}]);
@@ -70,7 +67,7 @@ fn masks(q:g.Grid)->Result<Bool,String> {
     let first=g.edit(q,[g.Edit{..p,blocked:Some(true),state:Some(2)},g.Edit{..p,state:Some(2),locked:Some(true)}])?;
     let saved=g.snapshot(first);
     let second=g.edit(first,[g.Edit{..p,blocked:Some(false),state:Some(2)}])?;
-    let fixed=proveLock(second)?;
+    let fixed=g.stepWith(second,1,fn(c)=>if c.x==1 {9} else {0})?;
     let restored=g.restore(second,saved)?;
     let freed=g.reset(first);
     return Ok(accepted(invalidEdits(q,p)) && invalidSnapshots(q,saved) &&
