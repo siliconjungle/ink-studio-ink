@@ -1,0 +1,348 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/curve-analysis.test.js:5:1",
+      "title": "cached closest queries match exhaustive segment projection, including crossings and endpoints",
+      "assertion": "assert.equal(crossing.segment,0)",
+      "candidate": "tests/geometry_path.test.ink:test_crossing_projection",
+      "excerpt": "hit==0",
+      "overlap": "The same crossing at the origin selects segment zero when two projections are equally close.",
+      "residual": "The exhaustive forty-query sweep and the two endpoint projections are separate checks."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:11:1",
+      "title": "parametric curvature agrees with circles, helices, scaled curves and Euler curvature",
+      "assertion": "near(k.value,.5,2e-6)",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_circle_curvature",
+      "excerpt": "m.abs(curvature-0.5f64)<=2e-6f64",
+      "overlap": "A radius-two circle has curvature one half at station zero. Ink repeats the original bound at fractions 0.2, 0.6 and 0.999.",
+      "residual": "The helix, scaled Euler spiral and straight segment have separate curvature formulas."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:18:1",
+      "title": "discrete curvature estimates fit circles and identify undefined reversal cusps",
+      "assertion": "assert.equal(reversal.curvature(1).defined,false)",
+      "candidate": "tests/geometry_path.test.ink:test_reversal_cusp",
+      "excerpt": "defined==false",
+      "overlap": "Both queries use the unit out-and-back polyline at distance one. Curvature at the reversal is undefined.",
+      "residual": "Ink represents missing curvature with None. The sampled circle and adaptive cusp are separate cases."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:23:1",
+      "title": "adaptive sampling meets measured deviation on a circle and spends samples near bends",
+      "assertion": "assert(!circle.sampling.limited)",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_adaptive_seam",
+      "excerpt": "limited==false",
+      "overlap": "The radius-two closed circle meets tolerance 0.002 from eight initial intervals without exhausting the budget.",
+      "residual": "Ink checks 129 points, 513 evaluations and the maximum recorded error. The original also projects a thousand queries and compares the spacing of a second curve."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:28:1",
+      "title": "adaptive budgets are explicit and mandatory knots survive refinement and snapshots",
+      "assertion": "assert.equal(C.adaptive(u=>[u,0,0]).points.length,9)",
+      "candidate": "tests/geometry_adaptive.test.ink:test_adaptive_query_bounds",
+      "excerpt": "count==9",
+      "overlap": "The default adaptive evaluator for the unit line produces nine samples including both endpoints.",
+      "residual": "The section snapshot and the two refinement ceilings are outside this assertion."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:34:1",
+      "title": "periodic interpolation meets position and first derivative and preserves transported frame seam",
+      "assertion": "assert.deepEqual(p.evaluate(0),p.evaluate(1))",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_periodic_interpolation",
+      "excerpt": "first==last",
+      "overlap": "Both endpoints of the same closed interpolated five-knot curve evaluate to the origin.",
+      "residual": "The original separately compares first derivatives, transported frames, curvature and a rebuilt snapshot."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:41:1",
+      "title": "interpolation supports open endpoints, two-point lines and optional uniform parameterization",
+      "assertion": "near(p.length,3)",
+      "candidate": "tests/geometry_adaptive.test.ink:test_open_uniform_line",
+      "excerpt": "m.abs(size-3f64)<1e-10f64",
+      "overlap": "The two-point segment with alpha zero retains length three. The Ink test also evaluates the two endpoints and the 0.4 parameter.",
+      "residual": "The second three-point shape and its seventeen samples are outside this comparison."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:45:1",
+      "title": "invalid analysis inputs reject nonfinite queries and unbounded work",
+      "assertion": "assert.throws(()=>C.adaptive(()=>[NaN,0,0]))",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_invalid_evaluator",
+      "excerpt": "a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),a.defaults(),false,p.defaults().up,[]).fold(fn(ok)=>false,fn(err)=>true)",
+      "overlap": "The adaptive sampler rejects a callback whose X coordinate is NaN at every parameter.",
+      "residual": "The Ink check observes an error result. It does not compare exception classes or the remaining malformed analysis inputs."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:51:1",
+      "title": "derived adaptive and interpolated paths remain reusable by typography and existing consumers",
+      "assertion": "assert(C.text(path,'INK',{size:.2}).strokes.length>0)",
+      "candidate": "tests/geometry_curve_text.test.ink:test_interpolated_label",
+      "excerpt": "length(strokes)>0",
+      "overlap": "Both draw INK at size 0.2 on the same three-point interpolated rail and require a visible stroke list.",
+      "residual": "The original repeats this for a sine evaluator and drives a route vehicle. Those consumers are outside this pair."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:55:1",
+      "title": "retained parameter knots track collapsed samples and authored options are copied",
+      "assertion": "assert.equal(line.points.length,line.parameters.length)",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_collapsed_oscillation",
+      "excerpt": "length(points)==length(parameters)",
+      "overlap": "A one-axis Lissajous path sampled in 33 intervals keeps one parameter per surviving point after a duplicate collapses.",
+      "residual": "The mutable option snapshot and invalid torus frequency floor are separate checks."
+    },
+    {
+      "id": "tests/curve-analysis.test.js:69:1",
+      "title": "curvature normals remain scale invariant and adaptive interpolation has its own budget",
+      "assertion": "near(bend.value,1e10,2e4)",
+      "candidate": "tests/geometry_analysis_reference.test.ink:test_tiny_circle_normal",
+      "excerpt": "m.abs(curvature-1e10f64)<=2e4f64",
+      "overlap": "Both extract curvature at zero on a radius 1e-6 circle scaled by 1e-4 with 32 intervals and the same error tolerance.",
+      "residual": "Ink also checks the direction of the normal. The long interpolated line uses a separate budget."
+    },
+    {
+      "id": "tests/curve-families.test.js:11:1",
+      "title": "clothoids reduce to exact straight lines and circular arcs",
+      "assertion": "near(line.length,7,1e-11)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_straight_clothoid",
+      "excerpt": "near(size,7f64)",
+      "overlap": "A zero-curvature clothoid of length seven, heading 0.3 and origin (1,2,3) preserves its full length to 1e-11.",
+      "residual": "The constant-curvature endpoint is also checked in Ink. Scaled curvature metadata is outside this pair."
+    },
+    {
+      "id": "tests/curve-families.test.js:16:1",
+      "title": "Euler spiral heading and curvature match the analytic linear-curvature law",
+      "assertion": "near(Math.atan2(d[1],d[0]),theta,1e-6)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_linear_curvature_law",
+      "excerpt": "ok==true",
+      "overlap": "At the same four parameters the Ink helper computes a central tangent with h equal to 1e-4 and compares its heading to the integrated linear-curvature law within 1e-6.",
+      "residual": "The paired result combines the four heading checks and signed curvature checks into one Bool. It samples four positions."
+    },
+    {
+      "id": "tests/curve-families.test.js:20:1",
+      "title": "clothoid sections join position, heading and curvature without a transition kink",
+      "assertion": "near(curve.properties.headingEnd,3)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_sections_join_smoothly",
+      "excerpt": "near(heading,3f64)",
+      "overlap": "Both integrate the same four clothoid sections and require a final heading of three radians.",
+      "residual": "The Ink fixture also checks total arc length and neighboring tangents. This comparison isolates the heading property."
+    },
+    {
+      "id": "tests/curve-families.test.js:25:1",
+      "title": "torus knots stay on their torus and validate topology and sample budgets",
+      "assertion": "assert.throws(()=>C.torusKnot({p:2,q:4}),/coprime/)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_knot_limits",
+      "excerpt": "f.torusKnot(multiple,f.defaults())==Err(\"Curve: torus knot p/q must be nonzero coprime integers up to 32\")",
+      "overlap": "Both reject winding counts two and four because they share a divisor.",
+      "residual": "Ink returns a typed error. This pair does not measure the radii at forty points on the torus."
+    },
+    {
+      "id": "tests/curve-families.test.js:29:1",
+      "title": "Lissajous paths use the fundamental period and support typed input vectors",
+      "assertion": "assert.deepEqual(a.points,b.points)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_equal_lissajous_periods",
+      "excerpt": "first==second",
+      "overlap": "Frequencies (3,2,1) and (6,4,2) with equal phases generate the same complete ordered point sequence.",
+      "residual": "The Ink input vectors are typed binary64 points. JavaScript also exercises typed-array coercion."
+    },
+    {
+      "id": "tests/curve-families.test.js:33:1",
+      "title": "logarithmic spirals change radius exponentially and support inward winding and axial lift",
+      "assertion": "near(Math.hypot(p[0],p[1]),.2*16**u)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_logarithmic_height",
+      "excerpt": "ok==true",
+      "overlap": "The five original stations satisfy the exponential radial law from 0.2 to 3.2 while the curve winds backwards twice.",
+      "residual": "The Ink helper also checks lift at those stations. No claim is made for unsampled positions."
+    },
+    {
+      "id": "tests/curve-families.test.js:36:1",
+      "title": "superellipses satisfy their implicit equation and flowers preserve petal symmetry",
+      "assertion": "near((p[0]/2)**4+p[1]**4,1,1e-10)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_implicit_superellipse",
+      "excerpt": "error<=1e-10f64",
+      "overlap": "The same hundred samples satisfy the fourth-power implicit equation for radii two and one within the original error bound.",
+      "residual": "Ink compares the maximum residual across the samples. The separate five-petal symmetry example is outside this pair."
+    },
+    {
+      "id": "tests/curve-families.test.js:54:1",
+      "title": "curved typography uses the shared transported frames and supports custom stroke drawings",
+      "assertion": "assert(text.strokes.length>0)",
+      "candidate": "tests/geometry_curve_text.test.ink:test_ink_label",
+      "excerpt": "length(strokes)>0",
+      "overlap": "The same ten-unit line carries INK at size 0.5 with a start offset of zero and lift 0.2. Both require nonempty strokes.",
+      "residual": "Ink also checks stroke lengths and endpoints. The empty label, overflow, fit and custom drawing checks are separate."
+    },
+    {
+      "id": "tests/curve-families.test.js:59:1",
+      "title": "invalid definitions fail before generating unbounded or nonfinite geometry",
+      "assertion": "assert.throws(()=>C.path([[0,0,0],[0,0,0]]))",
+      "candidate": "tests/geometry_family_reference.test.ink:test_invalid_path",
+      "excerpt": "p.path(samePoint,p.defaults()).fold(fn(ok)=>false,fn(err)=>true)",
+      "overlap": "Both reject a path consisting of two copies of the origin.",
+      "residual": "The typed error check covers the collapsed path. It excludes the original table of malformed family definitions."
+    },
+    {
+      "id": "tests/curve-families.test.js:69:1",
+      "title": "short spiral defaults and custom path frames remain stable after author edits",
+      "assertion": "assert.equal(short.points.length,9)",
+      "candidate": "tests/geometry_family_reference.test.ink:test_short_spiral",
+      "excerpt": "count==9",
+      "overlap": "A logarithmic spiral of 0.01 turns keeps the nine-point default minimum.",
+      "residual": "The custom up vector and later edits to source arrays are independent of this sampling assertion."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:8:1",
+      "title": "Koch splits every edge into thirds with a signed equilateral peak",
+      "assertion": "assert.equal(first.segments.length, 4)",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_koch_peak",
+      "excerpt": "length(edges)==4",
+      "overlap": "The first Koch subdivision in the XY plane yields four directed edges. Their lengths and the peak coordinates are checked in Ink.",
+      "residual": "The denser fifth level and parent ID checks are outside this pair."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:21:1",
+      "title": "dragon preserves the expected directed paperfolding turns",
+      "assertion": "assert.deepEqual(turns, [-1, -1, 1, -1, -1, 1, 1])",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_directed_dragon",
+      "excerpt": "turns==[-1f64,-1f64,1f64,-1f64,-1f64,1f64,1f64]",
+      "overlap": "Both derive the seven turn signs of the generation-three dragon from consecutive XY edge cross products.",
+      "residual": "Ink also checks length and one segment ID. This assertion covers the sign sequence only."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:33:1",
+      "title": "Hilbert and Peano visit each lattice position exactly once over adjacent steps",
+      "assertion": "assert.deepEqual(C.hilbert({ generation: 1, axis }), [\n    [-.5, -.5, 0], [-.5, .5, 0], [.5, .5, 0], [.5, -.5, 0]\n  ])",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_directed_lattices",
+      "excerpt": "r.hilbert(1,xy())==Ok([a,b,c,d])",
+      "overlap": "The generation-one Hilbert grid visits all four XY corners in the same order.",
+      "residual": "The first Peano grid also has a direct Ink comparison. The full generation sweep and adjacency checks are outside this pair."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:61:1",
+      "title": "nested segment addresses and grid bridges retain stable identities in placed frames",
+      "assertion": "assert.deepEqual(fine.segments, sibling.segments)",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_identity_in_world_frame",
+      "excerpt": "base==placed",
+      "overlap": "For Hilbert level three, changing origin, scale and right vector preserves every directed segment record.",
+      "residual": "The original repeats this for three other families and checks frozen identities and caching."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:79:1",
+      "title": "morphs start on the old geometry and finish with the same ordered identities as the new level",
+      "assertion": "assert.equal(mid.points.length, next.points.length)",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_morph_identity",
+      "excerpt": "length(current)==length(expected)",
+      "overlap": "A dragon morph from level one at progress 0.4 has as many vertices as level two in the same placed frame.",
+      "residual": "Other families and depths, source projections and JavaScript reference identity remain separate checks."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:98:1",
+      "title": "recursive definitions use native curve lookup, snapshots, route followers, and family rails",
+      "assertion": "assert.equal(curve.sampling.mode, 'recursive')",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_snapshot_and_station",
+      "excerpt": "mode==\"recursive\"",
+      "overlap": "The scaled generation-two Hilbert route identifies its sampling mode as recursive.",
+      "residual": "The vehicle and camera consumers are outside the direct comparison. Ink separately checks reconstruction, endpoint clamping and projection."
+    },
+    {
+      "id": "tests/recursive-curves.test.js:114:1",
+      "title": "invalid generations and morph ranges are rejected with finite native segment budgets",
+      "assertion": "assert.throws(() => C.create({ type: 'peano', generation: 4 }), /generation/)",
+      "candidate": "tests/geometry_recursive_reference.test.ink:test_generation_limits",
+      "excerpt": "r.create(invalid).fold(fn(ok)=>false,fn(err)=>true)",
+      "overlap": "Both reject generation four for a Peano curve before expanding its lattice.",
+      "residual": "The typed check observes rejection. It excludes fractional input, invalid fields and maximum-size 4096-edge constructions."
+    },
+    {
+      "id": "tests/rolling-curves.test.js:11:1",
+      "title": "Archimedean and Fermat spirals obey their radial laws and allow either end at the origin",
+      "assertion": "assert.equal(path.closed, false)",
+      "candidate": "tests/geometry_rolling_reference.test.ink:test_spiral_laws",
+      "excerpt": "open==true",
+      "overlap": "The Archimedean and Fermat fixtures with negative 2.25 turns are both open paths.",
+      "residual": "The Ink helper checks five radii and lifted positions for each. Additional inward and default endpoint cases are outside this pair."
+    },
+    {
+      "id": "tests/rolling-curves.test.js:28:1",
+      "title": "cycloid retains off-grid cusps in uniform and adaptive paths",
+      "assertion": "near(line.length, 4 * tau)",
+      "candidate": "tests/geometry_rolling_reference.test.ink:test_cycloid_pen",
+      "excerpt": "near(distance,4f64*tau())",
+      "overlap": "With a zero pen radius the two backwards turns of the radius-two wheel form a straight path of length four times tau.",
+      "residual": "The off-grid cusps for a different wheel use a separate check. This pair isolates the zero-pen case."
+    },
+    {
+      "id": "tests/rolling-curves.test.js:48:1",
+      "title": "circular rolling paths use the fundamental gear ratio and exact closed seams",
+      "assertion": "assert.deepEqual(deltoid.breaks, [0, 1 / 3, 2 / 3, 1])",
+      "candidate": "tests/geometry_rolling_reference.test.ink:test_equivalent_ratios",
+      "excerpt": "breaks==[0f64,1f64/3f64,2f64/3f64,1f64]",
+      "overlap": "The three-to-one inside gear gives the same four mandatory deltoid breakpoints.",
+      "residual": "Ink also compares the equivalent twelve-to-four ratio and the seam. The cardioid and zero-pen guide are separate."
+    },
+    {
+      "id": "tests/rolling-curves.test.js:68:1",
+      "title": "pen phase shifts rolling cusps without changing closure or frame validity",
+      "assertion": "assert.equal(path.breaks.length, 7)",
+      "candidate": "tests/geometry_rolling_reference.test.ink:test_shifted_cusps",
+      "excerpt": "length(outside)==7",
+      "overlap": "The five-to-two epitrochoid with pen phase 0.42 retains seven breaks including both endpoints.",
+      "residual": "The corresponding inside gear and near-zero velocity checks are also exercised in Ink. The original additionally checks reconstruction and frame tangents."
+    },
+    {
+      "id": "tests/rolling-curves.test.js:84:1",
+      "title": "new family limits reject invalid wheels, phases, and sample budgets",
+      "assertion": "assert.throws(() => C.create({ type: 'archimedeanSpiral', turns: 0 }), /spiral dimensions/)",
+      "candidate": "tests/geometry_rolling_reference.test.ink:test_wheel_limits",
+      "excerpt": "f.archimedeanSpiral(turns,f.defaults())==Err(\"Curve: invalid spiral dimensions\")",
+      "overlap": "Both reject an Archimedean spiral with zero turns as invalid dimensions.",
+      "residual": "The typed inputs represent integral tooth counts. The JavaScript fractional tooth-count case lies outside the typed interface."
+    },
+    {
+      "id": "tests/retained-splines.test.js:28:1",
+      "title": "a cubic split keeps its leading ID and exact shape and radius/tilt at the retained anchors",
+      "assertion": "assert.equal(plan.document.attachments[1].t,1)",
+      "candidate": "tests/geometry_retained_plan.test.ink:test_cubic_split",
+      "excerpt": "seam.t==1f64",
+      "overlap": "An attachment at split time 0.41 maps to the end of the retained leading segment. Ink also compares 101 transferred stations.",
+      "residual": "This selected assertion covers the seam. The original compares a second full inspection of a newly created source."
+    },
+    {
+      "id": "tests/retained-splines.test.js:53:1",
+      "title": "reversed joins retain segment IDs and report the welded point while routing both input paths",
+      "assertion": "assert.deepEqual(plan.document.splines[0].points.map(row=>row.id),['b','a','c'])",
+      "candidate": "tests/geometry_retained_plan.test.ink:test_reversed_weld",
+      "excerpt": "ids==[\"b\",\"a\",\"c\"]",
+      "overlap": "Reversing both original pieces at the weld retains point a, removes d and yields the directed order b, a, c.",
+      "residual": "The station map, swapped handle and sign of tilt are additional checks outside the point-order comparison."
+    },
+    {
+      "id": "tests/retained-splines.test.js:76:1",
+      "title": "loop cuts, gap bridges and point edits work as atomic operations with frame and radius consumers",
+      "assertion": "assert.deepEqual(cut.report.attachments.map(r=>r.after.station),[1,0])",
+      "candidate": "tests/geometry_retained_plan.test.ink:test_open_loop_at_knot",
+      "excerpt": "stations==[1f64,0f64]",
+      "overlap": "Cutting at control k sends the two coincident route attachments to opposite stations one and zero in source order.",
+      "residual": "Open-curve bridges and point edits have their own Ink tests. Splat rendering is outside this assertion."
+    },
+    {
+      "id": "tests/retained-splines.test.js:115:1",
+      "title": "the CLI previews and saves the same revision and can sample a selected path",
+      "assertion": "assert.equal(run(at('edited.json'),'--spline','branch','--station','0').anchor.segment,'right')",
+      "candidate": "tests/geometry_retained_plan.test.ink:test_selected_branch_snapshot",
+      "excerpt": "key==\"right\"",
+      "overlap": "The edited branch in the same split fixture resolves station zero to segment right.",
+      "residual": "Ink compiles the selected branch directly. There is no CLI, JSON file write or preview receipt in the Ink comparison."
+    },
+    {
+      "id": "tests/geometry-authoring.test.js:75:1",
+      "title": "time-sampled bends keep curve topology and existing attachment addresses",
+      "assertion": "assert.deepEqual(document.attachments, source.attachments)",
+      "candidate": "tests/geometry_bend.test.ink:test_controlled_bend",
+      "excerpt": "document.attachments==source.attachments",
+      "overlap": "Both preserve the original wire attachment list, including local time 0.6, at the two-second quarter-turn pose.",
+      "residual": "The Ink tests also check handle stretch, displacement and exact output revision. They compare values and leave JavaScript object identity outside this pair."
+    }
+  ]
+}
