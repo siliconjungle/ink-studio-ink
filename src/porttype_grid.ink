@@ -1,5 +1,5 @@
 module StudioGlyphGrid;
-import "porttype_raised.ink" as raised;
+import "noise.ink" as dice;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "rig.ink" as r;
@@ -120,13 +120,14 @@ pub fn score(weight:f64,overlap:f64,same:Bool,active:f64,states:f64,patterns:f64
     return weight*(matching-(active-1f64)/states)/m.max(1f64,(active-1f64)*patterns);
 }
 pub fn best(scores:List<f64>,previous:f64,temperature:f64,noise:List<f64>)->f64 {
-    var index:f64=0f64;
+    let perturb=buffer(noise);
+    var index:u32=0;
     var choice:f64=previous;
-    var highest:f64=get(scores,previous)+(get(noise,previous)-0.5f64)*temperature;
+    var highest:f64=get(scores,previous)+(perturb.at_or(n.uint32(previous),0f64)-0.5f64)*temperature;
     for score in scores {
-        let value=score+(get(noise,index)-0.5f64)*temperature;
-        if value>highest {choice=index;highest=value;}
-        index=index+1f64;
+        let value=score+(perturb.at_or(index,0f64)-0.5f64)*temperature;
+        if value>highest {choice=f64_from_u32(index);highest=value;}
+        index=index+1;
     }
     return choice;
 }
@@ -201,8 +202,8 @@ pub fn rasterOffsets(x:f64,y:f64,width:f64,scale:u32)->List<u32> {
 }
 
 record Pattern {cells:List<u32>,weight:f64,}
-record Sequence {order:List<u32>,state:f64,active:f64,}
-record Decision {choice:u32,state:f64,}
+record Sequence {order:List<u32>,state:u32,active:f64,}
+record Decision {choice:u32,state:u32,}
 record Recall {states:u32,temperature:f64,fraction:f64,seed:f64,}
 fn shuffled(locked:List<u32>,blocked:List<u32>,seed:f64)->Sequence {
     var values:Buffer<u32>=Buffer.empty();
@@ -217,12 +218,12 @@ fn shuffled(locked:List<u32>,blocked:List<u32>,seed:f64)->Sequence {
         }
         index=index+1;
     }
-    var state:f64=if seed==0f64 {1f64} else {seed};
+    var state:u32=if seed==0f64 {1} else {n.uint32(seed)};
     var remaining:u32=count;
     for unused in buffer_fill(count,0).freeze() {
         if remaining>1 {
-            let roll=raised.diceStep(state);
-            state=roll.state;
+            let roll=dice.range(dice.mulberry32(state),0f64,1f64);
+            state=roll.next.state;
             remaining=remaining-1;
             let j=n.uint32(pick(roll.value,f64_from_u32(remaining)));
             let end=values.at_or(remaining,0);
@@ -244,38 +245,50 @@ fn overlap(pattern:Pattern,cells:List<u32>,blocked:List<u32>)->f64 {
     }
     return value;
 }
-fn scores(p:Recall,patterns:List<Pattern>,matches:List<f64>,active:f64,i:u32,previous:u32)->List<f64> {
-    var sums:Buffer<f64>=buffer_fill(p.states,0f64);
-    var j:u32=0;
+// Each sweep compares many sites against the same memories. Address the
+// packed states once. Only the target state of each memory at this site
+// is needed to update both its score and its running overlap.
+fn targets(patterns:List<Pattern>)->Buffer<u32> {
+    var data:Buffer<u32>=Buffer.empty();
     for pattern in patterns {
-        let to=pattern.cells.at_or(i,0);
-        let add=score(pattern.weight,matches.at_or(j,0f64),previous==to,active,f64_from_u32(p.states),f64_from_u32(length(patterns)));
+        for value in pattern.cells {data=data.push(value);}
+    }
+    return data;
+}
+fn scores(p:Recall,weights:List<f64>,row:List<u32>,matches:List<f64>,active:f64,previous:u32)->List<f64> {
+    var sums:Buffer<f64>=buffer_fill(p.states,0f64);
+    let count=f64_from_u32(length(weights));
+    let w=buffer(weights);
+    let overlap=buffer(matches);
+    var j:u32=0;
+    for to in row {
+        let add=score(w.at_or(j,0f64),overlap.at_or(j,0f64),previous==to,active,f64_from_u32(p.states),count);
         let next=sums.at_or(to,0f64)+add;
         sums=sums.set(to,next);
         j=j+1;
     }
     return sums.freeze();
 }
-fn decide(values:List<f64>,previous:u32,temperature:f64,seed:f64)->Decision {
-    var state:f64=seed;
+fn decide(values:List<f64>,previous:u32,temperature:f64,seed:u32)->Decision {
+    var state:u32=seed;
     var noise:Buffer<f64>=Buffer.empty();
     if temperature!=0f64 {
         for unused in values {
-            let roll=raised.diceStep(state);
+            let roll=dice.range(dice.mulberry32(state),0f64,1f64);
             noise=noise.push(roll.value);
-            state=roll.state;
+            state=roll.next.state;
         }
     }
     let choice=best(values,f64_from_u32(previous),temperature,noise.freeze());
     return Decision{choice:n.uint32(choice),state:state};
 }
-fn revise(patterns:List<Pattern>,matches:List<f64>,i:u32,previous:u32,choice:u32)->List<f64> {
+fn revise(row:List<u32>,matches:List<f64>,previous:u32,choice:u32)->List<f64> {
+    let overlap=buffer(matches);
     var out:Buffer<f64>=Buffer.empty();
     var j:u32=0;
-    for pattern in patterns {
-        let target=pattern.cells.at_or(i,0);
+    for target in row {
         let change=if choice==target {1f64} else {if previous==target {-1f64} else {0f64}};
-        out=out.push(matches.at_or(j,0f64)+change);
+        out=out.push(overlap.at_or(j,0f64)+change);
         j=j+1;
     }
     return out.freeze();
@@ -283,17 +296,31 @@ fn revise(patterns:List<Pattern>,matches:List<f64>,i:u32,previous:u32,choice:u32
 pub fn recall(cells:List<u32>,locked:List<u32>,blocked:List<u32>,patterns:List<Pattern>,p:Recall)->List<u32> {
     let sequence=shuffled(locked,blocked,p.seed);
     let limit=n.uint32(ceil(f64_from_u32(length(sequence.order))*p.fraction));
-    var state:f64=sequence.state;
-    var matches:List<f64>=patterns.map(fn(pattern)=>overlap(pattern,cells,blocked));
+    if limit==0 {return cells;}
+    let weights=patterns.map(fn(pattern)=>pattern.weight);
+    let matches=patterns.map(fn(pattern)=>overlap(pattern,cells,blocked));
+    return sweep(cells,sequence.order.take(limit),sequence.active,sequence.state,p,targets(patterns),weights,matches);
+}
+fn sweep(cells:List<u32>,order:List<u32>,active:f64,seed:u32,p:Recall,data:Buffer<u32>,weights:List<f64>,initial:List<f64>)->List<u32> {
+    let stride=length(cells);
+    var state:u32=seed;
+    var matches:List<f64>=initial;
     var result:Buffer<u32>=Buffer.empty();
     for v in cells {result=result.push(v);}
-    for i in sequence.order.take(limit) {
+    for i in order {
         let previous=result.at_or(i,0);
-        let values=scores(p,patterns,matches,sequence.active,i,previous);
+        var row:Buffer<u32>=Buffer.empty();
+        var offset:u32=i;
+        for unused in weights {
+            row=row.push(data.at_or(offset,0));
+            offset=offset+stride;
+        }
+        let at=row.freeze();
+        let values=scores(p,weights,at,matches,active,previous);
         let selected=decide(values,previous,p.temperature,state);
         state=selected.state;
         if selected.choice!=previous {
-            matches=revise(patterns,matches,i,previous,selected.choice);
+            matches=revise(at,matches,previous,selected.choice);
             result=result.set(i,selected.choice);
         }
     }
