@@ -100,10 +100,9 @@ fn transaction(session:j.Json,changes:j.Json)->Result<j.Json,String> {
     return data.clone(d.overlay(base,[v.entries("clips",clips)]));
 }
 pub fn revise(session:j.Json,assets:List<bank.Asset>,changes:j.Json)->Result<Output,String> {
-    let previous=edit.compile(session,assets)?;
-    let value=transaction(session,changes)?;
-    let report=edit.inspect(value,assets)?;
-    return Ok(Output{value:value,report:report});
+    let previous=edit.compile(session,assets);
+    let value=previous.fold(fn(plan)=>transaction(session,changes),fn(e)=>Err(e));
+    return value.fold(fn(doc)=>edit.inspect(doc,assets).fold(fn(report)=>Ok(Output{value:doc,report:report}),fn(e)=>Err(e)),fn(e)=>Err(e));
 }
 pub fn reviseEditorial(source:j.Json,assets:List<bank.Asset>,edits:j.Json)->Result<Output,String> {
     return revise(source,assets,edits);

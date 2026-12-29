@@ -325,6 +325,15 @@
       "excerpt": "collisions==[j.array([j.text(\"cut\"),j.text(\"latch\")])]",
       "overlap": "Both use the same five clips, move the door in-point, remove a world event and remap bolt. Both require only the new collision between cut and latch, with IDs sorted.",
       "residual": "The same Ink test checks statuses, sample shifts, reasons, equal-length preview buffers and aligned pins. A separate test checks that unresolved spots require preview permission."
+    },
+    {
+      "id": "tests/audio-foley.test.js:25:1",
+      "title": "material and action bindings spot committed subframe events and preserve seeded perspective pairs",
+      "assertion": "assert.deepEqual(a.report.skipped,{'outside-picture':1})",
+      "candidate": "tests/media_graph_foley.test.ink:test_seeded_pairs_keep_clip_ids_and_aliases_across_reversed_ledger",
+      "excerpt": "skipped==j.object([v.whole(\"outside-picture\",1)])",
+      "overlap": "Both plan footsteps for the same five events at 120 ticks per second and one second of picture. Exactly one matching event lies outside the picture.",
+      "residual": "The same Ink test also checks both contact samples, aliases, stable seeded performances and the reversed distant ledger. Independent graph tests cover rerouting the microphones, changing the spot and validating a missing material."
     }
   ]
 }

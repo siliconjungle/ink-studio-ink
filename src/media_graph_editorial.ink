@@ -143,7 +143,9 @@ fn placedClip(c:spots.Clock,raw:j.Json,options:Choices,choice:takes.Take,edges:F
         gain:v.orNumber(raw,"gain",1f64),placed:placed,pin:pin,from:from,to:to,cost:cost};
     return Piece{state:options.state,clip:item};
 }
-pub fn compile(session:j.Json,assets:List<bank.Asset>)->Result<Plan,String> {
+record Input {rows:List<j.Json>,clock:spots.Clock,sources:takes.Cache,}
+record Located {input:Input,addresses:List<Address>,}
+fn input(session:j.Json,assets:List<bank.Asset>)->Result<Input,String> {
     let rows=v.rows(session,"clips");
     if !v.only(session,["format","version","id","sampleRate","picture","world","map","sourceEdits","clips","clockMap"]) ||
         d.text(session,"format")!="ink-studio/audio-editorial" || v.value(session,"version")!=1f64 || !v.id(v.key(session)) ||
@@ -155,9 +157,24 @@ pub fn compile(session:j.Json,assets:List<bank.Asset>)->Result<Plan,String> {
     if !foldl(rows,true,fn(row)=>fn(ok)=>ok && validClip(row)) || !v.distinct(rows.map(fn(row)=>v.key(row))) {
         return Err("Invalid or duplicate editorial clip");
     }
-    let addresses=resolve(clock,rows)?;
-    let indexed=takes.indexMarkers(sources,rows)?;
-    return assemble(session,addresses,clock,indexed);
+    return Ok(Input{rows:rows,clock:clock,sources:sources});
+}
+fn locate(source:Input)->Result<Located,String> {
+    let addresses=resolve(source.clock,source.rows)?;
+    return Ok(Located{input:source,addresses:addresses});
+}
+fn indexed(located:Located)->Result<Located,String> {
+    let base=located.input;
+    let sources=takes.indexMarkers(base.sources,base.rows)?;
+    return Ok(Located{..located,input:Input{..base,sources:sources}});
+}
+pub fn compile(session:j.Json,assets:List<bank.Asset>)->Result<Plan,String> {
+    // Run each validation pass at the same call depth, including when the
+    // inspector is invoked by a session planner, revision or graph operation.
+    let base=input(session,assets);
+    let located=base.fold(fn(x)=>locate(x),fn(e)=>Err(e));
+    let checked=located.fold(fn(x)=>indexed(x),fn(e)=>Err(e));
+    return checked.fold(fn(x)=>assemble(session,x.addresses,x.input.clock,x.input.sources),fn(e)=>Err(e));
 }
 fn assemble(session:j.Json,rows:List<Address>,clock:spots.Clock,sources:takes.Cache)->Result<Plan,String> {
     var tracks:List<String>=[];
