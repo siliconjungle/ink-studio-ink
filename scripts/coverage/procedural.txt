@@ -236,10 +236,6 @@ KIT.procedural.mathFields.flow partial portfield_motion.velocity,portfield_motio
 KIT.procedural.mathFields.integrator partial portfield_motion.mid,portfield_motion.endStage,portfield_motion.advance,portfield_motion.boundary -
 KIT.procedural.mathFields.attractorFlow partial portfield_motion.lorenz,portfield_motion.rossler,portfield_motion.thomas,portfield_motion.aizawa -
 KIT.procedural.attractors.trace partial portfield_motion.lorenz,portfield_motion.rossler,portfield_motion.thomas,portfield_motion.aizawa,portfield_motion.clifford,portfield_motion.deJong,portfield_motion.advance -
-KIT.procedural.routes.polyline implemented geometry_routes.polyline,geometry_routes.sample,geometry_routes.closest -
-KIT.procedural.routes.aroundConvex implemented geometry_routes.perimeter,geometry_routes.sample,geometry_routes.closest -
-KIT.procedural.routes.layout partial geometry_routes.layout,geometry_routes.sample -
-KIT.procedural.routes.convexFootprint partial geometry_plans.footprint -
 KIT.procedural.sampling.centeredGridRange partial portfield_sample.boundary -
 KIT.procedural.sampling.patch partial geometry_patch.probes,geometry_patch.decide,geometry_patch.jitter -
 KIT.procedural.sampling.grid partial portfield_sample.span,portfield_sample.cell,portfield_sample.scatter -

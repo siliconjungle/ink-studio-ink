@@ -12,6 +12,7 @@ record Segment {origin:r.Point,delta:r.Point,tangent:r.Point,side:r.Point,normal
 record Route {sections:List<Segment>,vertices:List<r.Point>,bounds:spatial.Box,
     breaks:List<f64>,length:f64,error:u32,}
 record Frame {point:r.Point,tangent:r.Point,side:r.Point,normal:r.Point,t:f64,segment:u32,distance:f64,}
+fn finite(p:r.Point)->Bool {return is_finite(p.x)&&is_finite(p.y)&&is_finite(p.z);}
 fn tolerance()->f64 {return 0.00000001f64;}
 fn horizontal(x:f64,z:f64)->r.Point {return r.point(x,0f64,z);}
 fn lift(p:r.Point,y:f64)->r.Point {return r.point(p.x,y,p.z);}
@@ -38,7 +39,8 @@ fn section(a:r.Point,b:r.Point,up:r.Point,start:f64)->Segment {
 }
 pub fn polyline(points:List<r.Point>,up:r.Point)->Route {
     let n=length(points);
-    if n<2||n>4097||m.len(up)<=tolerance()||!is_finite(m.len(up)) {return invalid(1);}
+    if n<2||n>4097||m.len(up)<=tolerance()||!is_finite(m.len(up))||
+        !foldl(points,true,fn(p)=>fn(ok)=>ok&&finite(p)) {return invalid(1);}
     let direction=m.unit(up);
     var rows:Buffer<Segment>=Buffer.empty();
     var prev:r.Point=points.at_or(0,r.zero());
@@ -97,6 +99,19 @@ pub fn closest(route:Route,p:r.Point)->Frame {
     let line=route.sections.at_or(best.slot,empty());
     let t=(line.offset+best.fraction*line.span)/route.length;
     return pose(line,best.fraction,t,best.slot,best.d);
+}
+
+// Use the checked entry points for user-supplied coordinates. Renderers
+// that already hold a valid route and normalized coordinates use sample.
+pub fn sampleAt(route:Route,value:f64)->Result<Frame,String> {
+    if route.error!=0 || length(route.sections)==0 {return Err("Invalid route");}
+    if !is_finite(value) {return Err("Route sampling needs a finite arc coordinate");}
+    return Ok(sample(route,value));
+}
+pub fn project(route:Route,p:r.Point)->Result<Frame,String> {
+    if route.error!=0 || length(route.sections)==0 {return Err("Invalid route");}
+    if !finite(p) {return Err("Route projection needs a finite point");}
+    return Ok(closest(route,p));
 }
 
 fn wrap(x:f64)->f64 {return number.remainder(number.remainder(x,1f64)+1f64,1f64);}
@@ -174,8 +189,10 @@ fn around(route:Route,start:r.Point,end:r.Point,mode:String)->Route {
     return polyline(stops.map(fn(x)=>waypoint(route,route_data,x)),upward());
 }
 pub fn perimeter(vertices:List<r.Point>,start:r.Point,end:r.Point,offset:f64,mode:String)->Route {
-    if length(vertices)<3||length(vertices)>256 {return invalid(1);}
-    let shape=outline(vertices,offset);
+    if length(vertices)<3||length(vertices)>256||!finite(start)||!finite(end)||!(offset>=0f64&&offset<=1e4f64)||
+        !(mode=="shortest"||mode=="longest"||mode=="forward"||mode=="backward") ||
+        !foldl(vertices,true,fn(p)=>fn(ok)=>ok&&m.abs(p.x)<=1e6f64&&m.abs(p.z)<=1e6f64) {return invalid(1);}
+    let shape=outline(vertices.map(fn(p)=>horizontal(p.x,p.z)),offset);
     if shape.error!=0 {return invalid(shape.error);}
     let route=polyline(shape.points.concat(shape.points.take(1)),upward());
     if route.error!=0 {return route;}
