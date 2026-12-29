@@ -210,6 +210,24 @@
       "residual": "The corresponding private waypoint, invalid field and work budget checks live in adjacent domain tests."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:399:1",
+      "title": "elevation profiles climb over or dip under a barrier within the forward grade limit",
+      "assertion": "assert.deepEqual(over.points,[[0,.6],[4,1.5],[6,1.5],[10,.6]])",
+      "candidate": "tests/geometry_routes_elevation.test.ink:test_over_and_under",
+      "excerpt": "over.points==path(1.5f64)",
+      "overlap": "For the same stations and grade, the four overpass points match exactly. Reducing the minimum height produces the original four underpass points.",
+      "residual": "The insufficient grade and vertex budget cases are separate tests."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:410:1",
+      "title": "an elevation profile fits between overlapping high and low clearance bands",
+      "assertion": "assert.equal(fitted.status,'ok')",
+      "candidate": "tests/geometry_routes_elevation.test.ink:test_overlap",
+      "excerpt": "fitted.status==\"ok\"",
+      "overlap": "The overlapping high and low bands yield the same feasible profile. Ink also compares the four points, positive horizontal travel, grade and band clearance along each flight.",
+      "residual": "The finite samples cover the reference interval spacing. This comparison does not certify arbitrary clearance fields."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:458:1",
       "title": "bounded footprint simplification keeps the entire rounded clearance hull inside",
       "assertion": "assert.equal(coarse.length,16)",
