@@ -62,3 +62,33 @@ fn squared(a:p.UV,b:p.UV)->f64 {
     return plan.dot(d,d);
 }
 fn mix(a:p.UV,b:p.UV,t:f64)->p.UV {return p.uv(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);}
+
+// Clip a segment parameter against one open half-space at a time. Prism
+// users may trim the initial interval by two height planes before this pass.
+record Span {lo:f64,hi:f64,}
+record Clip {span:Span,tests:u32,}
+fn interval0()->Span {return Span{lo:0f64,hi:1f64};}
+fn miss()->Span {return Span{lo:1f64,hi:0f64};}
+fn intersects(span:Span)->Bool {return span.hi-span.lo>1e-9f64;}
+fn clip(span:Span,first:f64,last:f64)->Span {
+    if first<=0f64 && last<=0f64 {return miss();}
+    if first<=0f64 {return Span{..span,lo:js.max(span.lo,first/(first-last))};}
+    if last<=0f64 {return Span{..span,hi:js.min(span.hi,first/(first-last))};}
+    return span;
+}
+fn interval(a:p.UV,b:p.UV,edges:List<Edge>,start:Span,margin:f64,prior:u32,limit0:u32)->Clip {
+    var tests:u32=prior;
+    var hit:Span=start;
+    for edge in edges {
+        if tests<=limit0 && intersects(hit) {
+            tests=tests+1;
+            hit=clip(hit,distance(edge,a)-margin,distance(edge,b)-margin);
+        }
+    }
+    return Clip{span:hit,tests:tests};
+}
+fn overlap(a:p.Span,b:p.Span)->Bool {
+    return a.lo.x<=b.hi.x+1e-9f64 && b.lo.x<=a.hi.x+1e-9f64 &&
+        a.lo.y<=b.hi.y+1e-9f64 && b.lo.y<=a.hi.y+1e-9f64;
+}
+fn bounded(q:p.UV,box:p.Span)->Bool {return overlap(bounds(q,q),box);}

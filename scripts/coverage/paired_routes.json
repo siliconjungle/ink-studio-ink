@@ -57,6 +57,24 @@
       "residual": "The matrix and rejection of shear and stretch are separate checks. Vertical-only pins have their own test."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:116:1",
+      "title": "visibility graphs choose the shortest plan path around polygons and keep exact pins",
+      "assertion": "assert.equal(points.length, 4)",
+      "candidate": "tests/geometry_routes_visibility.test.ink:test_shortest",
+      "excerpt": "length(points)==4",
+      "overlap": "The same box and pins produce four points with matching intermediate heights, length and reference work.",
+      "residual": "The boundary and blocked-pin cases are in the companion tangent test."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:132:1",
+      "title": "the visibility test respects concave outlines and corridors between close obstacles",
+      "assertion": "assert.equal(p.route.points.length, 2)",
+      "candidate": "tests/geometry_routes_visibility.test.ink:test_concave",
+      "excerpt": "length(into.route.vertices)==2",
+      "overlap": "A pin inside the open notch of the same concave boundary is reachable directly. The adjacent narrow corridor is also a two-point path.",
+      "residual": "This registration describes direct paths. The separate collinear test covers a full detour."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:140:1",
       "title": "spline fitting rounds safe corners while retaining a corner that would enter a keep-out",
       "assertion": "assert.equal(rounded.work.retained, 1)",
@@ -90,7 +108,34 @@
       "candidate": "tests/geometry_routes_hull.test.ink:test_acute_hull",
       "excerpt": "bare==[p.uv(-1f64,-1f64),p.uv(3f64,0f64),p.uv(-1f64,1f64)]",
       "overlap": "The repeated, unordered acute samples form exactly the original three vertices. All 64 margin directions at each sample lie inside the expanded hull.",
-      "residual": "The separate visibility path around the pair of obstacles is outside this hull test."
+      "residual": "The separate visibility path around the pair of expanded obstacles is covered by test_expanded_hulls."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:210:1",
+      "title": "convex clearance checks permit exact boundary travel and reject interior chords in either winding",
+      "assertion": "assert.equal(route.route.points.length, 25)",
+      "candidate": "tests/geometry_routes_visibility.test.ink:test_counterclockwise",
+      "excerpt": "length(path.route.vertices)==25",
+      "overlap": "The 96 vertices, large offsets and chord endpoint produce the original 25-point boundary path. Both windings also match their original comparison counts.",
+      "residual": "This comparison uses the counterclockwise path. The clockwise test separately checks tangency and an interior pin."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:228:1",
+      "title": "visibility links bypass only their own obstacle and report the chosen point indices",
+      "assertion": "assert.deepEqual(pass.links, [{link: 0, from: 0, to: 1}])",
+      "candidate": "tests/geometry_routes_links.test.ink:test_bypass",
+      "excerpt": "pass.links==expectedLinks",
+      "overlap": "The pinned crossing reports the same link and endpoint indices in both directions. An additional solid removes that crossing.",
+      "residual": "Ink uses an empty crossing list for an absent optional links property."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:243:1",
+      "title": "a link can cross a composite obstacle while every other polygon remains solid",
+      "assertion": "assert.deepEqual(pass.route.points,[origin,end])",
+      "candidate": "tests/geometry_routes_links.test.ink:test_composite",
+      "excerpt": "pass.route.vertices==[origin,end]",
+      "overlap": "The same two overlapping walls permit the direct passage only with both bypass indices. Extra solids still block the link.",
+      "residual": "Malformed numeric indices are covered in test_validation. Sparse array holes cannot appear in a typed list of indices."
     },
     {
       "id": "tests/procedural-route-geometry.test.js:259:1",
@@ -100,6 +145,15 @@
       "excerpt": "tight.status==\"blocked\"",
       "overlap": "The widened sloped section strikes the tunnel wall. Ink checks the first impact point and signed distance, a separate headroom failure, the open section and the zero-sample budget rejection.",
       "residual": "The Ink callback receives a typed world point."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:271:1",
+      "title": "bent visibility links keep private waypoints and use their length for the grade",
+      "assertion": "assert.deepEqual(result.links,[{link:0,from:0,to:3}])",
+      "candidate": "tests/geometry_routes_links.test.ink:test_private_waypoints",
+      "excerpt": "result.links==expectedLinks",
+      "overlap": "The two private bends produce the original four route points, endpoint indices and grade by cumulative leg distance in both traversal directions.",
+      "residual": "Alternative obstructions, excessive link lengths and malformed spans are separate tests."
     },
     {
       "id": "tests/procedural-route-geometry.test.js:292:1",
@@ -136,6 +190,24 @@
       "excerpt": "retained==path()",
       "overlap": "The asymmetric deck and rail keep the three original planar stations. Ink checks the 47 stations, 1480 probes and bend height interval.",
       "residual": "The fitted profile, final sweep, reversed rails and budget controls are exercised by separate tests in the same file."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:364:1",
+      "title": "certified crossings can restrict graph traversal direction in plan and elevation",
+      "assertion": "assert.equal(routes.visibility(a,b,[ring],{links:[link]}).links?.[0].link,0)",
+      "candidate": "tests/geometry_routes_links.test.ink:test_direction",
+      "excerpt": "pass.links==expectedLinks",
+      "overlap": "For the same one-way plan crossing, the passage is used from left to right and refused in reverse. Reversing its direction permits the return.",
+      "residual": "This pair isolates the planar portion. Prism direction is a distinct three-dimensional case."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:377:1",
+      "title": "visibility waypoints connect through a composed clearance domain and respect erasure",
+      "assertion": "assert.deepEqual(route.route.points,[start,[0,.5,0],end])",
+      "candidate": "tests/geometry_routes_domain.test.ink:test_waypoint",
+      "excerpt": "found.route.vertices==[start(),v.point(0f64,0.5f64,0f64),end()]",
+      "overlap": "The original two-leg clearance field forces the middle waypoint at height 0.5. The same erased region makes it unreachable.",
+      "residual": "The corresponding private waypoint, invalid field and work budget checks live in adjacent domain tests."
     },
     {
       "id": "tests/procedural-route-geometry.test.js:458:1",
