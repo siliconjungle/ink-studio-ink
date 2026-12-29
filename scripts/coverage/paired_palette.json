@@ -57,6 +57,15 @@
       "residual": "The Ink test checks the full expected index array and two sample coordinates. The original compares each coordinate to its corresponding index."
     },
     {
+      "id": "tests/chroma-fields.test.js:66:1",
+      "title": "projected finishes share the standalone field coordinates and palette",
+      "assertion": "assert.deepEqual(layer.palette,field.outputPalette)",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_chroma_finish_shares_the_chart_swatches_and_sampling",
+      "excerpt": "colorsAt==program.map(fn(q)=>q.first.outputPalette)",
+      "overlap": "The projected complementary chart exposes all four output swatches and samples the same color at (0.25, 0.75). A point outside the panel has zero opacity.",
+      "residual": "The projection registry receives a compiled Ink field and explicit extent."
+    },
+    {
       "id": "tests/grayscale-ramps.test.js:11:1",
       "title": "grayscale matching separates neutral color distance from perceived lightness",
       "assertion": "assert.equal(nearest.index(.53),0)",
@@ -73,6 +82,15 @@
       "excerpt": "choices==[3,4,5,3]",
       "overlap": "Black, white, gray and the three primaries give the same indices across the hue turn. The test checks the seam, uniform neutral rows, restricted brightness and black endpoint.",
       "residual": "The coordinate and size rejections are tested separately. Ink returns a fresh RGB value."
+    },
+    {
+      "id": "tests/hue-brightness.test.js:25:1",
+      "title": "a projected field reuses the chart sampler, masks its rectangle and can repeat in rest space",
+      "assertion": "assert.deepEqual(Array.from(pixel.slice(0,3)),field.sample(.25,.75))",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_hue_panel_uses_local_coordinates_and_wraps_after_projection",
+      "excerpt": "first.map(fn(p)=>rgb(p))==single",
+      "overlap": "Projecting a point on a two-by-three local panel selects the swatch at (0.25, 0.75). Repeating the tile recovers that swatch one width outside. Clipping gives zero opacity.",
+      "residual": "The Ink shader is registered explicitly. Missing JavaScript layer definitions are outside this typed projection."
     },
     {
       "id": "tests/palette-charts.test.js:11:1",
@@ -141,10 +159,10 @@
       "id": "tests/palette-coverage.test.js:46:1",
       "title": "material lead lines and diagnostic ramps use the same boundary readings as the chart",
       "assertion": "assert.deepEqual(read(layer,1,1).slice(0,3),[1,0,0])",
-      "candidate": "tests/portcolor_palette_fields.test.ink:test_edge_slot_and_diagnostic_output_are_distinct_from_site_index",
-      "excerpt": "sample(nearest,0.5f64,0.5f64)==Ok(Some([1f64,0f64,0f64]))",
-      "overlap": "A red edge of width 0.003 on the black-white bisector is visible at the tile center, including when using the boundary diagnostic ramp.",
-      "residual": "Ink samples normalized field coordinates. The original also tests an off-tile projected material."
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_projected_coverage_retains_lead_edges_and_diagnostic_swatches",
+      "excerpt": "red.map(fn(p)=>rgb(p))==Ok([1f64,0f64,0f64])",
+      "overlap": "The two-unit projected chart gives red on its central bisector, black at the first site and zero opacity outside. The boundary view exposes the red and blue diagnostic colors.",
+      "residual": "The Ink consumer registers a compiled chart through the projection registry."
     },
     {
       "id": "tests/palette-distributions.test.js:17:1",
@@ -444,6 +462,33 @@
       "residual": "The typed fixture additionally maps a separate lamp. It checks recovery on a new valid seek."
     },
     {
+      "id": "tests/palette-scene-bindings.test.js:39:1",
+      "title": "a painted texture can drive hue or reverse a lightness range",
+      "assertion": "assert.deepEqual(rgb(mat,{...point,position:[.25,0,1]}),[0,0,1])",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_projected_texel_drives_hue_or_reverses_brightness",
+      "excerpt": "painted(a,0.25f64,false)==Ok([0f64,0f64,1f64])",
+      "overlap": "The same two-pixel red channel drives blue and red hue stops on a projected panel. Reversing the signal for brightness reaches black.",
+      "residual": "The Ink test samples a native RGB mask and supplies the resolved axis values. The host owns signal lookup and range assignment."
+    },
+    {
+      "id": "tests/palette-scene-bindings.test.js:51:1",
+      "title": "a field channel can address UV and multiple bindings share one signal read",
+      "assertion": "assert.equal(reads,1)",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_one_captured_channel_drives_both_chroma_coordinates",
+      "excerpt": "a.map(fn(hit)=>hit.requests)==Ok(1)",
+      "overlap": "Both chroma coordinates share the single requested crease channel. The projected colors at signal levels 0.61 and 0.2 equal the stand-alone samples.",
+      "residual": "The native projection registry captures the provider and requests one answer per channel. JavaScript callback identity is outside the Ink interface."
+    },
+    {
+      "id": "tests/palette-scene-bindings.test.js:67:1",
+      "title": "polar bindings preserve disk coverage and invalid axis contracts fail when preparing",
+      "assertion": "assert.deepEqual(rgb(compiled,{...point,position:[1,0,1]}),[1,0,0])",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_bound_axes_preserve_disk_clipping_and_reject_illegal_dimensions",
+      "excerpt": "hit.map(fn(p)=>rgb(p))==Ok([1f64,0f64,0f64])",
+      "overlap": "A red hue with full brightness and saturation covers the center and leaves the corner transparent. A brightness of two and a hue override on a ramp both fail.",
+      "residual": "The typed sampler consumes evaluated axes and checks them at sample time. Signal registration and downstream blending remain with the host."
+    },
+    {
       "id": "tests/polar-colour.test.js:7:1",
       "title": "angle selects hue and either brightness or saturation can grow outward",
       "assertion": "assert.equal(value.index(.5,.5),0)",
@@ -460,6 +505,15 @@
       "excerpt": "sample(field,0f64,0f64)==Ok(None)",
       "overlap": "A corner has no color. A 17 by 9 raster has the same central disk as the 9 by 9 raster, with opaque black at the center and transparent padding.",
       "residual": "Ink models an absent sample as None and has no mutable output argument."
+    },
+    {
+      "id": "tests/polar-colour.test.js:40:1",
+      "title": "the projected disk clips corners and keeps a physical circle when the tile is rectangular",
+      "assertion": "assert.deepEqual(hit(6,5).slice(0,3),[1,0,0])",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_polar_panel_fits_a_circle_inside_a_wide_tile",
+      "excerpt": "red.map(fn(p)=>rgb(p))==Ok([1f64,0f64,0f64])",
+      "overlap": "The four-by-two projection fits a circle within the short side. It rejects the margin and corner, keeps the center and reaches red at the right rim.",
+      "residual": "The Ink test registers a compiled field through the projection registry. It does not parse a JavaScript layer definition."
     },
     {
       "id": "tests/protected-swatches.test.js:50:1",
@@ -550,6 +604,15 @@
       "excerpt": "near(paint(smooth,0f64,0.7f64),accent)",
       "overlap": "Primary ramps hit the authored accent at 0.7 both continuously and with twelve steps. Black and white endpoints clamp, and constrained samples select the three supplied swatches.",
       "residual": "The constrained test samples 32 pixel centers. The original reads packed raster bytes."
+    },
+    {
+      "id": "tests/spectrum-ramps.test.js:44:1",
+      "title": "projections select an axis and keep the rest of the surface unpainted",
+      "assertion": "assert.equal(read(make('along'),-1,1)[3],0)",
+      "candidate": "tests/portcolor_palette_tile.test.ink:test_primary_strip_selects_along_or_across_and_clips_the_other_axis",
+      "excerpt": "read(along,-1f64,1f64,0f64).map(fn(p)=>p.amount)==Ok(0f64)",
+      "overlap": "The projected red primary ramp changes its sampling axis, leaves the rest of the wall unpainted and rejects an unsupported depth axis.",
+      "residual": "The Ink consumer passes a compiled ramp to a registered shader."
     }
   ]
 }
