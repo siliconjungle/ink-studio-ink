@@ -228,6 +228,15 @@
       "residual": "The Ink platform carries the outline and width together and returns an optional flight."
     },
     {
+      "id": "tests/procedural-street-layouts.test.js:5:1",
+      "title": "grid and radial tensor components produce orthogonal families and traced curvature",
+      "assertion": "assert.equal(paths.streets.length,1)",
+      "candidate": "tests/geometry_routes_tensor.test.ink:test_ring_trace",
+      "excerpt": "length(result.streets)==1",
+      "overlap": "The named ring seed produces one street, 57 points and 56 walk steps. Every vertex stays within the original radius tolerance and the path passes the positive Z threshold.",
+      "residual": "The orthogonal grid basis has a separate Ink test."
+    },
+    {
       "id": "tests/procedural-terrain-routes.test.js:12:1",
       "title": "terrain routing preserves exact off-grid pins, clears a solid and an authored exclusion, and fits pieces",
       "assertion": "assert(result.gridPoints > result.route.points.length)",
