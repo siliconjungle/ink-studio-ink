@@ -153,19 +153,12 @@ fn test_exact_capacity_and_disabled_black_lights()->Bool {
         pbr.prepare(doc.overlay(raw,[doc.member("projections",j.array(buffer_fill(9,j.null()).freeze()))]),None,pbr.options())==Err("PBR projections supports up to 8 entries");
 }
 
-fn spectrum(count:u32)->j.Json {
-    let rows=buffer_fill(count,j.null()).freeze().map_indexed(fn(i)=>fn(q)=>
-        j.array([j.number(doc.token(f64_from_u32(i)/f64_from_u32(count-1))),j.text("#0daacc")]));
-    let curve=j.object([doc.member("stops",j.array(rows)),doc.member("interpolation",j.text("bezier"))]);
-    let raw=j.object([doc.member("lightingRamp",curve)]);
-    return j.object([doc.member("materials",j.object([doc.member("ink",raw)]))]);
-}
 fn test_two_hundred_fifty_six_stops_and_nested_invalid_parameters()->Bool {
-    let plan=f.plan(pbr.prepare(spectrum(256),None,pbr.options()));
+    let plan=f.plan(pbr.prepare(f.spectrum(256),None,pbr.options()));
     let stops=diffuse(plan).fold(fn(path)=>ramps.positions(path),fn(e)=>[]);
     let high=f.json("{\"materials\":{\"test\":{\"highlight\":{\"threshold\":65}}}}");
     return length(stops)==256 && stops.at_or(255,0f64)==1f64 && f.hex(tint(plan,0.3f64))==0x0daacc &&
-        pbr.prepare(spectrum(257),None,pbr.options()).fold(fn(ok)=>false,fn(e)=>true) &&
+        pbr.prepare(f.spectrum(257),None,pbr.options()).fold(fn(ok)=>false,fn(e)=>true) &&
         pbr.prepare(high,None,pbr.options())==Err("Highlight threshold must be between 0 and 64") &&
         invalid("{\"materials\":{\"x\":{\"lightingRamp\":{\"stops\":[[0,\"#111111\"],[0,\"#222222\"]]}}}}") &&
         invalid("{\"materials\":{\"x\":{\"paletteRoles\":{\"bad\":\"no such role\"}}}}");

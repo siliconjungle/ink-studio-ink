@@ -1,6 +1,7 @@
 module Studio.ShadePbrFixture;
 
 import "std:json" as j;
+import "../src/portauthor_document.ink" as doc;
 import "../src/portauthor_data_text.ink" as data;
 import "../src/shade_pbr.ink" as pbr;
 import "../src/render_shadow_art.ink" as art;
@@ -40,4 +41,12 @@ fn ramp()->j.Json {
 }
 fn band()->j.Json {
     return json("{\"materials\":{\"alloy\":{\"lightingRamp\":{\"stops\":[[0,\"#253742\"],[0.55,\"#b97652\"],[0.85,\"#f5cc8b\"]],\"interpolation\":\"step\"},\"shadowBand\":{\"strokes\":[{\"points\":[[-1,0,0]],\"radius\":0.5,\"bias\":0.3,\"softness\":0},{\"points\":[[1,0,0]],\"radius\":0.5,\"bias\":-0.3,\"softness\":0}]}}},\"default\":\"alloy\",\"lights\":[{\"direction\":[0.8,0,0.6]}],\"environment\":{\"intensity\":0}}");
+}
+
+fn spectrum(count:u32)->j.Json {
+    let rows=buffer_fill(count,j.null()).freeze().map_indexed(fn(i)=>fn(q)=>
+        j.array([j.number(doc.token(f64_from_u32(i)/f64_from_u32(count-1))),j.text("#0daacc")]));
+    let curve=j.object([doc.member("stops",j.array(rows)),doc.member("interpolation",j.text("bezier"))]);
+    let raw=j.object([doc.member("lightingRamp",curve)]);
+    return j.object([doc.member("materials",j.object([doc.member("ink",raw)]))]);
 }
