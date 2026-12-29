@@ -1,0 +1,77 @@
+module Studio.AsciiOriginalTests;
+import "../src/porttype_ascii.ink" as a;
+import "../src/rig.ink" as r;
+
+// Direct fixtures from ee23e527 tests/ascii.test.js. RGB digests include
+// every output channel. Atlas coordinates are top-down, six by eight.
+fn digest(bytes:List<u32>)->u32 {
+    var h:u32=2166136261;
+    for value in bytes {h=(h ^ value)*16777619;}
+    return h;
+}
+fn test_original_repertoire()->Bool {
+    let atlas=a.atlas(a.circles());
+    let layout=a.layout(atlas);
+    let letters=a.characters(atlas);
+    var marks:u32=0;
+    for ch in letters {
+        if ch=="@" || ch=="░" || ch=="⣿" {marks=marks+1;}
+    }
+    return atlas.counts==[95,254,256,49] && length(letters)==length(atlas.codes) &&
+        marks==3 && length(atlas.pixels)==layout.width*atlas.height && a.sets()==["ascii","symbols","braille","blocks"];
+}
+fn test_original_shape_matches_left_half()->Bool {
+    let atlas=a.atlas(a.circles());
+    let bytes:List<u32>=buffer_fill(144,0).freeze().map_indexed(fn(i)=>fn(v)=>if rem_or(i,18,0)<9 {255} else {0});
+    let pic=a.picture(6,8,bytes);
+    let opts=a.Options{..a.defaults(),g:1f64,px:1,pal:Some([0,0xffffff])};
+    let draw=a.prepare(atlas,pic,opts).fold(fn(p)=>a.drawPrepared(p,pic),fn(e)=>Err(e));
+    let id=draw.fold(fn(d)=>d.glyph.at_or(0,0),fn(e)=>0);
+    let offset=quot_or(id,64,0)*8*384+rem_or(id,64,0)*6;
+    var left:u32=0;
+    var right:u32=0;
+    for y in 0..8 {
+        for x in 0..6 {
+            if atlas.pixels.at_or(offset+y*384+x,0)>127 {
+                if x<3 {left=left+1;} else {right=right+1;}
+            }
+        }
+    }
+    return left>right*2 && left==10 && right==2 && draw.fold(fn(d)=>d.cols==1 && d.rows==1 &&
+        d.text=="k" && d.glyph==[75] && d.fg==[1] && d.bg==[0] && digest(d.rgb)==3440719683,fn(e)=>false);
+}
+fn test_original_shading_uses_palette()->Bool {
+    let color:List<u32>=[80,120,200];
+    let bytes=buffer_fill(1152,0).freeze().map_indexed(fn(i)=>fn(v)=>
+        if rem_or(i,72,0)<36 {0} else {color.at_or(rem_or(i,3,0),0)});
+    let pal:List<u32>=[0,0x2a3c64,0x5078c8,0xa0c0f0];
+    let d=a.draw(a.picture(24,16,bytes),a.Options{..a.defaults(),g:1f64,px:1,pal:Some(pal)});
+    let text=d.fold(fn(x)=>x.text,fn(e)=>"");
+    return string_byte_at(text,0)==Some(32) && text=="  XX\n  XX" &&
+        d.fold(fn(x)=>x.cols==4 && x.rows==2 && x.glyph==[0,0,56,56,0,0,56,56] &&
+            x.fg==[1,1,3,3,1,1,3,3] && x.bg==[0,0,2,2,0,0,2,2] && digest(x.rgb)==2673611717,fn(e)=>false);
+}
+fn test_original_dab_bits()->Bool {
+    return a.setOf(0)== -1f64 && a.setOf(2048)==0f64 && a.setOf(2048+4096)==1f64 &&
+        a.setOf(2048+16384)==2f64 && a.setOf(2048+4096+16384+8192+32768)==3f64;
+}
+fn test_grow_hold_and_withdraw()->Bool {
+    let p=r.point(1f64,2f64,3f64);
+    let z=a.zone(p,10f64,a.Timing{t0:1f64,grow:2f64,hold:Some(1f64),back:1f64,soft:2f64});
+    return a.at(z,0.5f64)==None && a.at(z,1f64)==Some(a.Sphere{center:p,radius:-2f64}) &&
+        a.at(z,1.5f64)==Some(a.Sphere{center:p,radius:-0.125f64}) &&
+        a.at(z,3f64)==Some(a.Sphere{center:p,radius:10f64}) && a.at(z,4f64)==a.at(z,3f64) &&
+        a.at(z,4.5f64)==Some(a.Sphere{center:p,radius:4f64}) && a.at(z,5f64)==None && a.at(z,5.5f64)==None;
+}
+fn test_follow_absolute_time_and_distinguish_zero_hold()->Bool {
+    let p=r.point(2f64,4f64,6f64);
+    let held=a.zone(p,3f64,a.Timing{..a.timing(),grow:1.5f64,soft:0.5f64});
+    let moving=a.zone(p,6f64,a.Timing{..a.timing(),hold:Some(0f64),grow:0f64,soft:0f64});
+    let now=a.atWith(moving,3f64,fn(t)=>r.point(t,0f64-t,t*t));
+    let delayed=a.Zone{..moving,t0:2f64};
+    return held.back==1.5f64 && a.at(held,10f64)==Some(a.Sphere{center:p,radius:3f64}) &&
+        moving.grow==2f64 && moving.back==2f64 && moving.soft==3f64 &&
+        now==Some(a.Sphere{center:r.point(3f64,-3f64,9f64),radius:1.5f64}) &&
+        a.atWith(delayed,3f64,fn(t)=>r.point(t,0f64-t,t*t))==now &&
+        a.at(moving,4f64)==None && a.at(moving,-1f64)==None;
+}

@@ -1,0 +1,51 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/ascii.test.js:13:1",
+      "title": "the font has every set, and characters to write out",
+      "assertion": "assert.equal(A.chars.length, A.glyphs)",
+      "candidate": "tests/ascii_original.test.ink:test_original_repertoire",
+      "excerpt": "length(letters)==length(atlas.codes)",
+      "overlap": "Both count characters and unique bitmaps in the original four-set atlas. The Ink test also checks the named symbols and texture extent.",
+      "residual": "The Ink repertoire is a list of strings keyed by atlas code. This comparison does not exercise browser font uploads."
+    },
+    {
+      "id": "tests/ascii.test.js:23:1",
+      "title": "a shape is matched by shape: a bright left half reads as a character inked down its left",
+      "assertion": "assert(left > right * 2, 'inked on the left: ' + T.text)",
+      "candidate": "tests/ascii_original.test.ink:test_original_shape_matches_left_half",
+      "excerpt": "left>right*2",
+      "overlap": "A white left half on black in one 6 by 8 cell selects k. Both tests count lit texels on each side in the selected atlas glyph.",
+      "residual": "One stencil and a two-color palette. No cell transitions or shader sampling."
+    },
+    {
+      "id": "tests/ascii.test.js:34:1",
+      "title": "a flat field is shading in its own colour, dark is blank, and the colours are the palette's",
+      "assertion": "assert.equal(T.text.split('\\n')[0][0], ' ')",
+      "candidate": "tests/ascii_original.test.ink:test_original_shading_uses_palette",
+      "excerpt": "string_byte_at(text,0)==Some(32)",
+      "overlap": "For the same 24 by 16 dark and blue fields the first character is a space. The Ink test also checks both complete rows, palette indices and output RGB.",
+      "residual": "ASCII space is compared as one UTF-8 byte. This case does not cover other alphabets or moving inputs."
+    },
+    {
+      "id": "tests/ascii.test.js:43:1",
+      "title": "a zone grows, holds, and draws back",
+      "assertion": "assert.equal(z.at(0.5), null)",
+      "candidate": "tests/ascii_original.test.ink:test_grow_hold_and_withdraw",
+      "excerpt": "a.at(z,0.5f64)==None",
+      "overlap": "The sphere at (1,2,3) is absent before its one-second onset. The Ink trace also checks growth, hold, retreat and disappearance.",
+      "residual": "Ink uses an optional sphere. A separate Ink check supplies a moving centre at evaluation time."
+    },
+    {
+      "id": "tests/ascii.test.js:51:1",
+      "title": "a dab asks for text, and for its own set, in bits that leave the wind and coverage alone",
+      "assertion": "assert.equal(K.setOf(2048 + 4096 + 16384 + 8192 + 32768), 3)",
+      "candidate": "tests/ascii_original.test.ink:test_original_dab_bits",
+      "excerpt": "a.setOf(2048+4096+16384+8192+32768)==3f64",
+      "overlap": "The text flag and both custom-set bits select set 3 despite the wind and coverage flags. All five original masks are checked.",
+      "residual": "Ink takes an unsigned kind word. The surrounding splat shader is outside this check."
+    }
+  ]
+}

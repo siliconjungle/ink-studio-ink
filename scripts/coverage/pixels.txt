@@ -26,10 +26,10 @@ KIT.pixel.needles partial portpixel_marks.marks -
 KIT.pixel.lawn partial portpixel_marks.lawn -
 KIT.pixel.water partial portpixel_marks.water -
 
-KIT.ascii.atlas implemented porttype_ascii.circles,porttype_ascii.atlas,porttype_ascii.layout,porttype_ascii.characters,porttype_ascii.sets ascii_atlas.test_rebirth_atlas,ascii_draw.test_raw_font_and_retained_coverage_match
-KIT.ascii.setOf implemented porttype_ascii.setOf ascii_draw.test_dab_set_does_not_consume_wind_bit
-KIT.ascii.draw implemented porttype_ascii.draw ascii_draw.test_draw_clipped_cells_and_picture_defaults
-KIT.ascii.zone partial porttype_core.zoneFrame -
+KIT.ascii.atlas implemented porttype_ascii.circles,porttype_ascii.atlas,porttype_ascii.layout,porttype_ascii.characters,porttype_ascii.sets ascii_atlas.test_rebirth_atlas,ascii_draw.test_raw_font_and_retained_coverage_match,ascii_original.test_original_repertoire
+KIT.ascii.setOf implemented porttype_ascii.setOf ascii_draw.test_dab_set_does_not_consume_wind_bit,ascii_original.test_original_dab_bits
+KIT.ascii.draw implemented porttype_ascii.draw,porttype_ascii.prepare,porttype_ascii.drawPrepared ascii_draw.test_draw_clipped_cells_and_picture_defaults,ascii_original.test_original_shape_matches_left_half,ascii_original.test_original_shading_uses_palette
+KIT.ascii.zone implemented porttype_ascii.zone,porttype_ascii.at,porttype_ascii.atWith,porttype_core.zoneFrame ascii_original.test_grow_hold_and_withdraw,ascii_original.test_follow_absolute_time_and_distinguish_zero_hold
 
 # Editor kernels generally consume already validated records or one layer, frame or dab.
 # cli/pixel-art.js uses these operations within an editor. Copy returns a

@@ -1,5 +1,6 @@
 module StudioAscii;
 import "porttype_assets.ink" as font;
+import "porttype_core.ink" as core;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "rig.ink" as r;
@@ -509,3 +510,26 @@ pub fn drawPrepared(plan:Plan,pic:Picture)->Result<Drawing,String> {
 pub fn draw(pic:Picture,o:Options)->Result<Drawing,String> {
     return prepare(atlas(circles()),pic,o).fold(fn(plan)=>drawPrepared(plan,pic),fn(reason)=>Err(reason));
 }
+
+// kza-ascii.js zone. A missing hold lasts indefinitely. Zero is a real
+// hold duration, while zero grow, back and soft take the original defaults.
+record Timing {t0:f64,grow:f64,hold:Option<f64>,back:f64,soft:f64,}
+record Zone {center:r.Point,radius:f64,t0:f64,grow:f64,hold:Option<f64>,back:f64,soft:f64,}
+record Sphere {center:r.Point,radius:f64,}
+pub fn timing()->Timing {return Timing{t0:0f64,grow:2f64,hold:None,back:0f64,soft:3f64};}
+fn fallback(value:f64,base:f64)->f64 {
+    return if value==0f64 || value!=value {base} else {value};
+}
+pub fn zone(center:r.Point,radius:f64,o:Timing)->Zone {
+    let grow=fallback(o.grow,2f64);
+    return Zone{center:center,radius:radius,t0:fallback(o.t0,0f64),grow:grow,hold:o.hold,
+        back:fallback(o.back,grow),soft:fallback(o.soft,3f64)};
+}
+// A moving centre receives absolute time only while the zone is active.
+pub fn atWith(z:Zone,t:f64,center:fn(f64)->r.Point)->Option<Sphere> {
+    let hold=z.hold.fold(fn(v)=>v,fn(u)=>0f64);
+    let sample=core.zoneFrame(t,z.t0,z.grow,z.back,hold,z.hold!=None,z.radius,z.soft);
+    if !sample.active {return None;}
+    return Some(Sphere{center:center(t),radius:sample.radius});
+}
+pub fn at(z:Zone,t:f64)->Option<Sphere> {return atWith(z,t,fn(time)=>z.center);}
