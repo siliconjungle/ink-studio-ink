@@ -1,0 +1,69 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/palette-distributions.test.js:17:1",
+      "title": "distributions count visible pixels in shared bins and attribute each tonal group to hue families",
+      "assertion": "assert.equal(report.brightness.length,8)",
+      "candidate": "tests/portcolor_palette_stats.test.ink:test_visible_bins_and_tonal_families",
+      "excerpt": "report.map(fn(row)=>length(row.brightness))==Ok(8)",
+      "overlap": "At eight bins the five-pixel source gives the same brightness, saturation and hue populations, blue shadows, yellow highlights, two midtones and three accents.",
+      "residual": "Other inclusion modes and an empty histogram are exercised separately."
+    },
+    {
+      "id": "tests/palette-distributions.test.js:35:1",
+      "title": "comparison deltas use shares across resolutions and read straight RGB and separate alpha",
+      "assertion": "assert.equal(report.differences.tones.highlights,-1)",
+      "candidate": "tests/portcolor_palette_stats.test.ink:test_resolution_and_separate_alpha_deltas",
+      "excerpt": "report.map(fn(row)=>row.differences.tones.highlights)==Ok(-1f64)",
+      "overlap": "White versus two visible red pixels and a hidden green gives the same highlight loss, gains in midtones and accents, red change and zero-sum histogram deltas.",
+      "residual": "Ink passes the separate alpha plane via an optional list. Invalid settings have a separate regression."
+    },
+    {
+      "id": "tests/palette-distributions.test.js:50:1",
+      "title": "indexed distributions use actual slot counts and merge identical RGB",
+      "assertion": "assert.equal(report.sourceSwatches,2)",
+      "candidate": "tests/portcolor_palette_stats.test.ink:test_indexed_merged_histogram",
+      "excerpt": "report.map(fn(row)=>row.sourceSwatches)==Ok(2)",
+      "overlap": "The decoded table combines two red entries by population, skips unused white and transparent black, and matches a direct RGBA analysis.",
+      "residual": "PNG creation and decoding are not part of this typed raster test."
+    },
+    {
+      "id": "tests/reference-palette.test.js:17:1",
+      "title": "indexed PNG usage preserves duplicate, unused, and transparent slots in table order",
+      "assertion": "assert.deepEqual(report.palette,['#d22c21','#d22c21','#3151a6','#a28d52','#000000'])",
+      "candidate": "tests/portcolor_palette_raster.test.ink:test_indexed_slots_stay_in_table_order",
+      "excerpt": "report.map(fn(r)=>r.palette)==Ok([\"#d22c21\",\"#d22c21\",\"#3151a6\",\"#a28d52\",\"#000000\"])",
+      "overlap": "The same five source slots, including duplicate red, unused blue and transparent black, survive a size-one request in table order. The test also checks counts and alpha modes.",
+      "residual": "Ink starts from the decoded indexed table. This does not exercise the PNG writer or file loader."
+    },
+    {
+      "id": "tests/reference-palette.test.js:31:1",
+      "title": "Adam7 PNGs count packed indices and keep partially transparent palette entries",
+      "assertion": "assert.deepEqual(report.swatches.map(row=>row.includedPixels),[18,0,0,14])",
+      "candidate": "tests/portcolor_palette_raster.test.ink:test_indexed_partial_and_implicit_opacity",
+      "excerpt": "report.map(fn(r)=>r.swatches.map(fn(row)=>row.includedPixels))==Ok([Some(18),Some(0),Some(0),Some(14)])",
+      "overlap": "The 9 by 7 indexed counts and abbreviated opacity table exclude the same two slots in opaque mode. The omitted last opacity defaults to 255.",
+      "residual": "The test supplies decoded counts directly. Adam7 reconstruction and PNG filtering are outside the palette API."
+    },
+    {
+      "id": "tests/reference-palette.test.js:45:1",
+      "title": "the 16-bit PNG path checks full precision alpha and reports 8-bit palette colors",
+      "assertion": "assert.deepEqual(report.swatches,[{index:0,color:'#ff0000',pixels:2}])",
+      "candidate": "tests/portcolor_palette_raster.test.ink:test_native_alpha_before_rgb8_quantization",
+      "excerpt": "report.map(fn(r)=>r.swatches)==Ok([red])",
+      "overlap": "Both tests use the same three 16-bit RGBA pixels. One unit of opacity retains the first red, both reds round to a single RGB8 entry, and transparent blue is absent.",
+      "residual": "Ink takes the native decoded 16-bit samples. The original PNG reader is separate."
+    },
+    {
+      "id": "tests/reference-palette.test.js:61:1",
+      "title": "full-colour extraction preserves exact counts or groups all included pixels when reduced",
+      "assertion": "assert.deepEqual(reduced.palette,['#0000ef','#f70000'])",
+      "candidate": "tests/portcolor_palette_raster.test.ink:test_weighted_median_cut",
+      "excerpt": "reduced.map(fn(r)=>r.palette)==Ok([\"#0000ef\",\"#f70000\"])",
+      "overlap": "The same nine RGBA pixels produce the same exact and reduced palettes, weights and tie order, including when reversed.",
+      "residual": "Ink uses a checked list of integer samples in place of Uint8ClampedArray."
+    }
+  ]
+}
