@@ -106,3 +106,43 @@ fn test_empty_ground_and_missing_roles_do_not_add_solids()->Bool {
     return scene.distance(empty,r.zero())==1f64 && center(empty)==None &&
         scene.dress(empty,lib,style(),one)==empty && scene.dress(slab,lib,p.look(0.05f64,[]),one)==slab;
 }
+
+// Look down from below an overhang. Its shadow spans fully occluded,
+// partly lit and fully lit sites even though every floor normal is up.
+fn overhang()->scene.Stage {
+    let plate=sdf.box(r.point(-0.42f64,0.72f64,0.43f64),None,r.point(0.38f64,0.02f64,0.36f64),0f64);
+    return scene.stage(base().solids.concat([geo.native(plate,"roof",0.05f64)]));
+}
+fn partialShade()->area.Area {
+    let field=g.Field{..g.field(),top:0.35f64,shade:Some(p.span(0.4f64,0.51f64))};
+    let setup=l.Settings{..l.defaults(),seed:17f64,gap:Some(0f64),field:field};
+    return area.Area{..area.defaults(),settings:setup,n:3,box:Some(area.box(-0.5f64,0.5f64,-0.65f64,0.65f64))};
+}
+fn matchLight(sites:List<p.Site>,index:u32,x:f64,sun:f64)->Bool {
+    let q=sites.at_or(index,p.site(r.zero(),0f64,0f64));
+    return m.abs(q.p.x-x)<1e-13f64 && m.abs(q.p.y-0.0035f64)<1e-13f64 && q.n==r.identity().y &&
+        q.sun.fold(fn(light)=>m.abs(light-sun)<1e-13f64,fn(u)=>false);
+}
+fn test_area_selects_only_the_partial_shade_of_an_overhang()->Bool {
+    let before=overhang();
+    let sites=area.area(partialShade(),fn(x)=>1f64,fn(q)=>scene.project(before,q));
+    return length(sites)==3 && matchLight(sites,0,0.1771502960473299f64,0.5039276038000002f64) &&
+        matchLight(sites,1,-0.4360638586804271f64,0.47876502743565574f64) &&
+        matchLight(sites,2,0.45703472616150975f64,0.4203761486990164f64);
+}
+fn chance(i:u32,x:p.XZ)->f64 {return if i==0 && x.z<=0f64 {0f64} else {1f64};}
+fn locate(state:scene.Stage,i:u32,f:c.Finder)->List<p.Site> {
+    return c.find(f,fn(x)=>chance(i,x),fn(q)=>scene.project(state,q));
+}
+fn test_custom_chance_applies_to_one_rule_then_the_new_rock_redirects_the_next()->Bool {
+    let lib=p.only(s.starter(),["pebble"]);
+    let rule=c.area(partialShade());
+    let out=c.clutter<scene.Stage>(overhang(),lib,style(),[rule,rule],
+        fn(state,i,f)=>locate(state,i,f),fn(state,f)=>scene.put(state,s.make(f)));
+    let sites=out.placed.map(fn(item)=>item.q);
+    return length(out.solids)==6 && out.placed.map(fn(item)=>item.key)==["pebble","pebble","pebble","pebble"] &&
+        matchLight(sites,0,-0.4360638586804271f64,0.47876502743565574f64) &&
+        matchLight(sites,1,0.1771502960473299f64,0.5039276038000002f64) &&
+        matchLight(sites,2,0.45703472616150975f64,0.4203761486990164f64) &&
+        matchLight(sites,3,0.45009332173503935f64,0.43381571334498453f64);
+}
