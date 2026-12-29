@@ -152,6 +152,55 @@ fn test_editor_bindings_follow_crop_and_pad_then_reframe() -> Bool {
         rows(reframed.source, "destinations") == [target];
 }
 
+// Stale runs are [row, column, count] in the current document. The chart
+// stays in source coordinates until an explicit reframe removes it.
+fn rim_binding() -> json.Json {
+    return json.object([text("id", "rim"), text("scene", "panel"), text("object", "rail")]);
+}
+fn stale_document() -> Document {
+    let chart = json.object([field("size", pair("16", "12")), field("offset", pair("1", "1")), field("scale", pair("1.5", "0.5"))]);
+    let lost = numbers(["0", "0", "2"]);
+    let runs = [lost, numbers(["1", "2", "3"]), numbers(["3", "1", "3"]), numbers(["5", "7", "1"])];
+    let front = json.object([text("id", "plate"), text("scene", "panel"), text("object", "wall"), text("frame", "front"),
+        field("canvas", chart), array_field("stale", runs)]);
+    let rim = updated(rim_binding(), "stale", json.array([lost]));
+    return input(updated(artwork(), "sceneBindings", json.array([front, rim])));
+}
+
+fn charts_reset(result: edit.Edited) -> Bool {
+    let report = rows(result.target, "bindings").at_or(0, json.null());
+    let after = rows(result.source, "sceneBindings");
+    return !result.changed && after.at_or(1, json.null()) == rim_binding() &&
+        rows(after.at_or(0, json.null()), "stale") == [numbers(["0", "0", "2"]), numbers(["1", "0", "2"]),
+            numbers(["4", "0", "2"]), numbers(["5", "0", "2"])] &&
+        !value.has(value.fields(after.at_or(0, json.null())), "canvas") &&
+        get(get(report, "before"), "scale") == pair("1.5", "0.25") &&
+        value.has(value.fields(report), "after") && get(report, "after") == json.null();
+}
+
+fn test_stale_runs_follow_surviving_samples_across_two_bound_charts() -> Bool {
+    let start = stale_document();
+    let policy = text("bindingPolicy", "preserve");
+    let cut = edit.apply(start.source, start.art, [], json.object(crop().concat([policy])), false);
+    let cropped = reopen(output(cut));
+    let bindings = rows(cropped.source, "sceneBindings");
+    let plate = bindings.at_or(0, json.null());
+    let shrink = json.object([text("type", "resample"), field("size", pair("2", "3")), policy]);
+    let small = edit.apply(cropped.source, cropped.art, cropped.positions, shrink, false);
+    let reduced = reopen(output(small));
+    let saved = rows(reduced.source, "sceneBindings").at_or(0, json.null());
+    let grow = json.object([text("type", "resample"), field("size", pair("4", "6")), policy]);
+    let large = edit.apply(reduced.source, reduced.art, reduced.positions, grow, false);
+    let expanded = reopen(output(large));
+    let reset = json.object([text("type", "resize"), field("size", pair("4", "6")), text("bindingPolicy", "reframe")]);
+    let finish = edit.apply(expanded.source, expanded.art, expanded.positions, reset, false);
+    return rows(plate, "stale") == [numbers(["0", "0", "3"]), numbers(["2", "0", "2"])] &&
+        !value.has(value.fields(bindings.at_or(1, json.null())), "stale") &&
+        get(get(plate, "canvas"), "offset") == pair("4", "1.5") &&
+        rows(saved, "stale") == [numbers(["0", "0", "1"]), numbers(["2", "0", "1"])] &&
+        get(get(saved, "canvas"), "scale") == pair("3", "0.5") && charts_reset(output(finish));
+}
+
 fn test_legacy_crop_and_named_canvas_destination() -> Bool {
     let ink = json.object([text("id", "ink"), array_field("marks", [dot("rust", "1", "1")])]);
     let legacy = json.object([text("format", "ink-studio/pixel-art"), number("version", "1"), number("width", "2"),
