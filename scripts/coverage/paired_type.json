@@ -1,0 +1,123 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/typography.test.js:173:1",
+      "title": "portable outlines preserve metrics, Unicode indices, kerning and multiline alignment",
+      "assertion": "assert.equal(run.glyphs.length, 5)",
+      "candidate": "tests/porttype_core.test.ink:test_unicode_layout",
+      "excerpt": "length(run.glyphs)==5",
+      "overlap": "The same centered AV and supplementary-character text has five glyphs at size two with tracking. Ink also checks each baseline and both widths.",
+      "residual": "The Ink value representation has no JavaScript Object.isFrozen check."
+    },
+    {
+      "id": "tests/typography.test.js:188:1",
+      "title": "quadratic and cubic outlines subdivide adaptively and retain counters",
+      "assertion": "assert.equal(fine.length, 2)",
+      "candidate": "tests/porttype_core.test.ink:test_contours",
+      "excerpt": "length(fine)==2",
+      "overlap": "At tolerance 0.5 the same quadratic, cubic and square input retains both contours. Ink checks the apex and both subdivision counts.",
+      "residual": "Reference identity of cached contours is outside this comparison. The separate Ink Sans raster test checks the O counter."
+    },
+    {
+      "id": "tests/typography.test.js:227:1",
+      "title": "malformed and unsupported fonts fail with bounded, useful errors",
+      "assertion": "assert.throws(() => T.trueType(otf), /glyf-based/)",
+      "candidate": "tests/porttype_font.test.ink:test_reject_invalid_sfnt",
+      "excerpt": "t.trueType(otf)==Err(\"expected an uncompressed glyf-based .ttf\")",
+      "overlap": "Both replace the synthetic SFNT signature with OTTO and require the glyf-based format diagnostic. Truncation and invalid offsets are also rejected.",
+      "residual": "Ink returns a typed error. Composite recursion has a separate glyph lookup test."
+    },
+    {
+      "id": "tests/typography.test.js:244:1",
+      "title": "write-on measures total contour distance without connecting counters or separate contours",
+      "assertion": "vec(a[0].at(-1), [0, 2])",
+      "candidate": "tests/porttype_core.test.ink:test_write_on",
+      "excerpt": "endpoint(a,0)==[0f64,2f64]",
+      "overlap": "Half the length of the same two closed squares ends at (0, 2) on the first contour. Both check the next contour at three quarters.",
+      "residual": "This covers two axis-aligned planar loops. It does not assess arbitrary coordinate dimensions."
+    },
+    {
+      "id": "tests/typography.test.js:268:1",
+      "title": "glyph transforms are local, seekable, deterministic and independent of frame partitions",
+      "assertion": "assert.deepEqual(T.pose(run, 0.5, options), a)",
+      "candidate": "tests/porttype_geometry.test.ink:test_seekable_local_transforms",
+      "excerpt": "a==b",
+      "overlap": "The second half-second pose agrees after a seek to 99 seconds with local turns, staggered writing and the seeded AV scramble.",
+      "residual": "Ink compares the callback path with an explicit list of local samples and checks selected matrix entries."
+    },
+    {
+      "id": "tests/typography.test.js:291:1",
+      "title": "curve typography uses transported orientation, wrapping, fit and open-path clipping",
+      "assertion": "vec(f[0].position, [0.5, 0, 0])",
+      "candidate": "tests/porttype_geometry.test.ink:test_transport_and_clipping",
+      "excerpt": "point(start,0.5f64,0f64,0f64)",
+      "overlap": "FORM at size 0.4 on a straight three-unit path starts at 0.5. Both also compare clipped and wrapped visibility at offset nine.",
+      "residual": "The quoted comparison covers a straight path. Curvature and fitting are checked separately."
+    },
+    {
+      "id": "tests/typography.test.js:310:1",
+      "title": "bitmap font traces actual cell boundaries, retains holes and rasterises pixel-exact",
+      "assertion": "assert.equal(image.width, 3)",
+      "candidate": "tests/porttype_bitmap.test.ink:test_bitmap_counter",
+      "excerpt": "image.width==3",
+      "overlap": "The same three-by-three ring at three pixels per em and no padding keeps its width, height, two loops and transparent center.",
+      "residual": "The fixture uses a typed bit vector and full RGBA comparison. Built-in Omega support is tested separately."
+    },
+    {
+      "id": "tests/typography.test.js:320:1",
+      "title": "fitting centered or right-aligned runs fills the path and clipped outline pens stay hidden",
+      "assertion": "assert(Ty.outlineStrokes(Ty.layout('FORM'), 0, { path, offset: 20 }).every(f => f.strokes.length === 0))",
+      "candidate": "tests/porttype_geometry.test.ink:test_fitted_runs_and_clipped_pens",
+      "excerpt": "pens.map(fn(f)=>length(f.strokes))==[0,0,0,0]",
+      "overlap": "With offset 20 on the four-unit path, all four outline pens are empty. Ink also checks the centered and right-aligned fitted starts.",
+      "residual": "Only this open path and its two alignments are compared."
+    },
+    {
+      "id": "tests/typography.test.js:346:1",
+      "title": "SDF text bakes once into stable native rig groups; write-on fully hides and restores coverage",
+      "assertion": "assert.equal(binding.inspect().length, 2)",
+      "candidate": "tests/porttype_surfaces.test.ink:test_sdf_write_on_and_stable_ids",
+      "excerpt": "length(end.frames)==2",
+      "overlap": "The AV binding retains two glyph frames across updates at zero, half a second and two seconds. The sampled alpha values hide and recover.",
+      "residual": "The short test uses six pinned AV samples and a foreign joint. A separate test performs a live punctuation bake."
+    },
+    {
+      "id": "tests/typography.test.js:388:1",
+      "title": "bitmap sprite typography shares layout, curve frames and seeded scrambling without rebuilding textures",
+      "assertion": "assert.equal(atlas.geometryRevision, 2)",
+      "candidate": "tests/porttype_surfaces.test.ink:test_sprite_geometry_history",
+      "excerpt": "b.mesh.geometry.revision==2f64",
+      "overlap": "The same AV A bitmap run at times 0.4, 0.4, 2 reaches revision two with unchanged texture pixels and six vertices per glyph.",
+      "residual": "The paired test uses one text group. A separate Ink test checks two independently animated groups sharing one atlas."
+    },
+    {
+      "id": "tests/typography.test.js:409:1",
+      "title": "invalid outlines, layouts and animations are rejected instead of emitting NaNs",
+      "assertion": "assert.throws(() => T.raster(font(), 'A', { pixelsPerEm: 0 }))",
+      "candidate": "tests/porttype_core.test.ink:test_invalid_portable_raster",
+      "excerpt": "t.raster(portable(),\"A\",o)==Err(\"invalid glyph raster options\")",
+      "overlap": "The same portable A rejects zero pixels per em before allocating a raster.",
+      "residual": "Outline, layout and transform validation are checked by other Ink tests. Invalid command arities are excluded by the Ink constructors."
+    },
+    {
+      "id": "tests/typography.test.js:442:1",
+      "title": "portable font definitions are snapshots of authored outlines and kerning",
+      "assertion": "assert.equal(f.glyph('A').advance, 700)",
+      "candidate": "tests/porttype_core.test.ink:test_font_snapshot",
+      "excerpt": "stored.advance==700f64",
+      "overlap": "Replacing the source glyph after constructing the font leaves the original advance, outline coordinate and A-A kerning intact.",
+      "residual": "Ink replaces source values. JavaScript mutates nested arrays in place."
+    },
+    {
+      "id": "tests/typography.test.js:491:1",
+      "title": "invalid custom poses fail before updating sprite geometry",
+      "assertion": "assert.throws(() => binding.update(0, 0), /finite/)",
+      "candidate": "tests/porttype_surfaces.test.ink:test_reject_bad_frames_before_writing",
+      "excerpt": "g.updateSprites(atlas,bad)==Err(\"expected one finite, ordered pose per glyph\")",
+      "overlap": "A NaN position on the second letter of AV fails validation before geometry changes. Both keep the earlier vertices.",
+      "residual": "Ink submits a typed pose list and returns a result. The test also rejects unknown scramble characters."
+    }
+  ]
+}
