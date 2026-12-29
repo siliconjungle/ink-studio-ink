@@ -16,15 +16,15 @@ fn path(points:List<v.Point>,width:List<p.UV>)->Result<t.Track,String> {
 fn unwrap(raw:Result<t.Track,String>)->t.Track {
     return raw.fold(fn(row)=>row,fn(e)=>t.Track{length:0f64,rows:[]});
 }
-fn at(track:t.Track,d:f64)->t.Sample {
-    return t.sample(track,d,2f64,0f64).fold(fn(s)=>s,fn(e)=>t.Sample{point:v.zero(),width:0f64,distance:0f64});
+fn sample(raw:Result<t.Sample,String>)->t.Sample {
+    return raw.fold(fn(s)=>s,fn(e)=>t.Sample{point:v.zero(),width:0f64,distance:0f64});
 }
 fn test_closed()->Bool {
     let road=unwrap(path(square(),keys()));
-    let a=at(road,-3f64);
-    let b=at(road,3f64);
-    let c=at(road,7f64);
-    let d=at(road,22f64);
+    let a=sample(t.sample(road,-3f64,2f64,0f64));
+    let b=sample(t.sample(road,3f64,2f64,0f64));
+    let c=sample(t.sample(road,7f64,2f64,0f64));
+    let d=sample(t.sample(road,22f64,2f64,0f64));
     return road.length==20f64 && length(road.rows)==8 && a.point==q(2f64,2f64) && a.point==d.point &&
         a.distance==0f64 && d.distance==20f64 && b.width==4.8f64 && m.dist(b.point,q(2f64,1.8333333333333333f64))<1e-12f64 &&
         m.dist(c.point,q(1.5882352941176472f64,3f64))<1e-12f64 && c.width==5.666666666666667f64;
@@ -32,16 +32,16 @@ fn test_closed()->Bool {
 fn curve(x:f64)->v.Point {return v.point(x*x*4f64,x*1.5f64,20f64*x);}
 fn test_callable()->Bool {
     let road=unwrap(t.track(20f64,None,keys(),None,fn(x)=>curve(x)));
-    let a=at(road,0.5f64);
-    let b=at(road,6f64);
-    let c=at(road,20f64);
+    let a=sample(t.sample(road,0.5f64,2f64,0f64));
+    let b=sample(t.sample(road,6f64,2f64,0f64));
+    let c=sample(t.sample(road,20f64,2f64,0f64));
     return length(road.rows)==132 && m.dist(a.point,v.point(2.0024399495769165f64,0.0375f64,0.4800010741230801f64))<1e-12f64 &&
         m.dist(b.point,v.point(2.3457175556276675f64,0.45f64,5.761403768511618f64))<1e-12f64 && b.width==6f64 &&
         m.dist(c.point,v.point(5.857952747489595f64,1.5f64,19.259721952172114f64))<1e-12f64 && c.width==4f64;
 }
 fn test_capped_miter()->Bool {
     let road=unwrap(path([v.zero(),q(0f64,5f64),q(0.1f64,0f64)],[p.uv(0f64,6f64)]));
-    let corner=at(road,5f64);
+    let corner=sample(t.sample(road,5f64,2f64,0f64));
     return m.dist(corner.point,q(0.0399940015495133f64,1.0001999450172447f64))<1e-12f64 &&
         m.abs(m.dist(corner.point,q(0f64,5f64))-4f64)<1e-12f64;
 }
@@ -73,6 +73,6 @@ fn test_width_limits()->Bool {
     let line=[v.zero(),q(0f64,4096f64)];
     let full=unwrap(t.track(4096f64,Some(line),keys,None,fn(x)=>q(0f64,4096f64*x)));
     let extra=t.track(4096f64,Some(line),keys.concat([p.uv(4096f64,4097f64)]),None,fn(x)=>v.zero());
-    return length(full.rows)==4097 && at(full,4095.5f64).width==4096f64 && at(full,2047.5f64).width==2048.5f64 &&
+    return length(full.rows)==4097 && sample(t.sample(full,4095.5f64,0f64,0f64)).width==4096f64 && sample(t.sample(full,2047.5f64,0f64,0f64)).width==2048.5f64 &&
         extra==Err("Projected route: width needs positive values at increasing distances");
 }

@@ -516,6 +516,42 @@
       "residual": "The budget and invalid-input checks from the same registration live in the separate Ink limits test."
     },
     {
+      "id": "tests/projected-routes.test.js:13:1",
+      "title": "projected strips retain map registration and named depth samples across tessellation and scrolling",
+      "assertion": "assert.deepEqual(first.ids,subdivided.ids)",
+      "candidate": "tests/geometry_routes_projected.test.ink:test_strip",
+      "excerpt": "first.ids==subdivided.ids",
+      "overlap": "At 64 by 48 all strip owners stay fixed when the straight route is subdivided at spacing two. The moving strip retains the IDs and changes paint.",
+      "residual": "The fixture uses one scrolling strip. Other palette and strip combinations have independent checks."
+    },
+    {
+      "id": "tests/projected-routes.test.js:32:1",
+      "title": "a crest shortens a prop from the bottom and then reveals its full, hand-painted native cel",
+      "assertion": "assert.equal(near.placements[0].visiblePixels,17)",
+      "candidate": "tests/geometry_routes_projected.test.ink:test_crest",
+      "excerpt": "near.visiblePixels==17",
+      "overlap": "Exactly 17 pixels from the large native signal cel remain visible over the crest at height 1.4 and distance 22.",
+      "residual": "The assertion covers the close camera. Other placements, dimensions and color are checked in the same Ink test."
+    },
+    {
+      "id": "tests/projected-routes.test.js:54:1",
+      "title": "width keys, bends, cutout strips and oversized near props stay on the art grid",
+      "assertion": "assert.equal(outer[0],2)",
+      "candidate": "tests/geometry_routes_projected.test.ink:test_bend",
+      "excerpt": "outer.x==2f64",
+      "overlap": "Sampling the keyed bend at distance five with lateral offset two gives world X equal to two.",
+      "residual": "The paired scalar checks one axis. The same test checks the miter displacement, the elevated center, width interpolation and endpoint clamping."
+    },
+    {
+      "id": "tests/projected-routes.test.js:73:1",
+      "title": "prepared stamp rasters can paint a route and attach an export at the same integer grid",
+      "assertion": "assert.equal(route.render({width:40,height:30,camera:{distance:10}}).ids.some(Boolean),false)",
+      "candidate": "tests/geometry_routes_projected.test.ink:test_prepared",
+      "excerpt": "pixels(last.ids,1)==0",
+      "overlap": "The prepared strip disappears beyond the final station when the camera is at distance ten. All 1,200 IDs remain background.",
+      "residual": "The first view checks the exported RenderGrid color directly. The separate host render graph composite is outside the route renderer."
+    },
+    {
       "id": "tests/route-follower.test.js:5:1",
       "title": "a route follower seeks by distance and looks through a turn without shifting position",
       "assertion": "near(follow.sample(2.5).point,[2.5,0,0])",
