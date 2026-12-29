@@ -246,6 +246,15 @@
       "residual": "The one-segment cap, pre-split cap and comparison limit are checked separately."
     },
     {
+      "id": "tests/procedural-street-layouts.test.js:37:1",
+      "title": "frontage subdivision clips to a concave block and gives every retained lot real frontage",
+      "assertion": "assert.deepEqual(lots.map(x=>x.area),[6,6,7,8])",
+      "candidate": "tests/geometry_routes_parcels.test.ink:test_frontage",
+      "excerpt": "areas==[6f64,6f64,7f64,8f64]",
+      "overlap": "The concave block, two-unit frontage and four-unit depth give the same four exact lot areas, frontages and containment bounds.",
+      "residual": "The Ink test also checks finite fragment counts and work. Other blocks and degenerate clip boundaries are outside this comparison."
+    },
+    {
       "id": "tests/procedural-terrain-routes.test.js:12:1",
       "title": "terrain routing preserves exact off-grid pins, clears a solid and an authored exclusion, and fits pieces",
       "assertion": "assert(result.gridPoints > result.route.points.length)",
