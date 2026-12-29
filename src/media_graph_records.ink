@@ -1,5 +1,6 @@
 module Studio.MediaGraphRecords;
 import "std:json" as j;
+import "std:binary64_decimal" as decimal;
 import "portauthor_document.ink" as d;
 import "portauthor_records.ink" as keys;
 import "animation_events.ink" as text;
@@ -8,7 +9,13 @@ import "js_math.ink" as m;
 // Graph record ports are persistent JSON. Missing keys are distinct from
 // explicit nulls in defaulted settings and in caller-authored edit lists.
 pub fn str(key:String,s:String)->j.Member {return d.member(key,j.text(s));}
-pub fn number(value:f64)->j.Json {return j.number(d.token(value));}
+fn token(value:f64)->String {
+    if value>=0f64 && value<=4294967295f64 && floor(value)==value {
+        return decimal.digits(word_widen_u32_to_u64(natural(value)));
+    }
+    return d.token(value);
+}
+pub fn number(value:f64)->j.Json {return j.number(token(value));}
 pub fn num(key:String,value:f64)->j.Member {return d.member(key,number(value));}
 pub fn whole(key:String,value:u32)->j.Member {return num(key,f64_from_u32(value));}
 pub fn flag(key:String,value:Bool)->j.Member {return d.member(key,j.boolean(value));}
@@ -93,9 +100,42 @@ fn quotedByte(c:u32)->u32 {
     if c==34 || c==92 || (c>=8 && c<=13 && c!=11) {return 2;}
     return if c<32 {6} else {text.units(c)};
 }
-fn quoted(s:String)->f64 {
+fn quotedShort(s:String)->f64 {
     let n:u32=repeat_until(string_byte_len(s),2,fn(size)=>false,fn(i)=>fn(size)=>size+quotedByte(text.byte(s,i)));
     return f64_from_u32(n);
+}
+// Byte access in the portable interpreter is charged against the complete
+// input string. Split long text at UTF-8 boundaries before counting escapes.
+fn part(s:String,start:u32,end:u32)->String {
+    return string_slice(s,start,end).fold(fn(value)=>value,fn(e)=>"");
+}
+record Piece {value:String,copies:f64,}
+fn split(piece:Piece)->List<Piece> {
+    let s=piece.value;
+    let n=string_byte_len(s);
+    if n<=64 {return [piece];}
+    var cut:u32=quot_or(n,2,0);
+    for i in 0..3 {
+        let b=text.byte(s,cut);
+        if b>=128 && b<192 {cut=cut-1;}
+    }
+    let left=part(s,0,cut);
+    let right=part(s,cut,n);
+    if left==right {return [Piece{value:left,copies:piece.copies*2f64}];}
+    return [Piece{..piece,value:left},Piece{..piece,value:right}];
+}
+fn bisect(chunks:List<Piece>)->List<Piece> {
+    var out:Buffer<Piece>=Buffer.empty();
+    for s in chunks {
+        for piece in split(s) {out=out.push(piece);}
+    }
+    return out.freeze();
+}
+fn quoted(s:String)->f64 {
+    if string_byte_len(s)<=64 {return quotedShort(s);}
+    let input=Piece{value:s,copies:1f64};
+    let chunks=repeat_until(32,[input],fn(xs)=>foldl(xs,true,fn(x)=>fn(ok)=>ok && string_byte_len(x.value)<=64),fn(i)=>fn(xs)=>bisect(xs));
+    return foldl(chunks,2f64,fn(x)=>fn(acc)=>acc+(quotedShort(x.value)-2f64)*x.copies);
 }
 record Size {pending:List<j.Json>,count:f64,}
 fn measure(s:Size)->Size {
@@ -110,7 +150,7 @@ fn measure(s:Size)->Size {
         return Size{pending:children.concat(rest),count:s.count+2f64+named+commas};
     }
     if isString(v) {return Size{pending:rest,count:s.count+quoted(string(v))};}
-    if is_finite(d.number(v)) {return Size{pending:rest,count:s.count+f64_from_u32(string_byte_len(d.token(d.number(v))))};}
+    if is_finite(d.number(v)) {return Size{pending:rest,count:s.count+f64_from_u32(string_byte_len(token(d.number(v))))};}
     return Size{pending:rest,count:s.count+choose(v==j.boolean(false),5f64,4f64)};
 }
 // JSON size checks count escaped UTF-16 code units. Walk iteratively so

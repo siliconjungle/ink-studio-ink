@@ -46,6 +46,42 @@
       "excerpt": "r.normalize(source(\"impact\",0.5f64)).fold(fn(x)=>false,fn(e)=>true)",
       "overlap": "Both reject the same version 1 impact recipe with fractional seed 0.5 before rendering.",
       "residual": "The pair tests rejection only. The original also checks the error text, seeded samples, encoded files and multiple families."
+    },
+    {
+      "id": "tests/sample-capture.test.js:40:1",
+      "title": "catalog entries are independently published, discoverable by metadata, and resolve exact audio",
+      "assertion": "assert.equal(stored.entry.source.firstSample,201)",
+      "candidate": "tests/media_graph_catalog.test.ink:test_absolute_mic_capture_frames_pitch_and_length",
+      "excerpt": "first==201",
+      "overlap": "A mono recording starts at absolute frame 200. Both capture local frames 1 through 3 and preserve the absolute origin 201 in the catalog entry.",
+      "residual": "The Ink test checks the capture directly. No disk-backed sample library is published or queried."
+    },
+    {
+      "id": "tests/audio-print.test.js:46:1",
+      "title": "a paired print takes exact windows from one graph frame and preserves tap-specific chains, seed and markers",
+      "assertion": "assert.equal(wet.entry.print.seed,711)",
+      "candidate": "tests/media_graph_print.test.ink:test_paired_graph_print_tap_ranges_and_provenance",
+      "excerpt": "seed==711",
+      "overlap": "Both crop dry and wet taps at 8000 Hz to frames 16 through 223. The wet entry records recipe seed 711 instead of the graph context default 42.",
+      "residual": "The graph test supplies synthetic taps and traces. It does not invoke the original delay node, CLI manifest publication or file reload."
+    },
+    {
+      "id": "tests/audio-print.test.js:78:1",
+      "title": "a portable print is reusable as a named sampler slice and its marker can be pinned to a picture frame",
+      "assertion": "assert.equal(packed.load('wet','echo').value.samples[0],.5)",
+      "candidate": "tests/media_graph_print.test.ink:test_print_reopens_marker_as_local_stereo_slice",
+      "excerpt": "start==0.5f64",
+      "overlap": "The same synthetic stereo wet impulse is at absolute frame 120. Both reopen the echo marker after a crop at 16 and recover its first channel sample 0.5.",
+      "residual": "The Ink test reopens the in-memory catalog entry in the sample editor. Disk persistence, sampler reuse and picture synchronization are separate."
+    },
+    {
+      "id": "tests/audio-print.test.js:105:1",
+      "title": "invalid print ranges and an existing conflicting take fail before publishing a pair",
+      "assertion": "assert.throws(()=>printAudio(make('bad-range',{range:{firstSample:16,endSample:500}}),\n    path.join(root,'bad'),library,kit),/outside/)",
+      "candidate": "tests/media_graph_print.test.ink:test_reject_misaligned_takes_markers_and_traces",
+      "excerpt": "p.prepare(takes(),range,ctx)==Err(\"Audio print range is outside a selected tap\")",
+      "overlap": "Both reject the same requested frame range of 16 to 500 against a 256-frame dry and 480-frame wet tap.",
+      "residual": "The Ink check exercises the graph preparation error directly. It does not create an output directory or check file-level conflicts."
     }
   ]
 }
