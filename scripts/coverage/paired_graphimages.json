@@ -883,6 +883,69 @@
       "excerpt": "byShape.value.raster.data==[0.25f64,0.375f64,0.5f64,0f64,0.25f64,0.1875f64,1f64,0f64]",
       "overlap": "Both map the same two grayscale textures by shape, check the third texture selected by instance ID and inherit horizontal wrap for UVs shifted by one.",
       "residual": "A separate check verifies the original seed 27 and a seed with unequal texture slots."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:8:1",
+      "title": "signed rectangle, rounded corners, disc, regular polygon and star retain editable geometry",
+      "assertion": "close(sample(rect,0,0),-1)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_signed_rectangle_rounding_rotation_and_disc",
+      "excerpt": "center.distance.raster.data==[ -1f64]",
+      "overlap": "The signed distance at the center of the original 4 by 2 rectangle is exactly minus one. The Ink test also measures rounding, rotation and the 3-4-5 disc.",
+      "residual": "Ink measures the field at the center of a single float64 pixel. Star and regular polygon checks are separate."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:25:1",
+      "title": "custom polygons, round strokes and composite symbols preserve holes and signed outside samples",
+      "assertion": "assert.ok(sample(triangle,.7,.7)>0)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_triangle_open_and_closed_round_strokes",
+      "excerpt": "pixel(outside.distance)>0f64",
+      "overlap": "Both sample the same triangle outside at (0.7, 0.7) and inside at (0.2, 0.2), then compare signed distances along an open and closed stroke.",
+      "residual": "The analytic samples use one-pixel bakes. Nested boolean symbols run in another check."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:42:1",
+      "title": "linear and radial profiles address analytically and gradients reuse the curve contract",
+      "assertion": "close(shapeLibrary.compile(ramp).scalar(.2,y),.75)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_profile_addressing_and_normalized_gradient",
+      "excerpt": "m.abs(pixel(sample.value)-0.75f64)<1e-10f64",
+      "overlap": "Both sample a three-stop gradient at (0.2, 0.55), on the middle stop of the same linear field. The Ink test also checks repeat, mirror and clipping.",
+      "residual": "Ink measures the scalar through a float64 bake. Spot and radial contours are checked separately."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:59:1",
+      "title": "analytic bevel controls produce distinct height variants with unchanged signed contour",
+      "assertion": "close(sample(base,1.125,0),.125)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_bevel_changes_only_height_and_preserves_signed_contour",
+      "excerpt": "pixel(edge.distance)==0.125f64",
+      "overlap": "The original square with a round bevel preserves a signed distance of 0.125 outside. Both check linear, round, smooth, outside and negative two-sided bevel heights.",
+      "residual": "The Ink test uses the image distance and height ports at these coordinates."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:71:1",
+      "title": "a shared recipe retains exact center distances at corresponding sample positions across resolutions",
+      "assertion": "assert.equal(clipped.value.raster.data[0],.125)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_partial_pixel_averages_only_visible_profile_over_full_area",
+      "excerpt": "clipped.value.raster.data.at_or(0,0f64)==0.125f64",
+      "overlap": "A horizontal ramp clipped to the left half of a pixel with two samples per axis retains half coverage and an area-averaged scalar of 0.125.",
+      "residual": "Corresponding 7 and 21 pixel grids and fractional four-sample masks run separately."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:89:1",
+      "title": "library definitions reopen by stable ID and preserve graph links for fields and multiple output sizes",
+      "assertion": "assert.equal(outputs.small.raster.data[12],outputs.large.raster.data[112])",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_shape_ports_rebake_a_shared_definition_after_edits",
+      "excerpt": "small.distance.raster.data.at_or(12,1f64)==large.distance.raster.data.at_or(112,2f64)",
+      "overlap": "The image.shape runners share a radius 0.24 disc at sizes 5 and 15, agree exactly at the center, then refresh the smaller bake with radius 0.33.",
+      "residual": "The typed operation receives the picked definition. This check excludes the project loader, shape library persistence and proc.sample."
+    },
+    {
+      "id": "tests/material-shape-library.test.js:121:1",
+      "title": "library and render limits reject malformed recipes before sampling",
+      "assertion": "assert.throws(()=>graphImages.shape({type:'star',tips:32},1024,1024,{samples:4}),/sample budget/)",
+      "candidate": "tests/graph_images_shape.test.ink:test_original_bake_limits_apply_before_allocating_planes",
+      "excerpt": "a.shape(source,1024,1024,high)==Err(\"Shape bake exceeds its sample budget\")",
+      "overlap": "Both reject four samples per axis on a 1024 square bake of a 32-tip star before sampling. The Ink check also rejects reversed bounds.",
+      "residual": "Typed recipes exclude object cycles and mixed polygon controls. The shape library book is outside the image operation."
     }
   ]
 }
