@@ -136,6 +136,51 @@
       "excerpt": "clipped.raster.data==[255f64,0f64,128f64,128f64,255f64,128f64,64f64,64f64]",
       "overlap": "Both convert the same two premultiplied HDR texels to straight float32, check alignment metadata, reject an implicit clamp, and compare eight explicitly clamped codes.",
       "residual": "Other tests check alpha loss, underflow and scalar expansion. The Ink target type excludes units at compile time."
+    },
+    {
+      "id": "tests/graph-image-channels.test.js:11:1",
+      "title": "splitting preserves exact native samples, coverage, alignment and physical values",
+      "assertion": "assert.deepEqual(packed, color)",
+      "candidate": "tests/graph_images_channels.test.ink:test_original_split_native_samples_and_pack_round_trip",
+      "excerpt": "packed==source",
+      "overlap": "Both split the same 16-bit premultiplied linear RGBA samples by label, index and alpha, then repack all four named outputs and compare the complete typed image.",
+      "residual": "Physical height and a fourth data lane are checked separately."
+    },
+    {
+      "id": "tests/graph-image-channels.test.js:39:1",
+      "title": "shuffle and pack route arbitrary channels, duplicate values and constants with explicit encodings",
+      "assertion": "assert.deepEqual(samples(reordered), [111, 29, 255, 111, 205, 62, 255, 205])",
+      "candidate": "tests/graph_images_channels.test.ink:test_original_shuffle_constants_and_numeric_selectors",
+      "excerpt": "reordered.raster.data==[111f64,29f64,255f64,111f64,205f64,62f64,255f64,205f64]",
+      "overlap": "Both shuffle the same two RGB8 pixels into a four-lane data image using duplicate blue, index zero and a normalized one.",
+      "residual": "Mixed precision, physical alignment and unknown inputs are covered by other Ink checks."
+    },
+    {
+      "id": "tests/graph-image-channels.test.js:62:1",
+      "title": "alpha split, association conversion and shuffle preserve signed HDR and reject silent retagging",
+      "assertion": "assert.deepEqual(samples(shuffled), [.5, 4, -.25, .5, 0, 0, 0, 0])",
+      "candidate": "tests/graph_images_channels.test.ink:test_original_signed_hdr_shuffle_rejects_retagging",
+      "excerpt": "shuffled.raster.data==[0.5f64,4f64,-0.25f64,0.5f64,0f64,0f64,0f64,0f64]",
+      "overlap": "The original signed HDR pair is associated, split, unassociated and routed as blue, red, green and coverage. Both reject silent changes of RGB association or color space.",
+      "residual": "Ink distinguishes numeric selector indices from constants with a typed route."
+    },
+    {
+      "id": "tests/graph-image-channels.test.js:78:1",
+      "title": "channel math retains sub-code increments and signed values until deliberate quantization",
+      "assertion": "assert.deepEqual(samples(quantized), [30001, 30002])",
+      "candidate": "tests/graph_images_channels.test.ink:test_original_channel_math_fractional_codes_and_broadcast",
+      "excerpt": "quantized.raster.data==[30001f64,30002f64]",
+      "overlap": "Both retain a quarter-code increment at float64 and round back to the original adjacent codes on explicit unorm16 output. The same scalar plane is broadcast over two lanes.",
+      "residual": "Error, clamping and zero-divisor checks run separately."
+    },
+    {
+      "id": "tests/graph-image-channels.test.js:98:1",
+      "title": "stock channel nodes compose in an editable material graph and retain export type and values",
+      "assertion": "assert.deepEqual(samples(result.outputs.result), [...expected, ...expected])",
+      "candidate": "tests/graph_images_channels.test.ink:test_original_stock_channel_node_pipeline",
+      "excerpt": "result.raster.data==expected.concat(expected)",
+      "overlap": "The original 16-bit RGBA uniform feeds split, subtract, shuffle and pack nodes. Ink checks the same two copies of all four normalized output channels.",
+      "residual": "Inputs are bound directly in Ink without the project/editor wrapper or JSON export."
     }
   ]
 }
