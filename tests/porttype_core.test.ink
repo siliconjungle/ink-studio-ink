@@ -174,3 +174,19 @@ fn test_stroke_extra_coordinates()->Bool {
         t.strokePath([points],nan)==Err("write-on progress must be 0..1") &&
         t.strokePath([points],-1f64)==Err("write-on progress must be 0..1");
 }
+
+fn invalid(ch:String)->Option<t.Glyph> {return Some(t.letter(ch,1f64,[t.close()]));}
+fn invalidProvider(spec:t.FontMetrics)->Result<t.Font,String> {
+    return t.fontFor("A","",spec,fn(ch)=>invalid(ch),fn(a,b)=>0f64);
+}
+fn invalidPairs(spec:t.FontMetrics)->Result<t.Font,String> {
+    return t.fontFor("AV","",spec,fn(ch)=>None,fn(a,b)=>f64_from_bits(0x7ff8000000000000));
+}
+fn test_provided_font_rejections()->Bool {
+    let spec=t.metrics(1000f64,800f64,-200f64);
+    let empty=invalidPairs(spec);
+    let face=empty.fold(fn(v)=>v,fn(e)=>t.bitmap());
+    return invalidProvider(spec)==Err("outline must start with M") &&
+        t.layout("AV",face,t.layoutDefaults())==Err("invalid kerning") &&
+        t.glyph(face,"A")==Ok(t.letter(".notdef",600f64,[]));
+}

@@ -147,3 +147,28 @@ fn test_outline_callback_and_opacity()->Bool {
     let starts=drawings.map(fn(row)=>row.strokes.at_or(0,[]).at_or(0,r.zero()));
     return drawings.map(fn(row)=>length(row.strokes))==[0,1] && point(starts.at_or(1,r.zero()),0.73f64,2f64,0f64);
 }
+
+fn supply(ch:String)->Option<t.Glyph> {
+    let box=[t.move(0f64,0f64),t.line(600f64,0f64),t.line(600f64,700f64),t.line(0f64,700f64),t.close()];
+    if ch=="A" {return Some(t.letter(ch,700f64,box));}
+    if ch=="V" {return Some(t.letter(ch,650f64,box));}
+    if ch=="?" {return Some(t.letter(ch,600f64,box));}
+    if ch=="😀" {return Some(t.Glyph{..t.letter(ch,1000f64,box),numericId:Some(42f64)});}
+    if ch==" " {return Some(t.letter(ch,300f64,[]));}
+    return None;
+}
+fn provided(text:String)->Result<t.Font,String> {
+    let p=t.FontMetrics{..t.metrics(1000f64,800f64,-200f64),lineGap:100f64};
+    return t.fontFor(text,"😀",p,fn(ch)=>supply(ch),fn(a,b)=>if a=="A" && b=="V" {-100f64} else {0f64});
+}
+fn test_provided_glyphs_and_animation_alphabet()->Bool {
+    let text="AV\r\nA\tЖ";
+    let face=provided(text).fold(fn(v)=>v,fn(e)=>t.bitmap());
+    let run=t.layout(text,face,t.layoutDefaults()).fold(fn(v)=>v,fn(e)=>blank());
+    let opts=g.Options{..g.defaults(),scramble:Some(g.Scramble{..g.scramble(),chars:"😀"})};
+    let frames=g.pose(run,0.2f64,opts).fold(fn(v)=>v,fn(e)=>[]);
+    let id=frames.map(fn(f)=>f.glyph.numericId.fold(fn(v)=>v,fn(e)=>0f64));
+    return run.lines.map(fn(line)=>line.width)==[1.25f64,2.5f64] && run.glyphs.map(fn(p)=>p.glyph.id)==["A","V","A"," ","?"] &&
+        id==[42f64,42f64,42f64,0f64,42f64] && frames.map(fn(f)=>f.glyph.id).at_or(3,"")=="?" &&
+        frames.map(fn(f)=>f.ch)==["😀","😀","😀","\t","😀"] && t.kerning(face,"A","V")==Ok(-100f64);
+}

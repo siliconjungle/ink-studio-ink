@@ -1,6 +1,7 @@
 module Studio.TypeBitmapTests;
 import "../src/porttype_core.ink" as t;
 import "../src/js_math.ink" as m;
+import "../src/js_number.ink" as number;
 
 fn emptyFont()->t.Font {return t.Font{provider:t.Provider.Dictionary,metrics:t.metrics(1f64,1f64,0f64),glyphs:[],pairs:[]};}
 fn blank()->t.Image {return t.Image{width:0,height:0,rgba:[],bounds:[],pixelsPerEm:0f64};}
@@ -100,4 +101,37 @@ fn test_default_and_selected_faces()->Bool {
     let width=t.kitLayout("FORM",None,t.layoutDefaults()).fold(fn(v)=>v.width,fn(e)=>0f64);
     let bitmap=t.kitLayout("FORM",Some(t.bitmap()),t.layoutDefaults()).fold(fn(v)=>v.width,fn(e)=>0f64);
     return m.abs(width-2.76f64)<1e-10f64 && bitmap==3f64;
+}
+
+// Raster bounds crop empty edges. Put the mask back in its original
+// three-by-three cell to check position, holes and diagonal corner touches.
+fn restore(image:t.Image)->u32 {
+    if image.width==0 || image.height==0 || image.width>3 || image.height>3 {return 512;}
+    let x=number.uint32(image.bounds.at_or(0,0f64));
+    let y=number.uint32(3f64-image.bounds.at_or(3,0f64));
+    if x+image.width>3 || y+image.height>3 {return 512;}
+    var mask:u32=0;
+    var i:u32=0;
+    for unused in buffer_fill(image.width*image.height,0).freeze() {
+        let alpha=image.rgba.at_or(i*4+3,256);
+        let at=x+rem_or(i,image.width,0)+3*(y+quot_or(i,image.width,0));
+        if alpha==255 {mask=word_or(mask,wrapping_shl(1,at));}
+        else {if alpha!=0 {mask=512;}}
+        i=i+1;
+    }
+    return mask;
+}
+fn roundTrip(mask:u32)->Bool {
+    var cells:Buffer<u32>=Buffer.empty();
+    for i in 0..9 {cells=cells.push(word_and(wrapping_shr(mask,i),1));}
+    let spec=t.BitmapOptions{..t.bitmapDefaults(),width:3,height:3,baseline:3f64};
+    let f=t.bitmapFont([t.Bitmap{ch:"X",bits:cells.freeze()}],spec).fold(fn(v)=>v,fn(e)=>emptyFont());
+    let config=t.RasterOptions{..t.rasterDefaults(),pixelsPerEm:3f64,padding:0};
+    let image=t.raster(f,"X",config).fold(fn(v)=>v,fn(e)=>blank());
+    return restore(image)==mask;
+}
+fn test_all_three_by_three_masks()->Bool {
+    var matches:u32=0;
+    for mask in 0..512 {if roundTrip(mask) {matches=matches+1;}}
+    return matches==512;
 }

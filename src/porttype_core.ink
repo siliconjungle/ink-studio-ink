@@ -1112,6 +1112,54 @@ pub fn font(p:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>)->Result<Font,Stri
     if issue!="" {return Err(issue);}
     return Ok(Font{provider:Provider.Dictionary,metrics:p,glyphs:glyphs,pairs:pairs});
 }
+// Pure function parameters cannot escape into a stored Font. Resolve the
+// requested text, fallback and extra animation alphabet to a reusable value.
+// Only pairs adjacent in this text are sampled, with breaks clearing context.
+fn requested(chars:List<String>,extra:String,fallback:String)->List<String> {
+    var keys:List<String>=[];
+    let visible=chars.filter(fn(ch)=>ch!="\r" && ch!="\n");
+    let space:List<String>=if length(visible.filter(fn(ch)=>ch=="\t"))>0 {[" "]} else {[]};
+    for ch in visible.concat(space).concat(characters(extra)).concat([fallback]) {
+        if length(keys.filter(fn(key)=>key==ch))==0 {keys=keys.concat([ch]);}
+    }
+    return keys;
+}
+fn requestedPairs(chars:List<String>)->List<Pair> {
+    var out:Buffer<Pair>=Buffer.empty();
+    var previous:String="";
+    for ch in chars {
+        if ch=="\r" || ch=="\n" {previous="";}
+        else {
+            if previous!="" {out=out.push(pair(previous,ch,0f64));}
+            previous=ch;
+        }
+    }
+    return out.freeze();
+}
+fn supplied(keys:List<String>,items:List<Option<Glyph>>)->List<Glyph> {
+    var out:Buffer<Glyph>=Buffer.empty();
+    var i:u32=0;
+    for item in items {
+        out=match item {
+            Some(g)=>out.push(Glyph{..g,ch:keys.at_or(i,g.ch)}),
+            None=>out,
+        };
+        i=i+1;
+    }
+    return out.freeze();
+}
+pub fn fontFor(text:String,extra:String,p:FontMetrics,provide:fn(String)->Option<Glyph>,
+    adjust:fn(String,String)->f64)->Result<Font,String> {
+    if string_byte_len(text)>16384 {return Err("expected a font and at most 4096 characters");}
+    let chars=characters(text);
+    if length(chars)>4096 {return Err("expected a font and at most 4096 characters");}
+    let issue=metricError(p);
+    if issue!="" {return Err(issue);}
+    let keys=requested(chars,extra,p.fallback);
+    let items=keys.map(fn(ch)=>provide(ch));
+    let pairs=requestedPairs(chars).map(fn(k)=>pair(k.left,k.right,adjust(k.left,k.right)));
+    return font(p,supplied(keys,items),pairs);
+}
 fn authoredGlyph(g:Glyph)->Result<Option<Glyph>,String> {
     if !within(g.advance,0f64,1e7f64) {return Err("invalid glyph advance");}
     if g.numericId.fold(fn(id)=>!within(id,-9007199254740991f64,9007199254740991f64) || floor(id)!=id,fn(e)=>false) {
