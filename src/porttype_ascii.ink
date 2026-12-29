@@ -51,15 +51,16 @@ fn vector(g:Glyph,centers:List<Stencil>)->List<f64> {
     return values.push(total/48f64).freeze();
 }
 fn group(indices:List<u32>,features:List<List<f64>>)->List<List<f64>> {
+    let lookup=buffer(features);
     var peak:Buffer<f64>=buffer_fill(7,0f64);
     for index in indices {
-        let values=features.at_or(index,[]);
+        let values=lookup.at_or(index,[]);
         for i in 0..7 {let next=m.max(peak.at_or(i,0f64),values.at_or(i,0f64));peak=peak.set(i,next);}
     }
     var rows:Buffer<List<f64>>=Buffer.empty();
     let maxima=peak.freeze();
     for index in indices {
-        let values=features.at_or(index,[]);
+        let values=lookup.at_or(index,[]);
         var row:Buffer<f64>=Buffer.empty();
         for i in 0..7 {
             let top=maxima.at_or(i,0f64);
@@ -86,8 +87,8 @@ fn table(groups:List<List<u32>>,features:List<List<f64>>,count:u32)->List<f64> {
 pub fn atlas(centers:List<r.Point>)->Atlas {
     let weights=centers.map(fn(c)=>stencil(c));
     let codes=font.codes();
-    let lo=font.lo();
-    let hi=font.hi();
+    let lo=buffer(font.lo());
+    let hi=buffer(font.hi());
     let h=n.uint32(ceil(f64_from_u32(length(codes))/64f64))*8;
     var pixels:Buffer<u32>=buffer_fill(h*384,0);
     var features:Buffer<List<f64>>=Buffer.empty();
@@ -195,13 +196,17 @@ pub fn highlight(c:Cell,lights:List<r.Point>,points:List<r.Point>,centers:List<r
 }
 record Entry {samples:List<f64>,coverage:f64,index:u32,}
 pub fn entries(data:List<f64>,count:u32,start:u32,size:u32)->List<Entry> {
-    return buffer_fill(size,0).freeze().map_indexed(fn(i)=>fn(v)=>entry(data,count,start+i));
-}
-fn entry(data:List<f64>,count:u32,i:u32)->Entry {
-    let a=i*4;
-    let b=(i+count)*4;
-    let samples=[data.at_or(a,0f64),data.at_or(a+1,0f64),data.at_or(a+2,0f64),data.at_or(a+3,0f64),data.at_or(b,0f64),data.at_or(b+1,0f64)];
-    return Entry{samples:samples,coverage:data.at_or(b+2,0f64),index:n.uint32(data.at_or(b+3,0f64))};
+    let table=buffer(data);
+    var out:Buffer<Entry>=Buffer.empty();
+    var a:u32=start*4;
+    for unused in buffer_fill(size,0).freeze() {
+        let b=a+count*4;
+        let samples=[table.at_or(a,0f64),table.at_or(a+1,0f64),table.at_or(a+2,0f64),
+            table.at_or(a+3,0f64),table.at_or(b,0f64),table.at_or(b+1,0f64)];
+        out=out.push(Entry{samples:samples,coverage:table.at_or(b+2,0f64),index:n.uint32(table.at_or(b+3,0f64))});
+        a=a+4;
+    }
+    return out.freeze();
 }
 fn diffuse(e:Entry,want:f64,x:f64,y:f64,i:f64)->f64 {
     var total:f64=0f64;
@@ -281,30 +286,50 @@ pub fn stripRange(s:Screen,row:f64,height:f64)->r.Point {
     let lo=m.max(0f64,m.min(height-1f64,floor(y)));
     return r.point(lo,m.min(height,ceil(y+s.dy)+1f64),y);
 }
-fn read(pic:Strip,x:f64,y:f64)->r.Point {
-    let i=n.uint32(address(x,y,pic.w,pic.h)-pic.start*pic.w*3f64);
-    return rgb(pic.rgb.at_or(i,0f64),pic.rgb.at_or(i+1,0f64),pic.rgb.at_or(i+2,0f64));
+// Each cell reads six five-point stencils from the same strip. Keep
+// that strip in a single buffer while collecting the weighted samples.
+fn samples(pic:Strip,s:Screen,x:f64,y:f64,centers:List<r.Point>,radius:f64)->List<r.Point> {
+    let w=pic.w;
+    let h=pic.h;
+    let start=pic.start*w*3f64;
+    let data=buffer(pic.rgb);
+    var out:Buffer<r.Point>=Buffer.empty();
+    for center in centers {
+        var colors:Buffer<r.Point>=Buffer.empty();
+        for p in offsets(x,y,s.dx,s.dy,center,radius) {
+            let i=n.uint32(address(p.x,p.y,w,h)-start);
+            colors=colors.push(rgb(data.at_or(i,0f64),data.at_or(i+1,0f64),data.at_or(i+2,0f64)));
+        }
+        out=out.push(average(colors.freeze()));
+    }
+    return out.freeze();
 }
-fn circle(pic:Strip,s:Screen,x:f64,y:f64,c:r.Point,radius:f64)->r.Point {
-    let samples=offsets(x,y,s.dx,s.dy,c,radius);
-    return average(samples.map(fn(p)=>read(pic,p.x,p.y)));
-}
-fn detailCell(pic:Strip,s:Screen,x:f64,y:f64,c:Cell,centers:List<r.Point>)->Cell {
+record Bounds {left:f64,top:f64,stride:u32,count:u32,}
+fn bounds(pic:Strip,s:Screen,x:f64,y:f64)->Bounds {
     let left=ceil(x-0.5f64);
     let top=ceil(y-0.5f64);
     let right=m.min(pic.w,ceil(x+s.dx-0.5f64));
     let bottom=m.min(pic.h,ceil(y+s.dy-0.5f64));
     let width=m.max(0f64,right-left);
     let count=n.uint32(width*m.max(0f64,bottom-top));
+    return Bounds{left:left,top:top,stride:n.uint32(width),count:count};
+}
+fn detailCell(pic:Strip,s:Screen,x:f64,y:f64,c:Cell,centers:List<r.Point>)->Cell {
+    let area=bounds(pic,s,x,y);
     var lights:Buffer<r.Point>=Buffer.empty();
     var positions:Buffer<r.Point>=Buffer.empty();
     var i:u32=0;
-    let stride=n.uint32(width);
-    for unused in buffer_fill(count,0).freeze() {
-        let a=left+f64_from_u32(rem_or(i,stride,0));
-        let b=top+f64_from_u32(quot_or(i,stride,0));
-        if pic.detail.at_or(n.uint32((b-pic.start)*pic.w+a),0)!=0 {
-            lights=lights.push(read(pic,a,b));
+    let start=pic.start;
+    let w=pic.w;
+    let flags=buffer(pic.detail);
+    let data=buffer(pic.rgb);
+    for unused in buffer_fill(area.count,0).freeze() {
+        let a=area.left+f64_from_u32(rem_or(i,area.stride,0));
+        let b=area.top+f64_from_u32(quot_or(i,area.stride,0));
+        let site=n.uint32((b-start)*w+a);
+        if flags.at_or(site,0)!=0 {
+            let offset=site*3;
+            lights=lights.push(rgb(data.at_or(offset,0f64),data.at_or(offset+1,0f64),data.at_or(offset+2,0f64)));
             positions=positions.push(r.point((a+0.5f64-x)*6f64/s.dx,(b+0.5f64-y)*8f64/s.dy,0f64));
         }
         i=i+1;
@@ -314,7 +339,7 @@ fn detailCell(pic:Strip,s:Screen,x:f64,y:f64,c:Cell,centers:List<r.Point>)->Cell
 fn pickCell(pic:Strip,s:Screen,p:Settings,col:f64,row:f64)->Choice {
     let x=col*s.dx;
     let y=row*s.dy;
-    let values=p.centers.map(fn(center)=>circle(pic,s,x,y,center,p.radius));
+    let values=samples(pic,s,x,y,p.centers,p.radius);
     let c=cell(values);
     let detail=if length(pic.detail)>0 && sparse(c) {detailCell(pic,s,x,y,c,p.centers)} else {c};
     let choice=selectGlyph(detail,p.entries,p.pal,col,row,p.mode,p.ink);
@@ -348,28 +373,46 @@ fn coverageBits(pixels:List<u32>)->List<u32> {
     if count!=0 {out=out.push(word);}
     return out.freeze();
 }
-fn selected(surface:Surface,s:Screen,cells:List<Choice>,x:f64,y:f64,packed:Bool)->u32 {
-    let col=trunc(x/s.cw);
-    let q=cells.at_or(n.uint32(col),Choice{glyph:0,fg:0,bg:0});
-    let pos=pixel(f64_from_u32(q.glyph),x-col*s.cw,y,s.g,surface.per,surface.width);
-    let at=n.uint32(pos);
-    let hit=if packed {(surface.pixels.at_or(wrapping_shr(at,5),0) & wrapping_shl(1,at & 31))!=0} else {surface.pixels.at_or(at,0)>127};
-    return choose(hit,q.fg,q.bg);
+// Horizontal addresses and palette bytes are constant for a complete
+// character band. Keep the font buffer outside the output-pixel loop.
+record Column {u:f64,v:f64,fg:u32,bg:u32,}
+fn glyphOrigin(c:Choice,per:f64)->Column {
+    let id=f64_from_u32(c.glyph);
+    return Column{u:n.remainder(id,per)*6f64,v:floor(id/per)*8f64,fg:c.fg,bg:c.bg};
+}
+fn columns(cells:List<Choice>,s:Screen,per:f64,width:u32)->Buffer<Column> {
+    let origins=buffer(cells.map(fn(c)=>glyphOrigin(c,per)));
+    var result:Buffer<Column>=Buffer.empty();
+    for unused in buffer_fill(width,0).freeze() {
+        let x=f64_from_u32(result.len());
+        let col=trunc(x/s.cw);
+        let origin=origins.at_or(n.uint32(col),Column{u:0f64,v:0f64,fg:0,bg:0});
+        result=result.push(Column{..origin,u:origin.u+trunc((x-col*s.cw)/s.g)});
+    }
+    return result;
+}
+fn colorBytes(c:r.Point)->Vec3<u32> {
+    return vec3(n.uint32(c.x*255f64+0.5f64),n.uint32(c.y*255f64+0.5f64),n.uint32(c.z*255f64+0.5f64));
 }
 fn renderBand(surface:Surface,s:Screen,cells:List<Choice>,pal:List<r.Point>,row:f64,top:f64,rows:u32,packed:Bool)->Band {
     let width=n.uint32(ceil(s.w));
+    if width==0 || rows==0 {return Band{bytes:[],invalid:false};}
+    let lookup=columns(cells,s,surface.per,width);
+    let fontWidth=surface.width;
+    let pixels=buffer(surface.pixels);
+    let colors=buffer(pal.map(fn(c)=>colorBytes(c)));
     var out:Buffer<u32>=Buffer.empty();
     var invalid:Bool=false;
     var i:u32=0;
     for unused in buffer_fill(width*rows,0).freeze() {
-        let x=f64_from_u32(rem_or(i,width,0));
+        let c=lookup.at_or(rem_or(i,width,0),Column{u:0f64,v:0f64,fg:0,bg:0});
         let y=top+f64_from_u32(quot_or(i,width,0))-row*s.ch;
-        let id=selected(surface,s,cells,x,y,packed);
-        if id>=length(pal) {invalid=true;}
-        let color=pal.at_or(id,r.zero());
-        out=out.push(n.uint32(color.x*255f64+0.5f64));
-        out=out.push(n.uint32(color.y*255f64+0.5f64));
-        out=out.push(n.uint32(color.z*255f64+0.5f64));
+        let at=n.uint32((c.v+trunc(y/s.g))*fontWidth+c.u);
+        let hit=if packed {(pixels.at_or(wrapping_shr(at,5),0) & wrapping_shl(1,at & 31))!=0} else {pixels.at_or(at,0)>127};
+        let id=choose(hit,c.fg,c.bg);
+        if id>=colors.len() {invalid=true;}
+        let color=colors.at_or(id,vec3(0,0,0));
+        out=out.push(color.x).push(color.y).push(color.z);
         i=i+1;
     }
     return Band{bytes:out.freeze(),invalid:invalid};

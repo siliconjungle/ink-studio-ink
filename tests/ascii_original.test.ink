@@ -82,3 +82,55 @@ fn test_follow_absolute_time_and_distinguish_zero_hold()->Bool {
         a.atWith(delayed,3f64,fn(t)=>r.point(t,0f64-t,t*t))==now;
     return still && defaults && follows && a.at(moving,4f64)==None && a.at(moving,-1f64)==None;
 }
+
+// A larger original CPU draw with a clipped right edge. Check the same
+// last strip through the raw font and the retained one-bit plan.
+fn largePicture()->a.Picture {
+    let values:List<u32>=buffer_fill(24576,0).freeze().map_indexed(fn(i)=>fn(v)=>
+        (i*11+3+wrapping_shr(i,7)*19)&255);
+    return a.picture(128,64,values);
+}
+fn colored()->a.Options {
+    let pal:List<u32>=[0,0x12324f,0x1e674f,0x89437f,0x7c4d39,0x6b81bd,0xdfb547,0xb4adcd,0xf5eccf,0xffffff];
+    return a.Options{..a.defaults(),pal:Some(pal)};
+}
+fn checkFrame(d:a.Drawing)->Bool {
+    return d.cols==11 && d.rows==4 && d.w==128 && d.h==64 && length(d.rgb)==24576 &&
+        d.text=="h[SSe)hh[SY\nC6XS)&Y[`S%\n`X4+&Y.6X%7\n7%\\hY.SX4h." &&
+        digest(d.glyph)==3758279168 && digest(d.fg)==1447089912 && digest(d.bg)==4186509755 &&
+        digest(d.rgb)==101439329 && digest(d.rgb.take(6144))==99322369;
+}
+fn checkLast(source:a.Surface,plan:a.Plan)->Result<Bool,String> {
+    let picture=largePicture();
+    let frame=a.drawPrepared(plan,picture)?;
+    let last=a.drawRow(plan,picture,3)?;
+    let raw=a.render(source,plan.grid,last.cells,plan.settings.pal,3f64,48f64,16);
+    return Ok(checkFrame(frame) && !raw.invalid && last.top==48 && last.height==16 &&
+        last.rgb==raw.bytes && raw.bytes==frame.rgb.drop(18432) && digest(raw.bytes)==568851229);
+}
+fn test_original_large_drawing_and_raw_font_strip()->Bool {
+    let atlas=a.atlas(a.circles());
+    let source=a.Surface{pixels:atlas.pixels,width:384f64,per:64f64};
+    let plan=a.prepare(atlas,largePicture(),colored());
+    return plan.fold(fn(p)=>checkLast(source,p).fold(fn(v)=>v,fn(e)=>false),fn(e)=>false);
+}
+
+// Mark isolated lights on both sides of band boundaries and in the
+// clipped final column. The original only promotes a light above peak.
+fn markedPicture()->a.Picture {
+    let sites:List<u32>=[0,11,12,26,53,74,96,109,127,1931,2048,2063,2982,3408,4095,4096,
+        4159,5176,6143,6181,6747,8102,8191];
+    var flags:Buffer<u32>=buffer_fill(8192,0);
+    var rgb:Buffer<u32>=buffer_fill(24576,0);
+    for site in sites {
+        let color:Vec3<u32>=if (site&1)==0 {vec3(250,210,40)} else {vec3(92,179,247)};
+        flags=flags.set(site,1);
+        rgb=rgb.set(3*site,color.x).set(3*site+1,color.y).set(3*site+2,color.z);
+    }
+    return a.Picture{..a.picture(128,64,rgb.freeze()),detail:flags.freeze()};
+}
+fn test_original_sparse_lights_across_bands()->Bool {
+    let result=a.draw(markedPicture(),colored());
+    return result.fold(fn(d)=>d.cols==11 && d.rows==4 && digest(d.glyph)==1095655078 &&
+        digest(d.fg)==2567841632 && digest(d.bg)==2614092085 && digest(d.rgb)==3408578281,fn(e)=>false);
+}
