@@ -35,3 +35,7 @@ fn normals(data:List<f64>,channels:u32,settings:g.Settings)->g.Image {
     return image(g.declare(g.raster(quot_or(length(data),channels,0),1,channels,data),settings));
 }
 fn normal(data:List<f64>)->g.Image {return normals(data,3,g.settings("normal"));}
+fn lift(data:List<f64>,channels:u32,s:g.Settings)->g.Image {
+    let raw=g.raster(quot_or(length(data),channels,0),1,channels,data);
+    return image(g.declare(g.Raster{..raw,pivot:Some(g.pair(0.5f64,0.5f64))},s));
+}

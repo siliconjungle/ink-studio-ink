@@ -127,16 +127,6 @@ KIT.procedural.graphImages.advancedHeight.heightFrequency partial portimages_cor
 KIT.procedural.graphImages.advancedTexture.scanCleanup partial portimages_core.cleanup -
 KIT.procedural.graphImages.advancedTexture.seamRepair partial portimages_core.seams -
 KIT.procedural.graphImages.advancedTexture.slopeBlur partial portimages_core.trailBlur -
-KIT.procedural.graphImages.corrections.autoLevels partial portimages_core.quantiles,portimages_core.levels -
-KIT.procedural.graphImages.corrections.levels partial portimages_core.levels -
-KIT.procedural.graphImages.corrections.histogram partial portimages_core.measurements,portimages_core.statistics,portimages_core.distribution -
-KIT.procedural.graphImages.corrections.histogramAdjust partial portimages_core.equalize,portimages_core.corrections -
-KIT.procedural.graphImages.corrections.threshold partial portimages_core.masks,portimages_core.interval -
-KIT.procedural.graphImages.corrections.hsl partial portimages_core.grade,portimages_core.corrections -
-KIT.procedural.graphImages.corrections.hsv partial portimages_core.grade,portimages_core.corrections -
-KIT.procedural.graphImages.corrections.exposure partial portimages_core.stops,portimages_core.corrections -
-KIT.procedural.graphImages.corrections.contrast partial portimages_core.contrast -
-KIT.procedural.graphImages.corrections.invert partial portimages_core.flip -
 KIT.procedural.graphImages.corrections.posterize partial portimages_core.posterize,portimages_core.corrections -
 KIT.procedural.graphImages.corrections.colorSelect partial portimages_core.colorWeight,portimages_core.masks -
 KIT.procedural.graphImages.corrections.colorReplace partial portimages_core.colorWeight,portimages_core.corrections -

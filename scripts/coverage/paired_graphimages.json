@@ -217,6 +217,69 @@
       "excerpt": "relief.raster.data==[-0.5f64,-0.5f64]",
       "overlap": "The original float32 relief uniforms -2 and 4 feed an image blend node at quarter opacity. The two output heights and the full background descriptor are checked.",
       "residual": "Ink verifies the typed result without the project packager or exported JSON."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:16:1",
+      "title": "manual levels, contrast, exposure and inversion have explicit range behavior",
+      "assertion": "assert.deepEqual(samples(grade), [63786, 23786, 0])",
+      "candidate": "tests/graph_images_adjust.test.ink:test_original_bounded_contrast_and_nonlinear_exposure",
+      "excerpt": "grade.raster.data==[63786f64,23786f64,0f64]",
+      "overlap": "The original unorm16 RGB triple is graded at contrast factor 2 around 0.4. Both retain native precision and check the three resulting codes.",
+      "residual": "The signed levels, exposure and inversion fixtures use a separate Ink test."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:32:1",
+      "title": "nonlinear transfer and no-op precision changes handle premultiplied HDR, alpha and metadata",
+      "assertion": "assert.deepEqual(samples(encoded), [32768, 0, 16384, 32768, 0, 0, 0, 0])",
+      "candidate": "tests/graph_images_adjust.test.ink:test_original_associated_hdr_noop_precision_and_hidden_data",
+      "excerpt": "encoded.raster.data==[32768f64,0f64,16384f64,32768f64,0f64,0f64,0f64,0f64]",
+      "overlap": "Both convert identical associated HDR texels to 16-bit storage at zero exposure stops and check every lane, including zero coverage.",
+      "residual": "Ink compares immutable sample lists and the typed metadata."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:48:1",
+      "title": "histograms separate range overflow and auto levels fit exact visible percentiles",
+      "assertion": "assert.deepEqual(auto.report.bounds, [.25, .575])",
+      "candidate": "tests/graph_images_histogram.test.ink:test_original_histogram_and_interpolated_percentiles",
+      "excerpt": "result.report.bounds==Some(g.pair(0.25f64,0.575f64))",
+      "overlap": "Both evaluate the 12.5 and 87.5 percentiles of the same five scalar values, including interpolation between sorted entries. Both compare the remapped samples.",
+      "residual": "The transparent, all-hidden and flat inputs run separately."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:69:1",
+      "title": "histogram operations include remap, cyclic shift, scan, band select and equalization",
+      "assertion": "assert.throws(() => C.histogramAdjust(source, { mode: 'unsupported' }), /Unknown material histogram/)",
+      "candidate": "tests/graph_images_histogram.test.ink:test_original_histogram_remap_shift_scan_and_band",
+      "excerpt": "invalid==Err(\"Unknown material histogram adjustment unsupported\")",
+      "overlap": "The same five-value ramp rejects an unsupported mode after shift, range, scan and select fixtures.",
+      "residual": "The original check helper is outside the ledger grammar. Ink compares equalization and flat ranges separately."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:81:1",
+      "title": "HSL and HSV transfer hue independently of alpha and obey their input range",
+      "assertion": "assert.equal(clipped.descriptor.colorSpace, 'display-p3-linear')",
+      "candidate": "tests/graph_images_adjust.test.ink:test_original_display_p3_hue_needs_explicit_input_clamp",
+      "excerpt": "clipped.descriptor.colorSpace==\"display-p3-linear\"",
+      "overlap": "Both rotate the original overbright Display P3 red by 120 degrees. They reject the strict input and verify a green sample with unchanged linear P3 tag under explicit clamping.",
+      "residual": "Alpha preservation and HSL adjustments run in another test."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:94:1",
+      "title": "threshold and swatch selection produce reusable alpha-aware masks",
+      "assertion": "assert.equal(result.descriptor.intent, 'mask')",
+      "candidate": "tests/graph_images_histogram.test.ink:test_original_threshold_reusable_coverage_mask",
+      "excerpt": "result.descriptor.intent==\"mask\"",
+      "overlap": "The same three RGBA texels feed a red threshold with half-unit softness. Both check the mask intent and the three alpha-weighted outputs.",
+      "residual": "The swatch and posterization operations are separate from this threshold assertion."
+    },
+    {
+      "id": "tests/graph-image-corrections.test.js:109:1",
+      "title": "editable typed graph chains correction nodes, histogram and a material mask",
+      "assertion": "assert.equal(result.outputs.bins.above, 2)",
+      "candidate": "tests/graph_images_histogram.test.ink:test_original_exposure_histogram_threshold_and_blend_chain",
+      "excerpt": "above==2",
+      "overlap": "Both expose the original float32 linear HDR uniform by one stop, count two over-range red samples and use the threshold mask for the coat.",
+      "residual": "The Ink chain binds the typed node results directly without editable project serialization or mask export."
     }
   ]
 }
