@@ -1,6 +1,7 @@
 module Studio.GeometryCurveTextTests;
 import "../src/geometry_curve_text.ink" as t;
 import "../src/geometry_curve_source.ink" as c;
+import "../src/geometry_families.ink" as f;
 import "../src/geometry_path.ink" as p;
 import "../src/geometry_adaptive.ink" as a;
 import "../src/geometry_math.ink" as m;
@@ -104,4 +105,25 @@ fn test_interpolated_label()->Bool {
     let result=curve.fold(fn(line)=>t.text(line,"INK",settings(line,0.2f64,false)),fn(err)=>Err(err));
     let strokes=result.fold(fn(d)=>d.strokes,fn(err)=>[]);
     return length(strokes)>0 && length(strokes)==7;
+}
+
+// Original examples/curve-family.json with the CLI's distance and label.
+fn test_clothoid_label()->Bool {
+    let ease=f.Section{length:2f64,curvature:0f64};
+    let turn=f.Section{length:3f64,curvature:0.6f64};
+    let sections=[ease,turn,f.Section{..turn,length:2f64},f.Section{..ease,length:3f64}];
+    let spiral=f.Cornu{..f.cornu(),sections:sections};
+    let options=f.Options{..f.defaults(),axis:v.point(0f64,0f64,1f64),segments:Some(160)};
+    let recipe=f.Recipe{family:f.Family.Clothoid(spiral),options:options};
+    let curve=c.create(c.Source.Family(recipe));
+    let sample=curve.fold(fn(x)=>p.at(c.path(x),2f64),fn(err)=>Err(err));
+    let drawing=curve.fold(fn(x)=>t.text(x,"INK",settings(x,0.22f64,true)),fn(err)=>Err(err));
+    let strokes=drawing.fold(fn(x)=>x.strokes,fn(err)=>[]);
+    let first=strokes.at_or(0,[]).at_or(0,v.zero());
+    let last=strokes.at_or(6,[]).at_or(4,v.zero());
+    return sample.fold(fn(x)=>m.dist(x.p,v.point(2f64,0f64,0f64))<1e-10f64,fn(err)=>false) &&
+        curve.fold(fn(x)=>!c.path(x).closed && length(c.path(x).rail.points)==161,fn(err)=>false) &&
+        strokes.map(fn(row)=>length(row))==[3,6,3,17,6,6,5] &&
+        m.dist(first,v.point(4.664182038042168f64,0.5779786457081578f64,0f64))<1e-10f64 &&
+        m.dist(last,v.point(5.006808669943853f64,1.0108602964652218f64,0f64))<1e-10f64;
 }

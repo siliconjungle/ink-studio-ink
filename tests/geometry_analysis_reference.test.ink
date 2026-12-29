@@ -75,3 +75,28 @@ fn test_duplicate_parameter_keys()->Bool {
 fn test_invalid_evaluator()->Bool {
     return a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),a.defaults(),false,p.defaults().up,[]).fold(fn(ok)=>false,fn(err)=>true);
 }
+
+// 399 spans at the normal twelve steps each exceed the uniform budget.
+// A separate adaptive budget keeps the author knots and seven extra seeds.
+fn test_independent_interpolation_budget()->Bool {
+    let points=buffer_fill(400,0).freeze().map_indexed(fn(i)=>fn(z)=>v.point(f64_from_u32(i)/100f64,0f64,0f64));
+    let options=a.Settings{..a.interpolation(),adaptive:Some(a.defaults())};
+    let curve=a.interpolate(points,options);
+    return curve.fold(fn(x)=>!x.curve.sampling.limited && length(x.curve.path.rail.points)==407 &&
+        x.curve.sampling.evaluations==1625 && m.abs(x.curve.path.rail.distance-3.99f64)<1e-10f64,fn(err)=>false);
+}
+fn test_uniform_interpolation_budget()->Bool {
+    let points=buffer_fill(400,0).freeze().map_indexed(fn(i)=>fn(z)=>v.point(f64_from_u32(i)/100f64,0f64,0f64));
+    return a.interpolate(points,a.interpolation())==Err("Curve analysis: invalid interpolation parameters or segment budget");
+}
+// Reproduce the analysis CLI input through the same typed curve queries.
+fn test_report_queries()->Bool {
+    let points=[v.zero(),v.point(2f64,1f64,0f64),v.point(4f64,0f64,0f64)];
+    let curve=a.interpolate(points,a.Settings{..a.interpolation(),adaptive:Some(a.defaults())});
+    let hit=curve.fold(fn(x)=>p.closest(p.index(x.curve.path),v.point(1f64,2f64,0f64)),fn(err)=>Err(err));
+    let bend=curve.fold(fn(x)=>a.curvature(x,1f64,0.001f64),fn(err)=>Err(err));
+    return hit.fold(fn(h)=>m.abs(h.distance-1.216845467027346f64)<1e-10f64 && h.segment==4 && h.parameter==Some(0.375f64),fn(err)=>false) &&
+        bend.fold(fn(b)=>b.defined && b.value.fold(fn(k)=>m.abs(k-0.08045239487792752f64)<1e-8f64,fn(u)=>false),fn(err)=>false) &&
+        curve.fold(fn(x)=>x.curve.sampling.mode=="adaptive" && length(x.curve.path.parameters)==19 &&
+            length(x.curve.path.rail.points)==19,fn(err)=>false);
+}
