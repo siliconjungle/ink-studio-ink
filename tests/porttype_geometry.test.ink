@@ -2,6 +2,7 @@ module Studio.TypeGeometryTests;
 import "../src/porttype_geometry.ink" as g;
 import "../src/porttype_core.ink" as t;
 import "../src/geometry_path.ink" as path;
+import "../src/geometry_families.ink" as families;
 import "../src/js_math.ink" as m;
 import "../src/rig.ink" as r;
 
@@ -33,7 +34,8 @@ fn options(time:f64)->g.Options {
 }
 fn test_seekable_local_transforms()->Bool {
     let run=portable();
-    let a=g.pose(run,0.5f64,options(0.5f64)).fold(fn(v)=>v,fn(e)=>[]);
+    let o=g.Options{..options(0.5f64),transforms:[]};
+    let a=g.poseWith(run,0.5f64,o,fn(item,at)=>custom(f64_from_u32(item.index),at)).fold(fn(v)=>v,fn(e)=>[]);
     let late=g.pose(run,99f64,options(99f64)).fold(fn(v)=>v,fn(e)=>[]);
     let b=g.pose(run,0.5f64,options(0.5f64)).fold(fn(v)=>v,fn(e)=>[]);
     let positions=a.map(fn(f)=>f.transform.offset);
@@ -121,4 +123,27 @@ fn test_unicode_scramble()->Bool {
     let b=g.pose(run,1.25f64,o).fold(fn(v)=>v,fn(e)=>[]);
     return a.map(fn(f)=>f.ch)==["Z","\t"," "," ","Z","X","🅰"] &&
         a.map(fn(f)=>f.ch)==a.map(fn(f)=>f.glyph.id) && b.map(fn(f)=>f.ch)==["A","\t"," "," ","😀","​","V"];
+}
+
+fn samePosition(p:r.Point,q:r.Point)->Bool {return point(p,q.x,q.y,q.z);}
+fn test_closed_path_period()->Bool {
+    let run=word("FORM",0.4f64,"left");
+    let circle=families.Ellipse{x:2f64,y:2f64,exponent:2f64,phase:0f64};
+    let recipe=families.Recipe{family:families.Family.Superellipse(circle),options:families.defaults()};
+    let curve:Option<path.Path>=families.create(recipe).fold(fn(v)=>Some(v.route.path),fn(e)=>None);
+    let distance=curve.fold(fn(v)=>v.rail.distance,fn(e)=>0f64);
+    let o=g.Options{..g.defaults(),path:curve,wrap:true};
+    let a=g.pose(run,0f64,o).fold(fn(v)=>v,fn(e)=>[]);
+    let b=g.pose(run,0f64,g.Options{..o,offset:distance}).fold(fn(v)=>v,fn(e)=>[]);
+    let points=b.map(fn(f)=>f.transform.offset);
+    let same=a.map(fn(f)=>samePosition(f.transform.offset,points.at_or(f.index,r.zero())));
+    return distance>12.55f64 && distance<12.57f64 && length(b)==4 && same==[true,true,true,true];
+}
+fn test_outline_callback_and_opacity()->Bool {
+    let run=word("II",1f64,"left");
+    let parts=g.outlineStrokesWith(run,0.5f64,g.defaults(),fn(glyph,time)=>g.Local{..g.local(),
+        position:r.point(time,2f64,0f64),opacity:f64_from_u32(glyph.index)});
+    let drawings=parts.fold(fn(v)=>v,fn(e)=>[]);
+    let starts=drawings.map(fn(row)=>row.strokes.at_or(0,[]).at_or(0,r.zero()));
+    return drawings.map(fn(row)=>length(row.strokes))==[0,1] && point(starts.at_or(1,r.zero()),0.73f64,2f64,0f64);
 }
