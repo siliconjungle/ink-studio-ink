@@ -39,6 +39,42 @@
       "residual": "The catenary uses a separate Ink test with the solved parameters of the original hanging span."
     },
     {
+      "id": "tests/procedural-terrain-routes.test.js:12:1",
+      "title": "terrain routing preserves exact off-grid pins, clears a solid and an authored exclusion, and fits pieces",
+      "assertion": "assert(result.gridPoints > result.route.points.length)",
+      "candidate": "tests/geometry_routes_terrain.test.ink:test_off_grid_pins",
+      "excerpt": "grid>length(route.vertices)",
+      "overlap": "The same solid, authored exclusion and off-grid pins produce fewer vertices after simplification. The Ink test also checks all four vertices, sampled clearance, layout and work totals.",
+      "residual": "The JavaScript test calls the same query twice. The Ink test compares the result with the fixed reference instead."
+    },
+    {
+      "id": "tests/procedural-terrain-routes.test.js:33:1",
+      "title": "terrain routing avoids sampled cliffs and preserves a soft keep-out cost during simplification",
+      "assertion": "assert(result.cost < 15)",
+      "candidate": "tests/geometry_routes_terrain.test.ink:test_cliff_and_cost",
+      "excerpt": "price<15f64",
+      "overlap": "The sampled cliff and toll band produce a route costing under 15. The Ink test checks the measured cost, search counters, vertices and clearance along the path.",
+      "residual": "The explicit status check in JavaScript is implicit in the finite returned cost and populated route."
+    },
+    {
+      "id": "tests/procedural-terrain-routes.test.js:45:1",
+      "title": "turn costs select a smoother route through alternative corridors",
+      "assertion": "assert(shortest.route.length < smoother.route.length)",
+      "candidate": "tests/geometry_routes_terrain.test.ink:test_direction_cost",
+      "excerpt": "shortest.length<smoother.length",
+      "overlap": "For the four walls and zero shortcut lookahead, a turn weight of five selects a longer route with less turning. Ink also checks both lengths and work totals.",
+      "residual": "JavaScript explicitly checks both success statuses. Ink requires the matching finite costs and route lengths."
+    },
+    {
+      "id": "tests/procedural-terrain-routes.test.js:67:1",
+      "title": "blocked pins, disconnected regions, and work budgets report distinct outcomes",
+      "assertion": "assert.equal(routes.terrain(start, end, { ...flat, keepOut: x => x < 1 }).status, 'blocked-pin')",
+      "candidate": "tests/geometry_routes_terrain.test.ink:test_blocked_and_unreachable",
+      "excerpt": "pin==Ok(\"blocked-pin\")",
+      "overlap": "Excluding the first pin reports blocked-pin. Both tests also isolate the opposite bank and verify an unreachable result.",
+      "residual": "The budget and invalid-input checks from the same registration live in the separate Ink limits test."
+    },
+    {
       "id": "tests/route-follower.test.js:5:1",
       "title": "a route follower seeks by distance and looks through a turn without shifting position",
       "assertion": "near(follow.sample(2.5).point,[2.5,0,0])",
