@@ -61,6 +61,20 @@ fn test_only_supported_wall_props_are_made_in_original_order()->Bool {
         foldl(built,true,fn(b)=>fn(ok)=>ok && length(b.parts)>0) && length(geo.solids(built))==35;
 }
 
+// The combined clutter call and the CLI's standalone assign use the
+// same 22 sites. Clutter reuses the wall's seed (2) for assignment. The
+// original makes 34 additional solids here, one fewer than with seed 1.
+fn test_wall_clutter_reuses_the_layout_seed_for_prop_assignment()->Bool {
+    let wall=sdf.box(r.point(0f64,0.5f64,0f64),None,r.point(0.6f64,0.5f64,0.4f64),0f64);
+    let field=scene.stage(base().solids.concat([geo.native(wall,"wall",0.05f64)]));
+    let look=p.look(0.05f64,["stone","leaf"]);
+    let out=scene.dress(field,s.starter(),look,[c.wall(footOptions())]);
+    let seeded=p.Selection{..p.defaults(),seed:2f64};
+    return length(out.solids)==36 && out.placed==s.assign(s.starter(),wallSites(),look,seeded) &&
+        out.placed.map(fn(b)=>b.key)==["pebble","tuft","pebble","tuft","tuft","pebble","stones","pebble","pebble",
+            "pebble","tuft","tuft","pebble","tuft","pebble","tuft","pebble","tuft","stones","pebble","pebble","pebble"];
+}
+
 // A second, real makeSculpt run with four rules on a plain slab. The pot
 // lands on the crate before a ring and a path use the changed surface.
 fn choices()->List<String> {return ["crate","pot","pebble","tuft"];}
