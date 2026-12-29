@@ -47,10 +47,12 @@ fn test_duplicate_stations_clamp_and_spline_landmarks()->Bool {
 fn test_cardinal_and_radial_primitives_use_sculpt_axes()->Bool {
     let z=r.zero();
     let ring=c.circle(z,2f64,0,up());
+    let quadrant=c.arc(z,2f64,0f64,1.5707963267948966f64,6,up());
     let spring=c.helix(z,2f64,8f64,2f64,0);
     let curl=c.spiral(z,1f64,3f64,1f64,0);
     let cubic=c.bezier(z,up(),up(),z,0);
-    return length(ring)==25 && near(get(ring,6),r.point(0f64,0f64,-2f64)) &&
+    return length(quadrant)==7 && near(get(quadrant,0),get(ring,0)) && near(get(quadrant,6),get(ring,6)) &&
+        length(ring)==25 && near(get(ring,6),r.point(0f64,0f64,-2f64)) &&
         length(spring)==33 && near(get(spring,16),r.point(2f64,4f64,0f64)) &&
         length(curl)==21 && near(get(curl,10),r.point(-2f64,0f64,0f64)) &&
         length(cubic)==17 && get(cubic,8)==r.scale(up(),0.75f64) &&

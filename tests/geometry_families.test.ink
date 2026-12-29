@@ -61,6 +61,7 @@ fn test_transformed_sections()->Bool {
     let o=f.Options{..f.defaults(),segments:Some(12),scale:2f64,axis:v.point(2f64,1f64,3f64),origin:v.point(2f64,-3f64,0f64)};
     let recipe=f.Recipe{family:f.Family.Clothoid(shape),options:o};
     return f.create(recipe).fold(fn(path)=>path.recipe==recipe &&
+        f.clothoid(shape,o)==Ok(path.route.path.rail.points) &&
         path.properties==Some(f.Properties{arcLength:6f64,headingStart:0.5f64,headingEnd:1.5f64,startCurvature:0.05f64,endCurvature: -0.3f64}) &&
         m.abs(path.route.path.rail.distance-5.996611308423881f64)<1e-10f64 &&
         f.evaluate(path,1f64).fold(fn(end)=>m.dist(end,v.point(4.205117867165855f64,1.1602740488885495f64,-2.8568365944067535f64))<1e-11f64,fn(e)=>false),fn(e)=>false);
@@ -68,7 +69,8 @@ fn test_transformed_sections()->Bool {
 fn test_cusps()->Bool {
     let w=f.Wheel{..f.wheel(),turns: -1.25f64,phase:0.9f64};
     let d=f.Recipe{family:f.Family.Cycloid(w),options:f.Options{..f.defaults(),segments:Some(10)}};
-    return f.create(d).fold(fn(c0)=>c0.route.breaks==[0f64,0.11459155902616465f64,0.9145915590261646f64,1f64] &&
+    return f.create(d).fold(fn(c0)=>f.cycloid(w,d.options)==Ok(c0.route.path.rail.points) &&
+        c0.route.breaks==[0f64,0.11459155902616465f64,0.9145915590261646f64,1f64] &&
         c0.route.path.parameters.at_or(9,0f64)==0.9145915590261646f64 &&
         m.abs(c0.route.path.rail.distance-4.712849245109927f64)<1e-11f64 &&
         f.curvature(c0,0f64,0.001f64).fold(fn(b)=>b.value.fold(fn(x)=>m.abs(x-1.0450157556010484f64)<1e-9f64,fn(e)=>false),fn(e)=>false),fn(e)=>false);
@@ -76,13 +78,17 @@ fn test_cusps()->Bool {
 fn test_adaptive_ellipse()->Bool {
     let budget=a.Budget{..a.defaults(),minSegments:16,maxSegments:24};
     let o=f.Options{..f.defaults(),adaptive:Some(budget)};
-    return f.adaptiveDefaults(f.Family.Superellipse(f.ellipse()))==Ok(a.Budget{..a.defaults(),minSegments:16}) &&
+    let recipe=f.Recipe{family:f.Family.Superellipse(f.ellipse()),options:o};
+    return f.create(recipe).fold(fn(d)=>d.route.sampling.limited && d.route.sampling.segments==24,fn(e)=>false) &&
+        f.adaptiveDefaults(f.Family.Superellipse(f.ellipse()))==Ok(a.Budget{..a.defaults(),minSegments:16}) &&
         check(f.superellipse(f.ellipse(),o),25,10.527902260824462f64,
         v.point(-1.7301357418817085f64,0f64,0.7423369468144024f64),true);
 }
 fn test_invalid()->Bool {
     let o=f.defaults();
-    return f.torusKnot(f.Knot{..f.knot(),p:6f64},o)==Err("Curve: torus knot p/q must be nonzero coprime integers up to 32") &&
+    let invalid=f.Recipe{family:f.Family.TorusKnot(f.Knot{..f.knot(),p:6f64}),options:o};
+    return f.create(invalid)==Err("Curve: torus knot p/q must be nonzero coprime integers up to 32") &&
+        f.torusKnot(f.Knot{..f.knot(),p:6f64},o)==Err("Curve: torus knot p/q must be nonzero coprime integers up to 32") &&
         f.flower(f.petals(),f.Options{..o,segments:Some(55)})==Err("Curve: segments must be 56–4096 for this family") &&
         f.fermatSpiral(f.spiral(),f.Options{..o,right:Some(o.axis)})==Err("Curve: right axis must not be parallel to the curve axis");
 }

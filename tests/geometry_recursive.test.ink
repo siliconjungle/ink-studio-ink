@@ -21,7 +21,10 @@ fn test_hilbert()->Bool {
         near(item(rows,2),v.point(-0.16666666666666669f64,0f64,0.16666666666666669f64)),fn(e)=>false);
 }
 fn test_peano()->Bool {
-    return r.peano(2,f.defaults()).fold(fn(rows)=>length(rows)==81 && item(rows,2)==v.point(-0.5f64,0f64,0.25f64),fn(e)=>false);
+    let d=r.Recipe{..r.defaults("peano"),generation:2};
+    let points=r.peano(2,f.defaults());
+    return r.create(d).fold(fn(level)=>points==Ok(level.path.rail.points) && length(level.cells)==81,fn(e)=>false) &&
+        points.fold(fn(rows)=>length(rows)==81 && item(rows,2)==v.point(-0.5f64,0f64,0.25f64),fn(e)=>false);
 }
 fn addresses(l:r.Level)->Bool {
     return length(l.cells)==81 && l.path.rail.distance==10f64 &&

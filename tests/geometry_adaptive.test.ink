@@ -3,6 +3,7 @@ import "../src/geometry_adaptive.ink" as a;
 import "../src/geometry_path.ink" as p;
 import "../src/rig.ink" as v;
 import "../src/geometry_math.ink" as m;
+import "../src/js_math.ink" as js;
 fn up()->v.Point {return v.point(0f64,1f64,0f64);}
 fn parabola(u:f64)->v.Point {return v.point(u,u*u,0f64);}
 fn budget()->a.Budget {return a.Budget{..a.defaults(),minSegments:1,maxSegments:4,tolerance:0.001f64};}
@@ -17,7 +18,8 @@ fn checked(c:a.Curve)->Bool {
             b.value.fold(fn(x)=>m.abs(x-2f64)<1e-10f64,fn(e)=>false) && b.normal==Some(up()),fn(e)=>false);
 }
 fn test_depth_first_budget()->Bool {
-    return a.adaptive(fn(t)=>parabola(t),budget(),false,up(),[]).fold(fn(c)=>checked(c),fn(e)=>false);
+    return a.adaptive(fn(t)=>parabola(t),budget(),false,up(),[]).fold(fn(c)=>checked(c) &&
+        p.parametricCurvature(c.path,0f64,0f64,fn(t)=>parabola(t))==Err("Curve analysis: invalid derivative step"),fn(e)=>false);
 }
 
 fn pts()->List<v.Point> {return [v.zero(),v.point(3f64,0f64,0f64),v.point(3f64,4f64,0f64)];}
@@ -35,7 +37,9 @@ fn uniform(c:a.Interpolated)->Bool {
             hit.parameter.fold(fn(t)=>m.abs(t-0.1366481502814442f64)<1e-12f64,fn(e)=>false),fn(e)=>false);
 }
 fn test_nonuniform_interpolation()->Bool {
-    return a.interpolate(pts(),a.Settings{..a.interpolation(),segmentsPerSpan:2}).fold(fn(c)=>uniform(c),fn(e)=>false);
+    return a.interpolate(pts(),a.Settings{..a.interpolation(),segmentsPerSpan:2}).fold(fn(c)=>uniform(c) &&
+        a.curvature(c,js.nan(),0.001f64)==Err("Curve analysis: distance must be finite") &&
+        p.closest(p.index(c.curve.path),v.point(js.nan(),0f64,0f64)).fold(fn(hit)=>false,fn(e)=>true),fn(e)=>false);
 }
 fn test_endpoint_error()->Bool {
     return a.adaptive(fn(t)=>parabola(t),budget(),true,up(),[])==Err("Curve analysis: closed evaluator endpoints must meet");
@@ -52,5 +56,35 @@ fn test_closed_adaptive_interpolation()->Bool {
     return a.interpolate(pts(),o).fold(fn(c)=>c.curve.sampling.limited && c.curve.sampling.evaluations==41 &&
         c.curve.sampling.segments==10 && c.recipe.points==pts() && a.evaluate(c,1f64)==Ok(v.zero()) &&
         m.abs(c.curve.path.rail.distance-12.158148810750433f64)<1e-11f64 &&
+        a.curvature(c,0.5f64,0.001f64).fold(fn(b)=>b.method=="parametric",fn(e)=>false) &&
         endpoint(c,0f64,10.767389595442145f64),fn(e)=>false);
+}
+
+// p03-curve-analysis clamps query coordinates but rejects nonfinite ones.
+// The original linear evaluator yields nine points from eight initial spans.
+fn test_adaptive_query_bounds()->Bool {
+    let line=a.adaptive(fn(u)=>v.point(u,0f64,0f64),a.defaults(),false,up(),[]);
+    let count=line.fold(fn(c)=>length(c.path.rail.points),fn(e)=>0);
+    return count==9 && a.evaluateAt(fn(t)=>parabola(t),-0.1f64)==Ok(v.zero()) &&
+        a.evaluateAt(fn(t)=>parabola(t),0.5f64)==Ok(v.point(0.5f64,0.25f64,0f64)) &&
+        a.evaluateAt(fn(t)=>parabola(t),2f64)==Ok(v.point(1f64,1f64,0f64)) &&
+        a.evaluateAt(fn(t)=>parabola(t),js.infinity())==Err("Curve analysis: parameter must be finite");
+}
+fn test_adaptive_limits()->Bool {
+    let large=a.Budget{..a.defaults(),maxSegments:5000};
+    let reversed=a.Budget{..a.defaults(),minSegments:5,maxSegments:4};
+    let error="Curve analysis: invalid adaptive budget or tolerance";
+    return a.adaptive(fn(t)=>parabola(t),large,false,up(),[])==Err(error) &&
+        a.adaptive(fn(t)=>parabola(t),reversed,false,up(),[])==Err(error) &&
+        a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),budget(),false,up(),[])==Err("Curve analysis: evaluator must return bounded finite XYZ points");
+}
+fn test_open_uniform_line()->Bool {
+    let end=v.point(3f64,0f64,0f64);
+    let d=a.Settings{..a.interpolation(),alpha:0f64};
+    let result=a.interpolate([v.zero(),end],d);
+    let size=result.fold(fn(c)=>c.curve.path.rail.distance,fn(e)=>0f64);
+    return m.abs(size-3f64)<1e-10f64 && result.fold(fn(c)=>!c.curve.path.closed &&
+        a.evaluate(c,0f64)==Ok(v.zero()) && a.evaluate(c,1f64)==Ok(end) &&
+        a.evaluate(c,0.4f64).fold(fn(p0)=>m.dist(p0,v.point(1.2f64,0f64,0f64))<1e-10f64,fn(e)=>false) &&
+        a.curvature(c,size*0.4f64,0.001f64).fold(fn(b)=>b.value==Some(0f64),fn(e)=>false),fn(e)=>false);
 }

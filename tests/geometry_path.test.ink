@@ -68,5 +68,25 @@ fn stroke(p:c.Path)->Bool {
         c.drawOnPath(p,lines,0.3f64,c.Layout{..o,offset:Some(6f64)})==Err("Curve: drawing exceeds open path; reduce size or change offset");
 }
 fn test_dense_stroke()->Bool {
-    return c.path(pts(),c.defaults()).fold(fn(p)=>stroke(p),fn(e)=>false);
+    let line=[c.XY{x:0f64,y:0f64},c.XY{x:2f64,y:1f64}];
+    let axis=[v.zero(),v.point(10f64,0f64,0f64)];
+    return c.path(pts(),c.defaults()).fold(fn(p)=>stroke(p),fn(e)=>false) &&
+        c.path(axis,c.defaults()).fold(fn(p)=>c.drawOnPath(p,[line],0.05f64,
+            c.Layout{..c.layout(p),align:"start",offset:Some(1f64),maxStep:0.2f64}).fold(fn(d)=>
+                length(d.strokes.at_or(0,[]))==13 && close(d.strokes.at_or(0,[]).at_or(0,v.zero()),v.point(1f64,0f64,0f64)) &&
+                close(d.strokes.at_or(0,[]).at_or(12,v.zero()),v.point(3f64,1f64,0f64)),fn(e)=>false),fn(e)=>false);
+}
+
+// p03-curve-analysis chooses the earliest station at a crossing.
+fn test_crossing_projection()->Bool {
+    let points=[v.point(-1f64,-1f64,0f64),v.point(1f64,1f64,0f64),v.point(-1f64,1f64,0f64),v.point(1f64,-1f64,0f64)];
+    let result=c.path(points,c.defaults()).fold(fn(p)=>c.closest(c.index(p),v.zero()),fn(e)=>Err(e));
+    let hit=result.fold(fn(h)=>h.segment,fn(e)=>99);
+    return hit==0 && result.fold(fn(h)=>h.distance<1e-12f64 && m.abs(h.fraction-0.5f64)<1e-12f64,fn(e)=>false);
+}
+fn test_reversal_cusp()->Bool {
+    let a=v.point(1f64,0f64,0f64);
+    let result=c.path([v.zero(),a,v.zero()],c.defaults()).fold(fn(p)=>c.curvature(p,1f64,0.001f64),fn(e)=>Err(e));
+    let defined=result.fold(fn(b)=>b.defined,fn(e)=>true);
+    return defined==false && result.fold(fn(b)=>b.value==None && b.radius==None,fn(e)=>false);
 }
