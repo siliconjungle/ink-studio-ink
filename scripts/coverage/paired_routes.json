@@ -3,6 +3,24 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/procedural-network-geometry.test.js:55:1",
+      "title": "Delaunay networks span their sites and add beneficial loops in deterministic order",
+      "assertion": "assert.equal(result.edges.length, 4)",
+      "candidate": "tests/geometry_routes_network.test.ink:test_loop_order",
+      "excerpt": "length(result.edges)==4",
+      "overlap": "The square returns the same four routed edges in order, including one loop. Both runs give a spanning cost of six and all physical segment lengths equal their weights.",
+      "residual": "Excluding every candidate and exhausting the work limit are checked in the separate graph budget test."
+    },
+    {
+      "id": "tests/procedural-network-geometry.test.js:67:1",
+      "title": "a graph Steiner approximation keeps useful junctions and removes unrelated leaves",
+      "assertion": "assert.deepEqual(r.nodes, [0,1,2,3])",
+      "candidate": "tests/geometry_routes_network.test.ink:test_steiner_junction",
+      "excerpt": "result.nodes==[0,1,2,3]",
+      "overlap": "The terminal closure retains the shared center, drops the unrelated leaf and returns cost three. The test also checks source link indices and 42 edge comparisons.",
+      "residual": "The one-check exhaustion case has its own Steiner failure test."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:6:1",
       "title": "strip footprints share the same shape when their stations are reversed",
       "assertion": "assert.deepEqual(previous,next.slice(2).concat(next.slice(0,2)))",
