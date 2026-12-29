@@ -280,6 +280,51 @@
       "excerpt": "above==2",
       "overlap": "Both expose the original float32 linear HDR uniform by one stop, count two over-range red samples and use the threshold mask for the coat.",
       "residual": "The Ink chain binds the typed node results directly without editable project serialization or mask export."
+    },
+    {
+      "id": "tests/graph-image-transfers.test.js:15:1",
+      "title": "named curve stops and editable cubic handles preserve interpolation and addressing rules",
+      "assertion": "assert.equal(T.preset('copper-tide').kind, 'ramp')",
+      "candidate": "tests/graph_images_transfer.test.ink:test_original_presets_are_independent_and_complete",
+      "excerpt": "copper.kind==\"ramp\"",
+      "overlap": "Both check that copper-tide resolves to a ramp and that a second soft-contrast lookup keeps its original black value.",
+      "residual": "Ink uses immutable stop records. Cubic, periodic and invalid-handle fixtures are checked separately."
+    },
+    {
+      "id": "tests/graph-image-transfers.test.js:34:1",
+      "title": "channel curves retain float HDR, association and unchanged channels",
+      "assertion": "assert.deepEqual(values(graded), [.5, .25, .375, .5, 0, 0, 0, 0])",
+      "candidate": "tests/graph_images_transfer.test.ink:test_original_channel_curve_hdr_preserves_association_and_pivot",
+      "excerpt": "graded.raster.data==[0.5f64,0.25f64,0.375f64,0.5f64,0f64,0f64,0f64,0f64]",
+      "overlap": "Both apply a 0 to 4 curve to red only on identical associated float32 HDR pixels, then check all lanes, pivot and descriptor.",
+      "residual": "Ink supplies curve stops as typed records. Signed height evaluation is also exercised."
+    },
+    {
+      "id": "tests/graph-image-transfers.test.js:45:1",
+      "title": "sampled ramps support linear light, alpha-aware interpolation, steps and repeating UVs",
+      "assertion": "close(native.sample(.5), [.5, .5, .5, 1])",
+      "candidate": "tests/graph_images_transfer.test.ink:test_original_native_linear_light_and_transparent_pins",
+      "excerpt": "midpoint==[0.5f64,0.5f64,0.5f64,1f64]",
+      "overlap": "Both sample the midpoint between black and white in the native display space and contrast this with interpolation in linear light. A transparent red pin cannot tint the blue endpoint.",
+      "residual": "Repeating UV and HDR storage cases run separately."
+    },
+    {
+      "id": "tests/graph-image-transfers.test.js:67:1",
+      "title": "image-derived pins sample exact native colors, interpolate coverage and honor pixel-space arc length",
+      "assertion": "close(derived.stops[1].value, [1, 0, 0, .5])",
+      "candidate": "tests/graph_images_gradients.test.ink:test_original_linear_native_path_straight_coverage",
+      "excerpt": "middle==[1f64,0f64,0f64,0.5f64]",
+      "overlap": "The same 16-bit red and transparent blue pair produces three named stops. The middle stop retains fully red straight color with half coverage.",
+      "residual": "A separate test follows the original two-segment path and rejects repeated UV points."
+    },
+    {
+      "id": "tests/graph-image-transfers.test.js:84:1",
+      "title": "gradient maps preserve source coverage and alignment in a reopenable material graph",
+      "assertion": "assert.equal(result.outputs.preview.raster.width, 4)",
+      "candidate": "tests/graph_images_gradients.test.ink:test_original_transfer_nodes_derive_preview_and_remap",
+      "excerpt": "preview.raster.width==4",
+      "overlap": "The original soft-contrast preset feeds curve, extraction, preview and gradient map nodes. Ink checks the four-column width plus the complete original preview and map samples.",
+      "residual": "This compares native node results before project serialization or JSON export."
     }
   ]
 }
