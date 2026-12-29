@@ -113,15 +113,11 @@ KIT.pixelStamps.preset partial portpixel_presets.preset -
 KIT.pixelStamps.catalog partial portpixel_presets.catalog -
 
 # Prepared planes, plans and scanlines. These do not implement graph node ports or descriptor negotiation.
-KIT.procedural.graphImages.convert partial portimages_core.convertBatch -
 KIT.procedural.graphImages.pack partial portimages_core.route -
 KIT.procedural.graphImages.shuffle partial portimages_core.route -
 KIT.procedural.graphImages.channelMath partial portimages_core.channelOp -
 KIT.procedural.graphImages.blend partial portimages_core.blendRow -
 KIT.procedural.graphImages.layerMaterials partial portimages_core.materials -
-KIT.procedural.graphImages.toHeight partial portimages_core.reliefBatch -
-KIT.procedural.graphImages.displaySamples partial portimages_core.displayBatch -
-KIT.procedural.graphImages.toDisplay partial portimages_core.displayChannels,portimages_core.displayBatch -
 KIT.procedural.graphImages.noise partial portimages_patterns.window,portimages_patterns.centers -
 KIT.procedural.graphImages.shape partial portimages_patterns.bake,portimages_patterns.bakeLine,portimages_patterns.bakePlanes -
 KIT.procedural.graphImages.shapeSplatter partial portimages_patterns.splat,portimages_patterns.extrusion,portimages_patterns.advance -

@@ -100,6 +100,42 @@
       "excerpt": "dx.descriptor.normalOrientation==Some(\"directx\")",
       "overlap": "Both execute the DirectX orientation node for the same tangent normal and check the tag. Ink also checks the complementary green codes and unchanged blue at 16 bits.",
       "residual": "Ink compares the native reencoded samples before PNG export and does not reopen the editable graph."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:18:1",
+      "title": "explicit linear luminance maps RGB into signed height while the raw and typed RGB links fail planning",
+      "assertion": "assert.equal(outputs.height.raster.data[0].toFixed(8), (.21586050011389926 * 5 - .5).toFixed(8))",
+      "candidate": "tests/graph_images_color.test.ink:test_original_linear_luminance_height_mapping",
+      "excerpt": "m.abs(height-(0.21586050011389926f64*5f64-0.5f64))<1e-12f64",
+      "overlap": "Both declare opaque 128 gray in sRGB, resize to two pixels with linear filtering and U wrapping, and map the first linear luminance to height using 5 and -0.5.",
+      "residual": "The Ink check starts at the raster boundary and uses a tighter tolerance. It excludes downstream relighting and project link diagnostics."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:90:1",
+      "title": "material ports and JSON exports preserve precision, policy and extent with explicit legacy adapters",
+      "assertion": "assert.deepEqual([...result.outputs.display.data], source.data)",
+      "candidate": "tests/graph_images_color.test.ink:test_original_display_adapter_preserves_native_srgb",
+      "excerpt": "display.data==raw.data",
+      "overlap": "Both declare the same 73, 127, 163 sRGB swatch as unorm8 and preserve every native code through the display node.",
+      "residual": "This comparison excludes material packing, metadata, JSON and PNG delivery."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:118:1",
+      "title": "native PNG precision survives decoding, graph declaration, and JSON delivery",
+      "assertion": "assert.deepEqual(heights.map(Math.round), [30001, 30002])",
+      "candidate": "tests/graph_images_color.test.ink:test_original_precise_unorm16_height_ramp",
+      "excerpt": "rounded==[30001f64,30002f64]",
+      "overlap": "Both start height conversion with the exact expanded 16-bit RGBA ramp in linear sRGB and preserve adjacent gray codes after scaling and rounding.",
+      "residual": "Ink uses the original decoded samples directly. It does not decode PNG, inspect graph memory, or read the exported JSON."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:179:1",
+      "title": "typed representation conversion preserves range and image metadata or requires an explicit lossy policy",
+      "assertion": "assert.deepEqual([...clipped.raster.data], [255, 0, 128, 128, 255, 128, 64, 64])",
+      "candidate": "tests/graph_images_color.test.ink:test_original_hdr_conversion_preserves_alignment_and_requires_clamping",
+      "excerpt": "clipped.raster.data==[255f64,0f64,128f64,128f64,255f64,128f64,64f64,64f64]",
+      "overlap": "Both convert the same two premultiplied HDR texels to straight float32, check alignment metadata, reject an implicit clamp, and compare eight explicitly clamped codes.",
+      "residual": "Other tests check alpha loss, underflow and scalar expansion. The Ink target type excludes units at compile time."
     }
   ]
 }
