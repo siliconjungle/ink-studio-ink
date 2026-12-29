@@ -865,6 +865,24 @@
       "excerpt": "a.mask(surface,a.Query.Filter(reversed),0f64)==Err(bad)",
       "overlap": "Both reject a descending 3 to 1 range and a pixel at the first out-of-bounds column of the original surface.",
       "residual": "Surface and mapper validation are checked separately."
+    },
+    {
+      "id": "tests/material-scatter-mappers.test.js:33:1",
+      "title": "color replaces in linear light, preserves outside bytes, and retains coverage without a base",
+      "assertion": "assert.deepEqual(pixels(result).slice(0,8),[255,255,255,255,188,188,188,255])",
+      "candidate": "tests/graph_images_mapping.test.ink:test_original_white_stamp_in_linear_light_with_and_without_base",
+      "excerpt": "sample(result.value,0,8)==[255f64,255f64,255f64,255f64,188f64,188f64,188f64,255f64]",
+      "overlap": "Both apply an opaque white solid to instance 1, compare the first two black-base pixels after linear-light replacement, preserve outside codes and retain fractional alpha on a fresh layer.",
+      "residual": "Premultiplied tint and transparent texture filtering run separately."
+    },
+    {
+      "id": "tests/material-scatter-mappers.test.js:53:1",
+      "title": "grayscale samples local UVs, stable texture slots and inherited wrap addressing",
+      "assertion": "assert.deepEqual(pixels(byShape),[.25,.375,.5,0,.25,.1875,1,0])",
+      "candidate": "tests/graph_images_mapping.test.ink:test_original_grayscale_texture_slots_and_inherited_wrap",
+      "excerpt": "byShape.value.raster.data==[0.25f64,0.375f64,0.5f64,0f64,0.25f64,0.1875f64,1f64,0f64]",
+      "overlap": "Both map the same two grayscale textures by shape, check the third texture selected by instance ID and inherit horizontal wrap for UVs shifted by one.",
+      "residual": "A separate check verifies the original seed 27 and a seed with unequal texture slots."
     }
   ]
 }
