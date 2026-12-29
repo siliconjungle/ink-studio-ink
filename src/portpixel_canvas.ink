@@ -2,6 +2,8 @@ module StudioPortPixelCanvas;
 import "pixel_canvas.ink" as c;
 import "pixel_frame.ink" as f;
 import "pixel_mask.ink" as g;
+import "pixel_values.ink" as data;
+import "std:json" as json;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "portpixel_raised.ink" as k;
@@ -17,14 +19,13 @@ pub fn indices(t:Transform,start:u32,count:u32)->List<i32> {
 }
 pub fn raster(t:Transform,index:List<i32>,slots:List<i32>,alpha:List<u32>,protected:List<i32>,filter:String)->c.Raster {
     let raw=f.Captured{found:true,slots:slots,alpha:alpha,clipping:[]};
-    // The JS definition multiplies by height before the last division.
-    // Grouping this as sx*sy changes opacity at half-byte boundaries.
-    let area=c.ratio(t.width,t.w)*f64_from_u32(t.height)/f64_from_u32(t.h);
-    let sample=c.sampling(canvas(Transform{..t,sx:area,sy:1f64},index,filter));
-    return c.raster(sample,raw,protected);
+    return c.raster(c.sampling(canvas(t,index,filter)),raw,protected);
 }
 
 record Bounds { left:f64,top:f64,right:f64,bottom:f64, }
+pub fn extent(width:f64,height:f64)->Bounds {
+    return Bounds{left:width,top:height,right:-1f64,bottom:-1f64};
+}
 pub fn include(b:Bounds,x:f64,y:f64)->Bounds {
     return Bounds{left:m.min(b.left,x),top:m.min(b.top,y),right:m.max(b.right,x),bottom:m.max(b.bottom,y)};
 }
@@ -32,6 +33,45 @@ pub fn rect(b:Bounds,w:f64,h:f64)->List<f64> {
     if b.right<b.left { return [0f64,0f64,w,h]; }
     return [b.left,b.top,b.right-b.left+1f64,b.bottom-b.top+1f64];
 }
+
+fn in_grid(v:f64,edge:u32)->Bool { return v>=0f64 && v<f64_from_u32(edge) && floor(v)==v; }
+fn trim_bounds(g0:g.Grid,b:Bounds)->Option<c.Bounds> {
+    if b.right<b.left { return Some(c.empty_bounds(g0)); }
+    if !in_grid(b.left,g0.width) || !in_grid(b.right,g0.width) ||
+        !in_grid(b.top,g0.height) || !in_grid(b.bottom,g0.height) { return None; }
+    return Some(c.Bounds{left:data.as_word(b.left),top:data.as_word(b.top),
+        right:data.as_word(b.right),bottom:data.as_word(b.bottom),visible:true});
+}
+
+// A missing trim extent is an error. An empty one keeps the whole grid.
+// The editor shares the same schema, anchors, limits and inverse map.
+pub fn plan(width:u32,height:u32,operation:json.Json,trim:Option<Bounds>,maxEdge:Option<u32>)->Result<c.Canvas,String> {
+    let before=g.Grid{width:width,height:height};
+    let bounds:Option<c.Bounds>=trim.fold(fn(b)=>trim_bounds(before,b),fn(unit)=>None);
+    return c.plan_with_limit(before,data.fields(operation),bounds,maxEdge.fold(fn(edge)=>edge,fn(unit)=>512));
+}
+
+// Protected samples name destination cells. The document rasterizer takes
+// the corresponding source indices, one per protected destination.
+fn protected_sources(map:c.Canvas,sites:List<u32>)->List<i32> {
+    if length(sites)==0 || map.filter!="area" || map.before==map.grid { return []; }
+    var out:Buffer<i32>=buffer_fill(length(map.index),-1);
+    for p in sites {
+        if p<length(map.index) { out=out.set(p,map.index.at_or(p,-1)); }
+    }
+    return out.freeze();
+}
+
+// Slot -1 denotes a blank and -2 a knockout. An empty alpha plane means
+// all painted slots are opaque, matching the optional original plane.
+pub fn rasterize(map:c.Canvas,slots:List<i32>,alpha:List<u32>,protected:List<u32>)->c.Raster {
+    let raw=f.Captured{found:true,slots:slots,alpha:alpha,clipping:[]};
+    let image=c.raster(c.sampling(map),raw,protected_sources(map,protected));
+    let opaque=fold_until(image.alpha,true,fn(a)=>fn(ok)=>!ok,fn(a)=>fn(ok)=>ok && a==255);
+    return if opaque { c.Raster{..image,alpha:[]} } else { image };
+}
+
+// Lower-level adapter for callers with prevalidated numeric arguments.
 pub fn transform(width:u32,height:u32,kind:String,values:List<u32>,anchor:String)->Transform {
     let a=values.at_or(0,0);
     let b=values.at_or(1,0);
@@ -51,17 +91,23 @@ pub fn transform(width:u32,height:u32,kind:String,values:List<u32>,anchor:String
     return Transform{..t,sx:c.ratio(width,a),sy:c.ratio(height,b)};
 }
 record Selection { pixels:List<List<u32>>,discarded:u32, }
+// Match Set's numeric identity. Rounding or converting coordinates to
+// signed words aliases fractional or out-of-range points to real cells.
+fn source_key(v:f64)->u64 {
+    if v==0f64 { return 0; }
+    return f64_bits(if v!=v { m.nan() } else { v });
+}
 pub fn region(width:f64,w:u32,points:List<List<f64>>,index:List<i32>)->Selection {
-    var source:Map<i32,Bool>=Map.empty();
+    var source:Map<u64,Bool>=Map.empty();
     for point in points {
-        let key=n.int32(point.at_or(1,0f64)*width+point.at_or(0,0f64));
+        let key=source_key(point.at_or(1,m.nan())*width+point.at_or(0,m.nan()));
         source=source.set(key,true);
     }
     var result:Buffer<List<u32>>=Buffer.empty();
     var kept:Map<i32,Bool>=Map.empty();
     var p:u32=0;
     for key in index {
-        if source.get_or(key,false) {
+        if source.get_or(source_key(f64_from_i32(key)),false) {
             result=result.push([rem_or(p,w,0),quot_or(p,w,0)]);
             kept=kept.set(key,true);
         }

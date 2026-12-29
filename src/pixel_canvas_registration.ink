@@ -5,6 +5,7 @@ import "std:binary64_decimal" as decimal;
 import "pixel_brush.ink" as brush;
 import "pixel_commands.ink" as commands;
 import "pixel_canvas.ink" as canvas;
+import "pixel_mask.ink" as mask;
 import "pixel_paint.ink" as paint;
 import "pixel_values.ink" as value;
 
@@ -18,27 +19,71 @@ fn pair(x: f64, y: f64) -> json.Json {
 
 fn scale(map: canvas.Canvas) -> json.Json { return pair(map.sx, map.sy); }
 
-fn preserve(map: canvas.Canvas, prior: json.Json, before: json.Json, after: json.Json) -> Result<json.Json, String> {
-    let fields = value.fields(prior);
-    let size = if prior == json.null() { before } else { value.get(fields, "size") };
-    let offset_key = if prior == json.null() { pair(0.0f64, 0.0f64) } else { value.get(fields, "offset") };
-    let scale_key = if prior == json.null() { pair(1.0f64, 1.0f64) } else { value.get(fields, "scale") };
-    let offsets = value.items(offset_key);
-    let scales = value.items(scale_key);
-    let sx = value.number(scales.at_or(0, json.null()));
-    let sy = value.number(scales.at_or(1, json.null()));
-    let x = value.number(offsets.at_or(0, json.null())) + f64_from_i32(map.offset.x) * sx;
-    let y = value.number(offsets.at_or(1, json.null())) + f64_from_i32(map.offset.y) * sy;
-    return registration(size, after, x, y, sx * map.sx, sy * map.sy);
+// The size is the original chart grid. Offset and scale map a cell
+// centre on today's canvas into that chart, even after several edits.
+record Plane { size: mask.Position, offset: mask.Position, scale: mask.Position, }
+
+fn position(x: f64, y: f64) -> mask.Position { return mask.Position { x: x, y: y }; }
+fn dimensions(g: mask.Grid) -> mask.Position { return position(f64_from_u32(g.width), f64_from_u32(g.height)); }
+
+fn read_pair(raw: json.Json) -> mask.Position {
+    let items = value.items(raw);
+    if length(items) != 2 { return position(value.missing_number(), value.missing_number()); }
+    return position(value.number(items.at_or(0, json.null())), value.number(items.at_or(1, json.null())));
 }
 
-fn registration(size: json.Json, grid: json.Json, x: f64, y: f64, sx: f64, sy: f64) -> Result<json.Json, String> {
-    if !is_finite(x) || !is_finite(y) || !is_finite(sx) || !is_finite(sy) || sx <= 0.0f64 || sy <= 0.0f64 {
-        return Err("Canvas registration is outside the numeric range");
+fn read_plane(fields: List<json.Member>) -> Plane {
+    return Plane { size: read_pair(value.get(fields, "size")), offset: read_pair(value.get(fields, "offset")),
+        scale: read_pair(value.get(fields, "scale")) };
+}
+
+fn plane(grid: mask.Grid, prior: json.Json) -> Plane {
+    if prior != json.null() { return read_plane(value.fields(prior)); }
+    return Plane { size: dimensions(grid), offset: position(0.0f64, 0.0f64), scale: position(1.0f64, 1.0f64) };
+}
+
+fn valid_edge(n: f64) -> Bool { return n >= 1.0f64 && n <= 512.0f64 && floor(n) == n; }
+
+fn valid(p: Plane) -> Bool {
+    return valid_edge(p.size.x) && valid_edge(p.size.y) && is_finite(p.offset.x) && is_finite(p.offset.y) &&
+        is_finite(p.scale.x) && is_finite(p.scale.y) && p.scale.x > 0.0f64 && p.scale.y > 0.0f64;
+}
+
+pub fn registered(raw: json.Json) -> Bool {
+    let fields = value.fields(raw);
+    return length(fields) == 3 && value.only(fields, ["size", "offset", "scale"]) && valid(read_plane(fields));
+}
+
+// A null result removes an identity registration from the binding.
+pub fn preserve(map: canvas.Canvas, prior: json.Json) -> Result<json.Json, String> {
+    let old = plane(map.before, prior);
+    let x = old.offset.x + f64_from_i32(map.offset.x) * old.scale.x;
+    let y = old.offset.y + f64_from_i32(map.offset.y) * old.scale.y;
+    let sx = old.scale.x * map.sx;
+    let sy = old.scale.y * map.sy;
+    let next = Plane { size: old.size, offset: position(x, y), scale: position(sx, sy) };
+    if !valid(next) { return Err("Canvas registration is outside the numeric range"); }
+    if next.size == dimensions(map.grid) && x == 0.0f64 && y == 0.0f64 && sx == 1.0f64 && sy == 1.0f64 {
+        return Ok(json.null());
     }
-    if size == grid && x == 0.0f64 && y == 0.0f64 && sx == 1.0f64 && sy == 1.0f64 { return Ok(json.null()); }
-    return Ok(json.object([paint.member("size", size), paint.member("offset", pair(x, y)),
+    return Ok(json.object([paint.member("size", pair(next.size.x, next.size.y)), paint.member("offset", pair(x, y)),
         paint.member("scale", pair(sx, sy))]));
+}
+
+fn mapped(p: Plane, point: mask.Position) -> Option<mask.Position> {
+    let x = p.offset.x + (point.x + 0.5f64) * p.scale.x;
+    let y = p.offset.y + (point.y + 0.5f64) * p.scale.y;
+    if x >= 0.0f64 && y >= 0.0f64 && x < p.size.x && y < p.size.y { return Some(position(x, y)); }
+    return None;
+}
+
+pub fn sourcePoint(grid: mask.Grid, point: mask.Position, prior: json.Json) -> Option<mask.Position> {
+    return mapped(plane(grid, prior), point);
+}
+
+pub fn uv(grid: mask.Grid, point: mask.Position, prior: json.Json) -> Option<mask.Position> {
+    let p = plane(grid, prior);
+    return mapped(p, point).map(fn(at) => position(at.x / p.size.x, 1.0f64 - at.y / p.size.y));
 }
 
 fn invalid_view() -> String {

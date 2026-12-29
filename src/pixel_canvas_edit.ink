@@ -28,12 +28,16 @@ fn signed(n: i32) -> json.Json {
         else { frame.decimal(drawing.unsigned(n)) });
 }
 
+// Match Math.round at a boundary just below a half. Adding 0.5
+// before flooring can round up before the integral part is taken.
+fn rounded(n: f64) -> f64 {
+    let base = floor(n);
+    let result = if n - base >= 0.5f64 { base + 1.0f64 } else { base };
+    return if result == 0.0f64 || result != result { 0.0f64 } else { result };
+}
+
 fn half_number(n: f64) -> json.Json {
-    let halves = i32_from_f64(floor(n * 2.0f64 + 0.5f64)).fold(fn(v) => v, fn(unit) => 0);
-    let count = drawing.unsigned(if halves < 0 { 0 - halves } else { halves });
-    let stem = frame.decimal(quot_or(count, 2, 0));
-    let text = if rem_or(count, 2, 0) == 0 { stem } else { string_concat(stem, ".5") };
-    return json.number(if halves < 0 { string_concat("-", text) } else { text });
+    return registration.number(rounded(n * 2.0f64) / 2.0f64);
 }
 
 fn grid_json(g: mask.Grid) -> json.Json { return json.array([number(g.width), number(g.height)]); }
@@ -264,13 +268,18 @@ fn guide(map: canvas.Canvas, raw: json.Json) -> json.Json {
     }
     if kind == "grid" {
         let origin = value.items(at).map_indexed(fn(i) => fn(n) =>
-            half_number(floor((value.number(n) - offset(map, i)) / scale(map, i) + 0.5f64)));
+            registration.number(rounded((value.number(n) - offset(map, i)) / scale(map, i))));
         let spacing = value.items(value.get(row, "step")).map_indexed(fn(i) => fn(n) =>
-            half_number(value.min(8192.0f64, value.max(1.0f64, floor(value.number(n) / scale(map, i) + 0.5f64)))));
+            registration.number(value.min(8192.0f64, value.max(1.0f64, rounded(value.number(n) / scale(map, i))))));
         return json.object(paint.replace(paint.replace(row, "at", json.array(origin)), "step", json.array(spacing)));
     }
     return json.object(paint.replace(row, "at", json.array(value.items(at).map_indexed(fn(i) => fn(p) =>
         half_number(center(map, value.number(p), i))))));
+}
+
+pub fn guides(map: canvas.Canvas, rows: json.Json) -> json.Json {
+    if rows == json.null() { return json.null(); }
+    return json.array(value.items(rows).map(fn(row) => guide(map, row)));
 }
 
 fn edge(map: canvas.Canvas, n: u32, i: u32, upper: Bool) -> u32 {
@@ -367,10 +376,10 @@ fn remapped_metadata(map: canvas.Canvas, source: List<json.Member>, layers: List
         registration.directional(map, value.get(source, "directional"))
     } else { Ok(json.null()) };
     let directional = views?;
-    let guides = value.items(value.get(source, "guides")).map(fn(row) => guide(map, row));
+    let shifted = guides(map, value.get(source, "guides"));
     let slices = collect(value.items(value.get(source, "slices")).map(fn(row) => transform_slice(map, row)))?;
     let selections = value.items(value.get(source, "selections")).map(fn(row) => rewritten_detail(value.fields(row), map.grid, []));
-    let metadata = optional_rows(optional_rows(optional_rows(optional_rows(base, "guides", guides), "slices", slices),
+    let metadata = optional_rows(optional_rows(optional_rows(optional_rows(base, "guides", value.items(shifted)), "slices", slices),
         "selections", selections), "protectedDetails", routed.map(fn(row) => row.row));
     return Ok(if directional == json.null() { metadata } else { paint.replace(metadata, "directional", directional) });
 }
@@ -413,7 +422,7 @@ fn bind(map: canvas.Canvas, inverse: Registers, raw: json.Json, policy: String, 
     let old = progress?;
     let row = value.fields(raw);
     let before = value.get(row, "canvas");
-    let requested = if policy == "preserve" { registration.preserve(map, before, grid_json(map.before), grid_json(map.grid)) } else { Ok(json.null()) };
+    let requested = if policy == "preserve" { registration.preserve(map, before) } else { Ok(json.null()) };
     let after = requested?;
     let reframed = reframe_binding(map, inverse, raw);
     let final = if after == json.null() { reframed } else { json.object(paint.replace(value.fields(reframed), "canvas", after)) };

@@ -1,6 +1,7 @@
 module StudioPixelCanvas;
 
 import "std:json" as json;
+import "std:binary64_decimal" as decimal;
 import "pixel_drawing_grid.ink" as drawing;
 import "pixel_frame.ink" as frame;
 import "pixel_mask.ink" as mask;
@@ -13,10 +14,20 @@ record Weight { opacity: f64, area: f64, }
 record Mix { weights: Map<i32, Weight>, paint: f64, knockout: f64, opacity: f64, }
 record Choice { slot: i32, weight: Weight, }
 record Pixel { slot: i32, alpha: u32, }
-record Sampling { canvas: Canvas, x: List<List<Weights>>, y: List<List<Weights>>, }
+record Sampling { canvas: Canvas, x: List<List<Weights>>, y: List<List<Weights>>, area: f64, }
 record Raster { slots: List<i32>, alpha: List<u32>, }
 
-fn dim_error() -> String { return "Canvas dimensions must be whole pixels from 1 to 512"; }
+fn dim_error(limit: u32) -> String {
+    let edge = decimal.finite(f64_from_u32(limit)).fold(fn(s) => s, fn(unit) => "0");
+    return string_concat("Canvas dimensions must be whole pixels from 1 to ", edge);
+}
+
+fn dimensions(w: u32, h: u32, limit: u32) -> Bool {
+    // Each nonempty entry in the inverse map is a signed source index.
+    return w > 0 && h > 0 && w <= limit && h <= limit && w <= quot_or(2147483647, h, 0);
+}
+
+fn crop_error() -> String { return "Crop needs an in-bounds [x,y,width,height] rectangle"; }
 
 fn empty_bounds(g: mask.Grid) -> Bounds {
     return Bounds { left: g.width, top: g.height, right: 0, bottom: 0, visible: false };
@@ -43,22 +54,30 @@ fn keys(kind: String) -> List<String> {
 }
 
 fn plan(before: mask.Grid, op: List<json.Member>, bounds: Bounds) -> Result<Canvas, String> {
+    return plan_with_limit(before, op, Some(bounds), 512);
+}
+
+fn plan_with_limit(before: mask.Grid, op: List<json.Member>, trim: Option<Bounds>, limit: u32) -> Result<Canvas, String> {
     let kind = value.text(value.get(op, "type"));
     let fields = keys(kind);
-    if length(fields) == 0 || !value.only(op, fields) {
+    if !dimensions(before.width, before.height, limit) || length(fields) == 0 || !value.only(op, fields) {
         return Err("Choose a crop, trim, pad, resize, or resample canvas operation");
     }
     if kind == "trim" {
+        let resolved: Result<Bounds, String> = trim.fold(fn(b) => Ok(b), fn(unit) => Err(crop_error()));
+        let bounds = resolved?;
+        if bounds.visible && (bounds.right < bounds.left || bounds.bottom < bounds.top ||
+            bounds.right >= before.width || bounds.bottom >= before.height) { return Err(crop_error()); }
         return Ok(if bounds.visible { whole(before, bounds.right - bounds.left + 1, bounds.bottom - bounds.top + 1,
             drawing.signed(bounds.left), drawing.signed(bounds.top)) } else { whole(before, before.width, before.height, 0, 0) });
     }
     if kind == "crop" { return crop(before, value.items(value.get(op, "rect"))); }
-    if kind == "pad" { return pad(before, value.items(value.get(op, "margins"))); }
-    return sized(before, op, kind);
+    if kind == "pad" { return pad(before, value.items(value.get(op, "margins")), limit); }
+    return sized(before, op, kind, limit);
 }
 
 fn crop(before: mask.Grid, r: List<json.Json>) -> Result<Canvas, String> {
-    let issue = "Crop needs an in-bounds [x,y,width,height] rectangle";
+    let issue = crop_error();
     if length(r) != 4 { return Err(issue); }
     let x = read_word(r, 0, before.width - 1);
     let y = read_word(r, 1, before.height - 1);
@@ -73,7 +92,7 @@ fn read_word(values: List<json.Json>, i: u32, max: u32) -> u32 {
     return value.word(values.at_or(i, json.null()), max);
 }
 
-fn pad(before: mask.Grid, r: List<json.Json>) -> Result<Canvas, String> {
+fn pad(before: mask.Grid, r: List<json.Json>, limit: u32) -> Result<Canvas, String> {
     let margins = r.map(fn(raw) => value.word(raw, 511));
     if length(margins) != 4 || length(margins.filter(fn(n) => n > 511)) != 0 {
         return Err("Padding needs nonnegative whole [left,top,right,bottom] margins");
@@ -82,7 +101,7 @@ fn pad(before: mask.Grid, r: List<json.Json>) -> Result<Canvas, String> {
     let top = margins.at_or(1, 0);
     let w = before.width + left + margins.at_or(2, 0);
     let h = before.height + top + margins.at_or(3, 0);
-    if w > 512 || h > 512 { return Err(dim_error()); }
+    if !dimensions(w, h, limit) { return Err(dim_error(limit)); }
     return Ok(whole(before, w, h, 0 - drawing.signed(left), 0 - drawing.signed(top)));
 }
 
@@ -104,11 +123,11 @@ fn anchor_offset(old: u32, next: u32, amount: u32) -> i32 {
         .fold(fn(n) => n, fn(unit) => 0);
 }
 
-fn sized(before: mask.Grid, op: List<json.Member>, kind: String) -> Result<Canvas, String> {
+fn sized(before: mask.Grid, op: List<json.Member>, kind: String, limit: u32) -> Result<Canvas, String> {
     let size = value.items(value.get(op, "size"));
-    let w = read_word(size, 0, 512);
-    let h = read_word(size, 1, 512);
-    if length(size) != 2 || w < 1 || w > 512 || h < 1 || h > 512 { return Err(dim_error()); }
+    let w = read_word(size, 0, limit);
+    let h = read_word(size, 1, limit);
+    if length(size) != 2 || !dimensions(w, h, limit) { return Err(dim_error(limit)); }
     if kind == "resize" {
         let at = anchor(json.lookup(op, "anchor").fold(fn(n) => value.text(n), fn(unit) => "top-left"))?;
         return Ok(whole(before, w, h, anchor_offset(before.width, w, at.x), anchor_offset(before.height, h, at.y)));
@@ -129,7 +148,11 @@ fn whole(before: mask.Grid, w: u32, h: u32, x: i32, y: i32) -> Canvas {
 }
 
 fn indexed(map: Canvas) -> Canvas {
-    if !changed(map) { return map; }
+    // Even a no-op plan can be passed directly to raster or region.
+    if !changed(map) {
+        let identity = buffer_fill(mask.size(map.grid), 0).freeze().map_indexed(fn(i) => fn(z) => drawing.signed(i));
+        return Canvas { ..map, index: identity };
+    }
     let start: Buffer<i32> = Buffer.empty();
     let sites = repeat_until(mask.size(map.grid), start, fn(out) => false,
         fn(p) => fn(out) => out.push(locate(map, p)));
@@ -146,8 +169,8 @@ fn locate(map: Canvas, p: u32) -> i32 {
 fn changed(map: Canvas) -> Bool { return map.before != map.grid || map.offset.x != 0 || map.offset.y != 0; }
 
 fn band(old: u32, next: u32, target: u32) -> List<Weights> {
-    let a = f64_from_u32(target * old) / f64_from_u32(next);
-    let b = f64_from_u32((target + 1) * old) / f64_from_u32(next);
+    let a = f64_from_u32(target) * f64_from_u32(old) / f64_from_u32(next);
+    let b = f64_from_u32(target + 1) * f64_from_u32(old) / f64_from_u32(next);
     let first = value.as_word(floor(a));
     let last = mask.min(old, value.as_word(ceil(b)));
     let start: Buffer<Weights> = Buffer.empty();
@@ -166,8 +189,11 @@ fn axis_weights(old: u32, next: u32) -> List<List<Weights>> {
 }
 
 fn sampling(map: Canvas) -> Sampling {
-    if map.filter != "area" || map.before == map.grid { return Sampling { canvas: map, x: [], y: [] }; }
-    return Sampling { canvas: map, x: axis_weights(map.before.width, map.grid.width),
+    if map.filter != "area" || map.before == map.grid { return Sampling { canvas: map, x: [], y: [], area: 1.0f64 }; }
+    // ee23e527 divides by the new height last. Grouping the two ratios
+    // changes rounding at half-byte coverage on non-square transforms.
+    let area = ratio(map.before.width, map.grid.width) * f64_from_u32(map.before.height) / f64_from_u32(map.grid.height);
+    return Sampling { canvas: map, area: area, x: axis_weights(map.before.width, map.grid.width),
         y: axis_weights(map.before.height, map.grid.height) };
 }
 
@@ -190,7 +216,7 @@ fn canvas_pixel(plan: Sampling, raw: frame.Captured, keep: List<i32>, p: u32) ->
     let horizontal = plan.x.at_or(x, []);
     let mixed = foldl(plan.y.at_or(y, []), initial, fn(row) => fn(out) =>
         foldl(horizontal, out, fn(column) => fn(current) => add_sample(raw, plan.canvas.before.width, column, row, current)));
-    return mixed_pixel(mixed, plan.canvas.sx * plan.canvas.sy);
+    return mixed_pixel(mixed, plan.area);
 }
 
 fn add_sample(raw: frame.Captured, width: u32, x: Weights, y: Weights, mix: Mix) -> Mix {
