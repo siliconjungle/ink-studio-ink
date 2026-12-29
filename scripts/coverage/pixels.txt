@@ -127,11 +127,6 @@ KIT.procedural.graphImages.scatterMappers.edit partial portimages_patterns.repla
 KIT.procedural.graphImages.scatterMappers.mask partial portimages_patterns.select -
 KIT.procedural.graphImages.scatterMappers.grayscale partial portimages_patterns.gray,portimages_patterns.scatter -
 KIT.procedural.graphImages.scatterMappers.color partial portimages_patterns.blend,portimages_patterns.scatter -
-KIT.procedural.graphImages.spatial.transform partial portimages_core.affine -
-KIT.procedural.graphImages.spatial.perspective partial portimages_core.quad,portimages_core.inverse,portimages_core.project -
-KIT.procedural.graphImages.spatial.crop partial portimages_core.cropPivot -
-KIT.procedural.graphImages.spatial.symmetry partial portimages_core.symmetry -
-KIT.procedural.graphImages.spatial.polar partial portimages_core.polar -
 KIT.procedural.graphImages.warps.directionalWarp partial portimages_core.heading,portimages_core.displace -
 KIT.procedural.graphImages.warps.nonuniformWarp partial portimages_core.turns,portimages_core.heading,portimages_core.displace -
 KIT.procedural.graphImages.warps.vectorWarp partial portimages_core.driver,portimages_core.displace -

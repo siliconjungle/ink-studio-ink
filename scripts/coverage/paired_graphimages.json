@@ -577,6 +577,87 @@
       "excerpt": "changed.value==0.75f64",
       "overlap": "Both evaluate the same two-square texture and its replacement at level one, obtaining 0.25, 0.75 and 0.25 after restoring the original.",
       "residual": "Ink exercises reuse through the explicit cache API instead of a graph evaluator."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:15:1",
+      "title": "pixel-space transforms use clockwise rotation, reflections, authored pivots and forward matrices",
+      "assertion": "assert.equal(at({ rotation: 90 }, 18), 1)",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_affine_clockwise_reflection_pivot_and_order",
+      "excerpt": "clockwise.raster.data.at_or(18,0f64)==1f64",
+      "overlap": "Both rotate the same impulse clockwise around default and authored pivots. Reflection, translation, normalized units and the composed matrix order are compared.",
+      "residual": "Separate checks cover singularity, zero scale and transparent non-square rotation."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:30:1",
+      "title": "read borders address taps independently and nearest preserves stored RGBA codes",
+      "assertion": "assert.deepEqual(samples(shifted), [16, 510, 48590, 65535, 55555, 43114, 1, 0])",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_nearest_native_16_bit_and_hidden_codes",
+      "excerpt": "shifted.raster.data==[16f64,510f64,48590f64,65535f64,55555f64,43114f64,1f64,0f64]",
+      "overlap": "Wrapped nearest sampling swaps both native 16-bit pixels including hidden RGB and preserves the descriptor. Both retain an odd hidden strip at automatic unit scale.",
+      "residual": "Per-axis border cases run in a separate Ink check."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:48:1",
+      "title": "bilinear and mip reads use linear-light associated color and preserve signed HDR",
+      "assertion": "assert.deepEqual(samples(midpoint), [0, 0, 17001, 17001])",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_premultiplied_hdr_and_unorm_endpoint",
+      "excerpt": "midpoint.raster.data==[0f64,0f64,17001f64,17001f64]",
+      "overlap": "Both check a premultiplied 34001 blue endpoint at level one and signed linear HDR samples averaged over an uncovered neighbor.",
+      "residual": "Straight-alpha dark/light mixing and hidden red are checked independently."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:69:1",
+      "title": "LOD handles box-integrated odd extents, fractional blends and local minification",
+      "assertion": "assert.equal(warped[32], .5)",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_perspective_local_minification_varies_with_position",
+      "excerpt": "warped.at_or(32,0f64)==0.5f64",
+      "overlap": "The original 64 by 64 checkerboard narrows under a trapezoid. The top sample averages to one half while the bottom remains a native binary texel.",
+      "residual": "Odd extents, bias and explicit fractional mip choices have separate fixtures."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:87:1",
+      "title": "cropping updates physical pitch and canvas pivot, and can address beyond the source",
+      "assertion": "assert.deepEqual(samples(resampled), [400, 400, 100, 100])",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_crop_updates_pivot_pitch_and_seed",
+      "excerpt": "resampled.raster.data==[400f64,400f64,100f64,100f64]",
+      "overlap": "Both crop beyond the row with a negative normalized origin and U wrap. Pixel pitch and pivot are recomputed and the authored seed survives.",
+      "residual": "A separate case rejects negative and underflowing crop extents."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:102:1",
+      "title": "symmetry folds into the chosen side on each requested axis",
+      "assertion": "assert.deepEqual(samples(symmetry(source)), [1, 2, 2, 1, 5, 6, 6, 5, 9, 10, 10, 9])",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_symmetry_low_high_and_offset_wrap",
+      "excerpt": "low.raster.data==[1f64,2f64,2f64,1f64,5f64,6f64,6f64,5f64,9f64,10f64,10f64,9f64]",
+      "overlap": "Default low reflection and high paired-axis folding produce identical full grids. The authored quarter-pivot uses the same wrapped columns.",
+      "residual": "Ink checks all three rows for the offset case."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:109:1",
+      "title": "polar directions use circular radii, clockwise angles, and a continuous angular seam",
+      "assertion": "assert.deepEqual(samples(flat), [25, 41, 21, 5])",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_polar_directions_and_angular_seam",
+      "excerpt": "flat.raster.data==[25f64,41f64,21f64,5f64]",
+      "overlap": "Both transform a nine-by-five coordinate grid to four angular samples. The reverse direction checks the circular boundary and wrapped seam at the cardinal points.",
+      "residual": "The input geometry and output sampling options use separate typed records."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:124:1",
+      "title": "perspective preserves identity, maps an analytic trapezoid, and clips beyond the convex quad",
+      "assertion": "assert.equal(projected[12], 18)",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_projective_trapezoid_identity_and_clip",
+      "excerpt": "projected.at_or(12,0f64)==18f64",
+      "overlap": "Both compare the identity, center and four corners of the pixel-space trapezoid, then disable clipping to retain an outside sample.",
+      "residual": "Invalid crossed corners are checked separately."
+    },
+    {
+      "id": "tests/material-image-transforms.test.js:138:1",
+      "title": "editable material graphs preserve transform options and refine connected color ports",
+      "assertion": "assert.equal(result.outputs.result.width, 2)",
+      "candidate": "tests/graph_images_spatial.test.ink:test_original_transform_crop_and_display_graph",
+      "excerpt": "result.width==2",
+      "overlap": "Uniform color passes through shift, crop and display conversion. The checks compare the two-by-three output and the first three byte codes.",
+      "residual": "Ink checks runtime graph ports before serialization of the editable graph."
     }
   ]
 }
