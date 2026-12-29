@@ -170,7 +170,8 @@ fn finish(o:spectrum.Observer,data:Snapshot,source:String,requested:List<f64>)->
     return Ok(Paint{name:data.name,rgb:display.rgb,hex:display.hex,reflectance:reflect,absorption:data.absorption,
         scattering:data.scattering,diagnostics:diagnostic});
 }
-pub fn resolve(state:Batch,raw:j.Json)->Result<Resolved,String> {
+record Pigment {data:Snapshot,source:String,requested:List<f64>,batch:Batch,}
+fn prepare(state:Batch,raw:j.Json)->Result<Pigment,String> {
     let input=document(raw)?;
     let name=if doc.has(input,"name") {doc.text(input,"name")} else {"Paint"};
     let strength=if doc.has(input,"strength") {v.number(doc.get(input,"strength"))} else {1f64};
@@ -184,8 +185,13 @@ pub fn resolve(state:Batch,raw:j.Json)->Result<Resolved,String> {
     let scattering=values(if s==j.null() {j.number("1")} else {s},waves,"scattering")?;
     let scaled=scattering.map(fn(x)=>x*strength);
     let a=coefficients(state,input,waves,strength,scaled)?;
-    let p=finish(state.observer,Snapshot{name:name,absorption:a.absorption,scattering:scaled},a.source,a.requested)?;
-    return Ok(Resolved{paint:p,batch:a.batch});
+    let data=Snapshot{name:name,absorption:a.absorption,scattering:scaled};
+    return Ok(Pigment{data:data,source:a.source,requested:a.requested,batch:a.batch});
+}
+pub fn resolve(state:Batch,raw:j.Json)->Result<Resolved,String> {
+    let pigment=prepare(state,raw)?;
+    let compiled=finish(state.observer,pigment.data,pigment.source,pigment.requested)?;
+    return Ok(Resolved{paint:compiled,batch:pigment.batch});
 }
 fn solve(o:spectrum.Observer,raw:j.Json)->Result<Paint,String> {
     let solved=resolve(Batch{observer:o,fits:[]},raw)?;
