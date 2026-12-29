@@ -28,8 +28,33 @@ fn unique(values:List<f64>)->List<f64> {
     }
     return out.freeze();
 }
-// Only the mandatory knots need to be sorted. Count distinct evaluator
-// inputs directly, treating signed zeros as one key as in JS Map.
+// Interpolation knots and family breaks are already ordered. Merge with
+// the regular grid in one pass, sorting only unsorted author input.
+fn seedUnion(n:u32,breaks:List<f64>)->List<f64> {
+    if length(breaks)==0 {return k.uniform(n,[]);}
+    let segments=f64_from_u32(n);
+    var prior:f64= -1f64;
+    var ordered:Bool=true;
+    for u in breaks {
+        if u<prior {ordered=false;}
+        prior=u;
+    }
+    let knots=if ordered {breaks} else {unique(breaks)};
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    var last:f64= -1f64;
+    for u in knots.concat([1f64]) {
+        while i<=n && f64_from_u32(i)/segments<=u limit 4097 {
+            last=f64_from_u32(i)/segments;
+            out=out.push(last);
+            i=i+1;
+        }
+        if u>last {last=u;out=out.push(u);}
+    }
+    return out.freeze();
+}
+// Count distinct evaluator inputs directly, treating signed zeros as one
+// key as in JS Map.
 fn evaluations(values:List<f64>)->u32 {
     var seen:Map<u64,Bool>=Map.empty();
     var count:u32=0;
@@ -165,7 +190,7 @@ pub fn adaptive(evaluate:fn(f64)->v.Point,b:Budget,closed:Bool,up:v.Point,breaks
     if length(breaks)>4097 || !foldl(breaks,true,fn(u)=>fn(ok)=>ok && u>=0f64 && u<=1f64) {
         return Err("Curve analysis: invalid mandatory parameters");
     }
-    let seeds=unique(k.uniform(b.minSegments,[]).concat(breaks));
+    let seeds=seedUnion(b.minSegments,breaks);
     if length(seeds)-1>b.maxSegments {return Err("Curve analysis: mandatory samples exceed adaptive budget");}
     let run=subdivide(seeds,evaluate,b);
     let w=run.w;

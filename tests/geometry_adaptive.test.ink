@@ -91,3 +91,17 @@ fn test_open_uniform_line()->Bool {
         a.evaluate(c,0.4f64).fold(fn(p0)=>m.dist(p0,v.point(1.2f64,0f64,0f64))<1e-10f64,fn(e)=>false) &&
         a.curvature(c,size*0.4f64,0.001f64).fold(fn(b)=>b.value==Some(0f64),fn(e)=>false),fn(e)=>false);
 }
+fn test_unsorted_mandatory_parameters()->Bool {
+    let b=a.Budget{..a.defaults(),minSegments:4,maxSegments:5};
+    let breaks=[0.75f64,0.5f64,0.125f64,0.5f64,0f64,1f64];
+    let path=a.adaptive(fn(u)=>v.point(u,0f64,0f64),b,false,up(),breaks);
+    return path.fold(fn(c)=>c.path.parameters==[0f64,0.125f64,0.25f64,0.5f64,0.75f64,1f64] &&
+        c.sampling.evaluations==21 && !c.sampling.limited,fn(err)=>false);
+}
+fn test_partial_mandatory_parameters()->Bool {
+    let b=a.Budget{..a.defaults(),minSegments:4,maxSegments:5};
+    let breaks=[0.125f64,0.5f64,0.5f64,0.75f64];
+    let path=a.adaptive(fn(u)=>v.point(u,0f64,0f64),b,false,up(),breaks);
+    return path.fold(fn(c)=>c.path.parameters==[0f64,0.125f64,0.25f64,0.5f64,0.75f64,1f64] &&
+        c.sampling.evaluations==21 && !c.sampling.limited,fn(err)=>false);
+}
