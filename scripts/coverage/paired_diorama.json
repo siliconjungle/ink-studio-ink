@@ -3,6 +3,33 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/environment-packs.test.js:76:1",
+      "title": "environment packs round-trip bundles with image dependencies and the existing revision rules",
+      "assertion": "assert.equal(A.environments.bind(asset,catalog).settings.look.horizonBands.bands[0].image.pixels[0],72)",
+      "candidate": "tests/diorama_lighting.test.ink:test_horizon_band_resolves_the_installed_rgba_image",
+      "excerpt": "red==72f64",
+      "overlap": "Read the first red byte of the packed art/headland image in shore/watch after resolving the band reference.",
+      "residual": "The scene supplies the installed packs directly. Bundle merge and publication remain separate."
+    },
+    {
+      "id": "tests/environment-packs.test.js:100:1",
+      "title": "portable overrides merge maps, replace lists and remain local through rendering",
+      "assertion": "assert.equal(changed.settings.skyEnvironment.profiles.dusk.horizon,'#ab5169')",
+      "candidate": "tests/diorama_lighting.test.ink:test_preset_overrides_merge_profile_maps_and_replace_authored_lists",
+      "excerpt": "d.text(dusk,\"horizon\")==\"#ab5169\"",
+      "overlap": "The same shore/watch patch changes the dusk horizon without losing other profile fields.",
+      "residual": "The assertion is on the resolved scene finish. Weather simulation and rendered image parity are outside this comparison."
+    },
+    {
+      "id": "tests/environment-packs.test.js:122:1",
+      "title": "both diorama and simulation rebuild from pinned portable data",
+      "assertion": "assert.equal(diorama.cloudField,false)",
+      "candidate": "tests/diorama_lighting.test.ink:test_coast_retains_environment_identity_with_the_scene_cloud_override",
+      "excerpt": "d.get(out,\"cloudField\")==j.boolean(false)",
+      "overlap": "The coast scene disables the inherited cloudField in its assembled lighting.",
+      "residual": "This inspects the resolved finish before the final world build. It does not exercise checkpoint resume or render the simulation."
+    },
+    {
       "id": "tests/prefab-reparent.test.js:71:1",
       "title": "authored and live hierarchies compose parent-relative motion, independent of declaration order",
       "assertion": "close(graph.frame('prefab.badge').position,expected.position)",
