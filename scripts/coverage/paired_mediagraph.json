@@ -244,6 +244,24 @@
       "excerpt": "channel==\"stem:bass:envelope\"",
       "overlap": "Both run the two named three-sample sources through the graph connector at 10 fps and verify the first event channel at 0.1 seconds.",
       "residual": "Ink passes typed PCM directly and invokes input replay separately. Node assembles the whole graph and checks JavaScript object identity."
+    },
+    {
+      "id": "tests/audio-warp.test.js:16:1",
+      "title": "tempo warping detects break onsets and lays their original attacks onto the new grid",
+      "assertion": "assert.equal(report.targetFrames,11429)",
+      "candidate": "tests/media_graph_warp.test.ink:test_tempo_warp_preserves_all_original_attack_samples",
+      "excerpt": "target==11429",
+      "overlap": "Both fit the same three 400-sample test impulses in a 16000-frame mono signal from tempo 100 to 140 with a 0.16-second minimum detector gap. They check output length rounded to 11429 frames.",
+      "residual": "Other Ink comparisons check the original 96 attack samples at each detected pin. A separate test covers the neighboring authored pin."
+    },
+    {
+      "id": "tests/audio-warp.test.js:39:1",
+      "title": "authored picture and rational-time pins land on exact sample indices with their stereo attacks intact",
+      "assertion": "assert.equal(value.samples.length,38000)",
+      "candidate": "tests/media_graph_warp.test.ink:test_picture_and_rational_pins_keep_stereo_attacks",
+      "excerpt": "length(data)==38000",
+      "overlap": "Both run the original 20000-frame stereo impulse source through a 19000-frame plan with frame 9 at 30000/1001 fps and exact time 7/8, then check the output sample count.",
+      "residual": "Other Ink assertions check the impulses at 4804 and 14000 and the preceding zeros. The malformed pins use a separate test."
     }
   ]
 }

@@ -205,8 +205,8 @@ KIT.procedural.mediaGraph.operations["audio.auditionGestures"].run partial portm
 # Spectral operations and sound design.
 KIT.procedural.mediaGraph.harmonicPercussive.split partial portmedia_spectral.separate -
 KIT.procedural.mediaGraph.harmonicPercussive.session partial portmedia_spectral.session -
-KIT.procedural.mediaGraph.warpAudio partial portmedia_spectral.pin_map,portmedia_spectral.warp -
-KIT.procedural.mediaGraph.warpTones partial portmedia_spectral.tones -
+KIT.procedural.mediaGraph.warpAudio implemented media_graph_warp.warpAudio media_graph_warp.test_picture_and_rational_pins_keep_stereo_attacks,media_graph_warp.test_tempo_warp_preserves_all_original_attack_samples,media_graph_warp.test_duration_speed_interval_bounds_and_last_pin,media_graph_warp.test_neutral_tones_speech_and_repitch_do_not_color_source
+KIT.procedural.mediaGraph.warpTones implemented media_graph_warp.warpTones media_graph_warp.test_peak_locked_tonal_warp_and_initial_accumulator,media_graph_warp.test_tonal_single_precision_scratch_and_invalid_shape
 KIT.procedural.mediaGraph.synthesizeGesture partial portmedia_gesture.synth -
 KIT.procedural.mediaGraph.shapeInstrumentSample partial portmedia_spectral.shape_plan,portmedia_spectral.shape -
 KIT.procedural.mediaGraph.soundRecipe.normalize implemented media_graph_recipe.normalize media_graph_recipe.test_validate_family_version_seed_and_settings,media_graph_recipe.test_recipe_family_defaults_are_stable,media_graph_recipe.test_optional_control_defaults_and_normalization,media_graph_recipe.test_control_bounds_and_subframe_retrigger
@@ -214,7 +214,7 @@ KIT.procedural.mediaGraph.soundRecipe.render partial portmedia_recipe.render -
 KIT.procedural.mediaGraph.soundRecipe.mutate partial portmedia_recipe.mutate -
 KIT.procedural.mediaGraph.operations["audio.separateHarmonicPercussive"].run partial portmedia_spectral.separate -
 KIT.procedural.mediaGraph.operations["audio.separateEditorial"].run partial portmedia_spectral.session -
-KIT.procedural.mediaGraph.operations["audio.warp"].run partial portmedia_spectral.pin_map,portmedia_spectral.warp -
+KIT.procedural.mediaGraph.operations["audio.warp"].run implemented media_graph_warp.warpFrame media_graph_warp.test_authored_pin_suppresses_close_transient_and_retains_original_hit,media_graph_warp.test_reject_bad_markers_modes_clocks_and_duration_conflicts
 KIT.procedural.mediaGraph.operations["audio.synthesizeGesture"].run partial portmedia_gesture.synth -
 KIT.procedural.mediaGraph.operations["audio.shapeInstrumentSample"].run partial portmedia_spectral.shape_plan,portmedia_spectral.shape -
 KIT.procedural.mediaGraph.operations["audio.renderSoundRecipe"].run partial portmedia_recipe.render -
