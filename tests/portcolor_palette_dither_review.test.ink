@@ -108,3 +108,26 @@ fn test_review_settings_limits_and_pair_count()->Bool {
     return cases.filter(fn(result)=>result!=Err("Use nonnegative review limits and a share strictly between 0 and 1"))==[] &&
         accepted.map(fn(v)=>v.report.pairs.map(fn(pair)=>length(pair.lightnessRanges)))==Ok([256]);
 }
+fn coverageCounts(items:List<d.Pair>)->List<u32> {
+    // Each row gives second-color pixels and changed edges from the original
+    // crop. The partial tile and fractional scale break edge-count symmetry.
+    let expected:List<List<u32>>=[
+        [4356,17292],[8646,34387],[12936,44408],[17292,54572],[21781,72461],
+        [25030,85457],[28849,95773],[32668,106032],[37090,94735],[40852,85462],
+        [44614,70471],[49036,52916],[53458,41553],[57163,32411],[61518,14991]];
+    let actual=items.map(fn(item)=>[item.mix.fold(fn(mix)=>mix.secondPixels,fn(e)=>0),edgeCount(item)]);
+    return expected.map(fn(row)=>length(actual.filter(fn(value)=>value==row)));
+}
+fn test_scaled_bayer_edges_at_every_cutoff_for_256_pairs()->Bool {
+    let scene=p.scene(c.series(32).map(fn(i)=>i*8*0x010101),[]);
+    let pairs=c.series(256).map(fn(i)=>p.rule(p.index(quot_or(i,16,0)),p.index(16+rem_or(i,16,0))));
+    let base=p.policy(pairs);
+    let policy=p.Policy{..base,dither:p.Dither{..base.dither,scale:0.84375f64}};
+    let input=d.Definition{target:c.rgb(0x7c7c7c),policy:policy,size:[255,256]};
+    let result=d.reviewDither(input,d.defaults(),scene);
+    let frequencies=result.map(fn(v)=>coverageCounts(v.report.pairs));
+    let total:u32=254*256+255*255;
+    let totals=result.map(fn(v)=>v.report.pairs.map(fn(item)=>item.texture.fold(fn(t)=>t.edges.total,fn(e)=>0)));
+    return frequencies==Ok([22,22,41,40,25,17,17,14,12,9,8,8,8,4,9]) &&
+        totals==Ok(buffer_fill(256,total).freeze());
+}

@@ -142,20 +142,42 @@ record ReviewReport {
     settings:Settings,solid:Solid,pairs:List<Pair>,
 }
 record Review {report:ReviewReport,grid:Grid,cutoffs:List<f64>,}
-fn edges(grid:Grid,cutoff:f64)->Edges {
+record EdgeCounts {total:u32,changes:List<u32>,}
+// A neighboring pair differs for every cutoff from its lower rank up to,
+// but excluding, its higher rank. Accumulate starts and ends in one visit
+// so a blue-noise review can rate all 1,023 levels without rescanning the crop.
+fn mark(events:Buffer<u32>,a:u32,b:u32)->Buffer<u32> {
+    if a==b {return events;}
+    let start=if a<b {a} else {b};
+    let end=2048+(if a<b {b} else {a});
+    let lo=events.at_or(start,0);
+    let hi=events.at_or(end,0);
+    return events.set(start,lo+1).set(end,hi+1);
+}
+fn edgeCounts(grid:Grid)->EdgeCounts {
     let total=k.edge_total(f64_from_u32(grid.w),f64_from_u32(grid.h));
     let w=grid.w;
     let count=length(grid.tile);
-    let lookup:Buffer<f64>=buffer(grid.tile);
-    var different:u32=0;
+    let ranks=grid.tile.map(fn(rank)=>rankId(rank));
+    let lookup:Buffer<u32>=buffer(ranks);
+    var events:Buffer<u32>=buffer_fill(4096,0);
     var i:u32=0;
-    for rank in grid.tile {
-        let second=rank<=cutoff;
-        if rem_or(i+1,w,0)!=0 && second!=(lookup.at_or(i+1,0f64)<=cutoff) {different=different+1;}
-        if i+w<count && second!=(lookup.at_or(i+w,0f64)<=cutoff) {different=different+1;}
+    for rank in ranks {
+        if rem_or(i+1,w,0)!=0 {events=mark(events,rank,lookup.at_or(i+1,0));}
+        if i+w<count {events=mark(events,rank,lookup.at_or(i+w,0));}
         i=i+1;
     }
-    return Edges{different:different,total:c.index(total),share:k.share(f64_from_u32(different),total)};
+    var different:u32=0;
+    var changes:Buffer<u32>=Buffer.empty();
+    for id in 0..2048 {
+        different=different+events.at_or(id,0)-events.at_or(id+2048,0);
+        changes=changes.push(different);
+    }
+    return EdgeCounts{total:c.index(total),changes:changes.freeze()};
+}
+fn edges(counts:EdgeCounts,cutoff:f64)->Edges {
+    let n=counts.changes.at_or(rankId(cutoff),0);
+    return Edges{different:n,total:counts.total,share:k.share(f64_from_u32(n),f64_from_u32(counts.total))};
 }
 fn reasons(gain:f64,score:f64,s:Settings)->List<String> {
     var out:List<String>=[];
@@ -177,8 +199,11 @@ fn status(locked:Bool,pattern:String,open:Bool,available:Bool)->String {
     if !open {return "outside-lightness";}
     return if available {"reviewed"} else {"no-mixed-coverage"};
 }
-record Rows {pairs:Buffer<Pair>,cutoffs:Buffer<f64>,cache:Map<u32,Edges>,index:u32,}
-fn add(rows:Rows,plan:Plan,pair:p.Pair,options:List<k.Coverage>,s:Settings)->Rows {
+record Rows {pairs:Buffer<Pair>,cutoffs:Buffer<f64>,index:u32,}
+record ReviewScan {
+    lab:List<f64>,locked:Bool,solid:Solid,pattern:String,swatches:List<Swatch>,counts:EdgeCounts,
+}
+fn add(rows:Rows,plan:ReviewScan,pair:p.Pair,options:List<k.Coverage>,s:Settings)->Rows {
     let a=item(plan.swatches,pair.a);
     let b=item(plan.swatches,pair.b);
     let contrast=Contrast{distance:k.delta(a.lab,b.lab),lightness:m.abs(a.lab.at_or(0,0f64)-b.lab.at_or(0,0f64))};
@@ -186,14 +211,12 @@ fn add(rows:Rows,plan:Plan,pair:p.Pair,options:List<k.Coverage>,s:Settings)->Row
     let base=Pair{index:rows.index,colors:[a.text,b.text],contrast:contrast,status:state,lightnessRanges:pair.ranges,
         mix:None,gain:None,texture:None,flags:None,useful:None};
     if state!="reviewed" {
-        return Rows{pairs:rows.pairs.push(base),cutoffs:rows.cutoffs.push(-1f64),cache:rows.cache,index:rows.index+1};
+        return Rows{pairs:rows.pairs.push(base),cutoffs:rows.cutoffs.push(-1f64),index:rows.index+1};
     }
     let result=bestMix(plan.lab,a,b,options);
-    let id=rankId(result.cutoff);
-    let prior=rows.cache.get_or(id,Edges{different:0,total:0,share:0f64});
-    let changes=if prior.total==0 {edges(plan.grid,result.cutoff)} else {prior};
+    let changes=edges(plan.counts,result.cutoff);
     return Rows{pairs:rows.pairs.push(rating(base,result.fit,plan.solid,changes,s)),
-        cutoffs:rows.cutoffs.push(result.cutoff),cache:rows.cache.set(id,changes),index:rows.index+1};
+        cutoffs:rows.cutoffs.push(result.cutoff),index:rows.index+1};
 }
 pub fn reviewDither(d:Definition,s:Settings,ctx:look.Palette)->Result<Review,String> {
     if !is_finite(s.minGain) || s.minGain<0f64 || !is_finite(s.textureLimit) || s.textureLimit<0f64 ||
@@ -202,8 +225,11 @@ pub fn reviewDither(d:Definition,s:Settings,ctx:look.Palette)->Result<Review,Str
     }
     let plan=prepare(d,ctx)?;
     let options=levels(plan,s.share);
-    let start=Rows{pairs:Buffer.empty(),cutoffs:Buffer.empty(),cache:Map.empty(),index:0};
-    let rows=foldl(plan.pairs,start,fn(pair)=>fn(state)=>add(state,plan,pair,options,s));
+    let counts=if length(options)>0 {edgeCounts(plan.grid)} else {EdgeCounts{total:0,changes:[]}};
+    let scan=ReviewScan{lab:plan.lab,locked:plan.locked,solid:plan.solid,pattern:plan.pattern,
+        swatches:plan.swatches,counts:counts};
+    let start=Rows{pairs:Buffer.empty(),cutoffs:Buffer.empty(),index:0};
+    let rows=foldl(plan.pairs,start,fn(pair)=>fn(state)=>add(state,scan,pair,options,s));
     let grid=plan.grid;
     let pattern=plan.pattern;
     let seed:Option<f64>=if pattern=="blue-noise" {Some(d.policy.dither.seed)} else {None};
