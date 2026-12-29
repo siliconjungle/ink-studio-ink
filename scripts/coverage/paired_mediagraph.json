@@ -19,6 +19,24 @@
       "excerpt": "width==513",
       "overlap": "Both analyze frame 1 of a 3072-frame synthetic stereo probe at 8192 Hz, with a 1024-point Hann window. The real transform yields 513 bins including DC and Nyquist.",
       "residual": "Width alone does not establish per-channel amplitudes, frequencies, frame selection or batch equivalence. The Ink tests check these separately with the original absolute tolerance."
+    },
+    {
+      "id": "tests/sample-edit.test.js:37:1",
+      "title": "source-first clips reverse, slip and trim on frame boundaries with exact stereo join previews",
+      "assertion": "assert.equal(report.joins[0].at,4)",
+      "candidate": "tests/media_graph_sample.test.ink:test_source_first_stereo_join_and_dry_preview",
+      "excerpt": "at==4",
+      "overlap": "Both reverse, trim and slip the second clip from a two-channel 12-frame ramp, then locate a two-frame linear join at playback frame 4.",
+      "residual": "The join position alone does not check stereo symmetry, the dry cut or the invalid trim. Separate Ink comparisons cover these behaviors."
+    },
+    {
+      "id": "tests/sample-edit.test.js:63:1",
+      "title": "equal-power headroom is shared by ranges and the hard-cut comparison",
+      "assertion": "assert.equal(wide.report.gain,crop.report.gain)",
+      "candidate": "tests/media_graph_sample.test.ink:test_equal_power_headroom_shared_across_ranges_and_comparison",
+      "excerpt": "gain==croppedGain",
+      "overlap": "Both use a mono 12-frame full-scale source and three equal-power overlap frames. A crop before the join inherits the gain of the complete playback plan.",
+      "residual": "The original also tests the exact peak, hard-cut gain and crop PCM. Those comparisons are separate from this pair."
     }
   ]
 }
