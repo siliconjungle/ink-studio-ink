@@ -946,6 +946,141 @@
       "excerpt": "a.shape(source,1024,1024,high)==Err(\"Shape bake exceeds its sample budget\")",
       "overlap": "Both reject four samples per axis on a 1024 square bake of a 32-tip star before sampling. The Ink check also rejects reversed bounds.",
       "residual": "Typed recipes exclude object cycles and mixed polygon controls. The shape library book is outside the image operation."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:10:1",
+      "title": "the twelve named generators produce distinct, reproducible typed maps",
+      "assertion": "assert.equal(fingerprints.size,12)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_twelve_seeded_maps_and_native_descriptor",
+      "excerpt": "length(distinct)==12",
+      "overlap": "Both compare the distinct raster count for all twelve families at seed 17. Ink also checks the original first two samples per family and descriptor sampling.",
+      "residual": "The all-family bake uses 4 by 4. Perlin alone uses 16 by 12 for seed replay and the 2^32 seed change."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:28:1",
+      "title": "all families repeat on rectangular periods across positive and negative coordinates",
+      "assertion": "close(strip.value(.25,1.125),strip.value(5.25,1.125))",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_open_strip_wraps_only_the_horizontal_period",
+      "excerpt": "near(origin,repeat)",
+      "overlap": "The same seed 7 Perlin strip repeats after five units on the horizontal axis and changes after five units on the open vertical axis.",
+      "residual": "Ink places single pixel centers at the three field coordinates. The other families are outside this pair."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:60:1",
+      "title": "3D and 4D slices use the declared offset and only wrap the enabled axes",
+      "assertion": "assert.deepEqual(a.info.periods,[5,null,null,6])",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_four_dimensional_simplex_repeats_only_on_enabled_axes",
+      "excerpt": "base.info.periods==[Some(5f64),None,None,Some(6f64)]",
+      "overlap": "Both use seed 34, the same 12 by 8 four-dimensional simplex slice and horizontal wrap with vertical mirror. Ink checks the repeated image, shifted slice and first sample.",
+      "residual": "The separate three-dimensional Worley field assertions are outside this pair."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:77:1",
+      "title": "cell maps distinguish nearest-site distances, region identity, and boundary gaps",
+      "assertion": "assert.equal(graphImages.noise('worley',4,4,opts).value.descriptor.units,'noise-cells')",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_cell_metrics_signed_offsets_and_nearest_labels",
+      "excerpt": "distance.value.descriptor.units==\"noise-cells\"",
+      "overlap": "The native 4 by 4 Worley bake with zero jitter reports distance in noise cells. All three metrics, Voronoi labels and the cellular gap are checked at the original coordinates.",
+      "residual": "Field probes use single pixel bakes with the requested centers."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:92:1",
+      "title": "native Gaussian preserves its distribution and blue tiles retain exactly one of each rank",
+      "assertion": "assert.deepEqual(tile.info.rankSize,[16,12])",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_blue_tile_visits_every_rank_exactly_once",
+      "excerpt": "tile.info.rankSize==Some(a.size(16,12))",
+      "overlap": "The 16 by 12 float64 blue tile at seed 45 preserves its rank extent. Both check that every rank center occurs exactly once.",
+      "residual": "The 96 by 96 Gaussian distribution has a separate native and normalized check."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:110:1",
+      "title": "oriented and octave variants respond to the family-specific controls",
+      "assertion": "close(bands.value(.78,.1),bands.value(.78,5.5))",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_oriented_noise_decouples_along_and_across_axes",
+      "excerpt": "near(sample,point(\"directional\",0.78f64,5.5f64,o))",
+      "overlap": "The vertical seed 34 field with no wander stays constant along the band and varies across it. Ink also compares the rotated stretch with its isotropic base.",
+      "residual": "These are open one-pixel probes. Octave controls run separately."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:125:1",
+      "title": "noise sources replay through the editable material graph and respect seed overrides",
+      "assertion": "assert.equal(a.locked.descriptor.materialSeed,501)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_graph_seed_replay_and_unorm16_override",
+      "excerpt": "locked.value.descriptor.materialSeed==Some(501f64)",
+      "overlap": "The Perlin image runner replays deterministically for seed 2, changes for seed 3, and retains fixed seed 501 on a 16-bit image.",
+      "residual": "Ink passes the graph seed through the typed runner. The project serializer and independent proc.sample output are excluded."
+    },
+    {
+      "id": "tests/material-named-noise.test.js:148:1",
+      "title": "invalid family controls and oversized requests fail explicitly",
+      "assertion": "assert.throws(()=>graphImages.noise('voronoi',4096,4096),/texel budget/)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_noise_rejects_budgets_and_native_integer_samples",
+      "excerpt": "a.noise(\"voronoi\",4096,4096,o,0f64,0f64)==Err(\"Noise image extent exceeds its four-million-texel budget\")",
+      "overlap": "Both reject the 4096 square Voronoi bake, the smaller 3D over-budget bake and native Gaussian samples in an 8-bit buffer.",
+      "residual": "Other invalid settings are exercised in separate typed image checks."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:8:1",
+      "title": "scale and expansion retain feature proportions on rectangular images",
+      "assertion": "assert.deepEqual(expanded.info.extent,[10,5])",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_non_square_expansion_matches_explicit_simplex_extent",
+      "excerpt": "expanded.info.extent==g.pair(10f64,5f64)",
+      "overlap": "The 48 by 24 seed 27 simplex image with scale 1.25 expands a span of four to ten by five. Both compare every sample against that explicit extent and verify vertical and discrete behavior.",
+      "residual": "An unscaled baseline image is outside this check."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:25:1",
+      "title": "scaling steps wrapped lattice and rank periods while open axes follow the requested span",
+      "assertion": "assert.deepEqual(perlin.info.periods,[7,null])",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_wrapped_lattice_and_rank_steps_preserve_open_span",
+      "excerpt": "scaled.info.periods==[Some(7f64),None]",
+      "overlap": "The requested span of 7.36 rounds to seven on the wrapped Perlin axis while the open axis stays at 4.6. Both also check rank tile steps, simplex extents and a rejected fractional period.",
+      "residual": "Typed extents use two equal components for a scalar extent."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:41:1",
+      "title": "tile offsets use effective spans and wrap by whole tiles without disturbing a higher slice",
+      "assertion": "assert.deepEqual(shifted.info.offset,[1.5,3,2.25])",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_repeat_and_mirror_at_3d_slice_offsets",
+      "excerpt": "shifted.info.offset==[1.5f64,3f64,2.25f64]",
+      "overlap": "The original 32 by 24 Perlin slice retains its third coordinate under tile motion. Both compare equivalent offsets and the distinct open-axis result.",
+      "residual": "Ink stores omitted address axes as optional values until the image resolves them."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:54:1",
+      "title": "octave bounds preserve band frequencies, relative gain and the legacy octave count",
+      "assertion": "assert.equal(mix.spec.octaves,2)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_octave_range_preserves_frequency_and_relative_gain",
+      "excerpt": "mixed.info.octaves==Some(2)",
+      "overlap": "The inclusive range one through two yields two octaves. Fractal and ridged output at all three source points retain relative gains, the zero-gain band and the legacy count.",
+      "residual": "The image probes use offset single pixels. The separate lacunarity change at a fourth point is excluded."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:94:1",
+      "title": "cell disorder moves stable labels while zero jitter holds sites in place",
+      "assertion": "assert.deepEqual(centered(0),centered(.47))",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_cell_disorder_preserves_zero_jitter_and_site_ids",
+      "excerpt": "centered==fixed",
+      "overlap": "The same 16 by 16 cellular image retains every sample at disorder 0.47 when jitter is zero. Moving Voronoi sites keep their labels.",
+      "residual": "The Voronoi comparison also uses 16 by 16, while the original uses 64 by 64 for that portion."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:103:1",
+      "title": "editable image and procedural field nodes follow the graph clock and survive seeks",
+      "assertion": "assert.equal(b.info.phase,.375)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_graph_clock_rewind_and_looped_disorder",
+      "excerpt": "next.info.phase==Some(0.375f64)",
+      "overlap": "The 16 by 12 ridged runner at seed 83 and time 0.25 reports phase 0.375. Both check movement, a complete two-second loop and rewind.",
+      "residual": "The graph clock value is passed directly. Ink does not exercise clock caching, project reopening or separate procedural sampling."
+    },
+    {
+      "id": "tests/material-noise-controls.test.js:126:1",
+      "title": "inapplicable or ambiguous controls fail explicitly",
+      "assertion": "assert.throws(()=>graphImages.noise('perlin',12,12,{scale:0}),/scale/)",
+      "candidate": "tests/graph_images_noise.test.ink:test_original_noise_rejects_inapplicable_controls_and_ambiguous_octaves",
+      "excerpt": "a.noise(\"perlin\",12,12,invalid,0f64,0f64)==Err(\"Invalid noise scale, tile offset or non-square expansion\")",
+      "overlap": "The same zero-scale Perlin image is rejected along with family mismatches, ambiguous octave controls and a speed too small to invert.",
+      "residual": "Type constraints prevent malformed boolean or vector shapes. Animated cell budgets are covered separately."
     }
   ]
 }
