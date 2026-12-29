@@ -7,6 +7,7 @@ import "portcolor_core.ink" as color;
 import "portcolor_pigment.ink" as grid;
 import "shade_spectrum.ink" as spectrum;
 import "shade_paint.ink" as paint;
+import "shade_mixture.ink" as mixture;
 import "shade_book.ink" as books;
 
 // A gradient samples coefficients. Its preview and a baked ramp cache
@@ -37,15 +38,21 @@ fn exact(c:Curve,index:u32)->Result<paint.Paint,String> {
     for item in c.paints.drop(index).take(1) {value=Ok(item);}
     return value;
 }
+record Interval {lo:u32,hi:u32,weight:f64,}
+fn interval(positions:List<f64>,mode:String,t:f64)->Interval {
+    let high=color.segment(positions,t,length(positions));
+    let b=positions.at_or(high,1f64);
+    if high==0 || t==b {return Interval{lo:high,hi:high,weight:1f64};}
+    let a=positions.at_or(high-1,0f64);
+    let w=color.weight(mode,(t-a)/(b-a));
+    if w==0f64 {return Interval{lo:high-1,hi:high-1,weight:w};}
+    if w==1f64 {return Interval{lo:high,hi:high,weight:w};}
+    return Interval{lo:high-1,hi:high,weight:w};
+}
 fn evaluate(c:Curve,t:f64)->Result<paint.Paint,String> {
-    let high=color.segment(c.positions,t,length(c.positions));
-    let b=c.positions.at_or(high,1f64);
-    if high==0 || t==b {return exact(c,high);}
-    let a=c.positions.at_or(high-1,0f64);
-    let w=color.weight(c.interpolation,(t-a)/(b-a));
-    if w==0f64 {return exact(c,high-1);}
-    if w==1f64 {return exact(c,high);}
-    return paint.mixture(c.observer,c.paints.drop(high-1).take(2),[1f64-w,w],"Mixture");
+    let part=interval(c.positions,c.interpolation,t);
+    if part.lo==part.hi {return exact(c,part.lo);}
+    return paint.mixture(c.observer,c.paints.drop(part.lo).take(2),[1f64-part.weight,part.weight],"Mixture");
 }
 pub fn sample(g:Gradient,t:f64)->Result<paint.Paint,String> {
     if !is_finite(t) {return Err("Paint: gradient coordinate must be finite");}
@@ -55,13 +62,28 @@ fn cache(rgb:List<List<f64>>)->Ramp {
     return Ramp{rgb:rgb,hex:rgb.map(fn(x)=>spectrum.hex(x))};
 }
 fn bake(c:Curve,steps:u32)->Result<Ramp,String> {
+    let stops=c.paints.map(fn(p)=>p.rgb);
     var colors:Buffer<List<f64>>=Buffer.empty();
     var issue:String="";
     var i:u32=0;
+    var active:u32=0;
+    var rows:List<mixture.Band>=[];
     while i<steps && issue=="" limit 4096 {
-        let item=evaluate(c,grid.parameter(f64_from_u32(i),f64_from_u32(steps)));
-        colors=colors.push(item.fold(fn(x)=>x.rgb,fn(e)=>[]));
-        issue=item.fold(fn(x)=>"",fn(e)=>e);
+        let t=grid.parameter(f64_from_u32(i),f64_from_u32(steps));
+        let part=interval(c.positions,c.interpolation,t);
+        if part.lo==part.hi {
+            colors=colors.push(stops.at_or(part.lo,[]));
+        } else {
+            // Coordinates increase monotonically. Keep only the two
+            // neighboring pigments until the next interval begins.
+            if part.hi!=active {
+                rows=mixture.bands(c.observer,c.paints.drop(part.lo).take(2));
+                active=part.hi;
+            }
+            let item=mixture.project(rows,[1f64-part.weight,part.weight]);
+            colors=colors.push(item.fold(fn(rgb)=>rgb,fn(e)=>[]));
+            issue=item.fold(fn(rgb)=>"",fn(e)=>e);
+        }
         i=i+1;
     }
     if issue!="" {return Err(issue);}

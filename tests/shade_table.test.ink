@@ -106,7 +106,11 @@ fn test_maximum_size_supports_independent_partial_pages()->Bool {
     let last=values(tables.bakePage(work,35936,1));
     let snapshot=tables.Snapshot{size:33,dimensions:3,names:["a","b","c","d"],format:"ink-studio/paint-table",version:1,
         data:buffer_fill(107811,0.5f64).freeze()};
-    return work.cells==35937 && f.near(last,black.rgb) && length(table(tables.restoreTable(snapshot)).data)==107811 &&
+    let restored=table(tables.restoreTable(snapshot));
+    let texture=tables.rgba(restored);
+    return work.cells==35937 && f.near(last,black.rgb) && length(restored.data)==107811 &&
+        length(texture.data)==143748 && texture.data.drop(143744)==[128,128,128,255] &&
+        at(restored,[1f64,0f64,0f64,0f64])==[0.5f64,0.5f64,0.5f64] &&
         tables.finish(work,last)==Err("Paint: invalid paint table data") &&
         tables.prepare([black,white],34)==Err("Paint: table needs 2–4 paints and size 2–33");
 }
@@ -135,4 +139,41 @@ fn test_portable_table_uses_the_first_axis_for_the_first_paint()->Bool {
     let damaged=f.json("{\"format\":\"ink-studio/paint-table\",\"version\":1,\"size\":2,\"dimensions\":1,\"names\":[\"red\",\"blue\"],\"data\":[0,0,1,1,0,1.1]}");
     return tables.sample(t,[3f64,1f64])==Ok([0.75f64,0f64,0.25f64]) && t.names==["red","blue"] &&
         tables.restoreDocument(damaged)==Err("Paint: invalid paint table data");
+}
+
+fn test_default_cube_keeps_conditional_concentrations_and_axis_order()->Bool {
+    let spec=f.json("{\"paints\":[{\"preset\":\"blue\"},{\"preset\":\"yellow\"},{\"preset\":\"red\"},{\"preset\":\"white\"}]}");
+    let t=table(tables.bakeTable(spec));
+    // Conditional coordinates (7,11,9)/16 leave 9/16, then 45/256,
+    // then 315/4096 of the original mass after each paint.
+    let weights=[1792f64,1584f64,405f64,315f64];
+    let expected=[0.4502541770981983f64,0.23507249396883528f64,0.3318310492682337f64];
+    let middle=[0.44942499404127717f64,0.22591373596575237f64,0.352616629891113f64];
+    return t.size==17 && t.dimensions==3 && length(t.data)==14739 &&
+        f.near(at(t,weights),expected) && f.near(t.data.drop(3*(7+17*11+289*9)).take(3),expected) &&
+        f.near(at(t,[4f64,2f64,1f64,1f64]),middle) && t.data.drop(14736)==t.data.drop(48).take(3);
+}
+
+fn test_zero_extinction_in_a_middle_cell_fails_only_the_affected_page()->Bool {
+    let trace=f.faint();
+    let work=task(tables.prepare([trace,trace],3));
+    let bad="Paint: mixture coefficients must be finite and have positive extinction";
+    return tables.bake(work)==Err(bad) && tables.bakePage(work,1,1)==Err(bad) &&
+        tables.bakePage(work,0,1)==Ok([0f64,0f64,0f64]) && tables.bakePage(work,2,1)==Ok([0f64,0f64,0f64]);
+}
+
+// At size 30, (15 / 29) * 29 is slightly above 15 on all three axes.
+// RGB texture bytes use direct cells, while the LUT mixes all eight corners.
+fn test_lut_retains_tiny_corner_weights_on_nonbinary_grid_knots()->Bool {
+    let i:u32=15+30*15+900*15;
+    var data:Buffer<f64>=buffer_fill(81000,0f64);
+    data=data.set(i*3,1f64).set((i+1)*3+1,1f64).set((i+930)*3+2,1f64);
+    let source=tables.Snapshot{format:"ink-studio/paint-table",version:1,names:["a","b","c","d"],
+        dimensions:3,size:30,data:data.freeze()};
+    let t=table(tables.restoreTable(source));
+    let lut=tables.asLUT(t);
+    let bytes=tables.rgba(t);
+    return length(lut.data)==81000 && bytes.data.drop(4*i).take(8)==[255,0,0,255,0,255,0,255] &&
+        lut.data.drop(i*3).take(3)==[0.9999999999999947f64,1.7763568394002442e-15f64,3.1554436208840416e-30f64] &&
+        lut.data.drop(i*3+3).take(3)==[0f64,0.9999999999999964f64,0f64];
 }

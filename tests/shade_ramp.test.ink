@@ -62,7 +62,7 @@ fn test_baking_caches_rgb_and_retains_grid_samples()->Bool {
         f.near(rgb(ramp.sampleRamp(small,0.3f64)),[0.15999926142403723f64,0.4143200685765217f64,0.3792392554183838f64]);
 }
 fn test_restore_rejects_short_output_and_damaged_snapshots()->Bool {
-    let r=baked(ramp.bakeRamp(neutrals(),f.json("{\"steps\":33}")));
+    let r=baked(ramp.bakeRamp(linear(),f.json("{\"steps\":33}")));
     let snapshot=ramp.snapshot(r);
     let restored=baked(ramp.restoreRamp(snapshot));
     let sourceRows=[[1f64,0f64,0f64],[0f64,0f64,1f64]];
@@ -71,8 +71,13 @@ fn test_restore_rejects_short_output_and_damaged_snapshots()->Bool {
     let broken=ramp.Snapshot{..snapshot,rgb:[[nan,0f64,0f64],[0f64,1f64,1f64]]};
     let valid=ramp.Snapshot{..snapshot,rgb:sourceRows};
     let expected=baked(ramp.restoreRamp(valid));
-    return ramp.sampleInto(restored,0.5f64,[0f64,0f64]).fold(fn(v)=>false,fn(e)=>true) &&
-        length(restored.rgb)==33 && restored==r && ramp.sampleRamp(restored,0.14f64)==ramp.sampleRamp(r,0.14f64) &&
+    var same:Bool=true;
+    for t in [0f64,0.14f64,0.5f64,1f64] {
+        same=same && ramp.sampleRamp(restored,t)==ramp.sampleRamp(r,t);
+    }
+    return ramp.sampleF32(restored,0.5f64,[0.0,0.0])==Err("Paint: output needs three components") &&
+        ramp.sampleInto(restored,0.5f64,[0f64,0f64]).fold(fn(v)=>false,fn(e)=>true) &&
+        length(restored.rgb)==33 && restored==r && same &&
         ramp.restoreRamp(short)==Err("Paint: invalid paint ramp data") && ramp.restoreRamp(broken)==Err("Paint: invalid paint ramp data") &&
         ramp.restoreRamp(ramp.Snapshot{..snapshot,version:2})==Err("Paint: invalid paint ramp format") &&
         ramp.sampleRamp(expected,0.25f64)==Ok([0.75f64,0f64,0.25f64]) && ramp.sampleRamp(expected,-1f64)==Ok([1f64,0f64,0f64]) &&
@@ -103,4 +108,21 @@ fn test_portable_ramp_documents_validate_every_rgb_channel()->Bool {
     let imported=baked(ramp.restoreDocument(good));
     return imported.hex==[255,16711680] && ramp.sampleRamp(imported,0.5f64)==Ok([0.5f64,0f64,0.5f64]) &&
         ramp.restoreDocument(corrupt)==Err("Paint: invalid paint ramp data") && ramp.restoreDocument(extra)==Err("Paint: invalid paint ramp format");
+}
+
+fn test_all_sixty_four_stops_switch_pigments_and_preserve_exact_knots()->Bool {
+    let white=f.preset("white");
+    let black=f.preset("black");
+    let stops=buffer_fill(64,white).freeze().map_indexed(fn(i)=>fn(p)=>ramp.Stop{at:f64_from_u32(i)/63f64,
+        paint:if rem_or(i,2,0)==0 {p} else {black}});
+    let curve=gradient(ramp.fromStops(stops,"linear",127));
+    let values=curve.hex;
+    let expected:List<u32>=[16448250,7105644,855309,7105644];
+    let trace=f.faint();
+    let pair=[ramp.Stop{at:0f64,paint:trace},ramp.Stop{at:1f64,paint:trace}];
+    return length(values)==127 && values.take(4)==expected && values.drop(60).take(4)==expected &&
+        values.drop(124)==expected.take(3) && ramp.sample(curve,62f64/63f64)==Ok(white) &&
+        ramp.fromStops(stops.concat(stops.take(1)),"linear",127)==Err("Paint: invalid gradient settings") &&
+        ramp.fromStops(pair,"linear",3)==Err("Paint: mixture coefficients must be finite and have positive extinction") &&
+        length(gradient(ramp.fromStops(pair,"step",3)).rgb)==3;
 }

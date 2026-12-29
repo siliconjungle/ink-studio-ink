@@ -90,11 +90,15 @@ pub fn maxError(a:List<f64>,b:List<f64>)->f64 {
 pub fn hex(rgb:List<f64>)->u32 {
     return u32_from_f64(c.pack(v(rgb,0),v(rgb,1),v(rgb,2))).fold(fn(x)=>x,fn(e)=>0);
 }
-pub fn display(o:Observer,reflectance:List<f64>)->Display {
-    let linear=project(o,reflectance);
-    let raw=[encode(linear.x),encode(linear.y),encode(linear.z)];
+fn encoded(linear:r.Point)->List<f64> {return [encode(linear.x),encode(linear.y),encode(linear.z)];}
+fn gamut(raw:List<f64>)->List<f64> {
     let lab=c.lab(c.linear(v(raw,0)),c.linear(v(raw,1)),c.linear(v(raw,2)));
-    let rgb=c.gamut(v(lab,0),v(lab,1),v(lab,2));
+    return c.gamut(v(lab,0),v(lab,1),v(lab,2));
+}
+pub fn rgb(linear:r.Point)->List<f64> {return gamut(encoded(linear));}
+pub fn display(o:Observer,reflectance:List<f64>)->Display {
+    let raw=encoded(project(o,reflectance));
+    let rgb=gamut(raw);
     return Display{rgb:rgb,hex:hex(rgb),gamutMapped:maxError(raw,rgb)>1e-5f64};
 }
 pub fn absorption(reflectance:f64,scattering:f64)->f64 {

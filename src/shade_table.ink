@@ -7,6 +7,7 @@ import "portcolor_core.ink" as color;
 import "portcolor_pigment.ink" as grid;
 import "shade_paint.ink" as paint;
 import "shade_spectrum.ink" as spectrum;
+import "shade_mixture.ink" as mixture;
 
 record MixtureTable {size:u32,dimensions:u32,names:List<String>,data:List<f64>,}
 record Snapshot {format:String,version:u32,size:u32,dimensions:u32,names:List<String>,data:List<f64>,}
@@ -34,10 +35,6 @@ pub fn prepareDocument(definition:j.Json)->Result<Job,String> {
     let solved=paint.resolveAll(paint.batch(),items)?;
     return job(solved.paints,size,solved.batch.observer);
 }
-fn sampleCell(task:Job,index:u32)->Result<paint.Paint,String> {
-    let weights=grid.weights(f64_from_u32(index),f64_from_u32(task.size),task.dimensions);
-    return paint.mixture(task.observer,task.paints,weights,"Mixture");
-}
 fn append(data:Buffer<f64>,rgb:List<f64>)->Buffer<f64> {
     return data.push(rgb.at_or(0,0f64)).push(rgb.at_or(1,0f64)).push(rgb.at_or(2,0f64));
 }
@@ -52,6 +49,7 @@ fn equivalent(index:u32,size:u32,dimensions:u32)->u32 {
 // first concentration axis contiguous regardless of where a page starts.
 pub fn bakePage(task:Job,first:u32,count:u32)->Result<List<f64>,String> {
     if first>task.cells || count>task.cells-first {return Err("Paint: table page outside grid");}
+    let rows=mixture.bands(task.observer,task.paints);
     var data:Buffer<f64>=Buffer.empty();
     var i:u32=0;
     var error:String="";
@@ -62,8 +60,9 @@ pub fn bakePage(task:Job,first:u32,count:u32)->Result<List<f64>,String> {
             let cached=[data.at_or(from,0f64),data.at_or(from+1,0f64),data.at_or(from+2,0f64)];
             data=append(data,cached);
         } else {
-            let sample=sampleCell(task,first+i);
-            data=append(data,sample.fold(fn(x)=>x.rgb,fn(issue)=>[]));
+            let weights=grid.weights(f64_from_u32(first+i),f64_from_u32(task.size),task.dimensions);
+            let sample=mixture.project(rows,weights);
+            data=append(data,sample.fold(fn(x)=>x,fn(issue)=>[]));
             error=sample.fold(fn(x)=>"",fn(issue)=>issue);
         }
         i=i+1;
@@ -104,17 +103,24 @@ pub fn coordinates(table:MixtureTable,weights:List<f64>)->Result<List<f64>,Strin
     if length(weights)!=table.dimensions+1 {return Err("Paint: wrong paint count");}
     return paint.coordinates(weights);
 }
-fn interpolate(table:MixtureTable,coords:List<f64>)->List<f64> {
+// A cube may contain 107811 channels. Keep the source in one buffer
+// while interpolating successive cells so each corner read is constant time.
+record Read {source:Buffer<f64>,rgb:List<f64>,}
+fn read(source:Buffer<f64>,size:f64,coords:List<f64>)->Read {
     var red:f64=0f64;
     var green:f64=0f64;
     var blue:f64=0f64;
-    for corner in grid.corners(f64_from_u32(table.size),coords) {
+    for corner in grid.corners(size,coords) {
         let i=v.as_word(corner.offset);
-        red=grid.accumulate(red,table.data.at_or(i,0f64),corner.weight);
-        green=grid.accumulate(green,table.data.at_or(i+1,0f64),corner.weight);
-        blue=grid.accumulate(blue,table.data.at_or(i+2,0f64),corner.weight);
+        red=grid.accumulate(red,source.at_or(i,0f64),corner.weight);
+        green=grid.accumulate(green,source.at_or(i+1,0f64),corner.weight);
+        blue=grid.accumulate(blue,source.at_or(i+2,0f64),corner.weight);
     }
-    return [red,green,blue];
+    return Read{source:source,rgb:[red,green,blue]};
+}
+fn interpolate(table:MixtureTable,coords:List<f64>)->List<f64> {
+    let item=read(buffer(table.data),f64_from_u32(table.size),coords);
+    return item.rgb;
 }
 pub fn sample(table:MixtureTable,weights:List<f64>)->Result<List<f64>,String> {
     let coords=coordinates(table,weights)?;
@@ -131,12 +137,13 @@ pub fn sampleInto(table:MixtureTable,weights:List<f64>,out:List<f64>)->Result<Li
 pub fn sampleF32(table:MixtureTable,weights:List<f64>,out:List<f32>)->Result<List<f32>,String> {
     let coords=coordinates(table,weights)?;
     if length(out)<3 {return Err("Paint: output needs three components");}
+    let source=buffer(table.data);
     var channels:Buffer<f32>=buffer_fill(length(out),0.0);
     for corner in grid.corners(f64_from_u32(table.size),coords) {
         let i=v.as_word(corner.offset);
         for k in 0..3 {
             let old=f64_from_f32(channels.at_or(k,0.0));
-            let next=grid.accumulate(old,table.data.at_or(i+k,0f64),corner.weight);
+            let next=grid.accumulate(old,source.at_or(i+k,0f64),corner.weight);
             channels=channels.set(k,f32_from_f64(next));
         }
     }
@@ -144,37 +151,52 @@ pub fn sampleF32(table:MixtureTable,weights:List<f64>,out:List<f32>)->Result<Lis
 }
 pub fn rgba(table:MixtureTable)->Texture {
     var out:Buffer<u32>=Buffer.empty();
-    var i:u32=0;
-    while i<length(table.data) limit 35937 {
-        let rgba8=grid.texel(table.data.at_or(i,0f64),table.data.at_or(i+1,0f64),table.data.at_or(i+2,0f64));
-        for channel in rgba8 {out=out.push(v.as_word(channel));}
-        i=i+3;
+    var lane:u32=0;
+    for value in table.data {
+        out=out.push(v.as_word(color.byte(value)));
+        lane=lane+1;
+        if lane==3 {out=out.push(255);lane=0;}
     }
     return Texture{width:table.size,height:if table.dimensions>1 {table.size} else {1},
         depth:if table.dimensions>2 {table.size} else {1},data:out.freeze()};
 }
 // Preserve trilinear resampling when i / (size - 1) does not land on an
 // exact grid knot. Replicate the result over any unused texture axes.
-fn knots(size:u32)->Bool {
+fn knots(size:u32)->List<Bool> {
     let extent=f64_from_u32(size)-1f64;
-    var exact:Bool=true;
+    var exact:Buffer<Bool>=Buffer.empty();
     for i in 0..33 {
         if i<size {
             let x=f64_from_u32(i);
-            exact=exact && (x/extent)*extent==x;
+            exact=exact.push((x/extent)*extent==x);
         }
     }
-    return exact;
+    return exact.freeze();
+}
+fn aligned(exact:List<Bool>,i:u32,size:u32)->Bool {
+    let row=quot_or(i,size,0);
+    return exact.at_or(rem_or(i,size,0),false) && exact.at_or(rem_or(row,size,0),false) &&
+        exact.at_or(quot_or(row,size,0),false);
 }
 fn plane(table:MixtureTable)->List<f64> {
-    if knots(table.size) {return table.data;}
-    let size=f64_from_u32(table.size);
-    let cells=shape(table.size,table.dimensions);
+    let n=table.size;
+    let exact=knots(n);
+    if length(exact.filter(fn(x)=>!x))==0 {return table.data;}
+    let cells=shape(n,table.dimensions);
+    let dimensions=table.dimensions;
+    let size=f64_from_u32(n);
+    var source:Buffer<f64>=buffer(table.data);
     var out:Buffer<f64>=Buffer.empty();
     var i:u32=0;
     while i<cells limit 35937 {
-        let coords=grid.grid(f64_from_u32(i),size,table.dimensions);
-        out=append(out,interpolate(table,coords));
+        if aligned(exact,i,n) {
+            let k=i*3;
+            out=out.push(source.at_or(k,0f64)).push(source.at_or(k+1,0f64)).push(source.at_or(k+2,0f64));
+        } else {
+            let item=read(source,size,grid.grid(f64_from_u32(i),size,dimensions));
+            out=append(out,item.rgb);
+            source=item.source;
+        }
         i=i+1;
     }
     return out.freeze();
