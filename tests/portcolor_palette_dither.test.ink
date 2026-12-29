@@ -170,3 +170,37 @@ fn test_role_expansion_coalesces_quantized_colors_before_authorizing_pairs()->Bo
         exact.map(fn(v)=>v.report.solid.error)==Ok(0f64) && exact.map(fn(v)=>v.report.fit.colors)==Ok(["#777777"]) &&
         d.fitDither(d.Definition{..def,policy:denied},ctx).fold(fn(v)=>false,fn(e)=>true);
 }
+fn regionFit(mask:j.Json)->d.Definition {
+    let base=gray("checker",1f64);
+    let region=p.Region{mask:mask,scale:Some(2f64),strength:None};
+    let tuning=p.Dither{..base.dither,regions:[region]};
+    return d.Definition{target:c.rgb(0xbcbcbc),policy:p.Policy{..base,dither:tuning},size:[2,2]};
+}
+fn test_regions_require_mask_objects_and_default_null_spaces()->Bool {
+    let axis=j.object([j.Member{key:"type",value:j.text("axis")},j.Member{key:"space",value:j.null()}]);
+    let field=j.object([j.Member{key:"type",value:j.text("field")},j.Member{key:"field",value:j.text("pattern")},
+        j.Member{key:"channel",value:j.text("red")},j.Member{key:"space",value:j.null()}]);
+    let query=j.object([j.Member{key:"type",value:j.text("query")},j.Member{key:"field",value:j.text("wetness")},
+        j.Member{key:"space",value:j.null()}]);
+    let ctx=p.scene([],[]);
+    let disabled=regionFit(j.boolean(false));
+    let invalid="Invalid palette or dither settings";
+    return d.fitDither(disabled,ctx)==Err(invalid) && d.reviewDither(disabled,d.defaults(),ctx)==Err(invalid) &&
+        d.fitDither(regionFit(axis),ctx).map(fn(v)=>v.report.fit.secondPixels)==Ok(2) &&
+        d.fitDither(regionFit(field),ctx).map(fn(v)=>v.report.fit.secondPixels)==Ok(2) &&
+        d.reviewDither(regionFit(query),d.defaults(),ctx).map(fn(v)=>v.report.scale)==Ok(1f64);
+}
+fn test_indexed_region_checks_slots_without_changing_the_crop()->Bool {
+    let one=j.number("1");
+    let pixel=[j.Member{key:"width",value:one},j.Member{key:"height",value:one},
+        j.Member{key:"palette",value:j.array([j.text("#121212")])}];
+    let valid=j.object(pixel.concat([j.Member{key:"slots",value:j.array([j.number("0")])}]));
+    let bad=j.object(pixel.concat([j.Member{key:"slots",value:j.array([one])}]));
+    let kind=j.Member{key:"type",value:j.text("indexed")};
+    let mask=j.object([kind,j.Member{key:"raster",value:valid}]);
+    let invalid=j.object([kind,j.Member{key:"raster",value:bad}]);
+    let ctx=p.scene([],[]);
+    let fit=d.fitDither(regionFit(mask),ctx);
+    return fit.map(fn(v)=>v.report.fit.secondPixels)==Ok(2) &&
+        d.fitDither(regionFit(invalid),ctx)==Err("Invalid palette or dither settings");
+}

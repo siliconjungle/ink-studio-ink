@@ -43,13 +43,23 @@ pub fn palette(words:List<u32>,pairs:List<Rule>)->Policy {
     return Policy{..policy(pairs),palette:Some(words.map(fn(w)=>word(w)))};
 }
 fn scale(x:f64)->Bool {return x>=0.015625f64 && x<=64f64;}
-fn validRegion(region:Region)->Bool {
+fn regionMask(region:Region)->Option<j.Json> {
     if (region.scale==None && region.strength==None) || !region.scale.fold(fn(x)=>scale(x),fn(e)=>true) ||
-        !region.strength.fold(fn(x)=>core.unit(x),fn(e)=>true) {return false;}
+        !region.strength.fold(fn(x)=>core.unit(x),fn(e)=>true) {return None;}
+    // Every region requires a mask object. Null space selects the
+    // default for the supplied mask type.
     let fields=v.fields(region.mask);
+    if !v.has(fields,"type") {return None;}
     if v.text(v.get(fields,"type"))=="field" &&
-        (v.text(v.get(fields,"field"))=="" || v.text(v.get(fields,"channel"))=="") {return false;}
-    return masks.requestFor(Some(region.mask),None).fold(fn(ok)=>true,fn(e)=>false);
+        (v.text(v.get(fields,"field"))=="" || v.text(v.get(fields,"channel"))=="") {return None;}
+    let mask=if j.lookup(fields,"space")==Some(j.null()) {
+        j.object(fields.filter(fn(field)=>field.key!="space"))
+    } else {region.mask};
+    return Some(mask);
+}
+fn validRegion(mask:Option<j.Json>)->Bool {
+    if mask==None {return false;}
+    return masks.requestFor(mask,None).fold(fn(ok)=>true,fn(e)=>false);
 }
 fn tuning(d:Dither)->Bool {
     if !roles.has(["bayer","checker","none","blue-noise"],d.pattern) || !core.unit(d.strength) ||
@@ -63,8 +73,7 @@ fn tuning(d:Dither)->Bool {
     let fade=d.fade.fold(fn(x)=>x,fn(e)=>[0f64,1f64]);
     let lo=fade.at_or(0,0f64);
     let hi=fade.at_or(1,0f64);
-    return length(fade)==2 && lo>=0f64 && hi>lo && is_finite(hi) && length(d.regions)<=32 &&
-        foldl(d.regions,true,fn(region)=>fn(ok)=>ok && validRegion(region));
+    return length(fade)==2 && lo>=0f64 && hi>lo && is_finite(hi);
 }
 fn unique(words:List<u32>)->List<u32> {
     var seen:Map<u32,Bool>=Map.empty();
@@ -161,6 +170,10 @@ fn pair(id:u32,keys:List<u32>,rules:List<Rule>,light:f64)->Pair {
 record Plan {colors:List<Entry>,pairs:List<Pair>,}
 pub fn prepare(p:Policy,ctx:look.Palette,light:f64)->Result<Plan,String> {
     if p.dither.pairs==None {return Err("Dither fitting needs an explicit dither.pairs list");}
+    let regions=p.dither.regions;
+    if length(regions)>32 || !foldl(regions,true,fn(region)=>fn(ok)=>ok && validRegion(regionMask(region))) {
+        return Err("Invalid palette or dither settings");
+    }
     if !roles.has(["lit","graded"],p.source) ||
         !roles.has(["rgb","perceptual","brightness","chroma","hue"],p.matchMode) || !tuning(p.dither) {
         return Err("Invalid palette or dither settings");
