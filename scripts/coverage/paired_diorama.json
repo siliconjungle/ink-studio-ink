@@ -1,0 +1,24 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/prefab-reparent.test.js:71:1",
+      "title": "authored and live hierarchies compose parent-relative motion, independent of declaration order",
+      "assertion": "close(graph.frame('prefab.badge').position,expected.position)",
+      "candidate": "tests/diorama_frames.test.ink:test_composed_west_sign_badge_matches_the_live_scene_graph",
+      "excerpt": "near(combined.offset,live)",
+      "overlap": "Compose the same west, sign and badge poses. Compare the resulting origin with the pinned live graph node position.",
+      "residual": "The recorded graph matrix is checked separately. This test does not attach the live graph or update the splat buffer."
+    },
+    {
+      "id": "tests/prefab-stamp.test.js:25:1",
+      "title": "a run uses the retained grid, local orientation, and one undo for linked instances",
+      "assertion": "close(rotated.direction([1,0,0]),[0,1,0])",
+      "candidate": "tests/diorama_frames.test.ink:test_stamp_turns_local_axes_into_grid_axes",
+      "excerpt": "near(f.direction(frame,axes.x),axes.y)",
+      "overlap": "The first retained grid stamp applies its authored rotation to local X, yielding world Y.",
+      "residual": "The transform comes from the pinned plan. The editor grid planning, publication and undo are outside the frame assertion."
+    }
+  ]
+}
