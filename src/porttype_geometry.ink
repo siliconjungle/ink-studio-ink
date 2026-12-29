@@ -1,4 +1,7 @@
 module StudioTextGeometry;
+import "porttype_core.ink" as t;
+import "porttype_font.ink" as sf;
+import "geometry_path.ink" as curves;
 import "rig.ink" as r;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
@@ -85,4 +88,137 @@ pub fn patch(b:Bounds,frame:r.Transform,rect:Rect,opacity:f64,progress:f64,old:L
 }
 pub fn worldLines(lines:List<List<XY>>,frame:r.Transform,scale:f64)->List<List<r.Point>> {
     return lines.map(fn(line)=>line.map(fn(p)=>r.place(frame,r.point(p.x*scale,p.y*scale,0f64))));
+}
+
+// A frame is sampled from absolute time. The optional local transforms
+// are the caller's per-glyph samples for that time, in run order.
+record Timing {start:f64,stagger:f64,duration:f64,reverse:Bool,}
+record Scramble {timing:Timing,chars:String,rate:f64,seed:f64,}
+record Local {position:r.Point,rotation:r.Point,scale:r.Point,opacity:f64,}
+record Options {
+    path:Option<curves.Path>,offset:f64,fit:Bool,wrap:Bool,position:r.Point,rotation:r.Point,scale:f64,
+    writeOn:Option<Timing>,scramble:Option<Scramble>,transforms:List<Local>,
+}
+record Frame {
+    index:u32,ch:String,glyph:t.Glyph,transform:r.Transform,progress:f64,opacity:f64,scale:f64,pathDistance:Option<f64>,
+}
+pub fn timing()->Timing {return Timing{start:0f64,stagger:0f64,duration:1f64,reverse:false};}
+pub fn scramble()->Scramble {
+    return Scramble{timing:timing(),chars:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",rate:16f64,seed:1f64};
+}
+pub fn local()->Local {return Local{position:r.zero(),rotation:r.zero(),scale:r.point(1f64,1f64,1f64),opacity:1f64};}
+pub fn defaults()->Options {
+    return Options{path:None,offset:0f64,fit:false,wrap:false,position:r.zero(),rotation:r.zero(),scale:1f64,
+        writeOn:None,scramble:None,transforms:[]};
+}
+fn vector(a:r.Point)->Bool {
+    return t.within(a.x,-1e9f64,1e9f64) && t.within(a.y,-1e9f64,1e9f64) && t.within(a.z,-1e9f64,1e9f64);
+}
+fn validLocal(a:Local)->Bool {
+    return vector(a.position) && vector(a.rotation) && vector(a.scale) &&
+        a.scale.x>=0f64 && a.scale.y>=0f64 && a.scale.z>=0f64 && t.within(a.opacity,0f64,1f64);
+}
+fn validTiming(a:Timing)->Bool {
+    return t.within(a.start,-1e9f64,1e9f64) && t.within(a.stagger,0f64,1e6f64) && t.within(a.duration,1e-6f64,1e6f64);
+}
+fn validScramble(s:Scramble)->Bool {
+    return t.within(s.rate,1e-5f64,1e6f64) && s.chars!="" &&
+        m.abs(s.seed)<=9007199254740991f64 && floor(s.seed)==s.seed;
+}
+fn poseError(time:f64,o:Options)->String {
+    if !t.within(time,-1e9f64,1e9f64) {return "expected a layout and finite time";}
+    if !vector(o.position) || !vector(o.rotation) || !t.within(o.scale,1e-6f64,1e6f64) ||
+        !t.within(o.offset,-1e9f64,1e9f64) {return "invalid glyph transform";}
+    if o.path.fold(fn(path)=>!t.within(path.rail.distance,1e-8f64,1e9f64),fn(e)=>false) {
+        return "expected a transported curve path";
+    }
+    if o.writeOn.fold(fn(w)=>!validTiming(w),fn(e)=>false) ||
+        o.scramble.fold(fn(s)=>!validTiming(s.timing),fn(e)=>false) {return "invalid animation timing";}
+    if o.scramble.fold(fn(s)=>!validScramble(s),fn(e)=>false) {return "invalid scrambling";}
+    return "";
+}
+fn whitespace(ch:String)->Bool {
+    let cp=sf.codepoint(ch);
+    return (cp>=9 && cp<=13) || cp==32 || cp==160 || cp==0x1680 || (cp>=0x2000 && cp<=0x200a) ||
+        cp==0x2028 || cp==0x2029 || cp==0x202f || cp==0x205f || cp==0x3000 || cp==0xfeff;
+}
+fn animated(ch:String,alphabet:List<String>,sample:f64)->String {
+    if sample<0f64 || whitespace(ch) {return ch;}
+    return alphabet.at_or(n.uint32(sample),ch);
+}
+fn glyphInput(g:t.PlacedGlyph)->t.GlyphInput {
+    return t.GlyphInput{index:f64_from_u32(g.index),x:g.x,y:g.y,advance:g.advance};
+}
+fn animation(o:Options,time:f64)->t.Animation {
+    let w=o.writeOn.fold(fn(v)=>v,fn(e)=>timing());
+    return t.Animation{time:time,start:w.start,stagger:w.stagger,duration:w.duration,
+        reverse:w.reverse,enabled:o.writeOn.fold(fn(v)=>true,fn(e)=>false)};
+}
+fn substitutions(o:Options,count:u32)->t.Scramble {
+    let s=o.scramble.fold(fn(v)=>v,fn(e)=>scramble());
+    return t.Scramble{start:s.timing.start,stagger:s.timing.stagger,duration:s.timing.duration,
+        rate:s.rate,seed:s.seed,count:f64_from_u32(count)};
+}
+fn pathTransform(f:curves.Frame,g:t.PlacedGlyph,stage:t.Stage,a:t.Adjust)->Result<r.Transform,String> {
+    if !vector(f.p) || !vector(f.tangent) || !vector(f.normal) || !vector(f.binormal) {return Err("invalid path frame");}
+    let p=r.point(t.onPath(f.p.x,f.tangent.x,g.advance,stage.factor,f.normal.x,g.y),
+        t.onPath(f.p.y,f.tangent.y,g.advance,stage.factor,f.normal.y,g.y),
+        t.onPath(f.p.z,f.tangent.z,g.advance,stage.factor,f.normal.z,g.y));
+    return Ok(t.glyphFrame(stage,f.matrix,p,a));
+}
+fn place(g:t.PlacedGlyph,s:t.Placement,stage:t.Stage,path:Option<curves.Path>,v:Local)->Result<r.Transform,String> {
+    let a=t.Adjust{delta:v.position,turn:v.rotation,scales:v.scale};
+    let flat=r.point(g.x*stage.factor,g.y*stage.factor,0f64);
+    return path.fold(fn(route)=>curves.frame(route,s.sample).fold(
+        fn(f)=>pathTransform(f,g,stage,a),fn(e)=>Err("invalid path frame")),
+        fn(e)=>Ok(t.glyphFrame(stage,r.identity(),flat,a)));
+}
+pub fn pose(run:t.TextRun,time:f64,o:Options)->Result<List<Frame>,String> {
+    let issue=poseError(time,o);
+    if issue!="" {return Err(issue);}
+    let pathLength=o.path.fold(fn(path)=>path.rail.distance,fn(e)=>0f64);
+    let stage=t.textStage(o.rotation,o.position,o.scale,run.width,o.offset,pathLength,o.wrap,
+        pathLength>0f64 && o.fit,run.glyphs.map(fn(g)=>g.x));
+    let chars=o.scramble.fold(fn(s)=>t.characters(s.chars),fn(e)=>[]);
+    let plan=t.planGlyphs(run.glyphs.map(fn(g)=>glyphInput(g)),stage,animation(o,time),substitutions(o,length(chars)));
+    var frames:Buffer<Frame>=Buffer.empty();
+    var error:String="";
+    for g in run.glyphs {
+        let v=o.transforms.at_or(g.index,local());
+        if error=="" && !validLocal(v) {error="invalid per-glyph transform";}
+        if error=="" {
+            let s=plan.at_or(g.index,t.Placement{visible:false,progress:0f64,distance:0f64,sample:0f64,substitute:-1f64});
+            let matrix=place(g,s,stage,o.path,v);
+            error=matrix.fold(fn(f)=>"",fn(e)=>e);
+            let transform=matrix.fold(fn(f)=>f,fn(e)=>r.Transform{axes:r.identity(),offset:r.zero()});
+            let ch=animated(g.ch,chars,s.substitute);
+            let glyph=if ch==g.ch && ch!="\t" {g.glyph} else {t.glyph(run.font,ch).fold(fn(item)=>item,fn(e)=>g.glyph)};
+            let distance:Option<f64>=if pathLength>0f64 {Some(s.distance)} else {None};
+            frames=frames.push(Frame{index:g.index,ch:ch,glyph:glyph,transform:transform,progress:s.progress,
+                opacity:choose(s.visible,v.opacity,0f64),scale:g.scale,pathDistance:distance});
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(frames.freeze());
+}
+
+record Drawing {glyph:Frame,strokes:List<List<r.Point>>,}
+fn strokePoint(p:t.StrokePoint)->XY {return XY{x:p.coords.at_or(0,0f64),y:p.coords.at_or(1,0f64)};}
+fn pens(frames:List<Frame>,font:t.Font)->Result<List<Drawing>,String> {
+    var rows:Buffer<Drawing>=Buffer.empty();
+    var error:String="";
+    for f in frames {
+        if error=="" {
+            let progress=choose(f.opacity>0f64,f.progress,0f64);
+            let result=t.outline(font,f.ch,None).fold(fn(loops)=>t.checkedStrokes(loops,progress),fn(e)=>Err(e));
+            error=result.fold(fn(v)=>"",fn(e)=>e);
+            let lines=result.fold(fn(v)=>v,fn(e)=>[]).map(fn(s)=>s.points.map(fn(p)=>strokePoint(p)));
+            rows=rows.push(Drawing{glyph:f,strokes:worldLines(lines,f.transform,f.scale)});
+        }
+    }
+    if error!="" {return Err(error);}
+    return Ok(rows.freeze());
+}
+pub fn outlineStrokes(run:t.TextRun,time:f64,o:Options)->Result<List<Drawing>,String> {
+    return pose(run,time,o).fold(fn(frames)=>pens(frames,run.font),fn(e)=>Err(e));
 }
