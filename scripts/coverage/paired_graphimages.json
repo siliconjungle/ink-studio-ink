@@ -523,6 +523,60 @@
       "excerpt": "corrected.value.raster.data==[1f64,0.4f64,3f64,0.5f64,4f64,0f64,0f64,0f64]",
       "overlap": "Both compensate an HDR pixel at half coverage, preserving hidden red, the source descriptor and an empty repair mask.",
       "residual": "An additional Ink test checks rejection only for visible, selected illumination samples."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:15:1",
+      "title": "point UVs follow top-left texel centers, per-axis addressing, and texture defaults",
+      "assertion": "assert.equal(reader.sampleGray(map,[.5,.5],{filter:'linear'}),1.5)",
+      "candidate": "tests/graph_images_sampling.test.ink:test_original_texel_centers_borders_and_unbounded_periodic_uvs",
+      "excerpt": "center==Ok(1.5f64)",
+      "overlap": "The same two-square scalar texture produces a center value of 1.5. The tests also compare default texel centers, independent border overrides and a very large negative U.",
+      "residual": "Ink uses a typed pair for each UV."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:27:1",
+      "title": "linear-light RGBA sampling keeps coverage, decodes stored color spaces, and ignores hidden RGB",
+      "assertion": "assert.deepEqual(reader.sampleColor(rgb,[.5,.5]),[.5,.5,.5,1])",
+      "candidate": "tests/graph_images_sampling.test.ink:test_original_linear_rgba_ignores_hidden_color_at_both_levels",
+      "excerpt": "midpoint==Ok([0.5f64,0.5f64,0.5f64,1f64])",
+      "overlap": "Both sample a black and white pair in linear light, ignore hidden red in a second RGBA fixture, and check transparent borders and a reduced level.",
+      "residual": "P3 and associated alpha are compared in a separate Ink test."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:43:1",
+      "title": "explicit mips area-average odd dimensions, blend fractionally, and share levels across reads",
+      "assertion": "assert.equal(cache.bytes,16)",
+      "candidate": "tests/graph_images_sampling.test.ink:test_original_odd_mips_are_shared_and_fractionally_blended",
+      "excerpt": "other.cache.bytes==16",
+      "overlap": "Both check fractional and nearest mip choices on nine scalar cells. Repeated reads use eight bytes for the reduced level, growing to sixteen after a second image.",
+      "residual": "The immutable Ink cache is returned with each read. It reuses entries by typed image value."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:62:1",
+      "title": "mis-tagged textures, malformed UVs, and invalid sampling controls are diagnosed",
+      "assertion": "assert.throws(()=>reader.sampleGray(height,[.5,.5]),/grayscale/)",
+      "candidate": "tests/graph_images_sampling.test.ink:test_original_invalid_texture_uv_mip_and_address_controls",
+      "excerpt": "badChannel==Err(\"Expected a typed grayscale texture\")",
+      "overlap": "A millimeter height is rejected as a unitless grayscale texture. Both tests also cover a wrong color input, a nonfinite UV, invalid wrapping, and filter or mip errors.",
+      "residual": "Ink returns the diagnostic inside a Result. Function-group declaration validation is outside the texture reader."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:75:1",
+      "title": "a saved texture function reads independently bound pigment and mask ports at different UVs",
+      "assertion": "assert.deepEqual(out.array,[[1,0,0,1],[0,0,0,1],[1,0,0,1]])",
+      "candidate": "tests/graph_images_sampling.test.ink:test_independent_pigment_and_stencil_uvs_in_coat_function",
+      "excerpt": "result==[[1f64,0f64,0f64,1f64],[0f64,0f64,0f64,1f64],[1f64,0f64,0f64,1f64]]",
+      "overlap": "Independent pigment and stencil textures are sampled at three U positions using a half-unit mask offset. The resulting linear red, black and red array is identical.",
+      "residual": "This case directly composes texture reads and color mixing. Saved graph round trips and socket inspection remain outside the reader."
+    },
+    {
+      "id": "tests/function-texture-sampling.test.js:104:1",
+      "title": "an evaluation rebuilds its mip levels when linked texture content changes",
+      "assertion": "assert.equal(graph.evaluate({source:replaced,uv:[.25,.25]}).outputs.result,.75)",
+      "candidate": "tests/graph_images_sampling.test.ink:test_original_cache_rebuilds_changed_content_at_the_same_extent",
+      "excerpt": "changed.value==0.75f64",
+      "overlap": "Both evaluate the same two-square texture and its replacement at level one, obtaining 0.25, 0.75 and 0.25 after restoring the original.",
+      "residual": "Ink exercises reuse through the explicit cache API instead of a graph evaluator."
     }
   ]
 }

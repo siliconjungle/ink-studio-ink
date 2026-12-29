@@ -132,8 +132,6 @@ KIT.procedural.graphImages.spatial.perspective partial portimages_core.quad,port
 KIT.procedural.graphImages.spatial.crop partial portimages_core.cropPivot -
 KIT.procedural.graphImages.spatial.symmetry partial portimages_core.symmetry -
 KIT.procedural.graphImages.spatial.polar partial portimages_core.polar -
-KIT.procedural.graphImages.textureSampling.sampleColor partial portimages_core.texturePlan,portimages_core.textureResult -
-KIT.procedural.graphImages.textureSampling.sampleGray partial portimages_core.texturePlan,portimages_core.textureResult -
 KIT.procedural.graphImages.warps.directionalWarp partial portimages_core.heading,portimages_core.displace -
 KIT.procedural.graphImages.warps.nonuniformWarp partial portimages_core.turns,portimages_core.heading,portimages_core.displace -
 KIT.procedural.graphImages.warps.vectorWarp partial portimages_core.driver,portimages_core.displace -
