@@ -298,6 +298,24 @@
       "excerpt": "placed==v.index(d.get(row,\"at\"),\"sample\")",
       "overlap": "Both render the phrase word cue using a 30000/1001 picture rate, 48000 Hz output and a tap at source sample 12, then compare the resolved sample with the imported cue coordinate.",
       "residual": "Ink starts from the pinned clock projection of that word. It verifies the original 13230 coordinate, the 28809 placement and the stereo tap independently. World recording and the later scene timeline are not covered by this check."
+    },
+    {
+      "id": "tests/audio-editorial.test.js:48:1",
+      "title": "trim uses handles while a head slip preserves the pinned transient and tail",
+      "assertion": "assert.deepEqual(after.report.clips[0].range,{fromSample:3700,toSample:3960})",
+      "candidate": "tests/media_graph_revise.test.ink:test_trim_protected_slip_preserves_pinned_transient_and_tail",
+      "excerpt": "span==pcm.range(3700,3960)",
+      "overlap": "Both edit the 8000 Hz contact at picture frame 12, trim to [60,320), slip by -20 source frames with a ten-sample join, add equal-power fades and compare the rendered range [3700,3960).",
+      "residual": "The same Ink test checks the pin, stem, moved attack and 100 following stereo frames. Forward slips and rejected trims run in a separate test. No CLI output is involved."
+    },
+    {
+      "id": "tests/audio-editorial.test.js:75:1",
+      "title": "time-range takes align at their own sync markers and transitions are editable",
+      "assertion": "near(at(0),.8)",
+      "candidate": "tests/media_graph_revise.test.ink:test_alternate_comp_uses_its_own_sync_and_fade_endpoints",
+      "excerpt": "at(rendered,1280)==0.8f64",
+      "overlap": "Both insert a take pinned at source sample 220, trim its head to sample 50 and use the [-3,9) comp with a two-sample fade. The selected pin at output frame 1280 must have amplitude 0.8.",
+      "residual": "Ink checks the pin exactly and also checks both fade boundaries. Overlap rejection and switching the whole take are separate graph tests."
     }
   ]
 }
