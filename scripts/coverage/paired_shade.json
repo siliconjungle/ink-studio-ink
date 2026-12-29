@@ -57,6 +57,15 @@
       "residual": "Ink checks all fields by value. JavaScript checks reference identity. Separate Ink assertions exercise smooth sampling and snapshots."
     },
     {
+      "id": "tests/paint-mixing.test.js:44:1",
+      "title": "baked ramps interpolate only cached RGB and retain exact grid samples",
+      "assertion": "assert(frame.rgb.some(v=>v>0))",
+      "candidate": "tests/shade_disc.test.ink:test_seven_step_bake_drives_a_native_disc_over_black",
+      "excerpt": "length(rgb.filter(fn(word)=>word>0))>0",
+      "overlap": "The same seven-step ramp supplies a native disc with swatch 4, radius 0.5 and density 3. In the pinned 40 by 40 view it lights 432 raw pixels and leaves the other 1168 black.",
+      "residual": "The Ink test checks the projected Gaussian over black before palette quantization. Separate checks exercise interpolation and binary32 destination writes."
+    },
+    {
       "id": "tests/paint-mixing.test.js:49:1",
       "title": "mixture tables preserve zero-paint edges, pure paints and normalized concentrations",
       "assertion": "assert.equal(table.data.length,9**(paints.length-1)*3)",
