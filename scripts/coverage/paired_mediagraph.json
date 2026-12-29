@@ -127,6 +127,42 @@
       "excerpt": "actual==expected",
       "overlap": "An unmodified key:KeyX sample reaches inspect only. The Shift plus Alt binding for focus stays inactive in both profiles.",
       "residual": "The pair covers sampling, with direct modifier resolution, mutation of the original binding and channel ownership checked separately in the source."
+    },
+    {
+      "id": "tests/musical-events.test.js:54:1",
+      "title": "an edit list moves, renames, deletes, and adds cues without mutating its source",
+      "assertion": "assert.deepEqual(result.events.at(-1).detected, reference.events[0].detected)",
+      "candidate": "tests/media_graph_cues.test.ink:test_cue_edits_retain_detection_while_replacing_timing",
+      "excerpt": "kept==original",
+      "overlap": "Both move the detected event at 5/12 to 1.25, rename it Glass accent, delete b, add an opening event and compare the last event's original metadata.",
+      "residual": "Timeline compilation and sampling are separate from this comparison. The Ink graph test exercises the output record and pulse payload."
+    },
+    {
+      "id": "tests/musical-events.test.js:80:1",
+      "title": "take and timeline clocks agree at an edited fractional frame boundary and after a seek",
+      "assertion": "assert.deepEqual(first.value.events[0].timecode, boundary)",
+      "candidate": "tests/media_graph_cues.test.ink:test_exact_cue_graph_after_seek_and_rewind",
+      "excerpt": "code==boundary",
+      "overlap": "Both move the same downbeat event from 0.01 seconds to frame 1 at 30000/1001 fps and check that the graph preserves its exact 1001/30000 coordinate.",
+      "residual": "The Ink test directly invokes edit and replay, including rewind. It does not compile the timeline in a whole graph session."
+    },
+    {
+      "id": "tests/sample-edit.test.js:12:1",
+      "title": "transient proposals use Ink detector positions and markers can be auditioned and edited independently",
+      "assertion": "assert.equal(report.center,16)",
+      "candidate": "tests/media_graph_transients.test.ink:test_original_detector_proposals_marker_edits_and_slice_pcm",
+      "excerpt": "center==16",
+      "overlap": "Both run the same 8000-frame synthetic three-strike source through the detector, move the first marker three samples earlier, split the hit and audition it with 16 frames of pre-roll.",
+      "residual": "The paired term checks the center position. The Ink test separately checks the three exact attack positions and PCM of the audition and body slice."
+    },
+    {
+      "id": "tests/musical-events.test.js:44:1",
+      "title": "the detector handles silence, final-sample strikes, and invalid analysis settings",
+      "assertion": "assert.deepEqual(A.detectTransients(source).events.map(row => row.detected.sample), [source.samples.length - 1])",
+      "candidate": "tests/media_graph_transients.test.ink:test_full_second_final_sample_attack_with_default_settings",
+      "excerpt": "positions==[11999]",
+      "overlap": "Both scan 12000 otherwise silent mono samples at 12000 Hz using default settings and the same Float32 value 0.9 at the final index. The sole attack is at sample 11999.",
+      "residual": "The empty-input and invalid-setting assertions use separate Ink comparisons."
     }
   ]
 }

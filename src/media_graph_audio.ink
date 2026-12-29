@@ -43,8 +43,21 @@ pub fn sample(s:Audio,frame:f64,c:Channel)->f64 {
     if frame<0f64 || frame>=f64_from_u32(frames(s)) {return 0f64;}
     return kernel.read(s.samples,s.channels,index(frame),slot(s,c));
 }
+// Restrict the source once per window. In particular the per-bin loop
+// must not index an entire long recording for each FFT input sample.
+fn crop(s:Audio,first:f64,count:u32,all:Bool,c:Channel)->List<f64> {
+    let width=choose(all,s.channels,1);
+    let before=index(m.min(f64_from_u32(count),m.max(0f64,-first)));
+    let start=index(m.min(f64_from_u32(frames(s)),m.max(0f64,first)));
+    let available=index(m.min(f64_from_u32(count-before),f64_from_u32(frames(s)-start)));
+    let source=s.samples.drop(start*s.channels).take(available*s.channels);
+    let data=if all || s.channels==1 {source} else {kernel.extract(source,s.channels,available,slot(s,c))};
+    let after=count-before-available;
+    if before==0 && after==0 {return data;}
+    return buffer_fill(before*width,0f64).freeze().concat(data).concat(buffer_fill(after*width,0f64).freeze());
+}
 pub fn select(s:Audio,first:f64,count:u32,c:Channel)->List<f64> {
-    return buffer_fill(count,0f64).freeze().map_indexed(fn(i)=>fn(v)=>sample(s,first+f64_from_u32(i),c));
+    return crop(s,first,count,false,c);
 }
 pub fn span(s:Audio,o:Selection)->Result<clock.Span,String> {
     return clock.span(o.timing,o.offset,s.sampleRate,frames(s));
@@ -59,8 +72,7 @@ pub fn audioWindow(input:Audio,o:Selection,padding:String)->Result<Window,String
     let count=choose(trim,info.available,info.sampleCount);
     let width=length(channels);
     if count*f64_from_u32(width)>2400000f64 {return Err("Audio window exceeds the sample budget");}
-    let data=buffer_fill(index(count)*width,0f64).freeze().map_indexed(fn(i)=>fn(v)=>
-        sample(s,first+f64_from_u32(quot_or(i,width,0)),channels.at_or(rem_or(i,width,0),o.channel)));
+    let data=crop(s,first,index(count),o.channel.mode=="all",o.channel);
     return Ok(Window{value:Audio{sampleRate:s.sampleRate,channels:width,samples:data},report:info});
 }
 pub fn window(input:Audio,o:Selection,padding:String,context:clock.Context)->Result<Window,String> {
