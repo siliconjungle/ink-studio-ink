@@ -2,6 +2,7 @@ module Studio.PropsSceneTest;
 import "../src/props_library.ink" as p;
 import "../src/props_ground.ink" as g;
 import "../src/props_layout.ink" as l;
+import "../src/props_geometry.ink" as geo;
 import "../src/props_scene.ink" as scene;
 import "../src/props_starter.ink" as s;
 import "../src/sculpt_capture.ink" as sculpt;
@@ -54,5 +55,5 @@ fn test_only_supported_wall_props_are_made_in_original_order()->Bool {
     return length(built)==length(qs) && built.map(fn(b)=>b.q)==qs &&
         built.map(fn(b)=>b.key)==["pebble","tuft","pebble","pebble","pebble","pebble","tuft","pebble","stones",
             "pebble","pebble","tuft","stones","stones","pebble","stones","stones","tuft","pebble","tuft","tuft","pebble"] &&
-        foldl(built,true,fn(b)=>fn(ok)=>ok && length(b.parts)>0);
+        foldl(built,true,fn(b)=>fn(ok)=>ok && length(b.parts)>0) && length(geo.solids(built))==35;
 }
