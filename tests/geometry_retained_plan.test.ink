@@ -167,3 +167,12 @@ fn test_open_before_separating()->Bool {
         p.plan(loop,p.request([cut]))==Err("Cutting a loop keeps the original spline ID") &&
         p.plan(loop,p.request([collapse,undo]))==Err("Collapsed segment bottom");
 }
+fn test_selected_branch_snapshot()->Bool {
+    let result=p.plan(f.guide(),request());
+    let document=result.fold(fn(plan)=>plan.document,fn(err)=>f.guide());
+    let selected=r.compile(document,Some("branch"));
+    let anchor=selected.fold(fn(rail)=>r.locate(rail,0f64),fn(err)=>Err(err));
+    let key=anchor.fold(fn(a)=>a.segment,fn(err)=>"");
+    return key=="right" && anchor.fold(fn(a)=>a.t==0f64 && a.spline=="branch",fn(err)=>false) &&
+        selected.fold(fn(rail)=>r.snapshot(rail).attachments.map(fn(row)=>row.id)==["bond","existing-start","end"],fn(err)=>false);
+}

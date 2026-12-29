@@ -72,3 +72,6 @@ fn test_duplicate_parameter_keys()->Bool {
     let result=a.adaptive(fn(t)=>v.point(t,0f64,0f64),budget,false,p.defaults().up,[-0f64,0f64,0.5f64,0.5f64,1f64]);
     return result.fold(fn(c)=>c.sampling.evaluations==9 && c.path.parameters==[0f64,0.5f64,1f64],fn(err)=>false);
 }
+fn test_invalid_evaluator()->Bool {
+    return a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),a.defaults(),false,p.defaults().up,[]).fold(fn(ok)=>false,fn(err)=>true);
+}
