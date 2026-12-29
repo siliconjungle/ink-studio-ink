@@ -7,6 +7,7 @@ import "portmedia_formula.ink" as formula;
 import "media_graph_audio.ink" as audio;
 import "media_graph_records.ink" as v;
 import "media_graph_warp_map.ink" as warp;
+import "media_graph_tonal.ink" as tonal;
 import "js_math.ink" as m;
 
 record Output {value:audio.Audio,report:j.Json,}
@@ -27,7 +28,7 @@ pub fn warpTones(source:audio.Audio,initial:List<f64>,pieces:List<dsp.Piece>,sin
     if length(pieces)==0 || rem_or(length(initial),s.channels,1)!=0 {return Err("Expected warp pieces and a whole number of output frames");}
     let frames=f64_from_u32(quot_or(length(initial),s.channels,0));
     let scratch=if single {initial.map(fn(x)=>m.fround(x))} else {initial};
-    let result=checked(dsp.tones(recording(s),frames,pieces,scratch,single))?;
+    let result=checked(tonal.tones(s,frames,pieces,scratch,single))?;
     return Ok(if single {result.data.map(fn(x)=>m.fround(x))} else {result.data});
 }
 // Beat mode copies attacks unchanged, fades shortened ends, then pads to
@@ -53,7 +54,10 @@ fn beats(s:audio.Audio,plan:dsp.WarpMap)->dsp.Render {
 pub fn warpAudio(input:audio.Audio,options:j.Json)->Result<Output,String> {
     let s=audio.audio(input)?;
     let plan=warp.build(s,options)?;
-    let result=if plan.mode=="beats" {beats(s,plan.map)} else {dsp.warp(recording(s),plan.map,plan.mode)};
+    let result=if plan.mode=="beats" {beats(s,plan.map)} else {
+        if plan.mode=="tones" && !plan.map.neutral {dsp.normalize(tonal.tones(s,plan.map.target,plan.map.pieces,[],false))}
+        else {dsp.warp(recording(s),plan.map,plan.mode)}
+    };
     let out=checked(result)?;
     let report=d.overlay(plan.report,[v.num("gain",out.gain)]);
     return Ok(Output{value:audio.Audio{..s,samples:out.data},report:report});

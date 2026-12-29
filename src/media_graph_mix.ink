@@ -45,19 +45,73 @@ fn add(out:Buffer<f64>,i:u32,value:audio.Stereo)->Buffer<f64> {
     let right=out.at_or(i+1,0f64)+value.right;
     return out.set(i,left).set(i+1,right);
 }
+fn accumulate(data:Buffer<f64>,width:u32,stem:u32,dest:u32,frame:audio.Stereo)->Buffer<f64> {
+    if dest+1<width {
+        let output=add(data,dest,frame);
+        return if stem>0 {add(output,dest+stem,frame)} else {output};
+    }
+    if dest<width {
+        let x=data.at_or(dest,0f64);
+        return data.set(dest,x+frame.left);
+    }
+    return data;
+}
+fn slice(s:audio.Audio,from:u32,to:u32)->List<f64> {
+    return s.samples.drop(from*s.channels).take((to-from)*s.channels);
+}
+fn nativeSamples(r:reader.Ready,from:f64,to:f64)->List<f64> {
+    let source=r.take.original.source;
+    let a=v.natural(r.take.pin+from);
+    let b=v.natural(r.take.pin+to);
+    if r.tail==None {return slice(source,a,b);}
+    let decoded=r.tail.fold(fn(x)=>x.reader.source,fn(u)=>source);
+    let first=r.tail.fold(fn(x)=>x.key.first,fn(u)=>0);
+    let join=r.tail.fold(fn(x)=>x.key.from,fn(u)=>b);
+    if b<=join {return slice(source,a,b);}
+    if a>=join {return slice(decoded,a-first,b-first);}
+    return slice(source,a,join).concat(slice(decoded,join-first,b-first));
+}
+// At native rate the reader selects exact interleaved samples. Traverse
+// that span once, including the already joined attack and decay, instead
+// of looking up a complete source and reader for every sample pair.
+fn native(out:Buffer<f64>,lane:Lane,from:f64,to:f64)->Buffer<f64> {
+    let samples=nativeSamples(lane.choice,from,to);
+    let channels=lane.choice.take.original.source.channels;
+    let pitch=lane.choice.take.gain;
+    let edge=lane.fades;
+    let first=lane.choice.take.first;
+    let last=lane.choice.take.last;
+    var data:Buffer<f64>=out;
+    var left:f64=0f64;
+    var index:u32=0;
+    var t:f64=from;
+    var dest:u32=v.natural((from+lane.origin)*2f64);
+    for sample in samples {
+        if index==0 {left=sample;}
+        index=index+1;
+        if index==channels {
+            let u=ramp(t,first,last,edge.attack,edge.release);
+            let level=lane.gain*(if edge.curve=="equal-power" {m.sin(3.141592653589793f64*0.5f64*u)} else {u});
+            let frame=audio.Stereo{left:left*pitch*level,right:sample*pitch*level};
+            data=accumulate(data,lane.width,lane.dest,dest,frame);
+            dest=dest+2;
+            index=0;
+            t=t+1f64;
+        }
+    }
+    return data;
+}
 fn segment(out:Buffer<f64>,lane:Lane,from:f64,to:f64,selection:Option<Selection>)->Buffer<f64> {
     if to<=from {return out;}
+    if selection==None && lane.choice.take.step==1f64 && lane.choice.take.slip==None {
+        return native(out,lane,from,to);
+    }
     var data:Buffer<f64>=out;
     for i in core.indices(v.natural(to-from)) {
         let t=from+f64_from_u32(i);
         let frame=sample(lane,selection,t);
         let dest=v.natural((t+lane.origin)*2f64);
-        if dest+1<lane.width {
-            data=add(data,dest,frame);
-            if lane.dest>0 {data=add(data,dest+lane.dest,frame);}
-        } else {
-            if dest<lane.width {let x=data.at_or(dest,0f64);data=data.set(dest,x+frame.left);}
-        }
+        data=accumulate(data,lane.width,lane.dest,dest,frame);
     }
     return data;
 }

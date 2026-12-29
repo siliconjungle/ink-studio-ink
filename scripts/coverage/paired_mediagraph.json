@@ -334,6 +334,15 @@
       "excerpt": "skipped==j.object([v.whole(\"outside-picture\",1)])",
       "overlap": "Both plan footsteps for the same five events at 120 ticks per second and one second of picture. Exactly one matching event lies outside the picture.",
       "residual": "The same Ink test also checks both contact samples, aliases, stable seeded performances and the reversed distant ledger. Independent graph tests cover rerouting the microphones, changing the spot and validating a missing material."
+    },
+    {
+      "id": "tests/audio-foley.test.js:47:1",
+      "title": "stretch-tail keeps source attack samples unchanged and extends the decay without tuning it",
+      "assertion": "assert.equal(report.clips[0].range.toSample-before.report.clips[0].range.toSample,590)",
+      "candidate": "tests/media_graph_decay.test.ink:test_stretched_tail_keeps_onset_and_extends_decay_without_retuning",
+      "excerpt": "delta==590f64",
+      "overlap": "Both use a 1400-sample synthetic decay at 8000 Hz, pin the attack at sample 320, start the warp at source sample 220 and stretch by 1.5 with a 64-sample join. The range must extend by exactly 590 samples.",
+      "residual": "Ink also checks an unchanged attack through the join boundary, an audible extended decay, and the original zero-crossing count tolerance. A separate case verifies clearing the warp and rejecting an early tail."
     }
   ]
 }
