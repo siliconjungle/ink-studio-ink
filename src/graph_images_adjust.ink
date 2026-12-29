@@ -59,23 +59,30 @@ fn encodeColor(rgb:r.Point,w:Working,a:f64,changed:Bool)->Result<List<f64>,Strin
     let encoded=g.packAll(values,d,w.outputRange)?;
     return Ok(if d.alpha=="none" {encoded} else {encoded.concat([stored])});
 }
-fn encodePixel(pixel:color.Pixel,w:Working,grade:k.Adjustment)->Result<List<f64>,String> {
-    let correction=adjusted(pixel,w,grade)?;
+fn encodePixel(pixel:color.Pixel,w:Working,correction:k.Correction)->Result<List<f64>,String> {
     if !correction.changed && w.same {return Ok([]);}
     let v=if correction.changed {correction.value} else {pixel.rgb};
     if w.color {return encodeColor(v,w,pixel.a,correction.changed);}
     return g.packAll([v.x],w.target,w.outputRange);
 }
-fn apply(image:g.Image,w:Working,grade:k.Adjustment)->Result<g.Image,String> {
+fn encoded(pixel:color.Pixel,w:Working,grade:k.Adjustment)->Result<List<f64>,String> {
+    let correction=adjusted(pixel,w,grade)?;
+    return encodePixel(pixel,w,correction);
+}
+fn compose(image:g.Image,w:Working,grade:k.Adjustment,edits:List<k.Correction>)->Result<g.Image,String> {
     if !w.active && w.same {return Ok(image);}
     let input=buffer(image.raster.data);
+    let changes=buffer(edits);
+    let supplied=length(edits)>0;
     let lanes=k.seq(image.raster.channels);
     var data:Buffer<f64>=Buffer.empty();
     var issue:String="";
     var i:u32=0;
     for pixel in native(image) {
         if issue=="" {
-            let result=encodePixel(pixel,w,grade);
+            let result=if supplied {
+                encodePixel(pixel,w,changes.at_or(quot_or(i,length(lanes),0),unchanged()))
+            } else {encoded(pixel,w,grade)};
             issue=result.fold(fn(v)=>"",fn(e)=>e);
             let codes:List<f64>=result.fold(fn(v)=>v,fn(e)=>[]);
             for c in lanes {data=data.push(codes.at_or(c,input.at_or(i+c,0f64)));}
@@ -84,6 +91,13 @@ fn apply(image:g.Image,w:Working,grade:k.Adjustment)->Result<g.Image,String> {
     }
     if issue!="" {return Err(issue);}
     return Ok(g.wrap(g.Raster{..image.raster,data:data.freeze()},w.target));
+}
+fn apply(image:g.Image,w:Working,grade:k.Adjustment)->Result<g.Image,String> {
+    return compose(image,w,grade,[]);
+}
+fn prepared(image:g.Image,o:Output,edits:List<k.Correction>)->Result<g.Image,String> {
+    let w=working(image,image.descriptor.colorSpace,o,true,"preserve")?;
+    return compose(image,w,operation(13,[]),edits);
 }
 fn adjust(image:g.Image,o:Output,active:Bool,space:String,op:k.Adjustment)->Result<g.Image,String> {
     let w=working(image,space,o,active,"preserve")?;

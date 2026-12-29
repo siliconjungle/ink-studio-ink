@@ -127,9 +127,6 @@ KIT.procedural.graphImages.advancedHeight.heightFrequency partial portimages_cor
 KIT.procedural.graphImages.advancedTexture.scanCleanup partial portimages_core.cleanup -
 KIT.procedural.graphImages.advancedTexture.seamRepair partial portimages_core.seams -
 KIT.procedural.graphImages.advancedTexture.slopeBlur partial portimages_core.trailBlur -
-KIT.procedural.graphImages.corrections.posterize partial portimages_core.posterize,portimages_core.corrections -
-KIT.procedural.graphImages.corrections.colorSelect partial portimages_core.colorWeight,portimages_core.masks -
-KIT.procedural.graphImages.corrections.colorReplace partial portimages_core.colorWeight,portimages_core.corrections -
 KIT.procedural.graphImages.corrections.curve partial portimages_core.channelsForCurve -
 KIT.procedural.graphImages.filters.gaussianBlur partial portimages_core.gaussianPlans,portimages_core.filterPasses -
 KIT.procedural.graphImages.filters.directionalBlur partial portimages_core.directionalPlan,portimages_core.filterPasses -
