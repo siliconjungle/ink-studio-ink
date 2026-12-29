@@ -379,6 +379,15 @@
       "excerpt": "sample< -3f64 && peak> -1f64",
       "overlap": "Both measure the same 4096-sample 16000 Hz burst before limiting and require a peak below -3 dBFS and an intersample peak above -1 dBTP. Ink also checks the two exact rounded peaks, integrated loudness, crest factor and RMS.",
       "residual": "This checks the meter input stage only. Limiter response, latency, wet validation and parallel routing compensation need mixer integration."
+    },
+    {
+      "id": "tests/mixing-essentials.test.js:95:1",
+      "title": "monitor folds phase, rolls off lows for small speakers and compares aligned focus energy",
+      "assertion": "assert(one.report.focus.monitorRelativeDb>one.report.focus.originalRelativeDb+8)",
+      "candidate": "tests/media_graph_monitor.test.ink:test_focus_remains_aligned_as_small_speakers_roll_off_bass",
+      "excerpt": "monitored>original+8f64",
+      "overlap": "Both use the full 8192-frame centered 65 Hz and 1100 Hz signals at 16 kHz, with a separate 1100 Hz mono focus. Both require a relative focus gain above 8 dB, less than 0.5 dB absolute loss, and a mix level fall above 8 dB.",
+      "residual": "The opposite-polarity case runs separately in Ink and checks all 8192 folded samples, monoSilent and correlation. The focus case also checks source immutability, rounded readings and the default upper cutoff."
     }
   ]
 }
