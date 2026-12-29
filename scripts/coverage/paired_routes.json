@@ -3,6 +3,51 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/adaptive-transport.test.js:7:1",
+      "title": "pressure solve conserves flow and exposes signed arc-length routes",
+      "assertion": "near(frame.node('middle').pressure,2/3)",
+      "candidate": "tests/geometry_routes_adaptive.test.ink:test_conserved_path",
+      "excerpt": "m.abs(pressure-2f64/3f64)<1e-8f64",
+      "overlap": "The pinned two-edge configuration yields the original middle pressure, signed flows, conservation, utilization and arc-length route endpoint.",
+      "residual": "The Ink path is an immutable typed value. JavaScript freeze reflection has no separate counterpart."
+    },
+    {
+      "id": "tests/adaptive-transport.test.js:22:1",
+      "title": "a cut transfers flow to a bypass which widens while the damaged link fades",
+      "assertion": "assert.equal(cut.tick,before.tick)",
+      "candidate": "tests/geometry_routes_adaptive.test.ink:test_damaged_bypass",
+      "excerpt": "cut.tick==before.tick",
+      "overlap": "The original eight steps, immediate integrity cut, eighteen steps and partial repair reproduce the bypass and idle capacity changes and delivered flow.",
+      "residual": "Ink returns the updated immutable simulation. The reference mutates its retained network."
+    },
+    {
+      "id": "tests/adaptive-transport.test.js:44:1",
+      "title": "edited boundary pressures reverse flow and floating components settle at zero flow",
+      "assertion": "assert.equal(flip.node('c').pressure,null)",
+      "candidate": "tests/geometry_routes_adaptive.test.ink:test_floating",
+      "excerpt": "island.pressure==None",
+      "overlap": "The two disjoint components reproduce the flipped signed current and null pressure on the floating pair. Failed health edits leave the prior pins unchanged.",
+      "residual": "Missing data uses an Ink option. Pressure removal is an explicit edit with None."
+    },
+    {
+      "id": "tests/adaptive-transport.test.js:57:1",
+      "title": "work failure and checkpoint replay preserve all graph controls",
+      "assertion": "assert.deepEqual(run(),expected)",
+      "candidate": "tests/geometry_routes_adaptive.test.ink:test_checkpoint_replay",
+      "excerpt": "replay==expected",
+      "overlap": "The reference budget of 70 rejects three steps atomically. Repeating the same edits from the checkpoint yields the original equal frames, and reset restores the pressure pins.",
+      "residual": "The caller supplies a distinct immutable simulation ID to enforce checkpoint ownership between identical network configurations."
+    },
+    {
+      "id": "tests/adaptive-transport.test.js:78:1",
+      "title": "sparse solve balances a long chain with low and high conductance links",
+      "assertion": "near(frame.stats.delivered,reference,4e-8)",
+      "candidate": "tests/geometry_routes_pressure.test.ink:test_sparse_chain",
+      "excerpt": "m.abs(data.stats.delivered-reference)<4e-8f64",
+      "overlap": "The exact 440-node chain with cycling capacity and resistance matches the analytic delivered current and all 439 edge flows at the original tolerance. The solver uses 451 iterations.",
+      "residual": "The fixture checks this sparse topology and its balance. Other network sizes and conductance distributions have different convergence and resource demands."
+    },
+    {
       "id": "tests/procedural-network-geometry.test.js:55:1",
       "title": "Delaunay networks span their sites and add beneficial loops in deterministic order",
       "assertion": "assert.equal(result.edges.length, 4)",
