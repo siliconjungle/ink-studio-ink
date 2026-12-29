@@ -10,9 +10,10 @@ fn len(p:r.Point)->f64 {return math.hypot_all(xyz(p));}
 fn mix(a:f64,b:f64,t:f64)->f64 {return a+(b-a)*t;}
 fn lerp(a:r.Point,b:r.Point,t:f64)->r.Point {return r.add(a,r.scale(r.sub(b,a),t));}
 fn bound(x:f64,hi:f64)->f64 {return math.max(0f64,math.min(hi,x));}
-pub fn revision(units:List<u32>)->List<u32> {
-    return [length(units),hashes.signature(units,2166136261),hashes.signature(units,2654435769)];
+pub fn revisionChunk(prior:List<u32>,units:List<u32>)->List<u32> {
+    return [prior.at_or(0,0)+length(units),hashes.signature(units,prior.at_or(1,2166136261)),hashes.signature(units,prior.at_or(2,2654435769))];
 }
+pub fn revision(units:List<u32>)->List<u32> {return revisionChunk([],units);}
 record Control {position:List<f64>,inHandle:List<f64>,outHandle:List<f64>,radius:f64,tilt:f64,}
 record Net {a:r.Point,b:r.Point,c:r.Point,d:r.Point,r0:f64,r1:f64,t0:f64,t1:f64,}
 fn control(a:Control,b:Control)->Net {
