@@ -117,19 +117,17 @@ fn respond(run:Run,rows:List<Sample>,b:Budget)->Run {
 fn running(w:Work,seeds:List<f64>)->Bool {
     return w.error=="" && (length(w.stack)>0 || w.seed<length(seeds));
 }
-fn sampled(seeds:List<f64>,evaluate:fn(f64)->v.Point,b:Budget,closed:Bool,up:v.Point)->Result<Curve,String> {
+fn subdivide(seeds:List<f64>,evaluate:fn(f64)->v.Point,b:Budget)->Run {
     var run:Run=begin(seeds,b,evaluate(0f64));
     while running(run.w,seeds) limit 12288 {
         let rows=request(run.w,seeds).map(fn(u)=>Sample{u:u,point:evaluate(u)});
         run=respond(run,rows,b);
     }
-    return finish(run,seeds,closed,up);
+    return run;
 }
-fn finish(run:Run,seeds:List<f64>,closed:Bool,up:v.Point)->Result<Curve,String> {
-    let w=run.w;
+fn sampledKnots(raw:Buffer<Sample>,w:Work,closed:Bool)->Result<List<Sample>,String> {
     let blank=blankSample();
-    var out:Buffer<Sample>=run.out;
-    let visited=run.visited;
+    var out:Buffer<Sample>=raw;
     if w.error!="" {return Err(w.error);}
     if closed {
         let first=out.at_or(0,blank);
@@ -139,8 +137,17 @@ fn finish(run:Run,seeds:List<f64>,closed:Bool,up:v.Point)->Result<Curve,String> 
     }
     let kept=retained(out.freeze(),true);
     if length(kept)<2 {return Err("Curve analysis: adaptive curve collapsed");}
-    let final=Sampling{..w.report,evaluations:length(unique(seeds.concat(visited.freeze())))};
-    return build(kept,closed,up,seeds,final,"Curve analysis: closed curve needs distinct interior samples");
+    return Ok(kept);
+}
+// Sections share the full adaptive sampler. Their caller joins the
+// knots before transporting frames and only needs the budget flag.
+record Section {knots:List<Sample>,limited:Bool,}
+fn openSection(evaluate:fn(f64)->v.Point,b:Budget)->Result<Section,String> {
+    if !valid(b) {return Err("Curve analysis: invalid adaptive budget or tolerance");}
+    let run=subdivide(k.uniform(b.minSegments,[]),evaluate,b);
+    let w=run.w;
+    let kept=sampledKnots(run.out,w,false)?;
+    return Ok(Section{knots:kept,limited:w.report.limited});
 }
 pub fn adaptive(evaluate:fn(f64)->v.Point,b:Budget,closed:Bool,up:v.Point,breaks:List<f64>)->Result<Curve,String> {
     if !valid(b) {return Err("Curve analysis: invalid adaptive budget or tolerance");}
@@ -149,7 +156,12 @@ pub fn adaptive(evaluate:fn(f64)->v.Point,b:Budget,closed:Bool,up:v.Point,breaks
     }
     let seeds=unique(k.uniform(b.minSegments,[]).concat(breaks));
     if length(seeds)-1>b.maxSegments {return Err("Curve analysis: mandatory samples exceed adaptive budget");}
-    return sampled(seeds,evaluate,b,closed,up);
+    let run=subdivide(seeds,evaluate,b);
+    let w=run.w;
+    let visited=run.visited.freeze();
+    let kept=sampledKnots(run.out,w,closed)?;
+    let final=Sampling{..w.report,evaluations:length(unique(seeds.concat(visited)))};
+    return build(kept,closed,up,seeds,final,"Curve analysis: closed curve needs distinct interior samples");
 }
 pub fn evaluateAt(evaluate:fn(f64)->v.Point,u:f64)->Result<v.Point,String> {
     if !is_finite(u) {return Err("Curve analysis: parameter must be finite");}
