@@ -292,3 +292,18 @@ pub fn kerning(values:List<f64>,legacy:f64)->f64 {
     for value in values {total=total+value;}
     return total;
 }
+
+// A Unicode scalar is the lookup key for both the bitmap atlas and cmap.
+// Ink strings already hold well-formed UTF-8. Reserve U+110000 for errors.
+fn octet(s:String,i:u32)->u32 {return string_byte_at(s,i).fold(fn(v)=>v,fn(e)=>0);}
+pub fn codepoint(s:String)->u32 {
+    let a=octet(s,0);
+    let b=octet(s,1)&63;
+    let c=octet(s,2)&63;
+    let size=string_byte_len(s);
+    if size==1 {return a;}
+    if size==2 && a>=192 {return (a&31)*64+b;}
+    if size==3 && a>=224 {return (a&15)*4096+b*64+c;}
+    if size==4 && a>=240 {return (a&7)*262144+b*4096+c*64+(octet(s,3)&63);}
+    return 0x110000;
+}

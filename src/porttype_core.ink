@@ -1,5 +1,7 @@
 module StudioPrint;
 import "porttype_raised.ink" as raised;
+import "porttype_font.ink" as sf;
+import "porttype_assets.ink" as assets;
 import "js_math.ink" as m;
 import "js_number.ink" as n;
 import "rig.ink" as r;
@@ -540,7 +542,7 @@ pub fn strokes(loops:List<List<List<f64>>>,progress:f64)->List<Stroke> {
     for loop in loops {
         if !(left<=0f64) {
             let result=drawLoop(loop,left);
-            if length(result.points)!=1 {out=out.push(Stroke{loop:index,points:result.points});}
+            if length(result.points)>1 {out=out.push(Stroke{loop:index,points:result.points});}
             left=result.remaining;
         }
         index=index+1;
@@ -754,13 +756,15 @@ pub fn flattenLoop(commands:List<Command>,tolerance:f64,budget:u32)->Outline {
     for cmd in commands {
         let samples:List<XY>=if overflow {[]} else {commandPoints(last,cmd,tolerance)};
         for q in samples {
-            used=used+1;
-            overflow=count>=65536 || used>budget;
-            if count==0 || distance(q.x,q.y,last.x,last.y)>1e-10f64 {
-                points=points.push(q);
-                count=count+1;
+            if !overflow {
+                used=used+1;
+                overflow=count>=65536 || used>budget;
+                if !overflow && (count==0 || distance(q.x,q.y,last.x,last.y)>1e-10f64) {
+                    points=points.push(q);
+                    count=count+1;
+                }
+                last=q;
             }
-            last=q;
         }
     }
     let result=points.freeze();
@@ -1009,4 +1013,385 @@ pub fn traceBitmap(bits:List<u32>,width:u32,height:u32,baseline:f64)->List<Trace
         state=stepWalk(state,edges,index,width+1,baseline);
     }
     return state.result.freeze();
+}
+
+// Portable outline commands use M=0, L=1, Q=2, C=3, Z=4. The fixed
+// arity constructors make the unused coordinates inaccessible to readers.
+pub fn xy(x:f64,y:f64)->XY {return XY{x:x,y:y};}
+pub fn move(x:f64,y:f64)->Command {return Command{kind:0,a:xy(x,y),b:xy(0f64,0f64),c:xy(0f64,0f64)};}
+pub fn line(x:f64,y:f64)->Command {return Command{..move(x,y),kind:1};}
+pub fn quadratic(a:XY,b:XY)->Command {return Command{kind:2,a:a,b:b,c:xy(0f64,0f64)};}
+pub fn cubic(a:XY,b:XY,c:XY)->Command {return Command{kind:3,a:a,b:b,c:c};}
+pub fn close()->Command {return Command{..move(0f64,0f64),kind:4};}
+fn boundedPoint(p:XY)->Bool {return within(p.x,-1e9f64,1e9f64) && within(p.y,-1e9f64,1e9f64);}
+fn commandError(cs:List<Command>)->String {
+    if length(cs)>65536 {return "expected bounded M/L/Q/C/Z command arrays";}
+    let code=sf.commands(cs.map(fn(c)=>c.kind));
+    if code==1 {return "invalid outline command";}
+    if code==2 {return "close each contour with Z";}
+    if code==3 {return "outline must start with M";}
+    var bad:Bool=false;
+    for c in cs {
+        bad=bad || (c.kind!=4 && !boundedPoint(c.a)) ||
+            ((c.kind==2 || c.kind==3) && !boundedPoint(c.b)) || (c.kind==3 && !boundedPoint(c.c));
+    }
+    return if bad {"invalid outline command"} else {""};
+}
+pub fn flatten(cs:List<Command>,tolerance:f64)->Result<List<List<XY>>,String> {
+    if !within(tolerance,1e-5f64,1e6f64) {return Err("invalid outline tolerance");}
+    let issue=commandError(cs);
+    if issue!="" {return Err(issue);}
+    // Z ends the current contour. The overall budget counts even discarded
+    // duplicates and degenerate loops, while each loop has its own point cap.
+    var contours:Buffer<List<XY>>=Buffer.empty();
+    var current:Buffer<Command>=Buffer.empty();
+    var used:u32=0;
+    var failed:Bool=false;
+    for c in cs {
+        if !failed {
+            if c.kind==4 {
+                let chain=flattenLoop(current.freeze(),tolerance,200000-used);
+                failed=chain.overflow;
+                used=used+chain.used;
+                if length(chain.points)>0 {contours=contours.push(chain.points);}
+                current=Buffer.empty();
+            } else {current=current.push(c);}
+        }
+    }
+    if failed {return Err("outline subdivision budget exceeded");}
+    return Ok(contours.freeze());
+}
+pub fn checkedStrokes(loops:List<List<XY>>,amount:f64)->Result<List<Stroke>,String> {
+    if !within(amount,0f64,1f64) {return Err("write-on progress must be 0..1");}
+    return Ok(strokes(loops.map(fn(l)=>l.map(fn(p)=>[p.x,p.y])),amount));
+}
+
+
+// Ink strings use byte offsets. Advance by a complete scalar so a supplementary
+// character occupies one position in the run and one animation delay.
+fn byteWidth(s:String,i:u32)->u32 {
+    let c=string_byte_at(s,i).fold(fn(v)=>v,fn(e)=>0);
+    return choose(c<128,1,choose(c<224,2,choose(c<240,3,4)));
+}
+pub fn single(ch:String)->Bool {return string_byte_len(ch)==byteWidth(ch,0);}
+pub fn characters(s:String)->List<String> {
+    var out:Buffer<String>=Buffer.empty();
+    var i:u32=0;
+    for unused in buffer_fill(string_byte_len(s),0).freeze() {
+        if i<string_byte_len(s) {
+            let end=i+byteWidth(s,i);
+            out=out.push(string_slice(s,i,end).fold(fn(v)=>v,fn(e)=>""));
+            i=end;
+        }
+    }
+    return out.freeze();
+}
+record FontMetrics {name:String,unitsPerEm:f64,ascender:f64,descender:f64,lineGap:f64,fallback:String,}
+record Glyph {ch:String,id:String,advance:f64,commands:List<Command>,}
+record Pair {left:String,right:String,value:f64,}
+record Font {provider:String,metrics:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>,}
+pub fn metrics(units:f64,asc:f64,desc:f64)->FontMetrics {
+    return FontMetrics{name:"Outline font",unitsPerEm:units,ascender:asc,descender:desc,lineGap:0f64,fallback:"?"};
+}
+pub fn letter(ch:String,advance:f64,commands:List<Command>)->Glyph {
+    return Glyph{ch:ch,id:ch,advance:advance,commands:commands};
+}
+pub fn pair(left:String,right:String,value:f64)->Pair {return Pair{left:left,right:right,value:value};}
+fn metricError(p:FontMetrics)->String {
+    if !sf.validFont(p.unitsPerEm,p.ascender,p.descender) {return "invalid font metrics";}
+    if !within(p.lineGap,0f64,1e6f64) {return "invalid line gap";}
+    return "";
+}
+// Value records snapshot the authored glyphs and pair adjustments. Validate
+// dictionary data eagerly, before any shape can be handed to the rasterizer.
+pub fn font(p:FontMetrics,glyphs:List<Glyph>,pairs:List<Pair>)->Result<Font,String> {
+    var error:String=metricError(p);
+    for g in glyphs {
+        if error=="" {
+            error=commandError(g.commands);
+            if !single(g.ch) {error="expected one Unicode code point";}
+            if !within(g.advance,0f64,1e7f64) {error="invalid glyph advance";}
+        }
+    }
+    for k in pairs {
+        if error=="" && !within(k.value,-1e9f64,1e9f64) {error="invalid kerning";}
+    }
+    if error!="" {return Err(error);}
+    return Ok(Font{provider:"dictionary",metrics:p,glyphs:glyphs,pairs:pairs});
+}
+fn findGlyph(f:Font,ch:String)->Option<Glyph> {
+    if f.provider=="atlas" {return bitmapEntry(ch);}
+    if f.provider=="sans" {return Some(sansEntry(f,ch));}
+    var found:Option<Glyph>=None;
+    for g in f.glyphs {if g.ch==ch {found=Some(g);}}
+    return found;
+}
+pub fn has(f:Font,ch:String)->Bool {return findGlyph(f,ch).fold(fn(g)=>true,fn(e)=>false);}
+fn resolved(f:Font,ch:String)->Glyph {
+    return findGlyph(f,ch).fold(fn(g)=>g,fn(e)=>findGlyph(f,f.metrics.fallback).fold(
+        fn(g)=>g,fn(missing)=>letter(".notdef",f.metrics.unitsPerEm*0.6f64,[])));
+}
+pub fn glyph(f:Font,ch:String)->Result<Glyph,String> {
+    if !single(ch) {return Err("expected one Unicode code point");}
+    return Ok(resolved(f,ch));
+}
+pub fn kerning(f:Font,left:String,right:String)->f64 {
+    var value:f64=0f64;
+    for p in f.pairs {if p.left==left && p.right==right {value=p.value;}}
+    return value;
+}
+pub fn outline(f:Font,ch:String,tolerance:Option<f64>)->Result<List<List<XY>>,String> {
+    let tol=tolerance.fold(fn(v)=>v,fn(e)=>f.metrics.unitsPerEm/512f64);
+    return glyph(f,ch).fold(fn(g)=>flatten(g.commands,tol),fn(e)=>Err(e));
+}
+
+record LayoutOptions {size:f64,tracking:f64,lineHeight:Option<f64>,align:String,kerning:Bool,}
+record PlacedGlyph {index:u32,ch:String,glyph:Glyph,x:f64,y:f64,advance:f64,scale:f64,line:u32,}
+record TextRun {font:Font,text:String,size:f64,glyphs:List<PlacedGlyph>,lines:List<Line>,width:f64,height:f64,}
+pub fn layoutDefaults()->LayoutOptions {
+    return LayoutOptions{size:1f64,tracking:0f64,lineHeight:None,align:"left",kerning:true};
+}
+fn positioned(index:u32,ch:String,g:Glyph,position:GlyphPosition,scale:f64)->PlacedGlyph {
+    return PlacedGlyph{index:index,ch:ch,glyph:g,x:position.x,y:position.y,
+        advance:position.advance,scale:scale,line:position.line};
+}
+pub fn layout(text:String,f:Font,o:LayoutOptions)->Result<TextRun,String> {
+    if string_byte_len(text)>16384 {return Err("expected a font and at most 4096 characters");}
+    let chars=characters(text);
+    if length(chars)>4096 {return Err("expected a font and at most 4096 characters");}
+    if !within(o.size,1e-5f64,1e5f64) || !within(o.tracking,-1e9f64,1e9f64) ||
+        (o.align!="left" && o.align!="center" && o.align!="right") {return Err("invalid layout settings");}
+    let p=f.metrics;
+    let scale=textScale(o.size,p.unitsPerEm);
+    let spacing=o.lineHeight.fold(fn(v)=>v,fn(e)=>leading(p.ascender,p.descender,p.lineGap,scale));
+    if !within(spacing,1e-5f64,1e6f64) {return Err("invalid line height");}
+    let align=choose(o.align=="center",1f64,choose(o.align=="right",2f64,0f64));
+    let spec=TextSpec{scale:scale,tracking:o.tracking,align:align,leading:spacing,ascender:p.ascender,descender:p.descender};
+    var rows:Buffer<List<Metric>>=Buffer.empty();
+    var row:Buffer<Metric>=Buffer.empty();
+    var labels:Buffer<String>=Buffer.empty();
+    var entries:Buffer<Glyph>=Buffer.empty();
+    var previous:String="";
+    var cr:Bool=false;
+    for ch in chars {
+        if ch=="\r" || ch=="\n" {
+            if ch!="\n" || !cr {rows=rows.push(row.freeze());row=Buffer.empty();}
+            previous="";
+        } else {
+            let tab=ch=="\t";
+            let g=resolved(f,choose(tab," ",ch));
+            let kern=if previous!="" && o.kerning {kerning(f,previous,ch)} else {0f64};
+            row=row.push(Metric{advance:g.advance,tab:tab,kern:kern});
+            labels=labels.push(ch);
+            entries=entries.push(g);
+            previous=ch;
+        }
+        cr=ch=="\r";
+    }
+    let result=placeText(rows.push(row.freeze()).freeze(),spec);
+    let names=labels.freeze();
+    let glyphs=entries.freeze();
+    let empty=letter("",0f64,[]);
+    let placed=result.glyphs.map_indexed(fn(i)=>fn(v)=>positioned(i,names.at_or(i,""),glyphs.at_or(i,empty),v,scale));
+    return Ok(TextRun{font:f,text:text,size:o.size,glyphs:placed,lines:result.lines,width:result.width,height:result.height});
+}
+
+
+record Bitmap {ch:String,bits:List<u32>,}
+record BitmapOptions {name:String,width:u32,height:u32,baseline:f64,}
+pub fn bitmapDefaults()->BitmapOptions {
+    return BitmapOptions{name:"Bitmap",width:6,height:8,baseline:7f64};
+}
+fn traceCommand(point:Trace)->Command {
+    if point.op==0 {return move(point.x,point.y);}
+    return if point.op==1 {line(point.x,point.y)} else {close()};
+}
+fn tracedGlyph(b:Bitmap,o:BitmapOptions)->Glyph {
+    let commands=traceBitmap(b.bits,o.width,o.height,o.baseline).map(fn(p)=>traceCommand(p));
+    return letter(b.ch,f64_from_u32(o.width),commands);
+}
+pub fn bitmapFont(bitmaps:List<Bitmap>,o:BitmapOptions)->Result<Font,String> {
+    let h=f64_from_u32(o.height);
+    if o.width==0 || o.width>256 || o.height==0 || o.height>256 || !within(o.baseline,0f64,h) {
+        return Err("invalid bitmap font");
+    }
+    var shapes:Buffer<Glyph>=Buffer.empty();
+    var wrongSize:Bool=false;
+    for b in bitmaps {
+        wrongSize=wrongSize || length(b.bits)!=o.width*o.height;
+        if !wrongSize {shapes=shapes.push(tracedGlyph(b,o));}
+    }
+    if wrongSize {return Err("invalid bitmap glyph");}
+    let spec=FontMetrics{..metrics(h,o.baseline,o.baseline-h),name:o.name};
+    return font(spec,shapes.freeze(),[]);
+}
+
+record RasterOptions {pixelsPerEm:f64,padding:u32,samples:u32,color:u32,}
+record Image {width:u32,height:u32,rgba:List<u32>,bounds:List<f64>,pixelsPerEm:f64,}
+pub fn rasterDefaults()->RasterOptions {
+    return RasterOptions{pixelsPerEm:32f64,padding:1,samples:1,color:0xffffff};
+}
+fn rasterize(loops:List<List<XY>>,k:f64,o:RasterOptions)->Result<Image,String> {
+    let p=rasterSpec(loops,k,f64_from_u32(o.padding),f64_from_u32(o.samples));
+    if !p.valid {return Err("glyph raster budget exceeded");}
+    let height=n.uint32(p.height);
+    let rgba=rasterBand(loops,p,0f64,height,f64_from_u32(o.color));
+    return Ok(Image{width:n.uint32(p.width),height:height,rgba:rgba,bounds:p.bounds,pixelsPerEm:o.pixelsPerEm});
+}
+pub fn raster(f:Font,ch:String,o:RasterOptions)->Result<Image,String> {
+    if !within(o.pixelsPerEm,1f64,2048f64) || o.padding>32 || o.color>0xffffff ||
+        (o.samples!=1 && o.samples!=2 && o.samples!=4) {return Err("invalid glyph raster options");}
+    let units=f.metrics.unitsPerEm;
+    let tolerance=units/(o.pixelsPerEm*8f64);
+    return outline(f,ch,Some(tolerance)).fold(fn(loops)=>rasterize(loops,o.pixelsPerEm/units,o),fn(e)=>Err(e));
+}
+
+
+// The inspection atlas stores two 24-bit words per 6 by 8 cell. Decode only
+// requested glyphs, keeping the same row order and missing-character fallback.
+pub fn bitmap()->Font {
+    let spec=FontMetrics{..metrics(8f64,7f64,-1f64),name:"Bitmap"};
+    return Font{provider:"atlas",metrics:spec,glyphs:[],pairs:[]};
+}
+fn bitmapIndex(code:u32)->u32 {
+    if code>=32 && code<=126 {return code-32;}
+    let codes=assets.codes();
+    let end=length(codes);
+    return repeat_until(end,end,fn(id)=>id!=end,fn(i)=>fn(id)=>choose(codes.at_or(i,0)==code,i,id));
+}
+fn bitmapEntry(ch:String)->Option<Glyph> {
+    let index=bitmapIndex(sf.codepoint(ch));
+    let lo=assets.lo();
+    if index>=length(lo) {return None;}
+    let a=lo.at_or(index,0);
+    let b=assets.hi().at_or(index,0);
+    var bits:Buffer<u32>=Buffer.empty();
+    for i in 0..48 {
+        let word=choose(i<24,a,b);
+        bits=bits.push(wrapping_shr(word,rem_or(i,24,0))&1);
+    }
+    return Some(tracedGlyph(Bitmap{ch:ch,bits:bits.freeze()},bitmapDefaults()));
+}
+
+// Ink Sans design grid and pair metrics from p91-typography.js. Lowercase
+// letters share the capital outlines but keep their original IDs and pairs.
+fn polygon(coords:List<u32>)->List<Command> {
+    var path:Buffer<Command>=Buffer.empty();
+    var x:f64=0f64;
+    var odd:Bool=false;
+    for v in coords {
+        if odd {
+            let y=f64_from_u32(v);
+            let cmd=if path.len()==0 {move(x,y)} else {line(x,y)};
+            path=path.push(cmd);
+        } else {x=f64_from_u32(v);}
+        odd=!odd;
+    }
+    return path.push(close()).freeze();
+}
+fn arcTo(x:f64,y:f64,u:f64,v:f64)->Command {return quadratic(xy(x,y),xy(u,v));}
+fn roundBox(x:f64,y:f64,w:f64,h:f64,radius:f64)->List<Command> {
+    let right=x+w;
+    let top=y+h;
+    return [move(x+radius,y),line(right-radius,y),arcTo(right,y,right,y+radius),
+        line(right,top-radius),arcTo(right,top,right-radius,top),line(x+radius,top),
+        arcTo(x,top,x,top-radius),line(x,y+radius),arcTo(x,y,x+radius,y),close()];
+}
+fn sansCurves(ch:String)->List<Command> {
+    if ch=="C" {
+        return [move(580f64,545f64),arcTo(535f64,700f64,320f64,700f64),arcTo(0f64,700f64,0f64,350f64),
+            arcTo(0f64,0f64,320f64,0f64),arcTo(535f64,0f64,580f64,155f64),line(470f64,195f64),
+            arcTo(440f64,110f64,320f64,110f64),arcTo(115f64,110f64,115f64,350f64),
+            arcTo(115f64,590f64,320f64,590f64),arcTo(440f64,590f64,470f64,505f64),close()];
+    }
+    if ch=="G" {
+        return [move(580f64,545f64),arcTo(535f64,700f64,320f64,700f64),arcTo(0f64,700f64,0f64,350f64),
+            arcTo(0f64,0f64,320f64,0f64),arcTo(485f64,0f64,580f64,90f64),line(580f64,365f64),
+            line(315f64,365f64),line(315f64,260f64),line(470f64,260f64),line(470f64,155f64),
+            arcTo(410f64,110f64,320f64,110f64),arcTo(115f64,110f64,115f64,350f64),
+            arcTo(115f64,590f64,320f64,590f64),arcTo(440f64,590f64,470f64,505f64),close()];
+    }
+    if ch=="J" {
+        return [move(470f64,700f64),line(580f64,700f64),line(580f64,210f64),arcTo(580f64,0f64,300f64,0f64),
+            arcTo(0f64,0f64,0f64,230f64),line(110f64,230f64),arcTo(110f64,110f64,300f64,110f64),
+            arcTo(470f64,110f64,470f64,230f64),close()];
+    }
+    if ch=="S" {
+        return [move(570f64,550f64),arcTo(550f64,700f64,300f64,700f64),arcTo(0f64,700f64,0f64,500f64),
+            arcTo(0f64,350f64,270f64,300f64),arcTo(470f64,265f64,470f64,200f64),arcTo(470f64,105f64,290f64,105f64),
+            arcTo(115f64,105f64,110f64,215f64),line(0f64,215f64),arcTo(0f64,0f64,290f64,0f64),
+            arcTo(580f64,0f64,580f64,205f64),arcTo(580f64,365f64,300f64,410f64),arcTo(110f64,440f64,110f64,510f64),
+            arcTo(110f64,595f64,300f64,595f64),arcTo(450f64,595f64,460f64,550f64),close()];
+    }
+    return [move(0f64,700f64),line(110f64,700f64),line(110f64,230f64),arcTo(110f64,110f64,290f64,110f64),
+        arcTo(470f64,110f64,470f64,230f64),line(470f64,700f64),line(580f64,700f64),
+        line(580f64,230f64),arcTo(580f64,0f64,290f64,0f64),arcTo(0f64,0f64,0f64,230f64),close()];
+}
+
+pub fn sans()->Font {
+    let spec=FontMetrics{..metrics(1000f64,750f64,-150f64),name:"Ink Sans",lineGap:150f64};
+    let o=roundBox(0f64,0f64,580f64,700f64,260f64).concat(roundBox(115f64,110f64,350f64,480f64,160f64));
+    let bowl=roundBox(110f64,400f64,350f64,190f64,60f64);
+    let dot=polygon([0,0,110,0,110,110,0,110]);
+    let letters=[
+        letter(" ",330f64,[]),
+        letter("A",680f64,polygon([0,0,230,700,350,700,580,0,460,0,410,160,170,160,120,0])
+            .concat(polygon([200,265,380,265,290,555]))),
+        letter("B",680f64,roundBox(0f64,0f64,580f64,700f64,170f64)
+            .concat(roundBox(110f64,110f64,345f64,195f64,65f64)).concat(roundBox(110f64,405f64,345f64,185f64,65f64))),
+        letter("C",680f64,sansCurves("C")),
+        letter("D",680f64,roundBox(0f64,0f64,580f64,700f64,250f64).concat(roundBox(110f64,110f64,345f64,480f64,150f64))),
+        letter("E",680f64,polygon([0,0,0,700,560,700,560,590,110,590,110,410,490,410,490,300,110,300,110,110,560,110,560,0])),
+        letter("F",680f64,polygon([0,0,0,700,560,700,560,590,110,590,110,410,480,410,480,300,110,300,110,0])),
+        letter("G",680f64,sansCurves("G")),
+        letter("H",680f64,polygon([0,0,0,700,110,700,110,410,470,410,470,700,580,700,580,0,470,0,470,300,110,300,110,0])),
+        letter("I",230f64,polygon([0,0,110,0,110,700,0,700])),
+        letter("J",680f64,sansCurves("J")),
+        letter("K",680f64,polygon([0,0,0,700,110,700,110,360,430,700,580,700,300,400,600,0,455,0,220,315,110,200,110,0])),
+        letter("L",680f64,polygon([0,0,0,700,110,700,110,110,560,110,560,0])),
+        letter("M",720f64,polygon([0,0,0,700,120,700,310,335,500,700,620,700,620,0,510,0,510,485,310,125,110,485,110,0])),
+        letter("N",680f64,polygon([0,0,0,700,120,700,470,190,470,700,580,700,580,0,460,0,110,510,110,0])),
+        letter("O",680f64,o),
+        letter("P",680f64,polygon([0,0,0,700,380,700,580,590,580,400,380,290,110,290,110,0]).concat(bowl)),
+        letter("Q",680f64,o.concat([move(360f64,160f64),line(460f64,170f64),line(635f64,-100f64),line(510f64,-100f64),close()])),
+        letter("R",680f64,polygon([0,0,0,700,380,700,580,590,580,400,385,290,610,0,470,0,250,290,110,290,110,0]).concat(bowl)),
+        letter("S",680f64,sansCurves("S")),
+        letter("T",680f64,polygon([0,590,0,700,600,700,600,590,355,590,355,0,245,0,245,590])),
+        letter("U",680f64,sansCurves("U")),
+        letter("V",680f64,polygon([0,700,120,700,290,155,460,700,580,700,350,0,230,0])),
+        letter("W",920f64,polygon([0,700,115,700,225,180,355,700,465,700,595,180,705,700,820,700,650,0,535,0,410,510,285,0,170,0])),
+        letter("X",680f64,polygon([0,0,220,350,0,700,135,700,290,445,445,700,580,700,360,350,580,0,445,0,290,255,135,0])),
+        letter("Y",680f64,polygon([0,700,130,700,300,405,470,700,600,700,355,290,355,0,245,0,245,290])),
+        letter("Z",680f64,polygon([0,0,0,95,430,590,0,590,0,700,580,700,580,605,150,110,580,110,580,0])),
+        letter("-",460f64,polygon([0,290,360,290,360,390,0,390])),
+        letter(".",230f64,dot),letter(":",230f64,dot.concat(polygon([0,390,110,390,110,500,0,500]))),
+        letter("/",560f64,[move(0f64,-60f64),line(115f64,-60f64),line(480f64,760f64),line(365f64,760f64),close()])
+    ];
+    let pairs=[pair("A","V",-95f64),pair("A","W",-70f64),pair("A","Y",-95f64),pair("V","A",-95f64),
+        pair("W","A",-70f64),pair("Y","A",-95f64),pair("T","A",-55f64),pair("L","T",-65f64),
+        pair("L","V",-75f64),pair("L","Y",-80f64),pair("F","A",-35f64)];
+    return Font{provider:"sans",metrics:spec,glyphs:letters,pairs:pairs};
+}
+fn upper(ch:String)->String {
+    let code=sf.codepoint(ch);
+    if code>=97 && code<=122 {
+        return string_slice("ABCDEFGHIJKLMNOPQRSTUVWXYZ",code-97,code-96).fold(fn(v)=>v,fn(e)=>ch);
+    }
+    if ch=="ı" {return "I";}
+    if ch=="ſ" {return "S";}
+    return ch;
+}
+fn sansFallback(ch:String)->Glyph {
+    let b=bitmapEntry(ch).fold(fn(v)=>v,fn(e)=>bitmapEntry("?").fold(fn(v)=>v,fn(missing)=>letter("?",6f64,[])));
+    let cs=b.commands.map(fn(c)=>Command{..c,a:xy(c.a.x*100f64,c.a.y*100f64)});
+    return letter(ch,b.advance*110f64,cs);
+}
+fn sansEntry(f:Font,ch:String)->Glyph {
+    let key=upper(ch);
+    var found:Option<Glyph>=None;
+    for g in f.glyphs {if g.ch==key {found=Some(Glyph{..g,ch:ch,id:ch});}}
+    return found.fold(fn(g)=>g,fn(missing)=>sansFallback(ch));
+}
+pub fn kitLayout(text:String,face:Option<Font>,options:LayoutOptions)->Result<TextRun,String> {
+    return layout(text,face.fold(fn(f)=>f,fn(e)=>sans()),options);
 }
