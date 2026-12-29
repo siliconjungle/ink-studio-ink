@@ -1,6 +1,9 @@
 module Studio.PropsSceneTest;
 import "../src/props_library.ink" as p;
 import "../src/props_ground.ink" as g;
+import "../src/props_area.ink" as area;
+import "../src/props_clutter.ink" as c;
+import "../src/geometry_sdf.ink" as sdf;
 import "../src/props_layout.ink" as l;
 import "../src/props_geometry.ink" as geo;
 import "../src/props_scene.ink" as scene;
@@ -56,4 +59,50 @@ fn test_only_supported_wall_props_are_made_in_original_order()->Bool {
         built.map(fn(b)=>b.key)==["pebble","tuft","pebble","pebble","pebble","pebble","tuft","pebble","stones",
             "pebble","pebble","tuft","stones","stones","pebble","stones","stones","tuft","pebble","tuft","tuft","pebble"] &&
         foldl(built,true,fn(b)=>fn(ok)=>ok && length(b.parts)>0) && length(geo.solids(built))==35;
+}
+
+// A second, real makeSculpt run with four rules on a plain slab. The pot
+// lands on the crate before a ring and a path use the changed surface.
+fn choices()->List<String> {return ["crate","pot","pebble","tuft"];}
+fn just(rule:c.Rule,key:String)->c.Rule {
+    return c.Rule{..rule,weights:choices().map(fn(k)=>p.value(k,if k==key {1f64} else {0f64}))};
+}
+fn settings(seed:f64,top:f64)->l.Settings {
+    return l.Settings{..l.defaults(),seed:seed,field:g.Field{..g.field(),top:top}};
+}
+fn stack()->List<c.Rule> {
+    let center=area.Area{..area.defaults(),n:1,settings:l.Settings{..settings(9f64,1.2f64),gap:Some(0f64)},
+        box:Some(area.box(0f64,0f64,0f64,0f64))};
+    let ring=l.Around{..l.ringOptions([p.xz(0f64,0f64)]),settings:settings(12f64,0.8f64),n:3,radius:0.65f64};
+    let path=l.Along{..l.pathOptions(),settings:settings(3f64,0.75f64),off:0.45f64,side:"left",every:0.45f64,skip:0f64};
+    return [just(c.area(center),"crate"),just(c.area(center),"pot"),just(c.around(ring),"pebble"),
+        just(c.along([p.xz(-0.6f64,0.3f64),p.xz(0.6f64,0.3f64)],path),"tuft")];
+}
+fn base()->scene.Stage {
+    let ground=sdf.box(r.point(0f64,-0.2f64,0f64),None,r.point(2f64,0.2f64,2f64),0f64);
+    return scene.stage([geo.native(ground,"base",0.05f64)]);
+}
+fn style()->p.Look {return p.look(0.05f64,["wood","planks","clay","stone","leaf"]);}
+fn center(field:scene.Stage)->Option<p.Site> {
+    let t=g.target(settings(9f64,1.2f64).field,p.xz(0f64,0f64),0f64,1f64,false,0f64);
+    return scene.project(field,t);
+}
+fn test_dress_projects_later_rules_onto_the_actual_crate_and_pot()->Bool {
+    let lib=p.only(s.starter(),choices());
+    let out=scene.dress(base(),lib,style(),stack());
+    let heights=out.placed.map(fn(b)=>b.q.p.y);
+    let top=center(out);
+    return length(out.solids)==22 && out.placed.map(fn(b)=>b.key)==["crate","pot","pebble","pebble","pebble","tuft","tuft"] &&
+        m.abs(heights.at_or(0,0f64)-0.003f64)<1e-12f64 && m.abs(heights.at_or(1,0f64)-0.34503372225328627f64)<1e-12f64 &&
+        m.abs(heights.at_or(4,0f64)-0.003478381374030594f64)<1e-12f64 &&
+        m.abs(heights.at_or(6,0f64)-0.018199070492342262f64)<1e-12f64 &&
+        top.fold(fn(q)=>m.abs(q.p.y-0.6010833850307534f64)<1e-12f64,fn(u)=>false);
+}
+fn test_empty_ground_and_missing_roles_do_not_add_solids()->Bool {
+    let empty=scene.stage([]);
+    let slab=base();
+    let lib=p.only(s.starter(),choices());
+    let one=stack().take(1);
+    return scene.distance(empty,r.zero())==1f64 && center(empty)==None &&
+        scene.dress(empty,lib,style(),one)==empty && scene.dress(slab,lib,p.look(0.05f64,[]),one)==slab;
 }
