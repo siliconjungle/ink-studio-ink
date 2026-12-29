@@ -46,6 +46,33 @@
       "excerpt": "a.setOf(2048+4096+16384+8192+32768)==3f64",
       "overlap": "The text flag and both custom-set bits select set 3 despite the wind and coverage flags. All five original masks are checked.",
       "residual": "Ink takes an unsigned kind word. The surrounding splat shader is outside this check."
+    },
+    {
+      "id": "tests/glyph-grid.test.js:9:1",
+      "title": "neighborhood rules step synchronously, with configurable edges and pinned cells",
+      "assertion": "assert.deepEqual(array(wrap), [0, 1, 1])",
+      "candidate": "tests/glyph_grid.test.ink:test_synchronous_neighborhood_edges_and_pins",
+      "excerpt": "wrap==[0,1,1]",
+      "overlap": "One ordered right-neighbor offset on [1,0,1] wraps the last cell to the first. Both tests also exercise empty edges and two synchronous blinker steps with a subsequent lock.",
+      "residual": "The Ink test passes the custom callback at step time. The original object retains it at construction."
+    },
+    {
+      "id": "tests/glyph-grid.test.js:30:1",
+      "title": "seeded rules can branch from a snapshot and fail atomically",
+      "assertion": "assert.throws(() => grid.step(2, ({ tick }) => tick === 1 ? 4 : 5), /valid cell state/)",
+      "candidate": "tests/glyph_grid.test.ink:test_seeded_branch_and_atomic_rejection",
+      "excerpt": "failed.fold(fn(v)=>false,fn(e)=>e==\"Glyph grid: a rule must return a valid cell state\")",
+      "overlap": "On the 5 by 4 seed-14 grid, a two-step update returns the valid state 4 then the invalid state 5. Both checks reject that batch. The Ink test also checks the five-tick replay and reset.",
+      "residual": "Ink returns an error and preserves the prior immutable value. The original throws and also mutates a detached snapshot to test ownership."
+    },
+    {
+      "id": "tests/glyph-grid.test.js:50:1",
+      "title": "addressed pattern recall heals errors around fixed conflicting fragments",
+      "assertion": "assert.deepEqual(Array.from(recovered.cells), [3, ...original.slice(1)])",
+      "candidate": "tests/glyph_grid.test.ink:test_addressed_recall_keeps_locked_evidence",
+      "excerpt": "cells==[3,2,1,2,1,2,1,2,1,2,1,2]",
+      "overlap": "Both recall the same two weighted patterns for nine sweeps at fraction 0.38. All twelve states agree, including the locked conflicting fragment.",
+      "residual": "Ink stores cells and masks as immutable unsigned lists. The original uses mutable copies of typed arrays."
     }
   ]
 }

@@ -146,14 +146,33 @@ fn evolve(rule:Local,state:f64,neighbors:List<f64>)->f64 {
     if rule.kind==3 {return excite(rule.charge,state,neighbors);}
     return life(state,neighbors,rule.birth,rule.survive);
 }
-fn evolveAt(cells:List<f64>,locked:List<f64>,blocked:List<f64>,links:List<f64>,arity:u32,rule:Local,index:u32,state:f64)->f64 {
-    if locked.at_or(index,0f64)!=0f64 || blocked.at_or(index,0f64)!=0f64 {return state;}
-    let base=index*arity;
-    let neighbors=buffer_fill(arity,0f64).freeze().map_indexed(fn(j)=>fn(z)=>get(cells,links.at_or(base+j,-1f64)));
-    return evolve(rule,state,neighbors);
-}
+// Each row of links addresses the same previous generation. Read the
+// retained arrays through buffers so the evaluator does not repeatedly
+// copy a whole grid for one neighbor. A -1 link reads the empty state.
 pub fn step(cells:List<f64>,locked:List<f64>,blocked:List<f64>,links:List<f64>,arity:u32,rule:Local)->List<f64> {
-    return cells.map_indexed(fn(i)=>fn(state)=>evolveAt(cells,locked,blocked,links,arity,rule,i,state));
+    let values=buffer(cells);
+    let pins=buffer(locked);
+    let obstacles=buffer(blocked);
+    let lookup=buffer(links);
+    let offsets=buffer_fill(arity,0).freeze();
+    var out:Buffer<f64>=Buffer.empty();
+    var i:u32=0;
+    for state in cells {
+        if pins.at_or(i,0f64)!=0f64 || obstacles.at_or(i,0f64)!=0f64 {
+            out=out.push(state);
+        } else {
+            var neighbors:Buffer<f64>=Buffer.empty();
+            var j:u32=i*arity;
+            for unused in offsets {
+                let other=n.uint32(lookup.at_or(j,-1f64));
+                neighbors=neighbors.push(values.at_or(other,0f64));
+                j=j+1;
+            }
+            out=out.push(evolve(rule,state,neighbors.freeze()));
+        }
+        i=i+1;
+    }
+    return out.freeze();
 }
 pub fn palettePixels(bits:List<f64>,background:Bool,fg:Bool,bg:Bool)->List<u32> {
     var result:Buffer<u32>=Buffer.empty();
@@ -187,10 +206,11 @@ fn shuffled(locked:List<u32>,blocked:List<u32>,seed:f64)->Sequence {
     var active:f64=0f64;
     var count:u32=0;
     var index:u32=0;
+    let pins=buffer(locked);
     for bit in blocked {
         if bit==0 {
             active=active+1f64;
-            if locked.at_or(index,0)==0 {values=values.push(index);count=count+1;}
+            if pins.at_or(index,0)==0 {values=values.push(index);count=count+1;}
         }
         index=index+1;
     }
@@ -213,8 +233,10 @@ fn shuffled(locked:List<u32>,blocked:List<u32>,seed:f64)->Sequence {
 fn overlap(pattern:Pattern,cells:List<u32>,blocked:List<u32>)->f64 {
     var value:f64=0f64;
     var i:u32=0;
+    let mask=buffer(blocked);
+    let target=buffer(pattern.cells);
     for state in cells {
-        if blocked.at_or(i,0)==0 && state==pattern.cells.at_or(i,0) {value=value+1f64;}
+        if mask.at_or(i,0)==0 && state==target.at_or(i,0) {value=value+1f64;}
         i=i+1;
     }
     return value;
@@ -263,7 +285,7 @@ pub fn recall(cells:List<u32>,locked:List<u32>,blocked:List<u32>,patterns:List<P
     var result:Buffer<u32>=Buffer.empty();
     for v in cells {result=result.push(v);}
     for i in sequence.order.take(limit) {
-        let previous=cells.at_or(i,0);
+        let previous=result.at_or(i,0);
         let values=scores(p,patterns,matches,sequence.active,i,previous);
         let selected=decide(values,previous,p.temperature,state);
         state=selected.state;

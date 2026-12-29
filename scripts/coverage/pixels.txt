@@ -207,7 +207,9 @@ KIT.pixelPaintTools.checkerIndex implemented studio_linked.paintChecker -
 KIT.pixelPaintTools.insideEllipse implemented studio_linked.paintEllipse -
 KIT.sprite.reconstruction.hidden implemented studio_linked.spriteHidden -
 KIT.sprite.reconstruction.geometry implemented studio_linked.spriteGeometry -
-KIT.glyphGrid.create partial porttype_grid.links,porttype_grid.step,porttype_grid.recall -
+# Built-ins persist. Supply custom pure callbacks to createWith and stepWith.
+# Grid operations return the next value, and snapshots use explicit lattice defaults.
+KIT.glyphGrid.create implemented glyph_grid.create,glyph_grid.createWith,glyph_grid.edit,glyph_grid.learn,glyph_grid.get,glyph_grid.position,glyph_grid.step,glyph_grid.stepWith,glyph_grid.back,glyph_grid.recall,glyph_grid.snapshot,glyph_grid.slice,glyph_grid.restore,glyph_grid.reset,porttype_grid.links,porttype_grid.step,porttype_grid.recall glyph_grid.test_synchronous_neighborhood_edges_and_pins,glyph_grid.test_seeded_branch_and_atomic_rejection,glyph_grid.test_addressed_recall_keeps_locked_evidence,glyph_grid.test_temperature_and_partial_sweeps_exclude_obstacles,glyph_lattices.test_inferred_line_and_elementary_truth_tables,glyph_lattices.test_cyclic_brain_charge_and_temporary_rule,glyph_lattices.test_axial_hex_order_cardinal_and_wrapping,glyph_lattices.test_voxel_faces_edges_and_corners,glyph_lattices.test_gas_pinned_wrap,glyph_validation.test_edit_order_obstacles_and_incompatible_restore,glyph_validation.test_work_limits_and_memory_lifetime,glyph_validation.test_second_random_draw_and_full_tick_range
 KIT.glyphGrid.paint partial porttype_grid.palettePixels,porttype_grid.mapPixel,porttype_grid.rasterOffsets -
 KIT.typography.smooth implemented studio_linked.typeSmooth -
 KIT.typography.trueType partial porttype_font.locations,porttype_font.cmap4,porttype_font.cmap12,porttype_font.kerning,porttype_font.contour -
