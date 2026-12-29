@@ -2,6 +2,7 @@ module Studio.MediaGraphClock;
 import "portmedia_core.ink" as kernel;
 import "animation_timecode.ink" as tc;
 import "animation_clock.ink" as time;
+import "media_graph_time.ink" as portable;
 
 // par-audio-clock and par-audio.mediaTime. Absence matters: even a local
 // origin of zero suppresses the inherited take, while channel selection
@@ -20,7 +21,7 @@ pub fn rate(hz:f64)->Rate {return Rate{numerator:hz,denominator:None};}
 pub fn ratio(p:f64,q:f64)->Rate {return Rate{numerator:p,denominator:Some(q)};}
 pub fn at(index:f64,fps:Rate)->Options {return Options{..defaults(),frame:Some(index),fps:Some(fps)};}
 pub fn seconds(value:f64)->Position {return Position{seconds:value,exact:None};}
-pub fn timestamp(value:tc.Ratio)->Position {return Position{seconds:time.seconds(value),exact:Some(value)};}
+pub fn timestamp(value:tc.Ratio)->Position {return Position{seconds:portable.seconds(value),exact:Some(value)};}
 pub fn mediaTime(settings:Options,context:Context)->Options {
     let local=settings.time!=None || settings.frame!=None || settings.fps!=None || settings.origin!=None;
     let instant=if settings.time!=None {settings.time} else {Some(context.time)};
@@ -50,20 +51,20 @@ pub fn validFraction(x:tc.Ratio)->Bool {
 }
 pub fn validPosition(x:Position)->Bool {
     return x.seconds>=-1e9f64 && x.seconds<=1e9f64 &&
-        x.exact.fold(fn(t)=>validFraction(t) && time.seconds(t)==x.seconds,fn(u)=>true);
+        x.exact.fold(fn(t)=>validFraction(t) && portable.seconds(t)==x.seconds,fn(u)=>true);
 }
 pub fn point(x:Position)->tc.Ratio {
-    return x.exact.fold(fn(p)=>p,fn(u)=>time.read(x.seconds));
+    return x.exact.fold(fn(p)=>p,fn(u)=>portable.number(x.seconds));
 }
 pub fn takeBoundary(t:Take,end:Bool)->tc.Ratio {
     return tc.div(time.read(f64_from_u32(t.frame)+choose(end,1f64,0f64)),t.picture);
 }
 fn takeClock(t:Take)->Result<Frame,String> {
     if t.frame>1000000000 || !validFraction(t.picture) {return Err("Expected a valid take frame");}
-    let hz=time.seconds(t.picture);
+    let hz=portable.seconds(t.picture);
     if hz<0.001f64 || hz>1000f64 {return Err("Invalid take frame rate");}
-    let a=time.seconds(takeBoundary(t,false));
-    let b=time.seconds(takeBoundary(t,true));
+    let a=portable.seconds(takeBoundary(t,false));
+    let b=portable.seconds(takeBoundary(t,true));
     if b>1e9f64 {return Err("Take exceeds its time budget");}
     return Ok(Frame{frame:f64_from_u32(t.frame),fps:hz,start:a,end:b});
 }
