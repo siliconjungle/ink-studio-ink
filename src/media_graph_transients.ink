@@ -6,6 +6,7 @@ import "media_graph_cues.ink" as cues;
 import "media_graph_sample.ink" as sample;
 import "portauthor_document.ink" as d;
 import "portmedia_core.ink" as kernel;
+import "media_graph_fft.ink" as fft;
 import "js_math.ink" as m;
 import "js_number.ink" as num;
 
@@ -38,8 +39,20 @@ fn setup(s:audio.Audio,o:j.Json,name:String)->Result<kernel.Detection,String> {
         minGap:gap,minStrength:minimum,sensitivity:sensitivity});
 }
 fn refine(pcm:kernel.Recording,scan:kernel.Detection,levels:kernel.Rise,i:u32)->Point {
-    let hit=kernel.refine_hit(pcm,scan,levels,i);
-    return Point{sample:hit.sample,strength:hit.strength,channel:levels.channel.at_or(i,0)};
+    let center=f64_from_u32(i*scan.hop);
+    let half=f64_from_u32(scan.size)/2f64;
+    let first=m.max(0f64,center-2f64*f64_from_u32(scan.hop));
+    let end=m.min(pcm.frames,center+half+1f64);
+    let step=v.natural(m.max(1f64,num.round(pcm.rate*0.0015f64)));
+    let fallback=m.max(0f64,m.min(pcm.frames-1f64,center));
+    let channel=levels.channel.at_or(i,0);
+    let selected=if channel==pcm.channels {audio.mix()} else {audio.channel(channel)};
+    let source=audio.Audio{samples:pcm.samples,sampleRate:v.natural(pcm.rate),channels:pcm.channels};
+    // Include the prior sample for the accent filter, plus half a window
+    // of pre-roll for the energy baseline, in a single interleaved slice.
+    let data=audio.select(source,first-half-1f64,v.natural(end-first+half+1f64),selected);
+    let index=kernel.onset(data,v.natural(half),v.natural(end-first),step,fallback,center+half>pcm.frames,first);
+    return Point{sample:index,strength:levels.strength.at_or(i,0f64),channel:channel};
 }
 fn silence()->Point {return Point{sample:-1f64,strength:0f64,channel:0};}
 // Refine first, then group in source-sample order. A stronger candidate
@@ -72,7 +85,7 @@ fn channelFlux(pcm:kernel.Recording,scan:kernel.Detection,plan:kernel.Plan,chann
         // Every bin of a silent window is zero. There is no positive
         // difference, and the next attack must start at a zero baseline.
         let silent=foldl(data,true,fn(x)=>fn(zero)=>zero && x==0f64);
-        let frame=if silent {kernel.Flux{levels:[],strength:0f64}} else {kernel.flux(kernel.spectrum(data,plan,true),levels)};
+        let frame=if silent {kernel.Flux{levels:[],strength:0f64}} else {kernel.flux(fft.spectrum(data,plan,true),levels)};
         levels=frame.levels;
         let before=prior.strength.at_or(i,0f64);
         strength=strength.push(m.max(frame.strength,before));

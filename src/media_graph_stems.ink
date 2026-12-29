@@ -3,6 +3,7 @@ import "std:json" as j;
 import "animation_timecode.ink" as tc;
 import "portauthor_document.ink" as d;
 import "portmedia_core.ink" as kernel;
+import "media_graph_fft.ink" as axis;
 import "js_math.ink" as m;
 import "media_graph_assets.ink" as assets;
 import "media_graph_audio.ink" as audio;
@@ -158,7 +159,7 @@ fn bandLevels(s:Prepared,end:u32,p:spectrum.Plan)->List<f64> {
         // Trailing windows never read ahead. Mixed opposite-phase channels
         // can cancel exactly even when separate channel peaks are large.
         if !foldl(samples,true,fn(x)=>fn(silent)=>silent && x==0f64) {
-            let bins=kernel.spectrum(samples,p.transform,false);
+            let bins=axis.spectrum(samples,p.transform,false);
             var i:u32=0;
             for range in p.ranges {
                 let level=spectrum.peak(bins,range).peak;

@@ -2,6 +2,7 @@ module Studio.MediaGraphSpectrum;
 import "media_graph_audio.ink" as audio;
 import "media_graph_clock.ink" as clock;
 import "portmedia_core.ink" as kernel;
+import "media_graph_fft.ink" as axis;
 import "js_math.ink" as m;
 
 // A named range is half-open except that a high edge at Nyquist includes
@@ -55,7 +56,7 @@ fn measure(s:audio.Audio,info:clock.Span,channels:List<audio.Channel>,p:Plan)->S
     var data:Buffer<f64>=Buffer.empty();
     var rows:Buffer<Channel>=Buffer.empty();
     for c in channels {
-        let bins=kernel.spectrum(audio.select(s,begin,n,c),p.transform,false);
+        let bins=axis.spectrum(audio.select(s,begin,n,c),p.transform,false);
         for bin in bins {data=data.push(bin);}
         rows=rows.push(Channel{channel:c,dominantHz:kernel.dominant(bins,p.binHz),bands:p.ranges.map(fn(b)=>peak(bins,b))});
     }
