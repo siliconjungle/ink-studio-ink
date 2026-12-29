@@ -10,6 +10,15 @@
       "excerpt": "first==-2f64",
       "overlap": "Both select channel 1 from the same 8 Hz stereo source at frame 1, 2 fps, offset 0.75 seconds and check the signed sample boundary.",
       "residual": "The padding, trim, mix and silent frame checks are separate comparisons. The 100-frame series exercises different timing."
+    },
+    {
+      "id": "tests/audio-automation-graph.test.js:70:1",
+      "title": "FFT resolves independent stereo tones and reuses the same frame clock for batch features",
+      "assertion": "assert.equal(scan.spectrum.width, 513)",
+      "candidate": "tests/media_graph_spectrum.test.ink:test_stereo_graph_fft_resolves_independent_bins",
+      "excerpt": "width==513",
+      "overlap": "Both analyze frame 1 of a 3072-frame synthetic stereo probe at 8192 Hz, with a 1024-point Hann window. The real transform yields 513 bins including DC and Nyquist.",
+      "residual": "Width alone does not establish per-channel amplitudes, frequencies, frame selection or batch equivalence. The Ink tests check these separately with the original absolute tolerance."
     }
   ]
 }
