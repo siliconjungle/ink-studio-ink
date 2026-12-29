@@ -1,0 +1,33 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/graph-image-types.test.js:49:1",
+      "title": "descriptors validate precision, units, channel layout and domain",
+      "assertion": "assert.equal(wrapped.descriptor.precision, 'unorm16')",
+      "candidate": "tests/graph_images.test.ink:test_original_color_descriptor",
+      "excerpt": "wrapped.descriptor.precision==\"unorm16\"",
+      "overlap": "The same four 16-bit premultiplied Display P3 samples infer unorm16 and a unit domain. Both inspect the 1 by 1 extent.",
+      "residual": "Ink represents the typed buffer with a storage tag and verifies value equality. It cannot observe JavaScript object identity."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:73:1",
+      "title": "resizing preserves color and units and actually uses per-axis tiling and alpha-aware filtering",
+      "assertion": "assert.deepEqual([...wrapped.raster.data], [1, 1, 3, 3])",
+      "candidate": "tests/graph_images_ports.test.ink:test_original_resize_clamp_and_wrap",
+      "excerpt": "wrapped.raster.data==[1f64,1f64,3f64,3f64]",
+      "overlap": "Both resize the two float32 world heights 0 and 4 to four columns using linear U wrapping, compare all four samples and retain the units and edge mode.",
+      "residual": "The transparent vertical boundary and straight-alpha color cases run in separate Ink tests."
+    },
+    {
+      "id": "tests/graph-image-types.test.js:144:1",
+      "title": "uniform images promote an exposed scalar and encode grayscale, RGB, RGBA and HDR at the chosen extent",
+      "assertion": "assert.equal(changed.outputs.signed.raster.data[0], 7.25)",
+      "candidate": "tests/graph_images_ports.test.ink:test_uniform_promotes_exposed_scalar_to_height",
+      "excerpt": "changed.raster.data.at_or(0,0f64)==7.25f64",
+      "overlap": "Both plan a heightImage from a scalar art-px descriptor and run the 3 by 2 uniform node with -2.75 and 7.25, preserving the first output.",
+      "residual": "The Ink port accepts the bound scalar as a one-element tuple. This check omits project serialization and export artifacts."
+    }
+  ]
+}
