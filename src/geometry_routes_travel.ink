@@ -15,7 +15,7 @@ fn disconnected()->String {return "Fast marching source could not connect to a p
 fn outside()->String {return "Fast marching sources need passable positions within the grid";}
 fn rate(pt:p.UV,speed:fn(f64,f64)->f64)->f64 {return speed(pt.x,pt.y);}
 fn lerp(a:p.UV,b:p.UV,t:f64)->p.UV {return p.uv(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);}
-fn count(g:f.Grid,a:p.UV,b:p.UV)->u32 {
+fn segmentCount(g:f.Grid,a:p.UV,b:p.UV)->u32 {
     let dx=m.abs(b.x-a.x)/g.spacing.x;
     let dz=m.abs(b.y-a.y)/g.spacing.y;
     return m.unsigned(js.max(1f64,ceil(4f64*js.max(dx,dz))));
@@ -100,7 +100,7 @@ fn observe(g:f.Grid,task:Task,sample:f64,s:Survey)->Survey {
 record Scan {tasks:Buffer<Task>,current:Task,id:u32,tick:u32,last:u32,pt:p.UV,survey:Survey,done:Bool,}
 fn begin(g:f.Grid,tasks:Buffer<Task>,id:u32,s:Survey,previous:Task)->Scan {
     let task=tasks.at_or(id,previous);
-    let last=if task.kind=="pin" {0} else {count(g,task.a,task.b)};
+    let last=if task.kind=="pin" {0} else {segmentCount(g,task.a,task.b)};
     let done=id==tasks.len() || s.issue!="";
     return Scan{tasks:tasks,current:task,id:id,tick:0,last:last,pt:task.a,survey:s,done:done};
 }

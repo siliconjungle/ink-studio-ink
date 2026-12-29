@@ -117,7 +117,7 @@ fn stop(path:List<p.UV>,status:String,source:u32)->Run {
 fn request(g:f.Grid,s:Run,offers:List<Move>)->Run {
     let q=offers.at_or(0,move(s.pt));
     let from=last(s.path);
-    return Run{..s,current:q,offers:offers.drop(1),pt:from,tick:0,count:travel.count(g,from,q.target)};
+    return Run{..s,current:q,offers:offers.drop(1),pt:from,tick:0,count:travel.segmentCount(g,from,q.target)};
 }
 fn begin(field:View,path:List<p.UV>,o:Options)->Run {
     if length(path)>o.maxSteps {return stop(path,"budget",256);}
