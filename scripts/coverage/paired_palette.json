@@ -300,6 +300,42 @@
       "residual": "The native builder has no metadata field. Ink returns tag ranges beside the builder. A separate test checks the box and axis labels."
     },
     {
+      "id": "tests/palette-recipes.test.js:7:1",
+      "title": "independent absolute OKLCh curves preserve channels while gamut mapping keeps output displayable",
+      "assertion": "assert(high.gamutMapped)",
+      "candidate": "tests/portcolor_palette_path.test.ink:test_independent_channels_and_gamut_mapping",
+      "excerpt": "report.map(fn(v)=>v.gamutMapped)==Ok(true)",
+      "overlap": "At lightness 0.6, chroma 1 and hue 200 degrees, mapping reduces chroma while preserving lightness and hue. Both tests compare independent channel curves at five coordinates.",
+      "residual": "The Ink test also checks all eleven packed preview colors against the original."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:13:1",
+      "title": "paths preserve exact anchors, handle hue wrapping and use explicit winding for multi-turn curves",
+      "assertion": "assert.deepEqual(a.hex,colors.map(c=>parseInt(c.slice(1),16)))",
+      "candidate": "tests/portcolor_palette_path.test.ink:test_preserve_anchors_clamp_and_absolute_hue_winding",
+      "excerpt": "a.map(fn(v)=>v.hex)==Ok(words)",
+      "overlap": "The same three exact anchor words survive three-step sampling, and the winding curve reaches 360 degrees at its midpoint. Both reject a nonfinite coordinate.",
+      "residual": "The typed test uses packed colors and includes an unquantized anchor check."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:19:1",
+      "title": "step paths and animation keys change exactly at a stop",
+      "assertion": "assert.equal(a.inspect(.5).hex,0xff0000)",
+      "candidate": "tests/portcolor_palette_path.test.ink:test_step_changes_exactly_at_anchor",
+      "excerpt": "inspect(value,0.5f64).map(fn(v)=>v.hex)==Ok(0xff0000)",
+      "overlap": "A stepped path changes to pure red at the explicit half stop and reports the matching OKLCh value.",
+      "residual": "This check concerns the path assertion. Recipe animation uses separate sampling tests."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:28:1",
+      "title": "reference transfer preserves its profile, aligns the pivot, and survives a JSON round trip",
+      "assertion": "assert.equal(a.inspect(.45).hex,0xd88b64)",
+      "candidate": "tests/portcolor_palette_path.test.ink:test_transfer_pivot_profile_and_snapshot",
+      "excerpt": "inspect(a,0.45f64).map(fn(v)=>v.hex)==Ok(0xd88b64)",
+      "overlap": "The four-color reference aligns to the exact chosen anchor at 0.45. Shadows and highlights straddle the pivot and recompiling its snapshot reproduces all five samples.",
+      "residual": "Snapshots use typed definitions. The test checks the full thirteen-swatch preview and a separate regression covers zero strength."
+    },
+    {
       "id": "tests/polar-colour.test.js:7:1",
       "title": "angle selects hue and either brightness or saturation can grow outward",
       "assertion": "assert.equal(value.index(.5,.5),0)",
