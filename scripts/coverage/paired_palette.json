@@ -489,6 +489,15 @@
       "residual": "Ink stores authored positions separately. Mixed positional encodings cannot be represented in the typed definition."
     },
     {
+      "id": "tests/ramp-review.test.js:58:1",
+      "title": "automatic shot review resolves ordered scene slots through the actual indexed grade",
+      "assertion": "assert.deepEqual(report.stops.map(row=>row.resolved),['#272c42','#6e7b84','#6e7b84'])",
+      "candidate": "tests/portcolor_palette_display.test.ink:test_scene_role_grade_collapses_two_stops_and_disabling_restores_them",
+      "excerpt": "stops==Ok([Some(\"#272c42\"),Some(\"#6e7b84\"),Some(\"#6e7b84\")])",
+      "overlap": "The indexed frame grade resolves stone.1 and stone.2 to #6e7b84. Review identifies the same two collapsed stops. Disabling the remap restores three distinct colors.",
+      "residual": "The Ink input supplies the role slots directly. Shot geometry, visibility counts and camera rendering are outside this check."
+    },
+    {
       "id": "tests/reference-palette.test.js:17:1",
       "title": "indexed PNG usage preserves duplicate, unused, and transparent slots in table order",
       "assertion": "assert.deepEqual(report.palette,['#d22c21','#d22c21','#3151a6','#a28d52','#000000'])",

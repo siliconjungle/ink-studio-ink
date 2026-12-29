@@ -5,6 +5,9 @@ import "../src/portcolor_palette_raster.ink" as raster;
 import "../src/render_effect_indexed.ink" as projection;
 import "../src/surface_look.ink" as look;
 import "../src/rig.ink" as r;
+import "../src/portcolor_palette_review.ink" as review;
+import "../src/pixel_look_settings.ink" as display;
+import "../src/pixel_look.ink" as pixel;
 import "std:json" as j;
 
 fn prepare(input:chart.Chart,bad:Bool)->Result<projection.Raster,String> {
@@ -37,4 +40,29 @@ fn test_chart_raster_roundtrip_counts_visible_colors()->Bool {
     return result.map(fn(report)=>report.palette)==Ok(["#123456","#abcdef"]) &&
         result.map(fn(report)=>report.swatches.map(fn(x)=>x.pixels))==Ok([12,6]) &&
         result.map(fn(report)=>report.alpha.transparent)==Ok(17) && result.map(fn(report)=>report.alpha.included)==Ok(18);
+}
+
+fn remap(name:String)->j.Json {
+    return j.object([j.Member{key:"from",value:j.text(name)},j.Member{key:"to",value:j.text("#6e7b84")}]);
+}
+fn grade(enabled:Bool)->Result<List<Option<List<f64>>>,String> {
+    let palette:List<u32>=[0x111b29,0x272c42,0x59617a,0xb7bccd];
+    let scene=j.object([j.Member{key:"stone",value:j.array([j.number("1"),j.number("2"),j.number("3")])}]);
+    let changes=j.array([remap("stone.1"),remap("stone.2")]);
+    let raw=if enabled {j.object([j.Member{key:"rules",value:changes}])} else {j.boolean(false)};
+    let rules=display.prepareRemap(palette,scene,raw)?;
+    let frame=display.framePalette(palette,[],pixel.Plan{..pixel.empty(),remap:rules},None,true,false)?;
+    let entries=if length(frame.grade)>0 {pixel.gradePalette(frame.grade)} else {palette};
+    let slots:List<u32>=[1,2,3];
+    return Ok(slots.map(fn(i)=>Some(c.rgb(entries.at_or(i,0)))));
+}
+fn test_scene_role_grade_collapses_two_stops_and_disabling_restores_them()->Bool {
+    let d=review.settings(c.palette([0x272c42,0x59617a,0xb7bccd]));
+    let graded=grade(true).fold(fn(rows)=>review.reviewRamp(review.Definition{..d,resolved:Some(rows)}),fn(e)=>Err(e));
+    let plain=grade(false).fold(fn(rows)=>review.reviewRamp(review.Definition{..d,resolved:Some(rows)}),fn(e)=>Err(e));
+    let stops=graded.map(fn(report)=>report.stops.map(fn(row)=>row.resolved));
+    let collapsed=graded.map(fn(report)=>report.flags.filter(fn(f)=>f.kind=="resolved-collapse").map(fn(f)=>f.indices));
+    return stops==Ok([Some("#272c42"),Some("#6e7b84"),Some("#6e7b84")]) && collapsed==Ok([[1,2]]) &&
+        plain.map(fn(report)=>report.stops.map(fn(row)=>row.resolved))==Ok([Some("#272c42"),Some("#59617a"),Some("#b7bccd")]) &&
+        plain.map(fn(report)=>report.flags.filter(fn(f)=>f.kind=="resolved-collapse"))==Ok([]);
 }
