@@ -145,3 +145,12 @@ pub fn sampleInto(ramp:Ramp,t:f64,out:List<f64>)->Result<List<f64>,String> {
     return Ok(grid.blend(a,b,range.at_or(2,0f64)).concat(out.drop(3)));
 }
 pub fn sampleRamp(ramp:Ramp,t:f64)->Result<List<f64>,String> {return sampleInto(ramp,t,[0f64,0f64,0f64]);}
+
+// Native Float32Array destinations round after each RGB write and leave
+// all noncolor lanes alone. Require an existing three-lane allocation.
+pub fn sampleF32(ramp:Ramp,t:f64,out:List<f32>)->Result<List<f32>,String> {
+    if !is_finite(t) {return Err("Paint: ramp coordinate must be finite");}
+    if length(out)<3 {return Err("Paint: output needs three components");}
+    let rgb=sampleRamp(ramp,t)?;
+    return Ok(rgb.map(fn(value)=>f32_from_f64(value)).concat(out.drop(3)));
+}

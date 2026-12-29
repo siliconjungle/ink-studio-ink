@@ -53,7 +53,10 @@ fn test_baking_caches_rgb_and_retains_grid_samples()->Bool {
     let large=baked(ramp.bakeRamp(ramp.Source.Prepared(g),f.json("{\"steps\":257}")));
     let small=baked(ramp.bakeRamp(ramp.Source.Prepared(g),f.json("{\"steps\":7}")));
     let filled=rgb(ramp.sampleInto(large,0.3f64,[1f64,2f64,3f64,9f64]));
+    let native=ramp.sampleF32(large,0.3f64,[0.0,0.0,0.0,9.0]).fold(fn(xs)=>xs,fn(e)=>[]);
     return length(g.rgb)==17 && length(large.rgb)==257 && length(small.rgb)==7 && gridSamples(g,large) &&
+        native.map(fn(v)=>f32_bits(v))==[1042476721,1054077025,1052863803,1091567616] &&
+        ramp.sampleF32(large,0.3f64,[0.0,0.0])==Err("Paint: output needs three components") &&
         small.hex==[2971046,2188392,2845535,3699802,4948053,7050320,15913006] &&
         f.near(filled,[0.15911366483695624f64,0.41394333534206385f64,0.3777864911492236f64,9f64]) &&
         f.near(rgb(ramp.sampleRamp(small,0.3f64)),[0.15999926142403723f64,0.4143200685765217f64,0.3792392554183838f64]);

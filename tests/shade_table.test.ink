@@ -46,6 +46,13 @@ fn trilinear(t:tables.MixtureTable,lut:tables.LUT,w:List<f64>)->Bool {
         agrees(t,lut,w) && agrees(t,lut,[0f64,1f64,1f64,0f64]) &&
         agrees(t,lut,[1f64,0f64,0f64,0f64]) && agrees(t,lut,[0f64,0f64,0f64,1f64]);
 }
+fn rounded(t:tables.MixtureTable,w:List<f64>)->Bool {
+    let expected:List<u32>=[1061824572,1050889331,1047397598,0];
+    let narrow=tables.sampleF32(t,w,[1.0,2.0,3.0,4.0]).fold(fn(q)=>q,fn(e)=>[]);
+    let late=f32_from_f64(at(t,w).at_or(0,0f64));
+    return narrow.map(fn(v0)=>f32_bits(v0))==expected && f32_bits(late)==1061824571 &&
+        tables.sampleF32(t,w,[1.0,2.0])==Err("Paint: output needs three components");
+}
 fn test_four_paint_grid_preserves_edges_and_matches_a_trilinear_color_lut()->Bool {
     let spec=f.json("{\"paints\":[{\"preset\":\"blue\"},{\"preset\":\"yellow\"},{\"preset\":\"red\"},{\"preset\":\"white\"}],\"size\":9}");
     let t=table(tables.bakeTable(spec));
@@ -58,7 +65,7 @@ fn test_four_paint_grid_preserves_edges_and_matches_a_trilinear_color_lut()->Boo
     return length(t.data)==2187 && length(rgba.data)==2916 && t.names==["Blue","Lemon yellow","Warm red","Titanium-style white"] &&
         rgba.width==9 && rgba.height==9 && rgba.depth==9 && rgba.data.take(12)==[250,250,250,255,166,197,237,255,136,176,228,255] &&
         tables.coordinates(t,edge)==Ok([0.5f64,1f64,0f64]) && f.near(at(t,edge),[0.22013446010475518f64,0.4550944778100074f64,0.3511197674312245f64]) &&
-        corners(t) &&
+        corners(t) && rounded(t,[1f64,6f64,10f64,2f64]) &&
         f.near(at(t,mean),[0.5951347977972568f64,0.2738052112687208f64,0.34606636665704493f64]) &&
         f.near(at(t,mean),at(copy,[1e300f64,1e300f64,1e300f64,1e300f64])) &&
         f.near(at(t,w),[0.7796491265996621f64,0.3576783813970649f64,0.36159458893939306f64]) &&

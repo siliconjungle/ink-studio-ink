@@ -126,6 +126,22 @@ pub fn sampleInto(table:MixtureTable,weights:List<f64>,out:List<f64>)->Result<Li
     if length(out)<3 {return Err("Paint: output needs three components");}
     return Ok(interpolate(table,coords).concat(buffer_fill(length(out)-3,0f64).freeze()));
 }
+// The original stores into its target on every corner, so widening
+// the accumulator until the last write can change a binary32 result.
+pub fn sampleF32(table:MixtureTable,weights:List<f64>,out:List<f32>)->Result<List<f32>,String> {
+    let coords=coordinates(table,weights)?;
+    if length(out)<3 {return Err("Paint: output needs three components");}
+    var channels:Buffer<f32>=buffer_fill(length(out),0.0);
+    for corner in grid.corners(f64_from_u32(table.size),coords) {
+        let i=v.as_word(corner.offset);
+        for k in 0..3 {
+            let old=f64_from_f32(channels.at_or(k,0.0));
+            let next=grid.accumulate(old,table.data.at_or(i+k,0f64),corner.weight);
+            channels=channels.set(k,f32_from_f64(next));
+        }
+    }
+    return Ok(channels.freeze());
+}
 pub fn rgba(table:MixtureTable)->Texture {
     var out:Buffer<u32>=Buffer.empty();
     var i:u32=0;
