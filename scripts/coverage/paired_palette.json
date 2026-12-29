@@ -354,6 +354,24 @@
       "residual": "Ink uses editable path and recipe definitions for serialization. JSON parsing is outside this assertion."
     },
     {
+      "id": "tests/palette-recipes.test.js:39:1",
+      "title": "animation is seekable, frame-partition independent, stable across role ordering, and seamless at loop boundaries",
+      "assertion": "assert.deepEqual(a.sample(-1).palette,a.sample(7).palette)",
+      "candidate": "tests/portcolor_palette_animation.test.ink:test_loop_seek_order_and_editable_snapshot",
+      "excerpt": "palette(a, -1f64)==palette(a,7f64)",
+      "overlap": "The cyan to violet loop wraps a negative second to seven. Arbitrary seeks preserve the same sampled frame, the closing key matches, and an editable snapshot recompiles.",
+      "residual": "A separate direct test verifies reordered role declarations and alignment to the first layout."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:46:1",
+      "title": "clamp and pingpong playback have explicit boundary behavior",
+      "assertion": "assert.deepEqual(a.sample(1).palette,a.sample(7).palette)",
+      "candidate": "tests/portcolor_palette_animation.test.ink:test_clamp_and_pingpong_boundaries",
+      "excerpt": "palette(a,1f64)==palette(a,7f64)",
+      "overlap": "Pingpong gives identical palettes one second into the animation and one second before the return. Clamp chooses the first and last recipes for times outside the range.",
+      "residual": "The Ink test also exercises negative pingpong time and a nonfinite input."
+    },
+    {
       "id": "tests/palette-recipes.test.js:69:1",
       "title": "invalid recipes, curves, roles and animation layouts fail explicitly",
       "assertion": "assert.throws(()=>p.recipe({anchors:{a:'#123456'},roles:{a:{anchor:'a',steps:32},b:{anchor:'a',steps:32}}}),/48/)",
