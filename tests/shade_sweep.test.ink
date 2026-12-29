@@ -42,15 +42,18 @@ fn ray(w:Wire,x:f64,y:f64)->Option<light.Tap> {
     return Some(light.Tap{position:geom.mad(origin,direction,t),view:r.identity().z,normal:normal,
         shadowNormal:r.zero(),coverage:1f64});
 }
+fn surface(w:Wire,center:Option<light.Tap>,taps:List<Option<light.Tap>>)->Option<light.Sample> {
+    let rgb=pbr.point(color.unpack(0xa96545));
+    return center.map(fn(t)=>light.Sample{..light.sample(rgb,t.position,t.normal,t.view),
+        tangent:Some(w.axis),highlightSamples:Some(taps)});
+}
 fn site(w:Wire,x:u32,y:u32)->Option<light.Sample> {
     let u=f64_from_u32(x)+0.5f64;
     let v=53.5f64-f64_from_u32(y);
     let center=ray(w,u,v);
     if center==None {return None;}
     let taps=light.footprint<Option<light.Tap>>(u,v,1f64,fn(i,k)=>ray(w,i,k));
-    let rgb=pbr.point(color.unpack(0xa96545));
-    return center.map(fn(t)=>light.Sample{..light.sample(rgb,t.position,t.normal,t.view),
-        tangent:Some(w.axis),highlightSamples:Some(taps)});
+    return surface(w,center,taps);
 }
 fn copper()->pbr.Plan {
     return f.load("{\"materials\":{\"copper\":{\"roughness\":0.25,\"metalness\":0.85,\"highlight\":{\"threshold\":0.075,\"color\":\"#ffebbb\"}}},\"default\":\"copper\",\"environment\":{\"sky\":\"#9e796e\",\"horizon\":\"#ad9c8e\",\"ground\":\"#614345\",\"intensity\":0.52},\"lights\":[{\"direction\":[0,0,1],\"intensity\":2.1,\"color\":\"#fff2dd\"}]}");
@@ -104,12 +107,19 @@ fn sweep(plan:pbr.Plan,point:Option<light.Sample>,sampled:Bool)->Timeline {
     let values=point.fold(fn(p)=>track(plan,p,sampled),fn(e)=>[]);
     return changes(values);
 }
+fn requireSite(q:Option<light.Sample>)->light.Sample {
+    return q.fold(fn(s)=>s,fn(e)=>light.sample(r.zero(),r.zero(),r.zero(),r.zero()));
+}
 fn test_copper_wire_sweep_widens_the_transition_without_flicker()->Bool {
     let plan=copper();
     let point=site(wire(),82,19);
     let center=sweep(plan,point,false);
     let coverage=sweep(plan,point,true);
+    let broad=light.shade(turn(plan,8,true),plan.defaultId,requireSite(point),fn(i,p,n)=>1f64);
+    let narrow=light.shade(turn(plan,8,false),plan.defaultId,requireSite(point),fn(i,p,n)=>1f64);
     return coverage.flicker==0 && changes([1,5,1]).flicker==1 &&
+        f.near(broad.color,r.point(0.7891280217052629f64,0.6952362129322804f64,0.5455898781797001f64)) &&
+        f.near(narrow.color,r.point(0.3628460592930178f64,0.1988451245207698f64,0.11752051016539788f64)) &&
         center.frames==41 && coverage.frames==41 && center.indices==[1,2,5,2,1] &&
         center.changes==[0,8,13,29,34] && coverage.indices==[1,2,3,4,5,4,3,2,1] &&
         coverage.changes==[0,4,6,8,14,28,34,36,37];
@@ -122,10 +132,13 @@ fn test_copper_cap_and_two_tap_edge_follow_distinct_highlight_paths()->Bool {
     let plan=copper();
     let w=wire();
     let cap=site(w,17,36);
-    let edge=site(w,83,17);
+    let taps=light.footprint<Option<light.Tap>>(83.5f64,36.5f64,1f64,fn(i,k)=>ray(w,i,k));
+    let edge=surface(w,ray(w,83.5f64,36.5f64),taps);
     let end=sweep(plan,cap,true);
     let side=sweep(plan,edge,true);
-    return site(w,0,0)==None && hitCount(cap)==4 && hitCount(edge)==2 &&
+    let last=light.shade(turn(plan,40,true),plan.defaultId,requireSite(edge),fn(i,p,n)=>1f64);
+    return site(w,0,0)==None && hitCount(cap)==4 && hitCount(edge)==2 && taps.drop(2)==[None,None] &&
+        f.near(last.color,r.point(0.6265058380747756f64,0.5279394744301733f64,0.4110451636737315f64)) &&
         end.frames==41 && side.frames==41 && end.indices==[1,2,3,4,3,2,1] && side.indices==[1,2,3] &&
         end.changes==[0,5,7,14,27,35,36] && side.changes==[0,31,40] && side.flicker==0 && end.flicker==0;
 }

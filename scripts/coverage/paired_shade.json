@@ -9,7 +9,7 @@
       "candidate": "tests/shade_paint.test.ink:test_blue_fit_and_identity",
       "excerpt": "length(blue.reflectance)==36",
       "overlap": "The blue preset uses the same #2d55a6 estimate and produces 36 bands. Ink also checks three reflectances and the maximum RGB error against the original output.",
-      "residual": "This assertion covers one of the six colors. JS object freezing has no corresponding mutation on the persistent Ink record."
+      "residual": "A separate Ink check exercises all six original estimates, their RGB and reflectance bounds and the 0.035 error threshold. JavaScript object freezing has no corresponding mutation on the persistent Ink record."
     },
     {
       "id": "tests/paint-mixing.test.js:10:1",
@@ -88,9 +88,9 @@
       "title": "baked ramp snapshots restore without spectral work and sparse inputs are rejected",
       "assertion": "assert.throws(()=>restored.sample(.5,new Float32Array(2)))",
       "candidate": "tests/shade_ramp.test.ink:test_restore_rejects_short_output_and_damaged_snapshots",
-      "excerpt": "ramp.sampleInto(restored,0.5f64,[0f64,0f64]).fold(fn(v)=>false,fn(e)=>true)",
-      "overlap": "A restored 33-step ramp rejects a two-component destination when sampled at the midpoint.",
-      "residual": "The Ink ramp uses black and white with a persistent numeric list. Sparse JavaScript array holes cannot be represented in that list."
+      "excerpt": "ramp.sampleF32(restored,0.5f64,[0.0,0.0])==Err(\"Paint: output needs three components\")",
+      "overlap": "The same 33-step blue and yellow ramp is restored without fitting. The four samples at 0, 0.14, 0.5 and 1 are preserved, and the midpoint rejects a two-lane binary32 destination.",
+      "residual": "The Ink snapshot travels through a typed record. JavaScript sparse arrays have no counterpart in a persistent numeric list."
     },
     {
       "id": "tests/paint-mixing.test.js:83:1",
@@ -118,6 +118,15 @@
       "excerpt": "band.background==bandOff.background",
       "overlap": "The original background is unbound and remains [17,25,35] with and without paint. All five bound materials enter the dark band. The plate, disc and strand remain in that band after a 0.8-unit lift.",
       "residual": "The CPU test uses the original sample coordinates and the moved plate rest point. It reconstructs both moved splat rest points in Ink. It omits camera rasterization and WebGL."
+    },
+    {
+      "id": "tests/pbr-materials.test.js:220:1",
+      "title": "the copper wire sweep reduces the area affected by split highlights on the art grid",
+      "assertion": "assert.equal(coverage.flicker,0)",
+      "candidate": "tests/shade_sweep.test.ink:test_copper_wire_sweep_widens_the_transition_without_flicker",
+      "excerpt": "coverage.flicker==0",
+      "overlap": "Fixed pixel (82,19) on the original 112 by 54 grid follows all 41 light angles. The original wire, material and palette give the same zero flicker and exact frame indices for the nine successive colors with footprint sampling.",
+      "residual": "The Ink test checks one screen location and a second test covers the cap and a two-tap edge. The original audit aggregates all pixels, including connected cluster changes and splits."
     },
     {
       "id": "tests/pbr-materials.test.js:228:1",
