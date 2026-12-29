@@ -1,0 +1,78 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/procedural-route-geometry.test.js:103:1",
+      "title": "upright route motion preserves level surfaces and rejects stretching or shearing",
+      "assertion": "assert.deepEqual(rigid.t,[3,-.4,1])",
+      "candidate": "tests/geometry_routes_motion.test.ink:test_upright",
+      "excerpt": "translation==Some(xyz(3f64,-0.4f64,1f64))",
+      "overlap": "The original four guide pins determine a quarter turn and translation by three, negative 0.4 and one.",
+      "residual": "The matrix and rejection of shear and stretch are separate checks. Vertical-only pins have their own test."
+    },
+    {
+      "id": "tests/procedural-routes-styles.test.js:7:1",
+      "title": "polyline routes measure 3D length and return usable frames and closest points",
+      "assertion": "near(route.length, 7)",
+      "candidate": "tests/geometry_routes.test.ink:test_polyline",
+      "excerpt": "near(route.length,7f64)",
+      "overlap": "The three-point path rises four units after a horizontal leg of three. Its arc length is seven.",
+      "residual": "Ink checks both endpoints, the corner and projection separately. The original also mutates the input array."
+    },
+    {
+      "id": "tests/procedural-routes-styles.test.js:38:1",
+      "title": "convex perimeter policies preserve offset, corners, and endpoint elevations",
+      "assertion": "assert.deepEqual(route.points, [\n      [0, 0, -1.2],\n      [1.2, 0.5, -1.2],\n      [1.2, 1, 0]\n    ])",
+      "candidate": "tests/geometry_routes.test.ink:test_perimeter",
+      "excerpt": "path.vertices==expected",
+      "overlap": "The offset square returns both projected end pins and the intermediate corner at half height in either winding.",
+      "residual": "The original also compares a longer route. The typed negative test separately covers concavity."
+    },
+    {
+      "id": "tests/procedural-routes-styles.test.js:75:1",
+      "title": "route layout preserves bends, creates gaps and accepts existing catenaries",
+      "assertion": "near(\n    parts.reduce((sum, p) => sum + p.size, 0),\n    route.length\n  )",
+      "candidate": "tests/geometry_routes.test.ink:test_layout",
+      "excerpt": "near(total,route.length)",
+      "overlap": "The sizes of the five rail intervals sum to the full length with pitch 0.78 and gap 0.08. Ink also checks the five JSON keys.",
+      "residual": "The catenary uses a separate Ink test with the solved parameters of the original hanging span."
+    },
+    {
+      "id": "tests/route-follower.test.js:5:1",
+      "title": "a route follower seeks by distance and looks through a turn without shifting position",
+      "assertion": "near(follow.sample(2.5).point,[2.5,0,0])",
+      "candidate": "tests/geometry_routes_motion.test.ink:test_turn",
+      "excerpt": "at(follow,2.5f64,1f64).map(fn(x)=>x.point)==Ok(xyz(2.5f64,0f64,0f64))",
+      "overlap": "With look-ahead one, the follower still occupies the original point at distance 2.5 before a right-angle bend.",
+      "residual": "Other terms cover heading through the turn and both terminal directions. Loop rejection is tested separately."
+    },
+    {
+      "id": "tests/route-follower.test.js:19:1",
+      "title": "closed routes retain a continuous pose across their junction and expose laps",
+      "assertion": "assert.equal(b.lap,1)",
+      "candidate": "tests/geometry_routes_motion.test.ink:test_closed_laps",
+      "excerpt": "lap==1f64",
+      "overlap": "The sampled three-edge loop completes one lap at its exact length, preserving the pose at the seam.",
+      "residual": "The backward lap and nearby forward vectors are separate comparisons in the same Ink test."
+    },
+    {
+      "id": "tests/route-height-bands.test.js:4:1",
+      "title": "height bands raise only the needed part of a grade-limited guide and retain its bends",
+      "assertion": "assert.equal(fitHeightBands(samples,{maxGrade:.35}),null)",
+      "candidate": "tests/geometry_routes_bands.test.ink:test_grade_fit",
+      "excerpt": "b.fitHeightBands(samples,0.35f64,256)==Ok(None)",
+      "overlap": "The five original height bands are infeasible at grade 0.35. A kept middle pin survives the feasible fit at grade 0.65.",
+      "residual": "The Ink test checks the resulting indices and elevations directly. It omits the nested per-station interpolation loop."
+    },
+    {
+      "id": "tests/route-height-bands.test.js:25:1",
+      "title": "height bands retain level fits and reject malformed station or target data",
+      "assertion": "assert.deepEqual(fitHeightBands(samples,{maxGrade:0}),{indices:[0,1],elevations:[.9,.9]})",
+      "candidate": "tests/geometry_routes_bands.test.ink:test_level_and_invalid",
+      "excerpt": "b.fitHeightBands([first,second],0f64,256)==Ok(Some(level))",
+      "overlap": "Both heights clamp to 0.9 on a level fit with preferred start height one and a lower upper bound at the next station.",
+      "residual": "The same Ink test also rejects reversed stations and an infinite target. It does not check JavaScript error text."
+    }
+  ]
+}
