@@ -56,13 +56,13 @@ pub fn capture(source:j.Json,ids:List<String>,pivot:Option<List<f64>>)->Plan {
     return Plan{graph:graph,entries:rows,pivot:point,error:error};
 }
 fn num(n:f64)->j.Json {return j.number(if n==0f64 {"0"} else {d.token(n)});}
-fn array(v:List<f64>)->j.Json {return j.array(v.map(fn(n)=>num(n)));}
+fn numericArray(v:List<f64>)->j.Json {return j.array(v.map(fn(n)=>num(n)));}
 fn patch(e:j.Json,row:Root,pose:g.Pose,yaw:f64)->j.Member {
     let params=d.get(e,"parameters");
     let previous=d.get(params,"transform");
     let angle=d.number(row.rotation);
-    let rotation=if is_finite(angle) {num(g.yaw(angle,yaw))} else {array(g.euler(pose.R,row.scale))};
-    let transform=d.overlay(previous,[d.member("position",array(pose.t)),d.member("rotation",rotation)]);
+    let rotation=if is_finite(angle) {num(g.yaw(angle,yaw))} else {numericArray(g.euler(pose.R,row.scale))};
+    let transform=d.overlay(previous,[d.member("position",numericArray(pose.t)),d.member("rotation",rotation)]);
     let updated=d.overlay(params,[d.member("transform",transform)]);
     return d.member(row.id,d.overlay(e,[d.member("parameters",updated)]));
 }

@@ -16,10 +16,10 @@ fn get(world:List<Channel>,key:String)->Channel {return world.filter(fn(v)=>v.na
 pub fn pack(world:List<Channel>)->List<Channel> {
     return k.channels().map(fn(name)=>get(world,name)).filter(fn(v)=>v.kind!="");
 }
-fn count(world:List<Channel>)->f64 {return d.number(get(world,"count").value);}
+fn packedCount(world:List<Channel>)->f64 {return d.number(get(world,"count").value);}
 pub fn isPacked(world:List<Channel>)->Bool {
     let data=get(world,"data");
-    return k.packed(count(world),length(data.words),data.kind=="Float32Array",get(world,"moving").kind=="Int32Array",get(world,"back").kind=="Int32Array");
+    return k.packed(packedCount(world),length(data.words),data.kind=="Float32Array",get(world,"moving").kind=="Int32Array",get(world,"back").kind=="Int32Array");
 }
 fn busy(world:List<Channel>,key:String)->Bool {
     let row=get(world,key);
@@ -33,7 +33,7 @@ fn diff(before:List<Channel>,after:List<Channel>,key:String,stride:u32)->Option<
 }
 record Difference {previousWorld:List<Channel>,changedRows:List<u32>,changedFineRows:Option<List<u32>>,changedPatternRows:Option<List<u32>>,}
 pub fn frameDiff(before:List<Channel>,after:List<Channel>)->Option<Difference> {
-    if !k.comparable(isPacked(before),count(before)==count(after),busy(before,"anim") || busy(after,"anim"),
+    if !k.comparable(isPacked(before),packedCount(before)==packedCount(after),busy(before,"anim") || busy(after,"anim"),
         busy(before,"paintCorrections") || busy(after,"paintCorrections")) {return None;}
     let rows=diff(before,after,"data",8192);
     return rows.fold(fn(v)=>Some(Difference{previousWorld:before,changedRows:v,changedFineRows:diff(before,after,"fine",6144),

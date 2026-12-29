@@ -77,8 +77,8 @@ fn positioned(id:String,params:j.Json,doc:d.Editor)->d.Editor {
     return create(doc,id,[d.member("parameters",params)]);
 }
 fn transformScene()->d.Editor {
-    let hall=j.object([d.member("position",t.array([0f64,2f64,3f64])),d.member("rotation",j.number("0.25"))]);
-    let dock=j.object([d.member("position",t.array([2f64,2f64,3f64])),d.member("rotation",t.array([0f64,0f64,0f64])),d.member("scale",t.array([2f64,3f64,4f64]))]);
+    let hall=j.object([d.member("position",t.numericArray([0f64,2f64,3f64])),d.member("rotation",j.number("0.25"))]);
+    let dock=j.object([d.member("position",t.numericArray([2f64,2f64,3f64])),d.member("rotation",t.numericArray([0f64,0f64,0f64])),d.member("scale",t.numericArray([2f64,3f64,4f64]))]);
     let first=positioned("hall",j.object([d.member("transform",hall),d.member("paint",j.text("red"))]),d.empty(100));
     let second=positioned("dock",j.object([d.member("transform",dock)]),first);
     return create(second,"pane",[d.member("parent",j.text("hall"))]);
