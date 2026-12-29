@@ -163,6 +163,33 @@
       "excerpt": "positions==[11999]",
       "overlap": "Both scan 12000 otherwise silent mono samples at 12000 Hz using default settings and the same Float32 value 0.9 at the final index. The sole attack is at sample 11999.",
       "residual": "The empty-input and invalid-setting assertions use separate Ink comparisons."
+    },
+    {
+      "id": "tests/musical-timing.test.js:10:1",
+      "title": "beat, bar and phrase positions resolve continuously through tempo changes and swung half-beats",
+      "assertion": "assert.equal(clock.timeAt({ phrase: 1 }), 4)",
+      "candidate": "tests/media_graph_tempo.test.ink:test_address_offsets_swing_and_tempo_changes",
+      "excerpt": "first==4f64",
+      "overlap": "Both compile 120 bpm in four beats and two bars per phrase with 2/3 swing and changes on beats 8 and 12. They check the first phrase boundary in seconds.",
+      "residual": "The same Ink fixture checks exact half beats and offsets as further comparisons. A separate test runs the forward and inverse samples."
+    },
+    {
+      "id": "tests/musical-timing.test.js:58:1",
+      "title": "exact take boundaries deliver a swung cue once and the graph clock agrees on rewind",
+      "assertion": "assert.equal(at(8).tempo, 100)",
+      "candidate": "tests/media_graph_tempo.test.ink:test_exact_graph_take_rewind_and_map_replacement",
+      "excerpt": "bpm==100f64",
+      "overlap": "Both take the 30000/1001 clock at frame 5, tempo 225000/1001 and swing 0.625. They check the tempo change to 100 at frame 8, then revisit frame 5.",
+      "residual": "The Ink connector takes a typed take frame. The Node test also delivers a timeline cue through a whole session."
+    },
+    {
+      "id": "tests/musical-timing.test.js:76:1",
+      "title": "resolved graph keys feed the existing animation node and malformed positions are rejected",
+      "assertion": "assert.deepEqual(after.keys[1].value, { exposure: 1 })",
+      "candidate": "tests/media_graph_tempo.test.ink:test_resolve_mixed_seconds_and_controls",
+      "excerpt": "value==exposure",
+      "overlap": "Both resolve the second key at a swung half beat plus 0.05 seconds and check that its exposure payload is preserved.",
+      "residual": "The Ink test also checks the precise 23/60 timestamp. It does not apply the animation interpolation node from the Node test."
     }
   ]
 }

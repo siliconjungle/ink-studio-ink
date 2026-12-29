@@ -268,7 +268,7 @@ KIT.procedural.mediaGraph.operations["music.measureTimbreEvolution"].run partial
 KIT.procedural.mediaGraph.operations["music.planTimbreEvolution"].run partial portmedia_evolution.layout,portmedia_evolution.automate -
 
 # Typed musical transformations, resampling constraints and audition metadata.
-KIT.procedural.mediaGraph.operations["music.clock"].instantiate partial portmusic_clock.meter,portmusic_clock.address,portmusic_clock.advance -
+KIT.procedural.mediaGraph.operations["music.clock"].instantiate implemented media_graph_tempo.instantiate,media_graph_tempo.evaluate media_graph_tempo.test_exact_graph_take_rewind_and_map_replacement,media_graph_tempo.test_change_at_zero_and_address_limits
 KIT.procedural.mediaGraph.operations["music.motif"].run partial portmusic_motif.edit,portmusic_motif.inspect -
 KIT.procedural.mediaGraph.operations["music.makeMotif"].run partial portmusic_motif.generate,portmusic_motif.inspect -
 KIT.procedural.mediaGraph.operations["music.makePhrase"].run partial portmusic_motif.phrase,portmusic_motif.inspect -
