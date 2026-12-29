@@ -5,6 +5,8 @@ import "../src/portcolor_palette_recipe.ink" as recipe;
 import "../src/portcolor_palette_roles.ink" as roles;
 import "../src/portcolor_palette_path.ink" as path;
 import "../src/portcolor_palette_colors.ink" as c;
+import "../src/portcolor_palette_raster.ink" as raster;
+import "../src/portcolor_palette_stats.ink" as stats;
 import "../src/splat_builder.ink" as builder;
 import "../src/animation_presentation.ink" as presentation;
 import "../src/rig.ink" as r;
@@ -177,6 +179,34 @@ fn test_animated_disc_uses_existing_grade_and_downstream_color_curves()->Bool {
     let shown=setup().fold(fn(f)=>compose(p.bind(f.world,p.animated(f.program),None),f.world),fn(e)=>Err(e));
     return shown.map(fn(v)=>v.before!=v.after)==Ok(true) && shown.map(fn(v)=>v.unchanged && v.ignored)==Ok(true) &&
         shown.map(fn(v)=>[v.before,v.after,v.curved])==Ok([0x4caaa7,0xa57fd3,0x217fd3]);
+}
+// The original palette-recipes software render resolves this disc to
+// these slot counts at 80x80. Grading changes the output swatches after
+// the resolve, so the exact same pixels feed all three color histograms.
+fn resolved(colors:List<u32>)->raster.Image {
+    let counts:List<u32>=[2338,1176,184,186,2516,0,0,0,0,0,0,0,0,0,0];
+    var table:Buffer<u32>=Buffer.empty();
+    for word in colors {
+        table=table.push(wrapping_shr(word,16)).push(wrapping_shr(word,8)&255).push(word&255);
+    }
+    return raster.indexed(80,80,table.freeze(),counts,[]);
+}
+fn test_bound_disc_recolors_resolved_slots_and_changes_accent_share()->Bool {
+    let scene=setup();
+    let view=scene.map(fn(f)=>p.update(p.bind(f.world,p.animated(f.program),None),f.world,4f64).world);
+    let plain=view.fold(fn(v)=>p.framePalette(v,look.empty(),None,true,false),fn(e)=>Err(e)).map(fn(f)=>look.gradePalette(f.grade));
+    let curved=view.fold(fn(v)=>p.framePalette(v,redCurve(),None,true,false),fn(e)=>Err(e)).map(fn(f)=>look.gradePalette(f.grade));
+    let base=scene.map(fn(f)=>f.world.scene.palette).fold(fn(words)=>words,fn(e)=>[]);
+    let first=resolved(base);
+    let end=plain.fold(fn(words)=>stats.compareDistributions(first,resolved(words),stats.defaults()),fn(e)=>Err(e));
+    let grade=curved.fold(fn(words)=>stats.compareDistributions(first,resolved(words),stats.defaults()),fn(e)=>Err(e));
+    return plain!=curved && plain.map(fn(words)=>words.take(5))==Ok([0x010103,0x090618,0x292143,0x755d9f,0xa57fd3]) &&
+        curved.map(fn(words)=>words.take(5))==Ok([0x000103,0x020618,0x082143,0x175d9f,0x217fd3]) &&
+        end.map(fn(v)=>v.reference.hue.map(fn(row)=>row.pixels))==Ok([0,0,0,0,0,0,4062,0,0,0,0,0,2338]) &&
+        end.map(fn(v)=>v.studio.hue.map(fn(row)=>row.pixels))==Ok([0,0,0,0,0,0,0,0,1360,2702,0,0,2338]) &&
+        grade.map(fn(v)=>v.studio.hue.map(fn(row)=>row.pixels))==Ok([0,0,0,0,0,0,0,2886,1176,0,0,0,2338]) &&
+        end.map(fn(v)=>v.differences.tones.accents)==Ok(0f64) &&
+        grade.map(fn(v)=>v.differences.tones.accents)==Ok(2702f64/6400f64);
 }
 fn invalidInputs(f:Setup)->List<Option<String>> {
     let source=p.fixed(f.cyan);

@@ -399,6 +399,15 @@
       "residual": "Ink returns an issue on the binding and keeps invalid bindings uncommitted. A separate test verifies failures that arise only between valid keys."
     },
     {
+      "id": "tests/palette-recipes.test.js:65:1",
+      "title": "both software rendering and color-stack composition use animated palettes without rebaking",
+      "assertion": "assert.notDeepEqual(c.rgb,d.rgb)",
+      "candidate": "tests/portcolor_palette_binding.test.ink:test_bound_disc_recolors_resolved_slots_and_changes_accent_share",
+      "excerpt": "plain!=curved",
+      "overlap": "At four seconds the red curve changes each of the five colors present in the original 80 by 80 disc render. The Ink test checks all five packed colors with and without that curve, hue-family counts and the change in accent share.",
+      "residual": "Ink starts from the software renderer’s per-slot pixel counts. The assertions cover the binding and display grade after palette resolution. Camera projection and rasterization are outside this test."
+    },
+    {
       "id": "tests/palette-recipes.test.js:69:1",
       "title": "invalid recipes, curves, roles and animation layouts fail explicitly",
       "assertion": "assert.throws(()=>p.recipe({anchors:{a:'#123456'},roles:{a:{anchor:'a',steps:32},b:{anchor:'a',steps:32}}}),/48/)",
