@@ -43,12 +43,19 @@ fn fresh(out:List<p.Site>,q:p.Site,gap:f64)->List<p.Site> {
     let ok=foldl(out,true,fn(old)=>fn(keep)=>keep && !l.tooClose(old,q,gap*(0.5f64+0.5f64*(old.s+1f64)*0.5f64)));
     return if ok {out.concat([q])} else {out};
 }
-fn trial(a:Scatter,i:u32,out:List<p.Site>,chance:fn(p.XZ)->f64,sample:fn(g.Target)->Option<p.Site>)->List<p.Site> {
+record Attempt {pos:p.XZ,keep:f64,target:g.Target,}
+fn attempt(a:Scatter,i:u32)->Attempt {
     let s=noise.advance(a.stream,i*5);
     let pos=position(a.o,s);
-    if p.random(s,2)>chance(pos) {return out;}
     let q=g.target(a.o.settings.field,pos,p.random(s,4)*tau(),l.size(a.o.settings,s,3),true,0f64);
-    return sample(q).fold(fn(hit)=>fresh(out,hit,a.gap),fn(u)=>out);
+    return Attempt{pos:pos,keep:p.random(s,2),target:q};
+}
+fn select(a:Scatter,out:List<p.Site>,hit:Option<p.Site>)->List<p.Site> {
+    return hit.fold(fn(q)=>fresh(out,q,a.gap),fn(u)=>out);
+}
+fn trial(a:Scatter,i:u32,out:List<p.Site>,chance:fn(p.XZ)->f64,sample:fn(g.Target)->Option<p.Site>)->List<p.Site> {
+    let q=attempt(a,i);
+    return if q.keep>chance(q.pos) {out} else {select(a,out,sample(q.target))};
 }
 fn scatterSites(a:Scatter,chance:fn(p.XZ)->f64,sample:fn(g.Target)->Option<p.Site>)->List<p.Site> {
     let initial:List<p.Site>=[];
@@ -86,11 +93,15 @@ fn fill(a:Patch,sites:List<p.Site>,sample:fn(g.Target)->Option<p.Site>)->List<p.
         fn(i)=>fn(b)=>keep(a,b,sample(neighbor(a,i))));
     return batch.sites;
 }
+fn patches(o:Area,mids:List<p.Site>)->List<Patch> {
+    if o.clumps==None {return [];}
+    let c=clumps(o);
+    return mids.map_indexed(fn(i)=>fn(q)=>patch(o,c,q,i));
+}
+fn start(o:Area,mids:List<p.Site>)->List<p.Site> {
+    return if o.clumps==None {mids} else {[]};
+}
 pub fn area(o:Area,chance:fn(p.XZ)->f64,sample:fn(g.Target)->Option<p.Site>)->List<p.Site> {
     let mids=scatterSites(scatter(o),chance,sample);
-    if o.clumps==None {return mids;}
-    let c=clumps(o);
-    let patches=mids.map_indexed(fn(i)=>fn(q)=>patch(o,c,q,i));
-    let empty:List<p.Site>=[];
-    return foldl(patches,empty,fn(a)=>fn(out)=>fill(a,out,sample));
+    return foldl(patches(o,mids),start(o,mids),fn(a)=>fn(out)=>fill(a,out,sample));
 }
