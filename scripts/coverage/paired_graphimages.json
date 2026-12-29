@@ -181,6 +181,42 @@
       "excerpt": "result.raster.data==expected.concat(expected)",
       "overlap": "The original 16-bit RGBA uniform feeds split, subtract, shuffle and pack nodes. Ink checks the same two copies of all four normalized output channels.",
       "residual": "Inputs are bound directly in Ink without the project/editor wrapper or JSON export."
+    },
+    {
+      "id": "tests/graph-image-blend.test.js:39:1",
+      "title": "foreground and background order, scalar opacity, grayscale mask and all crop edges",
+      "assertion": "close(samples(I.blend(back, front, { mask, crop, opacity: .5 })), expected, 'masked crop')",
+      "candidate": "tests/graph_images_blend.test.ink:test_original_masked_crop_and_pixel_centers",
+      "excerpt": "f.near(mixed.raster.data,expected,1e-12f64)",
+      "overlap": "Both compare all 16 scalar samples at half opacity with the same four crop edges, one zero gate and one 128 of 255 gate, at the original tolerance.",
+      "residual": "The invalid mask, crop and extent checks run separately."
+    },
+    {
+      "id": "tests/graph-image-blend.test.js:61:1",
+      "title": "source, ignore, straight and premultiplied alpha use documented compositing and encoding",
+      "assertion": "assert.equal(premultiplied.descriptor.alpha, 'premultiplied')",
+      "candidate": "tests/graph_images_blend.test.ink:test_original_associated_source_and_ignore_compositing",
+      "excerpt": "premultiplied.descriptor.alpha==\"premultiplied\"",
+      "overlap": "Both convert the same half-opaque red and blue to associated samples, blend at half opacity, and verify the resulting alpha convention and four stored lanes.",
+      "residual": "Hidden foreground and alpha-layout promotion use a separate fixture."
+    },
+    {
+      "id": "tests/graph-image-blend.test.js:89:1",
+      "title": "range policies distinguish raw HDR, mode clipping, and output clipping",
+      "assertion": "assert.deepEqual(samples(I.blend(unit, unit, { mode: 'add', opacity: .5 })), [230])",
+      "candidate": "tests/graph_images_blend.test.ink:test_original_range_policies_before_and_after_mix",
+      "excerpt": "limited.raster.data==[230f64]",
+      "overlap": "Both add unorm8 code 204 to itself at half opacity and check code 230 under automatic clamping. Signed subtraction and HDR clamping are also checked.",
+      "residual": "The zero-divisor and inactive crop cases run separately."
+    },
+    {
+      "id": "tests/graph-image-blend.test.js:109:1",
+      "title": "image.blend runs through an editable graph and keeps height precision and background metadata",
+      "assertion": "assert.deepEqual(relief.raster.data, [-.5, -.5])",
+      "candidate": "tests/graph_images_blend.test.ink:test_original_height_node_retains_background_metadata",
+      "excerpt": "relief.raster.data==[-0.5f64,-0.5f64]",
+      "overlap": "The original float32 relief uniforms -2 and 4 feed an image blend node at quarter opacity. The two output heights and the full background descriptor are checked.",
+      "residual": "Ink verifies the typed result without the project packager or exported JSON."
     }
   ]
 }
