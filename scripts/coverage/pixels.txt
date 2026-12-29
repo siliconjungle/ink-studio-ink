@@ -127,10 +127,6 @@ KIT.procedural.graphImages.scatterMappers.edit partial portimages_patterns.repla
 KIT.procedural.graphImages.scatterMappers.mask partial portimages_patterns.select -
 KIT.procedural.graphImages.scatterMappers.grayscale partial portimages_patterns.gray,portimages_patterns.scatter -
 KIT.procedural.graphImages.scatterMappers.color partial portimages_patterns.blend,portimages_patterns.scatter -
-KIT.procedural.graphImages.warps.directionalWarp partial portimages_core.heading,portimages_core.displace -
-KIT.procedural.graphImages.warps.nonuniformWarp partial portimages_core.turns,portimages_core.heading,portimages_core.displace -
-KIT.procedural.graphImages.warps.vectorWarp partial portimages_core.driver,portimages_core.displace -
-KIT.procedural.graphImages.warps.slopeWarp partial portimages_core.gradient,portimages_core.displace -
 
 KIT.pixelPaintTools.checkerIndex implemented studio_linked.paintChecker -
 KIT.pixelPaintTools.insideEllipse implemented studio_linked.paintEllipse -

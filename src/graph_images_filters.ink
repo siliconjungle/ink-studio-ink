@@ -103,11 +103,41 @@ fn cost(plans:List<k.Plan>)->f64 {
     for plan in plans {visits=visits+plan.visits;}
     return f64_from_u32(visits);
 }
+// Integer tap offsets require no bilinear gather. A buffer keeps repeated
+// reads constant cost even when smoothing several displacement fields.
+fn tapOrigin(i:u32,grid:k.Grid)->k.UV {
+    let p=quot_or(i,grid.channels,0);
+    return k.uv(f64_from_u32(rem_or(p,grid.width,0)),f64_from_u32(quot_or(p,grid.width,0)));
+}
+fn integralPass(raw:List<f64>,grid:k.Grid,taps:List<k.Tap>)->List<f64> {
+    let data=buffer(raw);
+    var out:Buffer<f64>=Buffer.empty();
+    for i in k.seq(length(raw)) {
+        let origin=tapOrigin(i,grid);
+        let c=rem_or(i,grid.channels,0);
+        var total:f64=0f64;
+        for tap in taps {
+            let at=k.pixelIndex(grid,origin.x+tap.x,origin.y+tap.y,c);
+            total=total+data.at_or(at,0f64)*tap.w;
+        }
+        out=out.push(total);
+    }
+    return out.freeze();
+}
+fn passes(data:List<f64>,grid:k.Grid,plans:List<k.Plan>)->List<f64> {
+    var values:List<f64>=data;
+    for plan in plans {
+        if plan.radial || plan.linear {values=k.convolve(values,grid,plan);}
+        else {values=integralPass(values,grid,plan.items);}
+    }
+    return values;
+}
 fn blur(input:Frame,plans:List<k.Plan>)->Result<g.Image,String> {
     if input.intensity==0f64 || length(plans)==0 {return unchanged(input);}
     let allowed=checkWork(input.grid,input.target.precision,cost(plans),1+length(plans))?;
     let data=decode(input)?;
-    return encode(input,k.filterPasses(data,input.grid,plans,input.intensity));
+    let soft=passes(data,input.grid,plans);
+    return encode(input,if input.intensity==1f64 {soft} else {k.blendPass(data,soft,input.intensity)});
 }
 record Gaussian {radius:u32,sigma:Option<f64>,}
 pub fn gaussian(radius:u32)->Gaussian {return Gaussian{radius:radius,sigma:None};}
@@ -208,7 +238,7 @@ fn detailFilter(source:g.Image,d:Detail,o:Options,signed:Bool,cross:Bool)->Resul
     let plans:List<k.Plan>=if input.intensity==0f64 {[]} else {planned};
     let allowed=checkWork(input.grid,input.target.precision,cost(plans),length(plans)+1)?;
     let data=decode(input)?;
-    let soft=k.filterPasses(data,input.grid,plans,1f64);
+    let soft=passes(data,input.grid,plans);
     let alpha=input.target.alpha!="none";
     return encode(input,k.detailPass(data,soft,input.grid,alpha,d.threshold,input.intensity,d.bias,signed));
 }

@@ -658,6 +658,78 @@
       "excerpt": "result.width==2",
       "overlap": "Uniform color passes through shift, crop and display conversion. The checks compare the two-by-three output and the first three byte codes.",
       "residual": "Ink checks runtime graph ports before serialization of the editable graph."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:15:1",
+      "title": "scalar displacement controls direction, sign, neutral point, units and independent intensity",
+      "assertion": "assert.deepEqual(samples(directionalWarp(source, map, opts)), [44, 11, 22, 33])",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_directional_signed_center_units_and_independent_intensity",
+      "excerpt": "forward.raster.data==[44f64,11f64,22f64,33f64]",
+      "overlap": "The same scalar map shifts four codes through a wrapped boundary. Both tests reverse direction, use normalized units, mask the displacement and turn the angle by 90 degrees.",
+      "residual": "Invalid intensity and amount cases run separately."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:28:1",
+      "title": "angular maps interpolate and smooth on the unit circle across a full turn",
+      "assertion": "assert.equal(circulate(row(.99, .01)), 20)",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_circular_heading_interpolation_and_smoothing",
+      "excerpt": "base.raster.data==[20f64]",
+      "overlap": "The 0.99 and 0.01 turn pair interpolates across the circular seam. Both check Gaussian smoothing, authored direction scale and opposite-heading cancellation.",
+      "residual": "Ink computes the center output through a one-column typed resample."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:40:1",
+      "title": "vector warp decodes RG and flips between image-space and Y-up conventions",
+      "assertion": "assert.deepEqual(samples(vectorWarp(source, flow, opts)), [6, 4, 5, 0, 0, 0])",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_rg_vectors_integer_decoding_and_y_up",
+      "excerpt": "down.raster.data==[6f64,4f64,5f64,0f64,0f64,0f64]",
+      "overlap": "Both compare signed and packed RG vectors with horizontal wrapping and vertical transparency, flip the Y convention and reject invalid input layouts.",
+      "residual": "The optional vector center has two typed coordinates."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:52:1",
+      "title": "height slopes move uphill or downhill against their own grid and preserve flat regions",
+      "assertion": "assert.deepEqual(samples(slopeWarp(source, constant(10))), samples(source))",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_slope_direction_seams_and_constant_plane",
+      "excerpt": "flat.raster.data==source.raster.data",
+      "overlap": "A constant driver leaves the row unchanged. Both compare uphill and downhill interpolation and the two wrapped seam samples.",
+      "residual": "A separate test compares gradients on half and full resolution maps."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:70:1",
+      "title": "Gaussian driver smoothing sees wrapped neighbors and keeps separate source addressing",
+      "assertion": "close(clamped[4], 40)",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_gaussian_driver_borders_are_independent",
+      "excerpt": "m.abs(clamped.raster.data.at_or(4,0f64)-40f64)<=1e-9f64",
+      "overlap": "For a one-pixel Gaussian on an impulse the wrapped driver affects the final texel, while clamped addressing leaves it at 40. Both compare the Gaussian neighbor coefficient.",
+      "residual": "The paired term covers the clamped endpoint. A separate Ink test verifies that shifting both wrapped inputs shifts the output."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:85:1",
+      "title": "opposed multidirectional passes can chain without global drift or blend independent samples",
+      "assertion": "assert.deepEqual(chained, [0, 0, 60, 24, 48])",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_opposed_chaining_and_independent_combinations",
+      "excerpt": "chained.raster.data==[0f64,0f64,60f64,24f64,48f64]",
+      "overlap": "Both compare a spatially varying chain and its negative direction, neutral opposing translations, and independent average, minimum and maximum outputs.",
+      "residual": "Negative magnitude equivalence is included for the average mode."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:100:1",
+      "title": "resampling protects typed codes and alpha while multi-axis averaging uses associated linear light",
+      "assertion": "assert.deepEqual(moved.descriptor, source.descriptor)",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_native_16_bit_and_associated_averages",
+      "excerpt": "moved.descriptor==source.descriptor",
+      "overlap": "Both preserve hidden 16-bit source codes, check associated blue averaging at the center, disable a four-axis warp and minify an alternating row.",
+      "residual": "Ink checks the complete moved and blended pixel arrays."
+    },
+    {
+      "id": "tests/material-image-displacement.test.js:115:1",
+      "title": "editable graph can reconnect a typed intensity driver and keep the color output socket",
+      "assertion": "assert.deepEqual(Array.from(project.run().outputs.value.data.slice(0, 6)), [0, 0, 0, 77, 128, 179])",
+      "candidate": "tests/graph_images_warps.test.ink:test_original_intensity_warp_and_display_graph",
+      "excerpt": "prefix==[0f64,0f64,0f64,77f64,128f64,179f64]",
+      "overlap": "Both drive a two-pixel shift with a half-strength intensity mask and check the first six display codes, including the empty leading pixel.",
+      "residual": "The Ink test directly composes the typed image and display ports without saving the project."
     }
   ]
 }

@@ -119,6 +119,7 @@ fn delta(a:k.UV,b:k.UV,source:g.Pair,angular:Bool)->k.UV {
 fn derivative(reader:Layout,path:maps.Path,point:k.UV,center:k.UV,du:f64,dv:f64)->k.UV {
     let before=maps.mapped(path,point.x-du,point.y-dv,false);
     let after=maps.mapped(path,point.x+du,point.y+dv,false);
+    if (!maps.valid(before) || !maps.valid(after)) && maps.strict(path) {return k.uv(m.infinity(),m.infinity());}
     let a=delta(before,center,reader.dimensions,reader.geometry.angular);
     let b=delta(center,after,reader.dimensions,reader.geometry.angular);
     return if k.longer(a.x,a.y,b.x,b.y) {a} else {b};
@@ -128,10 +129,11 @@ fn levelAt(reader:Layout,path:maps.Path,point:k.UV,center:k.UV)->f64 {
     if !policy.automatic || policy.level==0f64 {return policy.level;}
     let dx=derivative(reader,path,point,center,1f64/f64_from_u32(reader.extent.width),0f64);
     let dy=derivative(reader,path,point,center,0f64,1f64/f64_from_u32(reader.extent.height));
+    if !is_finite(dx.x) || !is_finite(dy.x) {return -1f64;}
     return k.lod(k.footprint(dx.x,dx.y,dy.x,dy.y),policy.bias,policy.level);
 }
 record Address {offset:u32,weight:f64,straight:Bool,}
-record Read {native:Bool,taps:List<Address>,}
+record Read {failed:Bool,native:Bool,taps:List<Address>,}
 fn level(layout:Layout,index:u32)->Level {
     let grid=g.grid(0,0,0,g.edges("clamp","clamp"));
     return layout.levels.at_or(index,Level{grid:grid,offset:0,straight:false});
@@ -151,25 +153,29 @@ fn addresses(tex:Level,linear:Bool,uv:k.UV,weight:f64,native:Bool)->List<Address
 }
 fn sample(layout:Layout,path:maps.Path,point:k.UV,single:Bool)->Read {
     let uv=maps.mapped(path,point.x,point.y,true);
-    if !maps.valid(uv) {return Read{native:true,taps:[]};}
+    if !maps.valid(uv) {return Read{failed:maps.strict(path),native:true,taps:[]};}
     let lod=levelAt(layout,path,point,uv);
+    if lod<0f64 {return Read{failed:true,native:false,taps:[]};}
     let base=unsigned(if layout.policy.nearest {k.quantize(lod,1f64)} else {floor(lod)});
     let frac=if layout.policy.nearest {0f64} else {lod-f64_from_u32(base)};
     let native=single && !layout.policy.linear && base==0 && frac==0f64;
     let first=addresses(level(layout,base),layout.policy.linear,uv,1f64-frac,native);
-    if frac==0f64 {return Read{native:native,taps:first};}
+    if frac==0f64 {return Read{failed:false,native:native,taps:first};}
     let other=addresses(level(layout,base+1),layout.policy.linear,uv,frac,false);
-    return Read{native:false,taps:first.concat(other)};
+    return Read{failed:false,native:false,taps:first.concat(other)};
+}
+fn pointAt(extent:g.Extent,p:u32)->k.UV {
+    let w=extent.width;
+    let x=k.center(f64_from_u32(rem_or(p,w,0)),f64_from_u32(w));
+    let y=k.center(f64_from_u32(quot_or(p,w,0)),f64_from_u32(extent.height));
+    return k.uv(x,y);
 }
 fn requests(layout:Layout,p:u32)->List<Read> {
-    let w=layout.extent.width;
-    let x=k.center(f64_from_u32(rem_or(p,w,0)),f64_from_u32(w));
-    let y=k.center(f64_from_u32(quot_or(p,w,0)),f64_from_u32(layout.extent.height));
-    let single=length(layout.geometry.paths)==1;
-    return layout.geometry.paths.map(fn(path)=>sample(layout,path,k.uv(x,y),single));
+    let point=pointAt(layout.extent,p);
+    return layout.geometry.paths.map(fn(path)=>sample(layout,path,point,length(layout.geometry.paths)==1));
 }
 record Tap {values:List<f64>,weight:f64,straight:Bool,}
-record Fragment {native:Bool,taps:List<Tap>,}
+record Fragment {failed:Bool,native:Bool,taps:List<Tap>,}
 fn weighted(taps:List<Tap>,c:u32,last:u32)->f64 {
     var value:f64=0f64;
     for tap in taps {
@@ -184,19 +190,23 @@ fn merge(paths:List<Fragment>,c:u32,last:u32,mode:u32)->f64 {
     for path in paths {value=k.merge(value,weighted(path.taps,c,last),count,mode);}
     return value;
 }
-fn codes(mode:samples.Codec,paths:List<Fragment>,combine:u32)->Result<List<f64>,String> {
+record Pixel {native:Bool,values:List<f64>,}
+fn resolve(mode:samples.Codec,paths:List<Fragment>,combine:u32)->Pixel {
     let last=length(mode.lanes)-1;
     if length(paths)==1 {
-        let path=paths.at_or(0,Fragment{native:true,taps:[]});
+        let path=paths.at_or(0,Fragment{failed:false,native:true,taps:[]});
         if path.native {
-            if length(path.taps)==0 {return Ok(buffer_fill(last+1,0f64).freeze());}
-            return Ok(path.taps.at_or(0,Tap{values:[],weight:0f64,straight:false}).values);
+            let empty=buffer_fill(last+1,0f64).freeze();
+            return Pixel{native:true,values:path.taps.at_or(0,Tap{values:empty,weight:0f64,straight:false}).values};
         }
-        let values=mode.lanes.map(fn(c)=>weighted(path.taps,c,last));
-        return samples.write(mode,values);
+        return Pixel{native:false,values:mode.lanes.map(fn(c)=>weighted(path.taps,c,last))};
     }
-    let combined=mode.lanes.map(fn(c)=>merge(paths,c,last,combine));
-    return samples.write(mode,combined);
+    return Pixel{native:false,values:mode.lanes.map(fn(c)=>merge(paths,c,last,combine))};
+}
+fn codes(mode:samples.Codec,paths:List<Fragment>,combine:u32)->Result<List<f64>,String> {
+    if length(paths.filter(fn(p)=>p.failed))>0 {return Err("Displaced image address exceeds its coordinate range");}
+    let pixel=resolve(mode,paths,combine);
+    return if pixel.native {Ok(pixel.values)} else {samples.write(mode,pixel.values)};
 }
 fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>)->Result<List<f64>,String> {
     let data=buffer(raw);
@@ -207,7 +217,7 @@ fn stream(layout:Layout,mode:samples.Codec,raw:List<f64>)->Result<List<f64>,Stri
     for p in k.seq(count) {
         if issue=="" {
             let paths=requests(layout,p);
-            let hits=paths.map(fn(q)=>Fragment{native:q.native,taps:q.taps.map(fn(t)=>Tap{
+            let hits=paths.map(fn(q)=>Fragment{failed:q.failed,native:q.native,taps:q.taps.map(fn(t)=>Tap{
                 weight:t.weight,straight:t.straight,values:lanes.map(fn(c)=>data.at_or(t.offset+c,0f64))})});
             let result=codes(mode,hits,layout.geometry.combine);
             issue=result.fold(fn(xs)=>"",fn(e)=>e);

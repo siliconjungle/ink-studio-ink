@@ -1,5 +1,6 @@
 module Studio.GraphImageMaps;
 import "graph_images.ink" as g;
+import "graph_images_flow.ink" as flow;
 import "portimages_core.ink" as k;
 import "js_math.ink" as m;
 import "rig.ink" as r;
@@ -9,7 +10,7 @@ import "rig.ink" as r;
 record Projection {inverse:r.Matrix,clip:Bool,}
 record Fold {x:Bool,y:Bool,sign:f64,pivot:g.Pair,}
 record Arc {center:g.Pair,scale:g.Pair,radius:f64,phase:f64,forward:Bool,}
-enum Path {Project(Projection),Reflect(Fold),Circular(Arc),}
+enum Path {Displace(flow.Path),Project(Projection),Reflect(Fold),Circular(Arc),}
 record Geometry {paths:List<Path>,angular:Bool,combine:u32,}
 fn one(path:Path)->Geometry {return Geometry{paths:[path],angular:false,combine:0};}
 fn bounded(x:f64)->Bool {return is_finite(x) && m.abs(x)<=1e9f64;}
@@ -44,8 +45,17 @@ fn arc(map:Arc,u:f64,v:f64,inside:Bool)->k.UV {
     let p=k.polar(u,v,map.center.x,map.center.y,map.scale.x,map.scale.y,map.radius,map.phase,map.forward);
     return if !map.forward && inside && p.y>1f64 {outside()} else {p};
 }
+fn strict(path:Path)->Bool {
+    return match path {
+        Path.Project(matrix)=>false,
+        Path.Reflect(mirror)=>false,
+        Path.Circular(ring)=>false,
+        Path.Displace(warp)=>true,
+    };
+}
 fn mapped(path:Path,u:f64,v:f64,inside:Bool)->k.UV {
     return match path {
+        Path.Displace(warp)=>flow.mapped(warp,k.uv(u,v)),
         Path.Project(matrix)=>projected(matrix,u,v,inside),
         Path.Reflect(mirror)=>fold(mirror,u,v),
         Path.Circular(ring)=>arc(ring,u,v,inside),

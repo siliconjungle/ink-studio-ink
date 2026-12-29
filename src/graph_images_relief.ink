@@ -116,7 +116,7 @@ record Bands {value:g.Image,fine:g.Image,mid:g.Image,coarse:g.Image,}
 fn blur(input:Frame,radius:u32)->Result<List<f64>,String> {
     let plans=k.gaussianPlans(radius,filters.standard(radius));
     let allowed=filters.checkWork(input.grid,"float64",filters.cost(plans),3)?;
-    let values=k.filterPasses(input.image.raster.data,input.grid,plans,1f64);
+    let values=filters.passes(input.image.raster.data,input.grid,plans);
     if !g.finite(values) {return Err("Image conversion needs finite samples");}
     return Ok(values);
 }
