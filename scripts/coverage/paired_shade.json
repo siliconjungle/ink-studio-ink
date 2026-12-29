@@ -102,6 +102,15 @@
       "residual": "A separate Ink test checks alias resolution and per-finish overrides. Error strings omit the material and layer prefix."
     },
     {
+      "id": "tests/pbr-materials.test.js:298:1",
+      "title": "painted cutouts, shadow shells, opaque splats and finite curves cast on PBR materials",
+      "assertion": "assert.notDeepEqual(painted.mesh,clear.mesh,caster)",
+      "candidate": "tests/shade_shadows.test.ink:test_painted_cutout_shell_finite_curve_and_splat_change_the_original_plate",
+      "excerpt": "cutout!=clear && shell!=clear && curve!=clear && splat!=clear",
+      "overlap": "All four pinned caster geometries change the plate sample when shadows are enabled. The Ink test checks each receiver color using the original sun, ramp, posed rows and a 128-pixel shadow map.",
+      "residual": "The Ink test stops after CPU shading at the plate center. It omits final framebuffer compositing, including foreground coverage of the mesh pixel by the large opaque splat."
+    },
+    {
       "id": "tests/pbr-materials.test.js:309:1",
       "title": "portable bindings validate and a swatch is driven by the highlight response",
       "assertion": "assert.deepEqual(lit.map(n=>Math.round(n*255)),[96,215,206])",
