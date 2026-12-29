@@ -1,0 +1,96 @@
+{
+  "revision": "ee23e527e767bd90a47edc8a817c6774dbfd7a83",
+  "node_ids": 6373,
+  "pairs": [
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:32:1",
+      "title": "canvas grid plans keep pixels whole and area filtering preserves the indexed palette",
+      "assertion": "assert.deepEqual(raster({ type:'resample',size:[1,1],filter:'area' },art,alpha),{ slots:[0],alpha:[96] })",
+      "candidate": "tests/portpixel_canvas.test.ink:test_indexed_palette_and_opacity",
+      "excerpt": "reduced.slots == [0] && reduced.alpha == [96]",
+      "overlap": "Both reduce the same 2 by 2 cel with two pigments, a blank and a knockout to swatch 0 with alpha 96 using area filtering.",
+      "residual": "The Ink planes encode a blank as -1 and absent alpha as an empty list. The registration also exercises resizing, tie breaking and invalid dimensions."
+    },
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:46:1",
+      "title": "crop previews all frames and carries individual cels, masks and guides through undo and replay",
+      "assertion": "assert.deepEqual(target.droppedProtected,[{ id:'hold',pixels:1 }])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_crop_moves_cels_guides_masks_and_reports_lost_detail",
+      "excerpt": "rows(cropped.target, \"droppedProtected\") == [lost]",
+      "overlap": "The 4 by 3 crop at (2,1) reports the loss of one protected pixel from hold in both target records.",
+      "residual": "Ink checks the applied target and reopens the document. Preview conflict reporting, receipts, undo and replay remain separate."
+    },
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:78:1",
+      "title": "trim includes visible pixels on all frames and protected blank pixels",
+      "assertion": "assert.deepEqual(transformed.protectedDetails[0].pixels,[[0,3]])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_trim_keeps_the_last_frame_and_protected_blanks",
+      "excerpt": "pixels(trimmed) == [json.array([pair(\"0\", \"3\")])]",
+      "overlap": "The protected blank at (1,4) moves to (0,3) after trimming the two-frame document in both editors.",
+      "residual": "Ink checks the rear cel by palette index and the empty trim by document equality. It does not call the original sampling interface."
+    },
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:92:1",
+      "title": "preserve composes chart coordinates and reframe maps the entire new grid",
+      "assertion": "assert.deepEqual(preserved.sceneBindings[0].canvas,{ size:[8,6],offset:[2,1],scale:[1,1] })",
+      "candidate": "tests/pixel_canvas_registration.test.ink:test_preserved_chart_and_reframed_uv",
+      "excerpt": "first == registration([\"8\", \"6\"], [\"2\", \"1\"], [\"1\", \"1\"])",
+      "overlap": "Preserving registration across the crop keeps the 8 by 6 chart, adds (2,1) to the offset and leaves both scales at one.",
+      "residual": "The paired Ink assertion exercises chart registration. Source scene evaluation, stamped channel values and channel selection are separate."
+    },
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:128:1",
+      "title": "legacy revisions and user-defined destinations named canvas remain usable",
+      "assertion": "assert.deepEqual(padded.destinations,[{ id:'canvas',kind:'raster' }])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_legacy_crop_and_named_canvas_destination",
+      "excerpt": "destinations == [custom]",
+      "overlap": "Padding the document one column on the left retains its user-defined raster destination named canvas.",
+      "residual": "The Ink test calls the canvas edit directly. It does not dispatch by destination name or validate a legacy revision token."
+    },
+    {
+      "id": "tests/pixel-canvas-transforms.test.js:142:1",
+      "title": "CLI and persistent sessions preview, apply and replay a whole-canvas edit",
+      "assertion": "assert.deepEqual(cli('preview',file('document'),file('patch')).targets[0].grid,[9,7])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_pad_target_and_reapplication_from_untouched_input",
+      "excerpt": "target_size == pair(\"9\", \"7\")",
+      "overlap": "Padding the 8 by 6 document on its top and left edges gives the same 9 by 7 target grid.",
+      "residual": "Ink checks the edit target in memory. CLI invocation, persisted sessions and byte-for-byte file replay remain outside this comparison."
+    },
+    {
+      "id": "tests/pixel-cel-timeline.test.js:94:1",
+      "title": "offsets affect composition, inspection and exports while canvas-space edits retain clipped art",
+      "assertion": "assert.equal(at(editor,'two',[2,1]).swatch,before)",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_padding_materializes_the_offset_hold_at_its_visible_positions",
+      "excerpt": "moved.slots.at_or(7, -1) == before",
+      "overlap": "The held cel’s red swatch at (1,0) remains red at (2,1) after padding one column and one row. Ink checks the index against the red and gold palette.",
+      "residual": "Ink starts at the original pre-pad snapshot. Timeline commands, inspection, deck exports and the earlier pencil edit are outside the comparison."
+    },
+    {
+      "id": "tests/pixel-directional-views.test.js:44:1",
+      "title": "directional registration supports revisions, undo, layer decks and grid transforms",
+      "assertion": "assert.deepEqual(padded.views[1].pivot,[3,4])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_directional_registration_moves_only_image_anchors",
+      "excerpt": "get(view, \"pivot\") == pair(\"3\", \"4\")",
+      "overlap": "Padding by one column and two rows shifts the second directional view pivot from (2,2) to (3,4).",
+      "residual": "The Ink document uses empty cels to isolate registration. Revision conflicts, undo, deck round trips and duplicate heading validation are separate."
+    },
+    {
+      "id": "tests/pixel-protection.test.js:76:1",
+      "title": "canvas resampling retains unsampled transparent gaps and exact accents with per-frame scope",
+      "assertion": "assert.deepEqual(output.protectedDetails.map(row=>row.pixels),[[[0,0]],[[1,0]]])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_area_resampling_keeps_scoped_accents_and_gaps",
+      "excerpt": "pixels(reduced) == [json.array([pair(\"0\", \"0\")]), json.array([pair(\"1\", \"0\")])]",
+      "overlap": "Area reduction preserves the two scoped protection rows in order at (0,0) and (1,0).",
+      "residual": "Ink inspects the applied document and its rasterized frames. Preview details and command history are outside this comparison."
+    },
+    {
+      "id": "tests/pixel-slices.test.js:71:1",
+      "title": "invalid keys and crops reject atomically and transforms retain registration",
+      "assertion": "assert.deepEqual(editor.previewEdit(crop).targets[0].slices.after[0].keys[1].nineSlice,[0,1,1,1])",
+      "candidate": "tests/pixel_canvas_edit.test.ink:test_slice_registration_retains_nonempty_stretch_and_pivot",
+      "excerpt": "get(cropped, \"nineSlice\") == numbers([\"0\", \"1\", \"1\", \"1\"])",
+      "overlap": "Cropping two columns from the left changes the second key’s nine-slice insets to [0,1,1,1] in both editors.",
+      "residual": "Ink checks the resulting key in the edited document. The original also checks preview, history and malformed source keys."
+    }
+  ]
+}
