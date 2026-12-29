@@ -325,6 +325,69 @@
       "excerpt": "preview.raster.width==4",
       "overlap": "The original soft-contrast preset feeds curve, extraction, preview and gradient map nodes. Ink checks the four-column width plus the complete original preview and map samples.",
       "residual": "This compares native node results before project serialization or JSON export."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:15:1",
+      "title": "Gaussian is separable, supports per-axis borders and preserves exact 16-bit identity",
+      "assertion": "assert.equal(result.descriptor.precision, 'float64')",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_gaussian_identity_and_reencoding",
+      "excerpt": "result.descriptor.precision==\"float64\"",
+      "overlap": "Both check Gaussian identity on the 30001 and 30002 unorm16 codes, promotion to float64, pixel pitch and the original pivot.",
+      "residual": "A separate Ink check exercises transparent U borders, clamp and wrap with the same radius-one kernel."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:32:1",
+      "title": "rotated material blurs confine their axes and distinguish spin from zoom",
+      "assertion": "assert.equal(spin.raster.data[12], 0)",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_radial_spin_and_zoom_preserve_center",
+      "excerpt": "spin.raster.data.at_or(12,1f64)==0f64",
+      "overlap": "The offset impulse at index 13 on a 5 by 5 plane is blurred by both nine-sample modes. The center stays zero, with different support on the two axes.",
+      "residual": "The separate directional and anisotropic test checks the rotated Gaussian and line kernels."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:54:1",
+      "title": "variable blur responds continuously to a local radius map",
+      "assertion": "assert.equal(result.raster.data[1], 0)",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_variable_blur_support_and_fractional_map",
+      "excerpt": "result.raster.data.at_or(1,1f64)==0f64",
+      "overlap": "Both check the mixed radius map on a five-pixel impulse with an untouched neighbor, a half-radius center and a full-radius neighbor.",
+      "residual": "The rejection test uses the same 256 square workload in the budget calculation without allocating a large intermediate."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:72:1",
+      "title": "linear-light and premultiplied filtering prevent dark blends and hidden RGB fringes",
+      "assertion": "assert.equal(F.directionalBlur(premul, blend).descriptor.alpha, 'premultiplied')",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_linear_light_and_associated_coverage",
+      "excerpt": "associated.descriptor.alpha==\"premultiplied\"",
+      "overlap": "The transparent blue neighbor contributes no fringe. Both compare straight and associated codes and preserve the premultiplied output descriptor.",
+      "residual": "Ink uses separate records for the sampling geometry and the shared output options."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:87:1",
+      "title": "high pass is signed, unsharp recombines detail and cross sharpen retains alpha",
+      "assertion": "close(raw(F.sharpen(data)), [-.25, 1.5, -.25])",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_signed_high_pass_unsharp_and_cross",
+      "excerpt": "sharp.raster.data==[-0.25f64,1.5f64,-0.25f64]",
+      "overlap": "Both compare the three scalar cross-sharpen samples, signed mask detail, threshold suppression and unsharp recombination.",
+      "residual": "Additional tests check the signed zero-gain bias and the color alpha path."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:105:1",
+      "title": "edge-adaptive antialiasing reconstructs diagonal alpha and retains straight aligned edges",
+      "assertion": "assert.equal(F.antialias(make((x, y) => x >= y), { precision: 'unorm16' }).descriptor.precision, 'unorm16')",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_diagonal_antialias_and_aligned_step",
+      "excerpt": "encoded.descriptor.precision==\"unorm16\"",
+      "overlap": "Both check unorm16 conversion on a diagonal alpha edge and unchanged aligned coverage. Ink additionally pins two fractional diagonal values.",
+      "residual": "The equivalent Ink predicate constructs the diagonal before invoking the filter."
+    },
+    {
+      "id": "tests/graph-image-filters.test.js:118:1",
+      "title": "typed filters compose in the editable material graph and keep native height units",
+      "assertion": "assert.equal(result.outputs.result.descriptor.units, 'art-px')",
+      "candidate": "tests/graph_images_filters.test.ink:test_original_height_graph_preserves_units_and_kind",
+      "excerpt": "result.descriptor.units==\"art-px\"",
+      "overlap": "A 3 by 3 uniform negative height passes through the Gaussian and high-pass runners. Both check native art-px units, the height descriptor and zero detail.",
+      "residual": "Ink compares node outputs before the project JSON export."
     }
   ]
 }

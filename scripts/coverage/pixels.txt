@@ -127,15 +127,6 @@ KIT.procedural.graphImages.advancedHeight.heightFrequency partial portimages_cor
 KIT.procedural.graphImages.advancedTexture.scanCleanup partial portimages_core.cleanup -
 KIT.procedural.graphImages.advancedTexture.seamRepair partial portimages_core.seams -
 KIT.procedural.graphImages.advancedTexture.slopeBlur partial portimages_core.trailBlur -
-KIT.procedural.graphImages.filters.gaussianBlur partial portimages_core.gaussianPlans,portimages_core.filterPasses -
-KIT.procedural.graphImages.filters.directionalBlur partial portimages_core.directionalPlan,portimages_core.filterPasses -
-KIT.procedural.graphImages.filters.radialBlur partial portimages_core.spinPlan,portimages_core.filterPasses -
-KIT.procedural.graphImages.filters.anisotropicBlur partial portimages_core.anisotropicPlans,portimages_core.filterPasses -
-KIT.procedural.graphImages.filters.variableBlur partial portimages_core.countRadii,portimages_core.varying -
-KIT.procedural.graphImages.filters.highPass partial portimages_core.detailPass -
-KIT.procedural.graphImages.filters.sharpen partial portimages_core.sharpen,portimages_core.detailPass -
-KIT.procedural.graphImages.filters.unsharpMask partial portimages_core.detailPass -
-KIT.procedural.graphImages.filters.antialias partial portimages_core.antialias -
 KIT.procedural.graphImages.morphology.distance partial portimages_core.euclidean,portimages_core.limitDistances -
 KIT.procedural.graphImages.morphology.signedDistance partial portimages_core.euclidean,portimages_core.limitDistances -
 KIT.procedural.graphImages.morphology.propagate partial portimages_core.euclidean,portimages_core.propagate -
