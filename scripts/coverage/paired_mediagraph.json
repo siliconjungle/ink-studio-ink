@@ -208,6 +208,42 @@
       "excerpt": "cut==[0,1]",
       "overlap": "Both run the same 16-cycle program with seed 22 and a four-step roll. The replace fill on cycle 1 suppresses subdivisions 2 and 3 but retains 0 and 1.",
       "residual": "Ink separately checks all 93 resulting event IDs against the report, exact gate fractions, the additive fill, and stable choices after insertion. The paired term checks only the cut roll."
+    },
+    {
+      "id": "tests/stem-controls.test.js:8:1",
+      "title": "stem followers respond independently and retain hysteresis across seeks",
+      "assertion": "assert.equal(bank.sample({ time: .4 }).value.drums.gates.envelope, true)",
+      "candidate": "tests/media_graph_stems.test.ink:test_independent_envelopes_hysteresis_and_rewind",
+      "excerpt": "open==j.boolean(true)",
+      "overlap": "Both apply the same two followers to seven samples at 10 Hz and assert that the drum gate stays open at 0.4 seconds above the lower reset threshold.",
+      "residual": "The Ink test separately checks the response levels, trigger times, rewind and the subsequent gate close."
+    },
+    {
+      "id": "tests/stem-controls.test.js:29:1",
+      "title": "trailing spectra isolate named bands and retain energy from opposite-phase channels",
+      "assertion": "assert.equal(full.mix.bands.low, 0)",
+      "candidate": "tests/media_graph_stems.test.ink:test_trailing_spectra_isolate_opposite_phase_channels",
+      "excerpt": "cancel==0f64",
+      "overlap": "Both use the original 1024 Hz, stereo, opposite-phase probes beginning at sample 384, with 128-point trailing transforms at 32 Hz. Downmix cancels the low band at 0.75 seconds.",
+      "residual": "Additional comparisons check both channel peaks, cross-band leakage and pulse order."
+    },
+    {
+      "id": "tests/stem-controls.test.js:56:1",
+      "title": "a partial final block has an exact take boundary, and release continues past the source",
+      "assertion": "assert.deepEqual(next.events[0].timecode, { numerator: 1001, denominator: 30000 })",
+      "candidate": "tests/media_graph_stems.test.ink:test_partial_block_exact_boundary_and_release_after_end",
+      "excerpt": "code==expected",
+      "overlap": "Both offset a single 30 Hz sample by 1/30000 seconds, analyze it at 20 Hz and check the exact 1001/30000 pulse timestamp on take frame 1.",
+      "residual": "The Ink test also checks adjacent frames, rewind and post-source release."
+    },
+    {
+      "id": "tests/stem-controls.test.js:73:1",
+      "title": "graph-linked stems expose native replay pulses and retain analysis across time changes",
+      "assertion": "assert.equal(start.events[0].channel, 'stem:bass:envelope')",
+      "candidate": "tests/media_graph_stems.test.ink:test_graph_cache_replay_output_and_reset",
+      "excerpt": "channel==\"stem:bass:envelope\"",
+      "overlap": "Both run the two named three-sample sources through the graph connector at 10 fps and verify the first event channel at 0.1 seconds.",
+      "residual": "Ink passes typed PCM directly and invokes input replay separately. Node assembles the whole graph and checks JavaScript object identity."
     }
   ]
 }
