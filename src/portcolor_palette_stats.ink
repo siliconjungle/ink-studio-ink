@@ -58,7 +58,7 @@ fn classify(color:u32,s:Settings)->List<f64> {
     return k.classify(rgb,lab.at_or(0,0f64),lab.at_or(1,0f64),lab.at_or(2,0f64),f64_from_u32(s.bins),
         s.shadow,s.highlight,s.neutralSaturation,s.neutralChroma,s.accentSaturation,s.accentChroma);
 }
-fn count(state:Accum,color:u32,n:u32,s:Settings)->Accum {
+fn count_color(state:Accum,color:u32,n:u32,s:Settings)->Accum {
     let labels=classify(color,s);
     let id=c.index(labels.at_or(2,0f64));
     let role=c.index(labels.at_or(3,0f64));
@@ -105,7 +105,7 @@ pub fn distributions(image:raster.Image,settings:Settings)->Result<Report,String
     let initial=Accum{brightness:buffer_fill(settings.bins,0),saturation:buffer_fill(settings.bins,0),
         hue:buffer_fill(13,0),tones:buffer_fill(52,empty())};
     let counts=repeat_until(length(hist.colors),initial,fn(a)=>false,fn(i)=>fn(a)=>
-        count(a,hist.colors.at_or(i,0),hist.counts.at_or(i,0),settings));
+        count_color(a,hist.colors.at_or(i,0),hist.counts.at_or(i,0),settings));
     let total=hist.alpha.included;
     return Ok(Report{settings:settings,metrics:metrics(),width:image.width,height:image.height,bitDepth:image.bitDepth,
         alpha:hist.alpha,sourceSwatches:length(hist.colors),brightness:bins(counts.brightness.freeze(),total),
