@@ -3,6 +3,33 @@
   "node_ids": 6373,
   "pairs": [
     {
+      "id": "tests/procedural-route-geometry.test.js:6:1",
+      "title": "strip footprints share the same shape when their stations are reversed",
+      "assertion": "assert.deepEqual(previous,next.slice(2).concat(next.slice(0,2)))",
+      "candidate": "tests/geometry_routes_strips.test.ink:test_strip_reversal",
+      "excerpt": "previous==Ok(next.drop(2).concat(next.take(2)))",
+      "overlap": "Reversing the stations rotates the same extended rectangle by two vertices. The test checks all four forward corners, a degenerate span and a negative extension.",
+      "residual": "An invalid extension is a typed error in Ink."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:56:1",
+      "title": "strip joins close only the outside of a turn and partition the overlapping strips",
+      "assertion": "assert.equal(join.exterior.length,6)",
+      "candidate": "tests/geometry_routes_strips.test.ink:test_join_arc",
+      "excerpt": "length(join.exterior)==6",
+      "overlap": "A 90-degree turn and the default arc angle produce a center and five points on the outer unit arc, with a three-point bevel at the maximum allowed angle.",
+      "residual": "Partitioning, reversed clipping and degenerate inputs have separate Ink tests. Ink values are immutable so the shared-array mutation check does not apply."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:87:1",
+      "title": "landing footprints leave room for one or more measured approaches",
+      "assertion": "assert.deepEqual(sideBounds(routes.landingFootprint({...at,approaches:[stair,side]})),[0,1,-2,0])",
+      "candidate": "tests/geometry_routes_strips.test.ink:test_landing_cuts",
+      "excerpt": "two==Ok(rect(0f64,-2f64,1f64,0f64))",
+      "overlap": "Clipping the 4 by 2 landing against both stair directions leaves the same quadrant. Ink checks the complete ring plus the uncut, single-cut and offset rings.",
+      "residual": "The opposing pair and invalid direction are checked separately in the Ink landing limits test."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:103:1",
       "title": "upright route motion preserves level surfaces and rejects stretching or shearing",
       "assertion": "assert.deepEqual(rigid.t,[3,-.4,1])",
@@ -37,6 +64,33 @@
       "excerpt": "near(total,route.length)",
       "overlap": "The sizes of the five rail intervals sum to the full length with pitch 0.78 and gap 0.08. Ink also checks the five JSON keys.",
       "residual": "The catenary uses a separate Ink test with the solved parameters of the original hanging span."
+    },
+    {
+      "id": "tests/procedural-stair-approach.test.js:6:1",
+      "title": "a fitted approach chooses the shortest sampled run with comfortable treads",
+      "assertion": "assert.equal(r.risers, 4)",
+      "candidate": "tests/geometry_routes_stairs.test.ink:test_shortest_run",
+      "excerpt": "r.risers==4f64",
+      "overlap": "The first admissible sample gives four risers. The test checks exact toe position, run, tread, climb and horizontal axis.",
+      "residual": "Ink stores the toe by value so there is no JavaScript object freeze state to inspect."
+    },
+    {
+      "id": "tests/procedural-stair-approach.test.js:17:1",
+      "title": "approaches respect discontinuous masks, local terrain and probe budgets",
+      "assertion": "assert.equal(fit({ ...spec, accept: p => p[2] < 3.8 || p[2] > 4 }), null)",
+      "candidate": "tests/geometry_routes_stairs.test.ink:test_mask_gap",
+      "excerpt": "gap==Ok(None)",
+      "overlap": "The gap in the carrier prevents a run from crossing to the next accepted station.",
+      "residual": "The high carrier, initial and repeated overlaps, vertical direction and probe limit have independent Ink tests."
+    },
+    {
+      "id": "tests/procedural-stair-approach.test.js:27:1",
+      "title": "the landing seats the whole stair width against a faceted platform edge",
+      "assertion": "assert(r.landing[2] < 2.71)",
+      "candidate": "tests/geometry_routes_stairs.test.ink:test_faceted_dock",
+      "excerpt": "r.landing.z<2.71f64",
+      "overlap": "The stair seats against both facets within the same 2.69 to 2.71 interval. Ink also checks the measured position, reversed winding and a width that cannot fit.",
+      "residual": "The Ink platform carries the outline and width together and returns an optional flight."
     },
     {
       "id": "tests/procedural-terrain-routes.test.js:12:1",
