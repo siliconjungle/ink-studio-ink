@@ -70,14 +70,8 @@ fn table(source:Indexed,total:u32,name:String)->Result<Histogram,String> {
     let state=repeat_until(count,empty(),fn(out)=>false,fn(i)=>fn(out)=>slot(source,name,i,out));
     return Ok(finish(state,name,total));
 }
-fn pixel(image:Image,opacity:List<u32>,stride:u32,name:String,i:u32,state:Accum)->Accum {
-    let offset=i*stride;
-    let maximum=image.maximum;
-    let a=if stride==4 {image.data.at_or(offset+3,0)} else {opacity.at_or(i,maximum)};
+fn pixel(state:Accum,name:String,r:u32,g:u32,b:u32,a:u32,maximum:u32)->Accum {
     if !k.include_sample(name,f64_from_u32(a),f64_from_u32(maximum)) {return add(state,0,1,a,maximum,0);}
-    let r=image.data.at_or(offset,0);
-    let g=image.data.at_or(offset+1,0);
-    let b=image.data.at_or(offset+2,0);
     let word=if maximum==255 {r*65536+g*256+b} else {
         c.index(k.quantize(f64_from_u32(r),f64_from_u32(g),f64_from_u32(b),f64_from_u32(maximum)))
     };
@@ -94,10 +88,15 @@ fn samples(image:Image,total:u32,name:String)->Result<Histogram,String> {
         return Err("Reference alpha needs one integer sample per RGB pixel");
     }
     let opacity=image.alpha.fold(fn(values)=>values,fn(n)=>[]);
-    let stride:u32=if rgba {4} else {3};
     if !foldl(image.data,true,fn(x)=>fn(ok)=>ok && x<=maximum) ||
         !foldl(opacity,true,fn(x)=>fn(ok)=>ok && x<=maximum) {return Err("Reference sample exceeds its maximum");}
-    let state=repeat_until(total,empty(),fn(out)=>false,fn(i)=>fn(out)=>pixel(image,opacity,stride,name,i,out));
+    // Capture the input planes once. Passing the whole image record to
+    // each pixel call costs quadratic fuel in the interpreter.
+    let data=image.data;
+    let stride:u32=if rgba {4} else {3};
+    let state=repeat_until(total,empty(),fn(out)=>false,fn(i)=>fn(out)=>pixel(out,name,
+        data.at_or(i*stride,0),data.at_or(i*stride+1,0),data.at_or(i*stride+2,0),
+        if rgba {data.at_or(i*stride+3,0)} else {opacity.at_or(i,maximum)},maximum));
     return Ok(finish(state,name,total));
 }
 pub fn histogram(image:Image,name:String)->Result<Histogram,String> {
@@ -116,10 +115,11 @@ fn row(i:u32,key:u64)->Swatch {
 fn grouped(source:Histogram,size:u32)->List<Swatch> {
     // Share the pixel editor's count-weighted median cut, including its
     // stable channel tie breaks and population / packed-color sort key.
+    let counts=source.counts;
     let keys=if length(source.colors)<=size {
-        source.colors.map_indexed(fn(i)=>fn(color)=>cut.sorted_key(color,source.counts.at_or(i,0)))
+        source.colors.map_indexed(fn(i)=>fn(color)=>cut.sorted_key(color,counts.at_or(i,0)))
     } else {
-        cut.reduce(buffer(source.colors.map_indexed(fn(i)=>fn(color)=>cut.pigment(color,source.counts.at_or(i,0)))),size)
+        cut.reduce(buffer(source.colors.map_indexed(fn(i)=>fn(color)=>cut.pigment(color,counts.at_or(i,0)))),size)
     };
     return keys.sort().map_indexed(fn(i)=>fn(key)=>row(i,key));
 }

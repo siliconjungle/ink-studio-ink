@@ -25,6 +25,11 @@ record Bin {range:List<f64>,pixels:u32,share:f64,}
 record Family {family:String,swatch:String,pixels:u32,share:f64,}
 record Tone {pixels:u32,share:f64,swatches:u32,families:List<Family>,}
 record Tones {shadows:Tone,midtones:Tone,highlights:Tone,accents:Tone,}
+// Comparison reports share one set of measurement settings and metrics.
+record Inspection {
+    width:u32,height:u32,bitDepth:Option<u32>,alpha:raster.Alpha,sourceSwatches:u32,
+    brightness:List<Bin>,saturation:List<Bin>,hue:List<Family>,tones:Tones,
+}
 record Report {
     settings:Settings,metrics:Metrics,width:u32,height:u32,bitDepth:Option<u32>,alpha:raster.Alpha,
     sourceSwatches:u32,brightness:List<Bin>,saturation:List<Bin>,hue:List<Family>,tones:Tones,
@@ -97,26 +102,35 @@ fn tone(rows:List<Group>,role:u32,total:u32)->Tone {
 fn tones(rows:List<Group>,total:u32)->Tones {
     return Tones{shadows:tone(rows,0,total),midtones:tone(rows,1,total),highlights:tone(rows,2,total),accents:tone(rows,3,total)};
 }
-pub fn distributions(image:raster.Image,settings:Settings)->Result<Report,String> {
+fn inspect(image:raster.Image,settings:Settings)->Result<Inspection,String> {
     if !valid(settings) {
         return Err("Use 2–32 bins, an alpha mode, and valid distribution thresholds with shadow below highlight");
     }
     let hist=raster.histogram(image,settings.alpha)?;
     let initial=Accum{brightness:buffer_fill(settings.bins,0),saturation:buffer_fill(settings.bins,0),
         hue:buffer_fill(13,0),tones:buffer_fill(52,empty())};
-    let counts=repeat_until(length(hist.colors),initial,fn(a)=>false,fn(i)=>fn(a)=>
-        count_color(a,hist.colors.at_or(i,0),hist.counts.at_or(i,0),settings));
+    let colors=hist.colors;
+    let amounts=hist.counts;
+    let counts=repeat_until(length(colors),initial,fn(a)=>false,fn(i)=>fn(a)=>
+        count_color(a,colors.at_or(i,0),amounts.at_or(i,0),settings));
     let total=hist.alpha.included;
-    return Ok(Report{settings:settings,metrics:metrics(),width:image.width,height:image.height,bitDepth:image.bitDepth,
+    return Ok(Inspection{width:image.width,height:image.height,bitDepth:image.bitDepth,
         alpha:hist.alpha,sourceSwatches:length(hist.colors),brightness:bins(counts.brightness.freeze(),total),
         saturation:bins(counts.saturation.freeze(),total),hue:hues(counts.hue.freeze(),total),tones:tones(counts.tones.freeze(),total)});
+}
+
+pub fn distributions(image:raster.Image,settings:Settings)->Result<Report,String> {
+    let row=inspect(image,settings)?;
+    return Ok(Report{settings:settings,metrics:metrics(),width:row.width,height:row.height,bitDepth:row.bitDepth,
+        alpha:row.alpha,sourceSwatches:row.sourceSwatches,brightness:row.brightness,saturation:row.saturation,
+        hue:row.hue,tones:row.tones});
 }
 
 record BinDelta {range:List<f64>,referenceShare:f64,studioShare:f64,change:f64,}
 record HueDelta {family:String,referenceShare:f64,studioShare:f64,change:f64,}
 record ToneDelta {shadows:f64,midtones:f64,highlights:f64,accents:f64,}
 record Differences {brightness:List<BinDelta>,saturation:List<BinDelta>,hue:List<HueDelta>,tones:ToneDelta,}
-record Comparison {settings:Settings,metrics:Metrics,reference:Report,studio:Report,differences:Differences,}
+record Comparison {settings:Settings,metrics:Metrics,reference:Inspection,studio:Inspection,differences:Differences,}
 fn compareBin(a:Bin,b:Bin)->BinDelta {
     return BinDelta{range:a.range,referenceShare:a.share,studioShare:b.share,change:b.share-a.share};
 }
@@ -131,8 +145,8 @@ fn compareTones(a:Tones,b:Tones)->ToneDelta {
         highlights:b.highlights.share-a.highlights.share,accents:b.accents.share-a.accents.share};
 }
 pub fn compareDistributions(reference:raster.Image,studio:raster.Image,settings:Settings)->Result<Comparison,String> {
-    let a=distributions(reference,settings)?;
-    let b=distributions(studio,settings)?;
+    let a=inspect(reference,settings)?;
+    let b=inspect(studio,settings)?;
     let delta=Differences{brightness:compareBins(a.brightness,b.brightness),saturation:compareBins(a.saturation,b.saturation),
         hue:a.hue.map_indexed(fn(i)=>fn(row)=>compareHue(row,b.hue.at_or(i,row))),tones:compareTones(a.tones,b.tones)};
     return Ok(Comparison{settings:settings,metrics:metrics(),reference:a,studio:b,differences:delta});

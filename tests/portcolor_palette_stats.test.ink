@@ -72,3 +72,34 @@ fn test_thresholds_and_bin_limits()->Bool {
         p.compareDistributions(fixture(),fixture(),p.Settings{..p.defaults(),alpha:"hidden"})==Err(invalid) &&
         p.compareDistributions(fixture(),r.raster(1,1,[0,0,256]),p.defaults())==Err("Reference sample exceeds its maximum");
 }
+// Use the same swatches as the small reference, repeated over a full
+// 80 by 80 frame with both packed and separate source alpha.
+fn test_dense_frame_matches_separate_and_interleaved_alpha()->Bool {
+    let cells=fixture().data;
+    var rgb:Buffer<u32>=Buffer.empty();
+    var alpha:Buffer<u32>=Buffer.empty();
+    var rgba:Buffer<u32>=Buffer.empty();
+    for i in 0..6400 {
+        let offset=rem_or(i,5,0)*4;
+        let red=cells.at_or(offset,0);
+        let green=cells.at_or(offset+1,0);
+        let blue=cells.at_or(offset+2,0);
+        let opacity=cells.at_or(offset+3,0);
+        rgb=rgb.push(red).push(green).push(blue);
+        alpha=alpha.push(opacity);
+        rgba=rgba.push(red).push(green).push(blue).push(opacity);
+    }
+    let source=r.Image{..r.raster(80,80,rgb.freeze()),alpha:Some(alpha.freeze())};
+    let packed=r.raster(80,80,rgba.freeze());
+    let config=p.Settings{..p.defaults(),bins:8};
+    let result=p.compareDistributions(source,packed,config);
+    let actual:Result<p.Inspection,String>=result.map(fn(v)=>v.reference);
+    let small=p.distributions(fixture(),config);
+    let colors=r.extract(source,32,"visible");
+    return result.map(fn(v)=>v.settings)==Ok(config) && result.map(fn(v)=>v.metrics)==small.map(fn(v)=>v.metrics) &&
+        actual==result.map(fn(v)=>v.studio) && actual.map(fn(v)=>v.alpha.included)==Ok(5120) &&
+        actual.map(fn(v)=>v.brightness.map(fn(bin)=>bin.pixels))==Ok([0,0,1280,0,1280,1280,0,1280]) &&
+        actual.map(fn(v)=>v.hue.map(fn(x)=>x.share))==small.map(fn(v)=>v.hue.map(fn(x)=>x.share)) &&
+        colors.map(fn(v)=>v.palette)==Ok(["#000080","#7b7d7a","#ff0000","#ffff00"]) &&
+        colors.map(fn(v)=>v.swatches.map(fn(x)=>x.pixels))==Ok([1280,1280,1280,1280]);
+}
