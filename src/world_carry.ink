@@ -123,6 +123,8 @@ fn decode(items:List<Item>,index:List<u32>)->Result<State,String> {
 fn attachment(row:Item)->Held {
     return row.held.fold(fn(h)=>h,fn(unit)=>Held{carrier:"",socket:"",grip:translation(r.zero())});
 }
+fn socketName(row:Item)->String {return attachment(row).socket;}
+fn missing()->Item {return loose("","",[],translation(r.zero()));}
 pub fn item(s:State,key:String)->Option<Item> {
     var found:Option<Item>=None;
     for row in s.items {if row.id==key {found=Some(row);}}
@@ -150,20 +152,28 @@ fn posed(row:Item,a:Actor,socket:Option<r.Transform>)->Result<Body,String> {
     let local=checked(socket.fold(fn(v)=>v,fn(unit)=>translation(r.zero())))?;
     return Ok(rigid(row,scene.combine(scene.combine(root,local),h.grip)));
 }
-fn resolveAll(rows:List<Item>,a:Actor,resolver:fn(String)->Option<r.Transform>)->Result<List<Body>,String> {
-    var bodies:Buffer<Body>=Buffer.empty();
-    var error:String="";
-    for row in rows {
-        if error=="" {
-            let result=posed(row,a,resolver(attachment(row).socket));
-            error=result.fold(fn(v)=>"",fn(e)=>e);
-            if error=="" {bodies=bodies.push(result.fold(fn(v)=>v,fn(e)=>rigid(row,translation(r.zero()))));}
-        }
-    }
-    return if error=="" {Ok(bodies.freeze())} else {Err(error)};
+// The compiler specializes functions with callbacks at each call site.
+// Keep posing and error handling outside the socket loop. repeat_until
+// checks the previous result before asking for another socket.
+record Resolved {bodies:Buffer<Body>,error:String,}
+fn emptyBatch()->Resolved {return Resolved{bodies:Buffer.empty(),error:""};}
+fn appendBody(batch:Resolved,row:Item,a:Actor,socket:Option<r.Transform>)->Resolved {
+    let result=posed(row,a,socket);
+    return result.fold(fn(body)=>Resolved{..batch,bodies:batch.bodies.push(body)},fn(e)=>Resolved{..batch,error:e});
+}
+fn bodies(out:Resolved)->Result<List<Body>,String> {
+    return if out.error=="" {Ok(out.bodies.freeze())} else {Err(out.error)};
+}
+record Roster {rows:List<Item>,actor:Actor,}
+fn roster(rows:List<Item>,a:Actor)->Roster {return Roster{rows:rows,actor:a};}
+fn itemAt(group:Roster,i:u32)->Item {return group.rows.at_or(i,missing());}
+fn socketAt(group:Roster,i:u32)->String {return socketName(itemAt(group,i));}
+fn resolveAll(group:Roster,socket:fn(Actor,String)->Option<r.Transform>)->Resolved {
+    return repeat_until(length(group.rows),emptyBatch(),fn(batch)=>batch.error!="",fn(i)=>fn(batch)=>
+        appendBody(batch,itemAt(group,i),group.actor,socket(group.actor,socketAt(group,i))));
 }
 pub fn posesWith(s:State,place:String,a:Actor,resolver:fn(String)->Option<r.Transform>)->Result<List<Body>,String> {
-    return resolveAll(group(s,place,a.id),a,resolver);
+    return bodies(resolveAll(roster(group(s,place,a.id),a),fn(actor,name)=>resolver(name)));
 }
 pub fn poses(s:State,place:String,a:Actor)->Result<List<Body>,String> {
     return posesWith(s,place,a,fn(name)=>resolve(a,name));
@@ -248,11 +258,6 @@ fn rest(row:Item)->Loose {
 fn carrier(s:State,a:Actor)->Bool {
     return scene.identifier(a.id) && item(s,a.id)==None && finite(a.position);
 }
-// Resolve against the particular frame at each end of a move. A socket
-// pose is local to that frame and must never be baked into the saved grip.
-fn endpoints(rows:List<Item>,a:Actor,socket:fn(Actor,String)->Option<r.Transform>)->Result<List<Body>,String> {
-    return resolveAll(rows,a,fn(name)=>socket(a,name));
-}
 record Plan {status:String,reason:String,id:String,solid:String,cargo:List<Body>,next:State,expected:f64,}
 fn plan(s:State,status:String,cargo:List<Body>)->Plan {
     return Plan{status:status,reason:"",id:"",solid:"",cargo:cargo,next:s,expected:s.revision};
@@ -266,51 +271,11 @@ fn replace(s:State,next:Item)->State {
 record Request {key:String,place:String,actor:Actor,world:List<Solid>,via:List<r.Transform>,}
 record Trial {result:Plan,path:List<Body>,obstacles:List<Body>,}
 fn stop(p:Plan)->Trial {return Trial{result:p,path:[],obstacles:[]};}
-fn transfer(s:State,q:Request,next:Item,from:Body,to:Body,status:String,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
-    let rows=group(s,q.place,q.actor.id).filter(fn(it)=>it.id!=q.key);
-    let sceneBodies=obstacles(s,q.place,q.world,[q.key,q.actor.id])?;
-    let carried=endpoints(rows,q.actor,socket)?;
-    if length(q.via)>12 {return Err("Carry paths support up to twelve waypoints");}
-    var error:String="";
-    for v in q.via {if error=="" {error=poseError(v);}}
-    if error!="" {return Err(error);}
-    let path=[from].concat(q.via.map(fn(v)=>Body{..to,pose:v})).concat([to]);
-    let result=Plan{..plan(s,status,[to]),id:q.key,next:replace(s,next)};
-    return Ok(Trial{result:result,path:path,obstacles:sceneBodies.concat(carried)});
-}
-// One collision order for grip transfers, movement and portals. Moves
-// only check overlap with earlier arrivals. Travel also sweeps those pairs.
-fn against(start:Body,end:Body,solids:List<Body>,overlap:Bool,probe:fn(Trace)->Contact)->String {
-    return repeat_until(length(solids),"",fn(q)=>q!="",fn(i)=>fn(q)=>
-        examine(start,end,solids.at_or(i,start),overlap,probe));
-}
-fn examine(start:Body,end:Body,other:Body,overlap:Bool,probe:fn(Trace)->Contact)->String {
-    let contact=probe(Trace{from:start,to:end,other:other,overlapOnly:overlap});
-    return choose(obstructed(contact,overlap),other.id,"");
-}
-fn sweepItem(start:Body,end:Body,solids:List<Body>,prior:List<Body>,moving:Bool,probe:fn(Trace)->Contact)->String {
-    let hit=against(start,end,solids,false,probe);
-    if hit!="" {return hit;}
-    return against(end,end,prior,moving,probe);
-}
-fn clearance(s:State,t:Trial,travel:Bool,probe:fn(Trace)->Contact)->Plan {
-    var result:Plan=t.result;
-    var i:u32=0;
-    for start in t.path {
-        if result.status!="blocked" && (travel || i+1<length(t.path)) {
-            let end=if travel {start} else {t.path.at_or(i+1,start)};
-            let prior=if travel {t.path.take(i)} else {[]};
-            let hit=sweepItem(start,end,t.obstacles,prior,false,probe);
-            if hit!="" {result=blocked(s,"clearance",start.id,hit);}
-        }
-        i=i+1;
-    }
-    return result;
-}
-fn missing()->Item {return loose("","",[],translation(r.zero()));}
-fn attach(s:State,q:Request,name:String,grip:r.Transform,reach:f64,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
+// The saved grip is local to the actor's socket. The loose pose is the
+// starting point on pickup and the destination on placement. A throw
+// starts at the current grip, so its pose is filled after socket lookup.
+record GripChange {carried:Item,loose:Loose,status:String,reason:String,reach:f64,}
+fn pickupChange(s:State,q:Request,name:String,grip:r.Transform,reach:f64)->Result<GripChange,String> {
     if !carrier(s,q.actor) {return Err("Carry needs a distinct carrier ID and pose");}
     if !scene.identifier(name) || !(reach>0f64 && reach<=32f64) {return Err("Pickup needs a socket and a bounded reach");}
     let row=item(s,q.key).fold(fn(v)=>v,fn(none)=>missing());
@@ -318,52 +283,140 @@ fn attach(s:State,q:Request,name:String,grip:r.Transform,reach:f64,
     let taken=foldl(prior,false,fn(it)=>fn(found)=>found||attachment(it).socket==name);
     let elsewhere=length(prior)>0 && prior.at_or(0,row).place!=q.place;
     let why=scene.pickup_status(row.id!="" && row.place==q.place && row.loose!=None,elsewhere,taken,length(prior));
-    if why!="" {return Ok(stop(blocked(s,why,q.key,"")));}
-    let local=checked(grip)?;
-    let next=held(row,q.actor.id,name,local);
-    let to=posed(next,q.actor,socket(q.actor,name))?;
-    let from=rigid(row,rest(row).pose);
-    if scene.distance(from.pose.offset,to.pose.offset)>reach {return Ok(stop(blocked(s,"out-of-reach",q.key,"")));}
-    return transfer(s,q,next,from,to,"held",socket);
+    if why=="" {
+        let issue=poseError(grip);
+        if issue!="" {return Err(issue);}
+    }
+    return Ok(GripChange{carried:held(row,q.actor.id,name,grip),loose:rest(row),status:"held",reason:why,reach:reach});
 }
-fn detach(s:State,q:Request,target:Option<r.Transform>,velocity:r.Point,angular:r.Point,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
+fn releaseChange(s:State,q:Request,target:Option<r.Transform>,velocity:r.Point,angular:r.Point)->Result<GripChange,String> {
+    if target==None && (!finite(velocity)||!finite(q.actor.velocity)) {
+        return Err("Throw needs a finite velocity and optional carrier velocity");
+    }
     if !carrier(s,q.actor) {return Err("Carry needs a distinct carrier ID and pose");}
     let row=item(s,q.key).fold(fn(v)=>v,fn(unit)=>missing());
-    let h=attachment(row);
-    if row.place!=q.place || h.carrier!=q.actor.id {return Ok(stop(blocked(s,"unavailable-item",q.key,"")));}
-    let from=posed(row,q.actor,socket(q.actor,h.socket))?;
-    let at=checked(target.fold(fn(p)=>p,fn(unit)=>from.pose))?;
-    let body=Loose{pose:at,velocity:velocity,angular:angular};
-    if !finite(velocity)||!finite(angular) {return Err("Loose items need finite linear and angular velocities");}
-    let next=Item{..row,held:None,loose:Some(body)};
-    return transfer(s,q,next,from,rigid(row,at),if target==None {"thrown"} else {"placed"},socket);
+    let why=if row.place==q.place && attachment(row).carrier==q.actor.id {""} else {"unavailable-item"};
+    let body=Loose{pose:target.fold(fn(at)=>at,fn(unit)=>translation(r.zero())),
+        velocity:if target==None {r.add(velocity,q.actor.velocity)} else {r.zero()},angular:angular};
+    return Ok(GripChange{carried:row,loose:body,status:if target==None {"thrown"} else {"placed"},reason:why,reach:0f64});
 }
+fn gripTrial(s:State,q:Request,change:GripChange,socket:Option<r.Transform>)->Result<Trial,String> {
+    let row=change.carried;
+    let at=posed(row,q.actor,socket)?;
+    let picking=change.status=="held";
+    let target=if change.status=="thrown" {at.pose} else {change.loose.pose};
+    if picking && scene.distance(target.offset,at.pose.offset)>change.reach {
+        return Ok(stop(blocked(s,"out-of-reach",q.key,"")));
+    }
+    if !picking {
+        let issue=poseError(target);
+        if issue!="" {return Err(issue);}
+    }
+    let solids=obstacles(s,q.place,q.world,[q.key,q.actor.id])?;
+    let free=rigid(row,target);
+    let path=if picking {[free,at]} else {[at,free]};
+    let next=if picking {row} else {Item{..row,held:None,loose:Some(Loose{..change.loose,pose:target})}};
+    let result=Plan{..plan(s,change.status,[if picking {at} else {free}]),id:q.key,next:replace(s,next)};
+    return Ok(Trial{result:result,path:path,obstacles:solids});
+}
+fn companions(s:State,q:Request,t:Result<Trial,String>)->List<Item> {
+    if !t.fold(fn(v)=>v.result.status!="blocked",fn(e)=>false) {return [];}
+    return group(s,q.place,q.actor.id).filter(fn(it)=>it.id!=q.key);
+}
+fn waypoints(q:Request,row:Item,trial:Result<Trial,String>,crew:Result<List<Body>,String>)->Result<Trial,String> {
+    let t=trial?;
+    if t.result.status=="blocked" {return Ok(t);}
+    let carried=crew?;
+    if length(q.via)>12 {return Err("Carry paths support up to twelve waypoints");}
+    var error:String="";
+    for v in q.via {if error=="" {error=poseError(v);}}
+    if error!="" {return Err(error);}
+    let path=t.path.take(1).concat(q.via.map(fn(v)=>rigid(row,v))).concat(t.path.drop(1));
+    return Ok(Trial{..t,path:path,obstacles:t.obstacles.concat(carried)});
+}
+// As in detach(), angular velocity and the combined throw velocity are
+// checked only when the item clears its path and becomes loose.
+fn finishGrip(p:Plan,change:GripChange)->Result<Plan,String> {
+    if p.status!="blocked" && change.status!="held" && (!finite(change.loose.velocity)||!finite(change.loose.angular)) {
+        return Err("Loose items need finite linear and angular velocities");
+    }
+    return Ok(p);
+}
+
+record GripRequest {state:State,request:Request,change:GripChange,}
+fn gripRequest(s:State,q:Request,change:GripChange)->GripRequest {return GripRequest{state:s,request:q,change:change};}
+fn transfer(a:GripRequest,socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
+    let trial:Result<Trial,String>=if a.change.reason!="" {Ok(stop(blocked(a.state,a.change.reason,a.request.key,"")))} else {
+        gripTrial(a.state,a.request,a.change,socket(a.request.actor,socketName(a.change.carried)))
+    };
+    let out=resolveAll(roster(companions(a.state,a.request,trial),a.request.actor),socket);
+    return waypoints(a.request,a.change.carried,trial,bodies(out));
+}
+
+// One collision order for grip transfers, movement and portals. Moves
+// only check overlap with earlier arrivals. Travel also sweeps those pairs.
+record Motion {start:Body,end:Body,solids:List<Body>,prior:List<Body>,overlapArrivals:Bool,}
+fn trace(m:Motion,i:u32)->Trace {
+    let n=length(m.solids);
+    if i<n {return Trace{from:m.start,to:m.end,other:m.solids.at_or(i,m.start),overlapOnly:false};}
+    return Trace{from:m.end,to:m.end,other:m.prior.at_or(i-n,m.end),overlapOnly:m.overlapArrivals};
+}
+fn hit(m:Motion,i:u32,contact:Contact)->String {
+    let prior=i>=length(m.solids);
+    return if obstructed(contact,m.overlapArrivals && prior) {trace(m,i).other.id} else {""};
+}
+fn traceCount(m:Motion)->u32 {return length(m.solids)+length(m.prior);}
+fn legs(t:Trial,travel:Bool)->List<Motion> {
+    if travel {
+        return t.path.map_indexed(fn(i)=>fn(end)=>Motion{start:end,end:end,solids:t.obstacles,prior:t.path.take(i),overlapArrivals:false});
+    }
+    return t.path.drop(1).map_indexed(fn(i)=>fn(end)=>
+        Motion{start:t.path.at_or(i,end),end:end,solids:t.obstacles,prior:[],overlapArrivals:false});
+}
+fn stopped(s:State,p:Plan,m:Motion,solid:String)->Plan {
+    return if solid=="" {p} else {blocked(s,"clearance",m.end.id,solid)};
+}
+// Keep repeat_until at the two probe sites. Forwarding the probe through
+// another helper expands the callback beyond the pinned compiler limit.
+fn clearance(s:State,t:Trial,travel:Bool,probe:fn(Trace)->Contact)->Plan {
+    return foldl(legs(t,travel),t.result,fn(m)=>fn(p)=>if p.status=="blocked" {p} else {
+        stopped(s,p,m,repeat_until(traceCount(m),"",fn(id)=>id!="",
+            fn(i)=>fn(id)=>hit(m,i,probe(trace(m,i)))))
+    });
+}
+
 pub fn pickup(s:State,q:Request,name:String,grip:r.Transform,reach:f64,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return pickupWith(s,q,name,grip,reach,fn(a,key)=>resolve(a,key),probe);
+    let change=pickupChange(s,q,name,grip,reach)?;
+    let trial=transfer(gripRequest(s,q,change),fn(a,key)=>resolve(a,key))?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 pub fn pickupWith(s:State,q:Request,name:String,grip:r.Transform,reach:f64,
     socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return attach(s,q,name,grip,reach,socket).map(fn(t)=>clearance(s,t,false,probe));
+    let change=pickupChange(s,q,name,grip,reach)?;
+    let trial=transfer(gripRequest(s,q,change),socket)?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 pub fn place(s:State,q:Request,at:r.Transform,angular:r.Point,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return placeWith(s,q,at,angular,fn(a,key)=>resolve(a,key),probe);
+    let change=releaseChange(s,q,Some(at),r.zero(),angular)?;
+    let trial=transfer(gripRequest(s,q,change),fn(a,key)=>resolve(a,key))?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 pub fn placeWith(s:State,q:Request,at:r.Transform,angular:r.Point,
     socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return detach(s,q,Some(at),r.zero(),angular,socket).map(fn(t)=>clearance(s,t,false,probe));
-}
-fn thrown(s:State,q:Request,velocity:r.Point,angular:r.Point,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
-    if !finite(velocity)||!finite(q.actor.velocity) {return Err("Throw needs a finite velocity and optional carrier velocity");}
-    return detach(s,q,None,r.add(velocity,q.actor.velocity),angular,socket);
+    let change=releaseChange(s,q,Some(at),r.zero(),angular)?;
+    let trial=transfer(gripRequest(s,q,change),socket)?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 pub fn toss(s:State,q:Request,velocity:r.Point,angular:r.Point,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return tossWith(s,q,velocity,angular,fn(a,key)=>resolve(a,key),probe);
+    let change=releaseChange(s,q,None,velocity,angular)?;
+    let trial=transfer(gripRequest(s,q,change),fn(a,key)=>resolve(a,key))?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 pub fn tossWith(s:State,q:Request,velocity:r.Point,angular:r.Point,
     socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return thrown(s,q,velocity,angular,socket).map(fn(t)=>clearance(s,t,false,probe));
+    let change=releaseChange(s,q,None,velocity,angular)?;
+    let trial=transfer(gripRequest(s,q,change),socket)?;
+    return finishGrip(clearance(s,trial,false,probe),change);
 }
 record Edit {pose:Option<r.Transform>,velocity:Option<r.Point>,angular:Option<r.Point>,data:Option<json.Json>,}
 pub fn updateLoose(s:State,key:String,e:Edit)->Result<State,String> {
@@ -378,32 +431,47 @@ pub fn updateLoose(s:State,key:String,e:Edit)->Result<State,String> {
 }
 
 fn exclude(rows:List<Item>,id:String)->List<String> {return [id].concat(rows.map(fn(v)=>v.id));}
-pub fn move(s:State,place:String,from:Actor,to:Actor,world:List<Solid>,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return moveWith(s,place,from,to,world,fn(a,key)=>resolve(a,key),probe);
-}
-// Like carry.move, resolve every destination first. At the source stop on
-// the first blocked item before asking the rig for any later sockets.
-pub fn moveWith(s:State,place:String,from:Actor,to:Actor,world:List<Solid>,
-    socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
+
+record MoveInput {state:State,from:Actor,to:Actor,rows:List<Item>,solids:List<Body>,}
+fn prepareMove(s:State,place:String,from:Actor,to:Actor,world:List<Solid>)->Result<MoveInput,String> {
     if !carrier(s,from)||!carrier(s,to) {return Err("Carry needs a distinct carrier ID and pose");}
     if from.id!=to.id {return Err("A carry move needs the same carrier at both ends");}
     let rows=group(s,place,from.id);
-    if length(rows)==0 {return Ok(plan(s,"ready",[]));}
-    let solids=obstacles(s,place,world,exclude(rows,from.id))?;
-    let arrival=endpoints(rows,to,socket)?;
-    var result:Plan=plan(s,"ready",arrival);
-    var error:String="";
-    var i:u32=0;
-    for row in rows {
-        if result.status=="ready" && error=="" {
-            let start=posed(row,from,socket(from,attachment(row).socket));
-            error=start.fold(fn(b)=>"",fn(e)=>e);
-            let hit=start.fold(fn(b)=>sweepItem(b,arrival.at_or(i,b),solids,arrival.take(i),true,probe),fn(e)=>"");
-            if hit!="" {result=blocked(s,"clearance",row.id,hit);}
-            i=i+1;
-        }
-    }
-    return if error=="" {Ok(result)} else {Err(error)};
+    let worldBodies:Result<List<Body>,String>=if length(rows)==0 {Ok([])} else {obstacles(s,place,world,exclude(rows,from.id))};
+    let solids=worldBodies?;
+    return Ok(MoveInput{state:s,from:from,to:to,rows:rows,solids:solids});
+}
+record Arrival {item:Item,end:Body,prior:List<Body>,}
+fn arrivals(rows:List<Item>,cargo:List<Body>)->List<Arrival> {
+    return cargo.map_indexed(fn(i)=>fn(end)=>Arrival{item:rows.at_or(i,missing()),end:end,prior:cargo.take(i)});
+}
+fn startMotion(q:MoveInput,leg:Arrival,socket:Option<r.Transform>)->Result<Motion,String> {
+    let start=posed(leg.item,q.from,socket)?;
+    return Ok(Motion{start:start,end:leg.end,solids:q.solids,prior:leg.prior,overlapArrivals:true});
+}
+fn ready(result:Result<Plan,String>)->Bool {return result.fold(fn(p)=>p.status=="ready",fn(e)=>false);}
+fn afterMove(s:State,p:Result<Plan,String>,m:Motion,solid:String)->Result<Plan,String> {
+    return p.map(fn(current)=>stopped(s,current,m,solid));
+}
+// Resolve every destination first. At the source, stop on the first
+// blocked item before asking the rig for any later sockets.
+fn scanMove(q:MoveInput,socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
+    let cargo=bodies(resolveAll(roster(q.rows,q.to),socket))?;
+    let initial:Result<Plan,String>=Ok(plan(q.state,"ready",cargo));
+    return foldl(arrivals(q.rows,cargo),initial,fn(leg)=>fn(p)=>if !ready(p) {p} else {
+        startMotion(q,leg,socket(q.from,socketName(leg.item))).fold(fn(m)=>
+            afterMove(q.state,p,m,repeat_until(traceCount(m),"",fn(id)=>id!="",
+                fn(i)=>fn(id)=>hit(m,i,probe(trace(m,i))))),fn(e)=>Err(e))
+    });
+}
+pub fn move(s:State,place:String,from:Actor,to:Actor,world:List<Solid>,probe:fn(Trace)->Contact)->Result<Plan,String> {
+    let q=prepareMove(s,place,from,to,world)?;
+    return scanMove(q,fn(a,key)=>resolve(a,key),probe);
+}
+pub fn moveWith(s:State,place:String,from:Actor,to:Actor,world:List<Solid>,
+    socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
+    let q=prepareMove(s,place,from,to,world)?;
+    return scanMove(q,socket,probe);
 }
 pub fn mapActor(s:State,source:String,a:Actor,direction:r.Matrix)->Result<Option<Actor>,String> {
     if length(group(s,source,a.id))==0 {return Ok(None);}
@@ -424,20 +492,21 @@ fn fits(body:Body,o:Opening,travel:r.Point)->Bool {
     return ok;
 }
 record Travel {source:String,destination:String,actor:Actor,arrival:Actor,previous:r.Point,opening:Option<Opening>,world:Option<List<Solid>>,}
-fn aperture(rows:List<Item>,q:Travel,o:Opening,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<String,String> {
-    let delta=r.sub(q.actor.position,q.previous);
-    var hit:String="";
-    var error:String="";
-    for row in rows {
-        if hit=="" && error=="" {
-            let result=posed(row,q.actor,socket(q.actor,attachment(row).socket));
-            error=result.fold(fn(b)=>"",fn(e)=>e);
-            hit=result.fold(fn(b)=>if fits(b,o,delta) {""} else {b.id},fn(e)=>"");
-        }
-    }
-    return if error=="" {Ok(hit)} else {Err(error)};
+
+record Journey {state:State,request:Travel,rows:List<Item>,}
+fn journey(s:State,q:Travel)->Journey {
+    return Journey{state:s,request:q,rows:group(s,q.source,q.actor.id)};
 }
+fn entering(j:Journey)->List<Item> {
+    return if j.request.opening==None || j.request.actor.id!=j.request.arrival.id {[]} else {j.rows};
+}
+fn checkOpening(q:Travel,row:Item,socket:Option<r.Transform>)->Result<String,String> {
+    let body=posed(row,q.actor,socket)?;
+    let delta=r.sub(q.actor.position,q.previous);
+    let passes=q.opening.fold(fn(o)=>fits(body,o,delta),fn(none)=>true);
+    return Ok(if passes {""} else {body.id});
+}
+fn refused(hit:Result<String,String>)->Bool {return hit.fold(fn(id)=>id!="",fn(error)=>true);}
 fn relocate(s:State,q:Travel)->State {
     if q.source==q.destination {return s;}
     let items=s.items.map(fn(it)=>if it.place==q.source && attachment(it).carrier==q.actor.id {
@@ -445,27 +514,43 @@ fn relocate(s:State,q:Travel)->State {
     } else {it});
     return State{items:items,revision:s.revision+1f64};
 }
-fn crossing(s:State,q:Travel,
-    socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
-    let rows=group(s,q.source,q.actor.id);
-    if length(rows)==0 {return Ok(stop(plan(s,"ready",[])));}
+fn destination(j:Journey,door:Result<String,String>)->Result<Trial,String> {
+    let q=j.request;
+    let s=j.state;
+    if length(j.rows)==0 {return Ok(stop(plan(s,"ready",[])));}
     if q.actor.id!=q.arrival.id {return Ok(stop(blocked(s,"carrier-identity","","")));}
-    let door:Result<String,String>=q.opening.fold(fn(o)=>aperture(rows,q,o,socket),fn(none)=>Ok(""));
     let hit=door?;
     if hit!="" {return Ok(stop(blocked(s,"aperture",hit,"")));}
     if q.world==None {return Ok(stop(blocked(s,"destination-clearance","","")));}
     let world=q.world.fold(fn(v)=>v,fn(none)=>[]);
-    let solids=obstacles(s,q.destination,world,exclude(rows,q.actor.id))?;
-    let bodies=endpoints(rows,q.arrival,socket)?;
-    let result=Plan{..plan(s,"ready",bodies),next:relocate(s,q)};
-    return Ok(Trial{path:bodies,result:result,obstacles:solids});
+    let solids=obstacles(s,q.destination,world,exclude(j.rows,q.actor.id))?;
+    let result=Plan{..plan(s,"ready",[]),next:relocate(s,q)};
+    return Ok(Trial{path:[],result:result,obstacles:solids});
+}
+fn arriving(rows:List<Item>,t:Trial)->List<Item> {
+    return if t.result.status=="ready" {rows} else {[]};
+}
+fn arrive(t:Trial,bodies:Result<List<Body>,String>)->Result<Trial,String> {
+    let cargo=bodies?;
+    return Ok(Trial{..t,path:cargo,result:Plan{..t.result,cargo:cargo}});
+}
+fn crossing(j:Journey,socket:fn(Actor,String)->Option<r.Transform>)->Result<Trial,String> {
+    let empty:Result<String,String>=Ok("");
+    let door=foldl(entering(j),empty,fn(row)=>fn(hit)=>if refused(hit) {hit} else {
+        checkOpening(j.request,row,socket(j.request.actor,socketName(row)))
+    });
+    let trial=destination(j,door)?;
+    let out=resolveAll(roster(arriving(j.rows,trial),j.request.arrival),socket);
+    return arrive(trial,bodies(out));
 }
 pub fn planTravel(s:State,q:Travel,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return planTravelWith(s,q,fn(a,key)=>resolve(a,key),probe);
+    let trial=crossing(journey(s,q),fn(a,key)=>resolve(a,key))?;
+    return Ok(clearance(s,trial,true,probe));
 }
 pub fn planTravelWith(s:State,q:Travel,
     socket:fn(Actor,String)->Option<r.Transform>,probe:fn(Trace)->Contact)->Result<Plan,String> {
-    return crossing(s,q,socket).map(fn(t)=>clearance(s,t,true,probe));
+    let trial=crossing(journey(s,q),socket)?;
+    return Ok(clearance(s,trial,true,probe));
 }
 pub fn commit(s:State,p:Plan)->Result<State,String> {
     if p.status=="blocked" {return Ok(s);}

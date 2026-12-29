@@ -1,4 +1,5 @@
 module Studio.WorldCarryTest;
+import "std:json" as json;
 import "../src/world_carry.ink" as c;
 import "../src/rig.ink" as r;
 import "../src/geometry_math.ink" as m;
@@ -80,9 +81,14 @@ fn request(a:c.Actor)->c.Request {
 fn toss()->Result<c.Plan,String> {
     return c.toss(state(),request(tilted()),r.point(1f64,2f64,-3f64),r.zero(),fn(q)=>doorProbe(q));
 }
+// Named adapters keep each specialized callback separate from the route's
+// Result chain on the pinned compiler.
+fn recover(s:c.State)->Result<c.Plan,String> {
+    return c.pickup(s,request(tilted()),"right-hand",grip(),2f64,fn(q)=>doorProbe(q));
+}
 fn roundTrip(plan:c.Plan)->Bool {
     let row=c.item(plan.next,"war-hammer").fold(fn(v)=>v,fn(unit)=>hammer());
-    let grab=c.pickup(plan.next,request(tilted()),"right-hand",grip(),2f64,fn(q)=>doorProbe(q));
+    let grab=recover(plan.next);
     return plan.status=="thrown" && plan.next.revision==1f64 && row.held==None &&
         near(c.rest(row).velocity,r.point(1.75f64,1.6f64,-2.8f64)) &&
         grab.fold(fn(p)=>p.status=="held" && p.next.revision==2f64 &&
@@ -218,6 +224,9 @@ fn handle()->r.Transform {return c.translation(r.point(0.125f64,0f64,0f64));}
 fn grab(reach:f64)->Result<c.Plan,String> {
     let item=c.loose("war-hammer","slate-crossing",hammer().collider,c.translation(r.zero()));
     let empty=c.create([item])?;
+    return takeAnimated(empty,reach);
+}
+fn takeAnimated(empty:c.State,reach:f64)->Result<c.Plan,String> {
     return c.pickupWith(empty,request(owner()),"right-hand",handle(),reach,
         fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
 }
@@ -229,16 +238,32 @@ fn doorFrame(width:f64)->c.Travel {
 fn cross(s:c.State,width:f64)->Result<c.Plan,String> {
     return c.planTravelWith(s,doorFrame(width),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
 }
+fn moveAnimated(s:c.State)->Result<c.Plan,String> {
+    return c.moveWith(s,"slate-crossing",owner(),arrived(),[],fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
+}
+fn throwAnimated(s:c.State,q:c.Request)->Result<c.Plan,String> {
+    return c.tossWith(s,q,r.point(1f64,2f64,-3f64),r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
+}
+fn placeAnimated(s:c.State,q:c.Request,at:r.Transform)->Result<c.Plan,String> {
+    return c.placeWith(s,q,at,r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t));
+}
+fn blockedMove(s:c.State,wall:c.Solid)->Result<c.Plan,String> {
+    return c.moveWith(s,"slate-crossing",owner(),arrived(),[wall],fn(a,name)=>animated(a,name),fn(t)=>startingWall(t));
+}
 fn animatedRoute()->Result<Bool,String> {
     let short=grab(1f64)?;
     let held=grab(2f64)?;
     let s=held.next;
-    let moved=c.moveWith(s,"slate-crossing",owner(),arrived(),[],fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let moved=moveAnimated(s)?;
     let narrow=cross(s,0.85f64)?;
     let wide=cross(s,0.9f64)?;
+    return finishRoute(short,held,moved,narrow,wide);
+}
+fn finishRoute(short:c.Plan,held:c.Plan,moved:c.Plan,narrow:c.Plan,wide:c.Plan)->Result<Bool,String> {
+    let s=held.next;
     let next=c.commit(s,wide)?;
     let q=c.Request{..request(arrived()),place:"abbey"};
-    let thrown=c.tossWith(next,q,r.point(1f64,2f64,-3f64),r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let thrown=throwAnimated(next,q)?;
     let loose=c.rest(thrown.next.items.at_or(0,hammer()));
     return Ok(short.reason=="out-of-reach" && held.status=="held" &&
         first(held.cargo).pose.offset==r.point(0.625f64,1f64,-0.5f64) &&
@@ -273,8 +298,8 @@ fn dropAnimated()->Result<Bool,String> {
     let scene=c.fromQuery(fn(key)=>c.BodyField{status:"ok",entries:Some(rows)},"rig/bodies")?;
     let q=c.Request{..request(owner()),world:scene};
     let at=c.translation(r.zero());
-    let blocked=c.placeWith(held.next,q,at,r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
-    let placed=c.placeWith(held.next,request(owner()),at,r.zero(),fn(a,name)=>animated(a,name),fn(t)=>doorProbe(t))?;
+    let blocked=placeAnimated(held.next,q,at)?;
+    let placed=placeAnimated(held.next,request(owner()),at)?;
     return Ok(blocked.reason=="clearance" && blocked.solid=="door" && blocked.next==held.next &&
         placed.status=="placed" && first(placed.cargo).pose==at);
 }
@@ -289,9 +314,141 @@ fn earlyBlock()->Result<Bool,String> {
     let s=c.create([main,spare])?;
     let stone=door();
     let wall=c.Solid{..stone,body:c.Body{..stone.body,pose:c.translation(r.point(0.625f64,1f64,-0.5f64))}};
-    let stopped=c.moveWith(s,"slate-crossing",owner(),arrived(),[wall],fn(a,name)=>animated(a,name),fn(t)=>startingWall(t))?;
+    let stopped=blockedMove(s,wall)?;
     let tight=cross(s,0.85f64)?;
     return Ok(stopped.reason=="clearance" && stopped.id=="war-hammer" && stopped.solid=="door" &&
         tight.reason=="aperture" && tight.id=="war-hammer" && cross(s,0.9f64)==Err("Missing carry socket back on hex"));
 }
 fn test_first_block_precedes_a_missing_later_socket()->Bool {return earlyBlock()==Ok(true);}
+
+// Destination sockets are resolved before the first source probe. Invalid
+// world records fail even earlier. Missing sockets after a hit are covered above.
+fn wallContact(t:c.Trace)->c.Contact {
+    return c.Contact{fromGap:-0.45f64,toGap:1f64,sweep:None};
+}
+fn obstructedMove(s:c.State,from:c.Actor,to:c.Actor,solids:List<c.Solid>)->Result<c.Plan,String> {
+    return c.move(s,"slate-crossing",from,to,solids,fn(t)=>wallContact(t));
+}
+fn malformedSolid()->c.Solid {
+    let wall=door();
+    return c.Solid{..wall,body:c.Body{..wall.body,id:""}};
+}
+fn test_destination_sockets_precede_the_first_possible_source_block()->Bool {
+    let s=pair();
+    let from=c.Actor{..hex(),sockets:[socket(),c.Socket{..socket(),name:"back"}]};
+    let bad=obstructedMove(s,from,hex(),[malformedSolid()]);
+    let missing=obstructedMove(s,from,hex(),[door()]);
+    let hit=obstructedMove(s,from,from,[door(),fieldEntry("a","backstop").solid]);
+    return bad==Err("Invalid carry world solid") && missing==Err("Missing carry socket back on hex") &&
+        hit.fold(fn(p)=>p.status=="blocked" && p.solid=="door" && p.id=="war-hammer" && p.next==s,fn(e)=>false);
+}
+
+fn test_transfer_resolves_companions_after_world_but_before_waypoints()->Bool {
+    let s=pair();
+    let at=c.translation(r.zero());
+    let bad=r.Transform{..at,axes:r.diagonal(1f64,-1f64,1f64)};
+    let long=c.Request{..request(owner()),via:buffer_fill(13,at).freeze()};
+    let invalid=c.Request{..long,world:[malformedSolid()]};
+    return placeAnimated(s,invalid,bad)==Err("A carry rotation needs an orthonormal, right-handed basis") &&
+        placeAnimated(s,invalid,at)==Err("Invalid carry world solid") &&
+        placeAnimated(s,long,at)==Err("Missing carry socket back on hex") &&
+        placeAnimated(state(),long,at)==Err("Carry paths support up to twelve waypoints");
+}
+
+fn invalidSpeed()->r.Point {return r.point(f64_from_bits(9218868437227405312),0f64,0f64);}
+fn releaseWithBadSpin(q:c.Request)->Result<c.Plan,String> {
+    return c.place(state(),q,c.translation(r.zero()),invalidSpeed(),fn(t)=>doorProbe(t));
+}
+fn test_blocked_placement_precedes_angular_validation_but_throw_validates_speed_first()->Bool {
+    let q=request(hex());
+    let blocked=releaseWithBadSpin(c.Request{..q,world:[door()]});
+    let missing=c.Request{..q,key:"absent",actor:c.Actor{..hex(),velocity:invalidSpeed()}};
+    return blocked.fold(fn(p)=>p.reason=="clearance" && p.solid=="door" && p.next==state(),fn(e)=>false) &&
+        releaseWithBadSpin(q)==Err("Loose items need finite linear and angular velocities") &&
+        throwAnimated(state(),missing)==Err("Throw needs a finite velocity and optional carrier velocity");
+}
+
+// ee23e527 tests/world-carry.test.js:49. Both endpoint contacts were
+// empty. The injected sweep time comes from world.colliders.sweepRotation
+// for this crate and rail. Only this exact motion should hit the rail.
+fn yardBox(half:r.Point)->List<c.Part> {
+    return c.box(half,r.zero(),0f64).fold(fn(part)=>[part],fn(e)=>[]);
+}
+fn crateStart()->r.Point {return r.point(0.48f64,1f64,0.7f64);}
+fn crateEnd()->r.Point {return r.point(2.55f64,1.28f64,0.7f64);}
+fn crate()->c.Item {
+    let row=c.loose("crate","yard",yardBox(r.point(0.2f64,0.2f64,0.2f64)),c.translation(crateStart()));
+    return c.Item{..row,data:json.object([json.Member{key:"condition",value:json.text("original")}])};
+}
+fn maker(moved:Bool)->c.Actor {
+    let hand=if moved {r.point(0.55f64,0.28f64,-0.3f64)} else {r.point(0.48f64,0f64,-0.3f64)};
+    return c.actor("maker",r.point(if moved {2f64} else {0f64},1f64,1f64),
+        [c.Socket{name:"hand",pose:c.translation(hand)},c.Socket{name:"back",pose:c.translation(r.point(-0.48f64,0f64,0f64))}]);
+}
+fn yardRequest(a:c.Actor)->c.Request {return c.Request{..request(a),key:"crate",place:"yard"};}
+fn rail()->c.Solid {
+    return c.Solid{entity:"",body:c.Body{id:"rail",pose:c.translation(r.point(1.35f64,1f64,0.7f64)),
+        collider:yardBox(r.point(0.025f64,0.8f64,0.8f64))}};
+}
+fn railContact(t:c.Trace)->c.Contact {
+    let crosses=t.from.id=="crate" && t.to.id=="crate" && t.other==rail().body && !t.overlapOnly &&
+        near(t.from.pose.offset,crateStart()) && near(t.to.pose.offset,crateEnd());
+    let hit=c.Sweep{time:0.3115942028985509f64,limited:false};
+    return c.Contact{fromGap:1f64,toGap:1f64,sweep:if crosses {Some(hit)} else {None}};
+}
+fn liftCrate(s:c.State)->Result<c.Plan,String> {
+    return c.pickup(s,yardRequest(maker(false)),"hand",c.translation(r.zero()),2f64,fn(t)=>railContact(t));
+}
+fn moveCrate(s:c.State,world:List<c.Solid>)->Result<c.Plan,String> {
+    return c.move(s,"yard",maker(false),maker(true),world,fn(t)=>railContact(t));
+}
+fn throwCrate(s:c.State)->Result<c.Plan,String> {
+    return c.toss(s,yardRequest(c.Actor{..maker(true),velocity:r.point(2f64,0f64,0f64)}),
+        r.point(1f64,3f64,-2f64),r.point(0f64,2f64,0f64),fn(t)=>railContact(t));
+}
+fn yardRoute()->Result<Bool,String> {
+    let loaded=c.create([crate()])?;
+    let grab=liftCrate(loaded)?;
+    let s=grab.next;
+    let blocked=moveCrate(s,[rail()])?;
+    let moved=moveCrate(s,[])?;
+    let thrown=throwCrate(s)?;
+    return Ok(validCarry(grab,blocked,moved,thrown));
+}
+fn validCarry(grab:c.Plan,blocked:c.Plan,moved:c.Plan,thrown:c.Plan)->Bool {
+    let row=thrown.next.items.at_or(0,hammer());
+    let free=c.rest(row);
+    return grab.status=="held" && blocked.status=="blocked" && blocked.reason=="clearance" &&
+        blocked.id=="crate" && blocked.solid=="rail" && blocked.next==grab.next &&
+        moved.status=="ready" && first(moved.cargo).pose.offset==crateEnd() &&
+        thrown.status=="thrown" && free.pose==first(moved.cargo).pose &&
+        free.velocity==r.point(3f64,3f64,-2f64) && free.angular==r.point(0f64,2f64,0f64) &&
+        row.data==crate().data && row.held==None;
+}
+fn test_animated_crate_clears_endpoints_but_sweeps_the_rail()->Bool {return yardRoute()==Ok(true);}
+
+// ee23e527 world.colliders.contact for the two co-located hammer bodies
+// and the door at the grip. Travel checks each stationary arrival in full.
+fn arrivalProbe(t:c.Trace)->c.Contact {
+    let overlap=t.other.id=="war-hammer" && t.to.id=="spare" && t.other.pose==t.to.pose;
+    let wall=t.other.id=="door" && near(t.other.pose.offset,t.to.pose.offset);
+    let hit=if overlap {-0.29999999999999993f64} else {if wall {-0.44999999999999996f64} else {1f64}};
+    let gap=if t.overlapOnly || t.from!=t.to {1f64} else {hit};
+    return c.Contact{fromGap:gap,toGap:gap,sweep:None};
+}
+fn arrivalPlan(q:c.Travel)->Result<c.Plan,String> {
+    return c.planTravel(pair(),q,fn(t)=>arrivalProbe(t));
+}
+fn test_portal_checks_world_before_earlier_arrivals_and_keeps_group_atomic()->Bool {
+    let a=c.Actor{..hex(),sockets:[socket(),c.Socket{..socket(),name:"back"}]};
+    let q=c.Travel{..crossing(),actor:a,arrival:a,opening:None};
+    let p=arrivalPlan(q);
+    let wall=door();
+    let at=c.translation(r.point(1.1357832213842927f64,0.8880749984060246f64,-0.40436f64));
+    let obstacle=c.Solid{..wall,body:c.Body{..wall.body,pose:at}};
+    let b=arrivalPlan(c.Travel{..q,world:Some([obstacle])});
+    return p.fold(fn(v)=>v.status=="blocked" && v.reason=="clearance" && v.id=="spare" &&
+        v.solid=="war-hammer" && v.next==pair(),fn(e)=>false) &&
+        b.fold(fn(v)=>v.status=="blocked" && v.reason=="clearance" && v.id=="war-hammer" &&
+        v.solid=="door" && v.next==pair(),fn(e)=>false);
+}
