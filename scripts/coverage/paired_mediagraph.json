@@ -343,6 +343,15 @@
       "excerpt": "delta==590f64",
       "overlap": "Both use a 1400-sample synthetic decay at 8000 Hz, pin the attack at sample 320, start the warp at source sample 220 and stretch by 1.5 with a 64-sample join. The range must extend by exactly 590 samples.",
       "residual": "Ink also checks an unchanged attack through the join boundary, an audible extended decay, and the original zero-crossing count tolerance. A separate case verifies clearing the warp and rejecting an early tail."
+    },
+    {
+      "id": "tests/audio-post-production.test.js:46:1",
+      "title": "post review exposes lost anchors, moved clips, and retained sample nudges at a fractional frame rate",
+      "assertion": "assert.deepEqual(attention,[{clip:'temp',reason:'source-frame-trimmed',action:'respots-or-remove'}])",
+      "candidate": "tests/media_graph_post.test.ink:test_picture_review_preserves_sample_nudges_and_flags_lost_source_frames",
+      "excerpt": "attention==[action]",
+      "overlap": "Both shorten the approach shot from twelve frames to nine at an in-point of eleven in the same fractional-rate session. Only temp loses its shot source frame and must be respotted or removed.",
+      "residual": "The Ink test also checks the trimmed and moved shot reports, hinge source frame 40 and its retained 21-sample nudge. Separate tests rebuild the revised print from stems and check offset sample 667 belongs to frame two."
     }
   ]
 }
