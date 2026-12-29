@@ -144,12 +144,15 @@ fn coefficients(state:Batch,input:j.Json,waves:List<f64>,strength:f64,scattering
     let samples=values(doc.get(input,"reflectance"),waves,"reflectance")?;
     return Ok(Solution{absorption:fromReflectance(samples,scattering),source:"spectral-reflectance",requested:[],batch:state});
 }
+fn extinction(k:f64,s:f64)->Bool {
+    return is_finite(k) && is_finite(s) && k>=0f64 && s>=0f64 && k+s>0f64;
+}
 fn valid(a:List<f64>,s:List<f64>)->Bool {
     var ok:Bool=length(a)==36 && length(s)==36;
     var i:u32=0;
     for k in a {
         let v0=s.at_or(i,0f64);
-        ok=ok && is_finite(k) && is_finite(v0) && k>=0f64 && v0>=0f64 && k+v0>0f64;
+        ok=ok && extinction(k,v0);
         i=i+1;
     }
     return ok;
@@ -245,21 +248,28 @@ pub fn coordinates(weights:List<f64>)->Result<List<f64>,String> {
     return Ok(grid.coordinates(weights));
 }
 pub fn component(paint:Paint,weight:f64)->Component {return Component{paint:paint,weight:weight};}
+// Visit each solved paint once. Reading the full paint record inside
+// the wavelength loop would repeatedly copy all three spectra. Each band
+// still accumulates weights in the recipe's original order.
+fn accumulate(totals:Buffer<f64>,samples:List<f64>,weight:f64)->Buffer<f64> {
+    var out:Buffer<f64>=totals;
+    var i:u32=0;
+    for value in samples.take(36) {
+        let next=out.at_or(i,0f64)+value*weight;
+        out=out.set(i,next);
+        i=i+1;
+    }
+    return out;
+}
 fn combine(paints:List<Paint>,weights:List<f64>,name:String)->Snapshot {
-    var absorption:Buffer<f64>=Buffer.empty();
-    var scattering:Buffer<f64>=Buffer.empty();
-    for band in 0..36 {
-        var a:f64=0f64;
-        var s:f64=0f64;
-        var i:u32=0;
-        for p in paints {
-            let w=weights.at_or(i,0f64);
-            a=a+p.absorption.at_or(band,0f64)*w;
-            s=s+p.scattering.at_or(band,0f64)*w;
-            i=i+1;
-        }
-        absorption=absorption.push(a);
-        scattering=scattering.push(s);
+    var absorption:Buffer<f64>=buffer_fill(36,0f64);
+    var scattering:Buffer<f64>=buffer_fill(36,0f64);
+    var i:u32=0;
+    for p in paints {
+        let w=weights.at_or(i,0f64);
+        absorption=accumulate(absorption,p.absorption,w);
+        scattering=accumulate(scattering,p.scattering,w);
+        i=i+1;
     }
     return Snapshot{name:name,absorption:absorption.freeze(),scattering:scattering.freeze()};
 }

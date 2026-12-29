@@ -156,3 +156,33 @@ fn test_strength_grid_and_name_limits()->Bool {
         paint.swatch(paint.Source.Document(short))==Err("Paint: invalid reflectance spectrum") &&
         paint.swatch(paint.Source.Document(malformed))==Err("Paint: wavelengths must increase and cover 380–730 nm");
 }
+
+fn test_sixty_four_constituents_keep_their_order_and_reject_zero_extinction()->Bool {
+    let white=paint.component(f.preset("white"),1f64);
+    let black=paint.component(f.preset("black"),1f64);
+    let all=buffer_fill(48,white).freeze().concat(buffer_fill(16,black).freeze());
+    let mixed=f.paint(paint.mix(all,None));
+    let trace=paint.component(f.faint(),1f64);
+    let expected=[0.5828923764421671f64,0.5828923275376703f64,0.5828922719565365f64];
+    return f.near(mixed.rgb,expected) && mixed.name=="Mixture" && length(mixed.scattering)==36 &&
+        paint.mix(all.concat([black]),None)==Err("Paint: mix needs 1–64 paints") &&
+        trace.paint.rgb==[0f64,0f64,0f64] && paint.mix([trace,trace],None)==
+            Err("Paint: mixture coefficients must be finite and have positive extinction");
+}
+
+fn estimate(rgb:String)->Bool {
+    let p=f.paint(paint.swatch(paint.Source.Document(j.text(rgb))));
+    let error=p.diagnostics.maxRGBError.fold(fn(x)=>x,fn(e)=>1f64);
+    return length(p.reflectance)==36 && length(p.rgb)==3 && p.diagnostics.source=="estimated-rgb" &&
+        length(p.reflectance.filter(fn(x)=>!(x>0f64 && x<=1f64)))==0 &&
+        length(p.rgb.filter(fn(x)=>!color.unit(x)))==0 && error<0.035f64;
+}
+fn test_the_six_original_srgb_estimates_stay_displayable()->Bool {
+    let words=["#2d55a6","#f2d02e","#ce4935","#ffffff","#000000","#ff0000"];
+    let good=words.filter(fn(word)=>estimate(word));
+    let values=spectra.wavelengths().map(fn(w)=>if w<460f64 {j.number("1")} else {j.number("0")});
+    let raw=j.object([j.Member{key:"reflectance",value:j.array(values)}]);
+    let clipped=f.paint(paint.swatch(paint.Source.Document(raw)));
+    return length(good)==6 && clipped.diagnostics.gamutMapped && clipped.diagnostics.requestedRGB==None &&
+        clipped.rgb==[0f64,0f64,0f64] && clipped.hex==0;
+}
