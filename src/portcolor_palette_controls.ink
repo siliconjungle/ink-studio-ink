@@ -93,10 +93,14 @@ fn shape(kind:String,v:Control)->Bool {
     return length(v.colors)==0 && length(v.names)==0 && length(v.values)==if pair {2} else {1} &&
         foldl(v.values,true,fn(x)=>fn(ok)=>ok && is_finite(x));
 }
-fn defined(kind:String,values:List<Control>)->Bool {
-    let names=allowed(kind);
+fn defined(d:Definition,values:List<Control>,changed:List<String>)->Bool {
+    let names=allowed(d.kind);
+    // Nearest coverage never reads the diagnostic ramp. If a key animates
+    // it, validate every effective row, including any fallback to the base.
+    let unused=d.kind=="coverage" && d.view.fold(fn(v)=>v=="nearest",fn(n)=>true) && !roles.has(changed,"ramp");
     return length(names)>0 && roles.unique(values.map(fn(v)=>v.name)) &&
-        foldl(values,true,fn(v)=>fn(ok)=>ok && roles.has(names,v.name) && shape(kind,v));
+        foldl(values,true,fn(v)=>fn(ok)=>ok && roles.has(names,v.name) &&
+            ((unused && v.name=="ramp") || shape(d.kind,v)));
 }
 fn known(lock:Protection,base:List<Control>,colors:Control)->Bool {
     return match lock {
@@ -117,7 +121,7 @@ fn patched(base:Control,values:List<Control>,locks:List<Protection>)->Control {
     let colors=change.colors.map_indexed(fn(i)=>fn(row)=>if locked(locks,base,i) {base.colors.at_or(i,[])} else {row});
     return Control{..change,colors:colors};
 }
-fn patch(d:Definition,k:Key,locks:List<Protection>)->Result<Key,String> {
+fn patch(d:Definition,k:Key,locks:List<Protection>,changed:List<String>)->Result<Key,String> {
     if !roles.unique(k.controls.map(fn(v)=>v.name)) ||
         !foldl(k.controls,true,fn(v)=>fn(ok)=>ok && has(d.controls,v.name)) {
         return Err("Palette field keys must animate controls supplied in the base definition");
@@ -128,28 +132,31 @@ fn patch(d:Definition,k:Key,locks:List<Protection>)->Result<Key,String> {
     }
     if !foldl(lists,true,fn(v)=>fn(ok)=>ok && shape(d.kind,v)) {return Err("Invalid animated palette list");}
     let values=d.controls.map(fn(v)=>patched(v,k.controls,locks));
-    if !defined(d.kind,values) {return Err("Invalid animated palette control");}
+    if !defined(d,values,changed) {return Err("Invalid animated palette control");}
     return Ok(key(k.time,values));
 }
-fn append(prior:Result<List<Key>,String>,d:Definition,k:Key,locks:List<Protection>)->Result<List<Key>,String> {
+fn append(prior:Result<List<Key>,String>,d:Definition,k:Key,locks:List<Protection>,changed:List<String>)->Result<List<Key>,String> {
     let keys=prior?;
     let time=k.time;
     if !is_finite(time) || time>1e9f64 || (if length(keys)==0 {time!=0f64} else {
         time<=keys.at_or(length(keys)-1,key(0f64,[])).time
     }) {return Err("Palette field animation keys must increase from time zero");}
-    let row=patch(d,k,locks)?;
+    let row=patch(d,k,locks,changed)?;
     return Ok(keys.concat([row]));
 }
 fn matches(a:Control,b:Control)->Bool {
     if a.name=="hue" || a.name=="rotation" {
-        let turns=core.turns(a.values.at_or(0,0f64),b.values.at_or(0,0f64));
+        let start=a.values.at_or(0,0f64);
+        let end=b.values.at_or(0,0f64);
+        let turns=core.turns(start,end);
+        if a.name=="rotation" {return math.abs((end-start)-turns)<1e-9f64;}
         let errors=a.values.map_indexed(fn(i)=>fn(v)=>math.abs(v+turns-b.values.at_or(i,0f64)));
         return foldl(errors,true,fn(x)=>fn(ok)=>ok && x<1e-9f64);
     }
     return a.values==b.values && a.colors==b.colors;
 }
-fn closes(a:Key,b:Key)->Bool {
-    return foldl(a.controls,true,fn(v)=>fn(ok)=>ok && matches(v,get(b.controls,v.name)));
+fn closes(a:Key,b:Key,changed:List<String>)->Bool {
+    return foldl(changed,true,fn(name)=>fn(ok)=>ok && matches(get(a.controls,name),get(b.controls,name)));
 }
 record Timeline {
     base:Definition,keys:List<Key>,times:List<f64>,duration:f64,playback:String,interpolation:String,
@@ -164,17 +171,18 @@ fn animate(d:Definition,a:Animation)->Result<Timeline,String> {
     if !foldl(a.protect,true,fn(lock)=>fn(ok)=>ok && known(lock,d.controls,palette)) {
         return Err("Unknown protected palette slot or stop");
     }
+    let changed=d.controls.map(fn(v)=>v.name).filter(fn(name)=>
+        foldl(a.keys,false,fn(k)=>fn(found)=>found || has(k.controls,name)));
     let start:Result<List<Key>,String>=Ok([]);
-    let keys=foldl(a.keys,start,fn(k)=>fn(out)=>append(out,d,k,a.protect))?;
+    let keys=foldl(a.keys,start,fn(k)=>fn(out)=>append(out,d,k,a.protect,changed))?;
     let first=keys.at_or(0,key(0f64,[]));
     let last=keys.at_or(length(keys)-1,first);
-    if mode=="loop" && !closes(first,last) {return Err("Palette field loop endpoints must match or differ by whole hue turns");}
-    let changed=foldl(a.keys,false,fn(k)=>fn(found)=>found || has(k.controls,"palette"));
+    if mode=="loop" && !closes(first,last,changed) {return Err("Palette field loop endpoints must match or differ by whole hue turns");}
     return Ok(Timeline{base:d,keys:keys,times:keys.map(fn(k)=>k.time),duration:last.time,playback:mode,interpolation:easing,
-        reference:if changed {palette.colors} else {[]}});
+        reference:if roles.has(changed,"palette") {palette.colors} else {[]}});
 }
 pub fn prepare(d:Definition)->Result<Timeline,String> {
-    if !options(d) || !defined(d.kind,d.controls) {return Err("Invalid palette field swatch or control");}
+    if !options(d) || !defined(d,d.controls,[]) {return Err("Invalid palette field swatch or control");}
     let base=Definition{..d,animation:None};
     let still=Timeline{base:base,keys:[],times:[],duration:0f64,playback:"clamp",interpolation:"linear",reference:[]};
     return d.animation.fold(fn(a)=>animate(base,a),fn(n)=>Ok(still));

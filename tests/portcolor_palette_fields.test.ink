@@ -254,3 +254,42 @@ fn test_polar_rotation_turn_loop_and_invalid_key()->Bool {
     return half.fold(fn(f)=>p.index(f,1f64,0.5f64),fn(e)=>Err(e))==Ok(5) &&
         raster(disk,5,5,0f64)==raster(disk,5,5,2f64) && invalid==Err("Palette field loop endpoints must match or differ by whole hue turns");
 }
+fn test_polar_loop_compares_whole_turn_delta_at_large_offsets()->Bool {
+    let base=d.definition("polar",[wheel(),d.scalar("rotation",100000000000000.2f64)]);
+    let first=d.key(0f64,[]);
+    let keys=[first,d.key(1f64,[d.scalar("rotation",0.2f64)])];
+    let loop=d.Animation{..d.animation(keys),playback:"loop"};
+    let invalid=d.Animation{..loop,keys:[first,d.key(1f64,[d.scalar("rotation",0.25f64)])]};
+    let disk=p.polar(d.Definition{..base,animation:Some(loop)});
+    return disk.map(fn(v)=>v.duration)==Ok(1f64) && pick(disk,1f64,0.5f64)==3 &&
+        raster(disk,5,5,0f64)==raster(disk,5,5,1f64) &&
+        p.polar(d.Definition{..base,animation:Some(invalid)})==Err("Palette field loop endpoints must match or differ by whole hue turns");
+}
+fn test_nearest_ignores_unused_diagnostic_ramp()->Bool {
+    let empty=d.definition("coverage",[d.palette([0,0xffffff]),d.swatches("ramp",[])]);
+    let bad=d.swatches("ramp",[[f64_from_bits(0x7ff8000000000000),0f64,0f64]]);
+    let unused=d.definition("coverage",[d.palette([0,0xffffff]),bad]);
+    let keys=[d.key(0f64,[]),d.key(1f64,[])];
+    let loop=d.Animation{..d.animation(keys),playback:"loop"};
+    let field=p.coverage(d.Definition{..unused,view:Some("nearest"),animation:Some(loop)});
+    return pick(p.coverage(empty),0.9f64,0.9f64)==1 &&
+        field.map(fn(v)=>v.first.outputPalette)==Ok(c.palette([0,0xffffff])) &&
+        raster(field,3,4,0.5f64)==raster(p.coverage(gray()),3,4,0f64) &&
+        p.coverage(d.Definition{..empty,view:Some("error")})==Err("Invalid palette field swatch or control") &&
+        p.coverage(d.Definition{..unused,view:Some("boundary")})==Err("Invalid palette field swatch or control");
+}
+fn test_nearest_validates_every_key_when_ramp_changes()->Bool {
+    let invalid=d.hex("ramp",["nonsense"]);
+    let base=d.definition("coverage",[d.palette([0,0xffffff]),invalid]);
+    let start=d.key(0f64,[d.color("ramp",c.rgb(0x888888))]);
+    let last=d.key(1f64,[d.color("ramp",c.rgb(0x444444))]);
+    let fallback=d.animation([d.key(0f64,[]),last]);
+    let mismatch=d.animation([start,d.key(1f64,[d.swatches("ramp",c.palette([0,0x444444]))])]);
+    let bad=d.animation([start,d.key(1f64,[invalid])]);
+    let replaced=p.coverage(d.Definition{..base,animation:Some(d.animation([start,last]))});
+    return replaced.map(fn(v)=>v.duration)==Ok(1f64) &&
+        raster(replaced,4,3,0.5f64)==raster(p.coverage(gray()),4,3,0f64) &&
+        p.coverage(d.Definition{..base,animation:Some(fallback)})==Err("Invalid animated palette control") &&
+        p.coverage(d.Definition{..base,animation:Some(bad)})==Err("Invalid animated palette list") &&
+        p.coverage(d.Definition{..base,animation:Some(mismatch)})==Err("Animated palette lists must keep their slot count");
+}
