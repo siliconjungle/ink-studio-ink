@@ -29,3 +29,12 @@ fn square()->d.Document {
     let loop=d.Spline{..d.spline("loop",points,segments),closed:true};
     return d.document("fixture",[loop],[at("back","loop","right",1f64),at("next","loop","top",0f64)]);
 }
+fn directed()->d.Document {
+    let a=d.Point{..d.point("a",v.zero()),inHandle:v.point(0f64,-0.4f64,0f64),tilt:0.7f64};
+    let b=d.Point{..d.point("b",v.point(-2f64,0f64,0f64)),outHandle:v.point(0.5f64,0f64,0f64)};
+    let c=d.point("c",v.point(2f64,1f64,0f64));
+    let end=d.Point{..d.point("d",v.zero()),inHandle:v.point(0.25f64,0.5f64,0f64),tilt:0.7f64};
+    let west=d.spline("west",[a,b],[d.segment("west-segment","a","b")]);
+    let east=d.spline("east",[c,end],[d.segment("east-segment","c","d")]);
+    return d.document("fixture",[west,east],[at("a-attach","west","west-segment",0.24f64),at("b-attach","east","east-segment",0.37f64)]);
+}
