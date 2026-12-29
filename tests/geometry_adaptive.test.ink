@@ -72,11 +72,14 @@ fn test_adaptive_query_bounds()->Bool {
 }
 fn test_adaptive_limits()->Bool {
     let large=a.Budget{..a.defaults(),maxSegments:5000};
+    return a.adaptive(fn(t)=>parabola(t),large,false,up(),[])==Err("Curve analysis: invalid adaptive budget or tolerance");
+}
+fn test_reversed_sample_limits()->Bool {
     let reversed=a.Budget{..a.defaults(),minSegments:5,maxSegments:4};
-    let error="Curve analysis: invalid adaptive budget or tolerance";
-    return a.adaptive(fn(t)=>parabola(t),large,false,up(),[])==Err(error) &&
-        a.adaptive(fn(t)=>parabola(t),reversed,false,up(),[])==Err(error) &&
-        a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),budget(),false,up(),[])==Err("Curve analysis: evaluator must return bounded finite XYZ points");
+    return a.adaptive(fn(t)=>parabola(t),reversed,false,up(),[])==Err("Curve analysis: invalid adaptive budget or tolerance");
+}
+fn test_adaptive_nonfinite_samples()->Bool {
+    return a.adaptive(fn(t)=>v.point(js.nan(),0f64,0f64),budget(),false,up(),[])==Err("Curve analysis: evaluator must return bounded finite XYZ points");
 }
 fn test_open_uniform_line()->Bool {
     let end=v.point(3f64,0f64,0f64);
