@@ -37,6 +37,15 @@
       "excerpt": "gain==croppedGain",
       "overlap": "Both use a mono 12-frame full-scale source and three equal-power overlap frames. A crop before the join inherits the gain of the complete playback plan.",
       "residual": "The original also tests the exact peak, hard-cut gain and crop PCM. Those comparisons are separate from this pair."
+    },
+    {
+      "id": "tests/sound-recipes.test.js:25:1",
+      "title": "six recipe families resolve their render settings and generate seeded, normalized PCM",
+      "assertion": "assert.throws(() => sound.normalize(recipe('impact', .5)), /integer seed/)",
+      "candidate": "tests/media_graph_recipe.test.ink:test_validate_family_version_seed_and_settings",
+      "excerpt": "r.normalize(source(\"impact\",0.5f64)).fold(fn(x)=>false,fn(e)=>true)",
+      "overlap": "Both reject the same version 1 impact recipe with fractional seed 0.5 before rendering.",
+      "residual": "The pair tests rejection only. The original also checks the error text, seeded samples, encoded files and multiple families."
     }
   ]
 }

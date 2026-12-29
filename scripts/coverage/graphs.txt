@@ -209,7 +209,7 @@ KIT.procedural.mediaGraph.warpAudio partial portmedia_spectral.pin_map,portmedia
 KIT.procedural.mediaGraph.warpTones partial portmedia_spectral.tones -
 KIT.procedural.mediaGraph.synthesizeGesture partial portmedia_gesture.synth -
 KIT.procedural.mediaGraph.shapeInstrumentSample partial portmedia_spectral.shape_plan,portmedia_spectral.shape -
-KIT.procedural.mediaGraph.soundRecipe.normalize partial portmedia_recipe.header,portmedia_recipe.fits -
+KIT.procedural.mediaGraph.soundRecipe.normalize implemented media_graph_recipe.normalize media_graph_recipe.test_validate_family_version_seed_and_settings,media_graph_recipe.test_recipe_family_defaults_are_stable,media_graph_recipe.test_optional_control_defaults_and_normalization,media_graph_recipe.test_control_bounds_and_subframe_retrigger
 KIT.procedural.mediaGraph.soundRecipe.render partial portmedia_recipe.render -
 KIT.procedural.mediaGraph.soundRecipe.mutate partial portmedia_recipe.mutate -
 KIT.procedural.mediaGraph.operations["audio.separateHarmonicPercussive"].run partial portmedia_spectral.separate -
