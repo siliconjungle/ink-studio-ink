@@ -372,6 +372,33 @@
       "residual": "The Ink test also exercises negative pingpong time and a nonfinite input."
     },
     {
+      "id": "tests/palette-recipes.test.js:50:1",
+      "title": "binding reuses its world and grade buffers, preserves source geometry and carries live source updates",
+      "assertion": "assert.deepEqual(W.data,D)",
+      "candidate": "tests/portcolor_palette_binding.test.ink:test_live_world_keeps_geometry_and_synchronizes_source_changes",
+      "excerpt": "result.map(fn(v)=>v.geometry)==Ok(true)",
+      "overlap": "Updating the same cyan disc at two seconds leaves the source geometry intact. Subsequent successful seeks carry edited geometry and added or removed metadata. A changed palette rejects the update without changing the committed grade.",
+      "residual": "The Ink binding owns reusable affine grade and scratch buffers. The render view exposes immutable data and grade snapshots, so this test compares values and does not assert JavaScript reference identity."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:56:1",
+      "title": "named mappings resample shade counts and preserve unmapped colors and prior grades",
+      "assertion": "near(b.grade[42],.3)",
+      "candidate": "tests/portcolor_palette_binding.test.ink:test_named_role_resampling_preserves_unmapped_grade",
+      "excerpt": "prior==Ok(0.3)",
+      "overlap": "Mapping wall and lamp from seven to three shades preserves the unmapped float32 red channel at index 42. Both resampled endpoint colors and the midpoint also agree.",
+      "residual": "Ink compares the prior float32 value exactly and checks packed shades. The differential probe checks every grade component."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:60:1",
+      "title": "ambiguous aliases and disagreeing shared slots fail before playback",
+      "assertion": "assert.throws(()=>p.bind(W,p.animate({keys:[{time:0,recipe:a},{time:1,recipe:b}]})),/duplicate source colors/)",
+      "candidate": "tests/portcolor_palette_binding.test.ink:test_preflight_checks_all_keys_for_aliases_and_overlapping_roles",
+      "excerpt": "same==Ok(Some(\"Duplicate source colors cannot animate to different colors\"))",
+      "overlap": "Both initially identical colors diverge at the second key and binding fails before playback. The second mapping also rejects overlapping slots with different destinations.",
+      "residual": "Ink returns an issue on the binding and keeps invalid bindings uncommitted. A separate test verifies failures that arise only between valid keys."
+    },
+    {
       "id": "tests/palette-recipes.test.js:69:1",
       "title": "invalid recipes, curves, roles and animation layouts fail explicitly",
       "assertion": "assert.throws(()=>p.recipe({anchors:{a:'#123456'},roles:{a:{anchor:'a',steps:32},b:{anchor:'a',steps:32}}}),/48/)",
@@ -397,6 +424,15 @@
       "excerpt": "primary.map(fn(v)=>v.at_or(3,0))==Ok(0x4caaa7)",
       "overlap": "Both seven-color ramps preserve the chosen center swatches. All fifteen packed slots, including the background, match the pinned palette.",
       "residual": "The typed test checks normalized triples alongside packed colors."
+    },
+    {
+      "id": "tests/palette-recipes.test.js:90:1",
+      "title": "binding rejects changed source-role layouts and invalid unmapped grades atomically",
+      "assertion": "assert.throws(()=>b.update(1),/role layout/)",
+      "candidate": "tests/portcolor_palette_binding.test.ink:test_bad_layout_or_prior_grade_keeps_last_commit",
+      "excerpt": "result.map(fn(v)=>v.layout)==Ok(true)",
+      "overlap": "Moving the mapped wall from slots one through three to two through four rejects a seek and preserves the previous grade. Short and nonfinite prior grades also fail atomically.",
+      "residual": "The typed fixture additionally maps a separate lamp. It checks recovery on a new valid seek."
     },
     {
       "id": "tests/polar-colour.test.js:7:1",
