@@ -198,7 +198,7 @@
       "candidate": "tests/geometry_routes_links.test.ink:test_direction",
       "excerpt": "pass.links==expectedLinks",
       "overlap": "For the same one-way plan crossing, the passage is used from left to right and refused in reverse. Reversing its direction permits the return.",
-      "residual": "This pair isolates the planar portion. Prism direction is a distinct three-dimensional case."
+      "residual": "This pair isolates the plan crossing. The volumetric portion is exercised separately in geometry_routes_portals.test_direction."
     },
     {
       "id": "tests/procedural-route-geometry.test.js:377:1",
@@ -228,6 +228,24 @@
       "residual": "The finite samples cover the reference interval spacing. This comparison does not certify arbitrary clearance fields."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:426:1",
+      "title": "prism visibility climbs over one solid and turns around another within the same length and grade limits",
+      "assertion": "assert.equal(route.status,'ok')",
+      "candidate": "tests/geometry_routes_volume.test.ink:test_climb",
+      "excerpt": "route.status==\"ok\"",
+      "overlap": "The original two solid volumes and sampled floor give the exact five clearance points, 83 candidate pairs and 684 checks. All segment grades are within the bound.",
+      "residual": "The restrictive grade, vertex count, test count and blocked pins are separate tests."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:447:1",
+      "title": "prism visibility can dip below an elevated band while bypassing a second solid",
+      "assertion": "assert.equal(route.status,'ok')",
+      "candidate": "tests/geometry_routes_volume.test.ink:test_underpass",
+      "excerpt": "route.status==\"ok\"",
+      "overlap": "The reversed winding, elevated slab and adjacent wall reproduce the five points and 0.65 elevation. Raising the floor to 0.8 makes the route unreachable.",
+      "residual": "The geometry checks use typed points and a static floor callback."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:458:1",
       "title": "bounded footprint simplification keeps the entire rounded clearance hull inside",
       "assertion": "assert.equal(coarse.length,16)",
@@ -235,6 +253,15 @@
       "excerpt": "length(coarse)==16",
       "overlap": "A 128-point ellipse expanded by 0.18 gives a 16-sided conservative hull. Each of the 136 dense vertices satisfies every support edge at the original tolerance.",
       "residual": "The implicit JavaScript array shape is represented as a list of planar UV values."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:473:1",
+      "title": "prism links preserve bent passage geometry while other obstacles still require elevation clearance",
+      "assertion": "assert.deepEqual(result.points.slice(result.links[0].from,result.links[0].to+1),points)",
+      "candidate": "tests/geometry_routes_portals.test.ink:test_bent_passage",
+      "excerpt": "result.points.drop(2).take(3)==through()",
+      "overlap": "The exact three private points remain in the path at indices two through four. The reverse and absent link have the original paths or status and cost of search.",
+      "residual": "Frozen array identity has no direct analogue in immutable Ink return values. Other solids, invalid links and floor blocking are checked separately."
     },
     {
       "id": "tests/procedural-route-geometry.test.js:500:1",
