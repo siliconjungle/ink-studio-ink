@@ -30,6 +30,24 @@
       "residual": "An invalid extension is a typed error in Ink."
     },
     {
+      "id": "tests/procedural-route-geometry.test.js:15:1",
+      "title": "pinned returns route around a finite approach and can use either side",
+      "assertion": "assert.equal(open.status,'ok')",
+      "candidate": "tests/geometry_routes_return.test.ink:test_free_end",
+      "excerpt": "open.status==\"ok\"",
+      "overlap": "The reference approach returns the same six vertices and 15.29 length. A wall on the chosen side forces the matching opposite route.",
+      "residual": "The pin inside an occupied approach and the short length limit have separate checks."
+    },
+    {
+      "id": "tests/procedural-route-geometry.test.js:36:1",
+      "title": "one return clears two opposing approaches with a straight lead at each pin",
+      "assertion": "assert.equal(routes.fitReturn(first,end,options).status,'ok')",
+      "candidate": "tests/geometry_routes_return.test.ink:test_opposing",
+      "excerpt": "shape.status==\"ok\"",
+      "overlap": "The two pinned approaches have the same six vertices, straight 1.54 leads and 19.24 length. Blocking one side switches the direction.",
+      "residual": "The pin overlap, length limit and destination mismatch are checked by companion tests."
+    },
+    {
       "id": "tests/procedural-route-geometry.test.js:56:1",
       "title": "strip joins close only the outside of a turn and partition the overlapping strips",
       "assertion": "assert.equal(join.exterior.length,6)",
