@@ -262,6 +262,15 @@
       "excerpt": "length(data)==38000",
       "overlap": "Both run the original 20000-frame stereo impulse source through a 19000-frame plan with frame 9 at 30000/1001 fps and exact time 7/8, then check the output sample count.",
       "residual": "Other Ink assertions check the impulses at 4804 and 14000 and the preceding zeros. The malformed pins use a separate test."
+    },
+    {
+      "id": "tests/harmonic-percussive.test.js:77:1",
+      "title": "tiny mono takes and dense hit joins retain coverage, and unsupported settings reject",
+      "assertion": "assert.equal(A.operations['audio.separateHarmonicPercussive'].run({source:single,options:{}}).harmonic.samples.length,1)",
+      "candidate": "tests/media_graph_layers.test.ink:test_tiny_graph_split_defaults_to_original_grid",
+      "excerpt": "length(data)==1",
+      "overlap": "Both invoke the split graph operation on one mono 0.25 sample at 8000 Hz with default settings and check that the harmonic result contains exactly one sample.",
+      "residual": "The paired term does not exercise the dense example or editorial transposition. Separate Ink comparisons cover default split values, invalid median widths and a stereo synthetic session."
     }
   ]
 }
