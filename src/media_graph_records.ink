@@ -159,3 +159,19 @@ pub fn jsonSize(value:j.Json)->f64 {
     let first=Size{pending:[value],count:0f64};
     return repeat_until(4294967295,first,fn(s)=>length(s.pending)==0,fn(i)=>fn(s)=>measure(s)).count;
 }
+
+// Assign equal names the same nonzero slot, even when the caller deletes
+// and re-adds an ID. The slot is internal and never defines event order.
+pub fn slots(names:List<String>)->List<u32> {
+    let encoded=names.map(fn(s)=>buffer_fill(string_byte_len(s),0).freeze().map_indexed(fn(i)=>fn(z)=>text.byte(s,i)));
+    var n:u32=0;
+    var last:String="";
+    var out:Buffer<u32>=buffer_fill(length(names),0);
+    for i in keys.orderedKeys(encoded) {
+        let name=names.at_or(i,"");
+        if n==0 || name!=last {n=n+1;}
+        out=out.set(i,n);
+        last=name;
+    }
+    return out.freeze();
+}

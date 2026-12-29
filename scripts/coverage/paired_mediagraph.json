@@ -190,6 +190,15 @@
       "excerpt": "value==exposure",
       "overlap": "Both resolve the second key at a swung half beat plus 0.05 seconds and check that its exposure payload is preserved.",
       "residual": "The Ink test also checks the precise 23/60 timestamp. It does not apply the animation interpolation node from the Node test."
+    },
+    {
+      "id": "tests/pad-pattern.test.js:47:1",
+      "title": "pad pulses and their exact times become portable performance events with ID-based edits",
+      "assertion": "assert.deepEqual(take.events.map(row=>row.id),['pulse-0','pulse-3'])",
+      "candidate": "tests/media_graph_pads.test.ink:test_capture_routes_keep_exact_times_and_skipped_pulse_indices",
+      "excerpt": "hits==[\"pulse-0\",\"pulse-3\"]",
+      "overlap": "Both route only hat pulses in the same five-event recording and verify that the two captured IDs preserve the original indices after skipping an unknown route, a false pulse and a state change.",
+      "residual": "The paired term covers ID selection. Other Ink comparisons verify the exact 1/3 timestamp, merged gate, pan and send settings, and later ID-based edits."
     }
   ]
 }
