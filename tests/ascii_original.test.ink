@@ -20,6 +20,10 @@ fn test_original_repertoire()->Bool {
     return atlas.counts==[95,254,256,49] && length(letters)==length(atlas.codes) &&
         marks==3 && length(atlas.pixels)==layout.width*atlas.height && a.sets()==["ascii","symbols","braille","blocks"];
 }
+fn shape(d:a.Drawing)->Bool {
+    return d.cols==1 && d.rows==1 && d.text=="k" && d.glyph==[75] &&
+        d.fg==[1] && d.bg==[0] && digest(d.rgb)==3440719683;
+}
 fn test_original_shape_matches_left_half()->Bool {
     let atlas=a.atlas(a.circles());
     let bytes:List<u32>=buffer_fill(144,0).freeze().map_indexed(fn(i)=>fn(v)=>if rem_or(i,18,0)<9 {255} else {0});
@@ -37,8 +41,11 @@ fn test_original_shape_matches_left_half()->Bool {
             }
         }
     }
-    return left>right*2 && left==10 && right==2 && draw.fold(fn(d)=>d.cols==1 && d.rows==1 &&
-        d.text=="k" && d.glyph==[75] && d.fg==[1] && d.bg==[0] && digest(d.rgb)==3440719683,fn(e)=>false);
+    return left>right*2 && left==10 && right==2 && draw.fold(fn(d)=>shape(d),fn(e)=>false);
+}
+fn shaded(x:a.Drawing)->Bool {
+    return x.cols==4 && x.rows==2 && x.glyph==[0,0,56,56,0,0,56,56] &&
+        x.fg==[1,1,3,3,1,1,3,3] && x.bg==[0,0,2,2,0,0,2,2] && digest(x.rgb)==2673611717;
 }
 fn test_original_shading_uses_palette()->Bool {
     let color:List<u32>=[80,120,200];
@@ -48,8 +55,7 @@ fn test_original_shading_uses_palette()->Bool {
     let d=a.draw(a.picture(24,16,bytes),a.Options{..a.defaults(),g:1f64,px:1,pal:Some(pal)});
     let text=d.fold(fn(x)=>x.text,fn(e)=>"");
     return string_byte_at(text,0)==Some(32) && text=="  XX\n  XX" &&
-        d.fold(fn(x)=>x.cols==4 && x.rows==2 && x.glyph==[0,0,56,56,0,0,56,56] &&
-            x.fg==[1,1,3,3,1,1,3,3] && x.bg==[0,0,2,2,0,0,2,2] && digest(x.rgb)==2673611717,fn(e)=>false);
+        d.fold(fn(x)=>shaded(x),fn(e)=>false);
 }
 fn test_original_dab_bits()->Bool {
     return a.setOf(0)== -1f64 && a.setOf(2048)==0f64 && a.setOf(2048+4096)==1f64 &&
@@ -58,10 +64,11 @@ fn test_original_dab_bits()->Bool {
 fn test_grow_hold_and_withdraw()->Bool {
     let p=r.point(1f64,2f64,3f64);
     let z=a.zone(p,10f64,a.Timing{t0:1f64,grow:2f64,hold:Some(1f64),back:1f64,soft:2f64});
-    return a.at(z,0.5f64)==None && a.at(z,1f64)==Some(a.Sphere{center:p,radius:-2f64}) &&
-        a.at(z,1.5f64)==Some(a.Sphere{center:p,radius:-0.125f64}) &&
-        a.at(z,3f64)==Some(a.Sphere{center:p,radius:10f64}) && a.at(z,4f64)==a.at(z,3f64) &&
-        a.at(z,4.5f64)==Some(a.Sphere{center:p,radius:4f64}) && a.at(z,5f64)==None && a.at(z,5.5f64)==None;
+    let onset=a.at(z,1f64)==Some(a.Sphere{center:p,radius:-2f64}) &&
+        a.at(z,1.5f64)==Some(a.Sphere{center:p,radius:-0.125f64});
+    let full=a.at(z,3f64)==Some(a.Sphere{center:p,radius:10f64}) && a.at(z,4f64)==a.at(z,3f64);
+    let fading=a.at(z,4.5f64)==Some(a.Sphere{center:p,radius:4f64}) && a.at(z,5f64)==None && a.at(z,5.5f64)==None;
+    return a.at(z,0.5f64)==None && onset && full && fading;
 }
 fn test_follow_absolute_time_and_distinguish_zero_hold()->Bool {
     let p=r.point(2f64,4f64,6f64);
@@ -69,9 +76,9 @@ fn test_follow_absolute_time_and_distinguish_zero_hold()->Bool {
     let moving=a.zone(p,6f64,a.Timing{..a.timing(),hold:Some(0f64),grow:0f64,soft:0f64});
     let now=a.atWith(moving,3f64,fn(t)=>r.point(t,0f64-t,t*t));
     let delayed=a.Zone{..moving,t0:2f64};
-    return held.back==1.5f64 && a.at(held,10f64)==Some(a.Sphere{center:p,radius:3f64}) &&
-        moving.grow==2f64 && moving.back==2f64 && moving.soft==3f64 &&
-        now==Some(a.Sphere{center:r.point(3f64,-3f64,9f64),radius:1.5f64}) &&
-        a.atWith(delayed,3f64,fn(t)=>r.point(t,0f64-t,t*t))==now &&
-        a.at(moving,4f64)==None && a.at(moving,-1f64)==None;
+    let still=held.back==1.5f64 && a.at(held,10f64)==Some(a.Sphere{center:p,radius:3f64});
+    let defaults=moving.grow==2f64 && moving.back==2f64 && moving.soft==3f64;
+    let follows=now==Some(a.Sphere{center:r.point(3f64,-3f64,9f64),radius:1.5f64}) &&
+        a.atWith(delayed,3f64,fn(t)=>r.point(t,0f64-t,t*t))==now;
+    return still && defaults && follows && a.at(moving,4f64)==None && a.at(moving,-1f64)==None;
 }

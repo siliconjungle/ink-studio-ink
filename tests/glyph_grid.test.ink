@@ -26,11 +26,14 @@ fn blink()->Result<List<List<u32>>,String> {
     let value=g.get(last,2,1,0)?;
     return Ok([lit(a.cells),lit(b.cells),[value],lit(last.cells)]);
 }
+fn right(grid:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(grid,1,fn(c)=>c.neighbors.at_or(0,0));
+}
 fn copyRight(boundary:String)->Result<List<u32>,String> {
     let q=g.Options{..g.options(3,1),boundary:boundary,initial:g.Initial.Cells([1,0,1]),
         neighborhood:g.Neighborhood.Offsets([[1f64,0f64]])};
     let start=g.create(q)?;
-    let after=g.stepWith(start,1,fn(c)=>c.neighbors.at_or(0,0))?;
+    let after=right(start)?;
     return Ok(after.cells);
 }
 fn test_synchronous_neighborhood_edges_and_pins()->Bool {
@@ -44,31 +47,39 @@ fn randomNeighbor(c:g.Context)->u32 {
     let j=n.uint32(floor(c.random.value*f64_from_u32(length(c.neighbors))));
     return c.neighbors.at_or(j,0);
 }
-fn scattered()->Result<g.Grid,String> {
-    let o=g.Options{..g.options(5,4),states:Some(5),seed:14f64};
-    return g.createWith(o,fn(p)=>n.uint32(floor(p.random.value*5f64)));
+fn randomSteps(q:g.Grid,count:u32)->Result<g.Grid,String> {
+    return g.stepWith(q,count,fn(c)=>randomNeighbor(c));
 }
-fn branching()->Result<Bool,String> {
-    let q=scattered()?;
+fn branching(q:g.Grid)->Result<Bool,String> {
     let original=g.snapshot(q);
     let bad=g.edit(q,[g.Edit{..g.change(2,1),state:Some(3)},g.Edit{..g.change(8,2),state:Some(1)}]);
-    let after=g.stepWith(q,5,fn(c)=>randomNeighbor(c))?;
+    let after=randomSteps(q,5)?;
     let restored=g.restore(after,original)?;
-    let again=g.stepWith(restored,5,fn(c)=>randomNeighbor(c))?;
-    let first=g.stepWith(q,1,fn(c)=>randomNeighbor(c))?;
-    let split=g.stepWith(first,4,fn(c)=>randomNeighbor(c))?;
-    let reset=g.reset(again);
-    return Ok(bad.fold(fn(t)=>false,fn(e)=>e=="Glyph grid: each edit needs valid coordinates and a state, lock or obstacle") &&
+    let again=randomSteps(restored,5)?;
+    return Ok(yes(splitReplay(q,after,again)) &&
+        bad.fold(fn(t)=>false,fn(e)=>e=="Glyph grid: each edit needs valid coordinates and a state, lock or obstacle") &&
         q.revision==0f64 && q.tick==0f64 && g.snapshot(q)==original &&
-        original.cells==[4,4,4,4,1,3,1,4,2,2,2,2,4,2,3,4,3,3,4,0] &&
-        first.cells==[4,0,0,0,2,1,4,4,2,4,1,4,2,3,0,2,3,4,0,0] &&
+        original.cells==[4,4,4,4,1,3,1,4,2,2,2,2,4,2,3,4,3,3,4,0]);
+}
+fn splitReplay(q:g.Grid,after:g.Grid,again:g.Grid)->Result<Bool,String> {
+    let original=g.snapshot(q);
+    let first=randomSteps(q,1)?;
+    let split=randomSteps(first,4)?;
+    let reset=g.reset(again);
+    return Ok(first.cells==[4,0,0,0,2,1,4,4,2,4,1,4,2,3,0,2,3,4,0,0] &&
         after.cells==[0,4,0,0,2,0,0,2,0,0,0,2,0,0,0,0,0,0,2,0] && after.tick==5f64 &&
         after.revision==1f64 && again.revision==3f64 && split.revision==2f64 && reset.revision==4f64 &&
         g.snapshot(after)==g.snapshot(again) && g.snapshot(after)==g.snapshot(split) && g.snapshot(reset)==original);
 }
+fn invalidBatch(q:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(q,2,fn(c)=>choose(c.tick==1f64,4,5));
+}
 fn test_seeded_branch_and_atomic_rejection()->Bool {
-    let failed=scattered().fold(fn(q)=>g.stepWith(q,2,fn(c)=>choose(c.tick==1f64,4,5)),fn(e)=>Err(e));
-    return failed.fold(fn(v)=>false,fn(e)=>e=="Glyph grid: a rule must return a valid cell state") && yes(branching());
+    let original=g.Options{..g.options(5,4),states:Some(5),seed:14f64};
+    let seed=g.createWith(original,fn(p)=>n.uint32(floor(p.random.value*5f64)));
+    let failed=seed.fold(fn(q)=>invalidBatch(q),fn(e)=>Err(e));
+    return failed.fold(fn(v)=>false,fn(e)=>e=="Glyph grid: a rule must return a valid cell state") &&
+        seed.fold(fn(q)=>yes(branching(q)),fn(e)=>false);
 }
 fn damaged()->Result<g.Grid,String> {
     let a:List<u32>=[1,2,1,2,1,2,1,2,1,2,1,2];

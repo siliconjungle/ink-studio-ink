@@ -12,15 +12,20 @@ fn population(values:List<u32>)->u32 {
     for n in values {total=total+n;}
     return total;
 }
-fn truth(code:u32,values:List<u32>)->Result<Bool,String> {
+fn centerAfter(code:u32,i:u32)->Result<u32,String> {
+    let input=[quot_or(i,4,0),quot_or(i,2,0)&1,i&1];
+    let q=g.create(g.Options{..g.line(3,code),initial:g.Initial.Cells(input)})?;
+    if q.layout.lattice!="line" {return Err("expected a line");}
+    let next=g.step(q,1)?;
+    return g.get(next,1,0,0);
+}
+fn truth(code:u32,values:List<u32>)->Bool {
+    var valid:Bool=true;
     for i in 0..8 {
-        let input=[quot_or(i,4,0),quot_or(i,2,0)&1,i&1];
-        let q=g.create(g.Options{..g.line(3,code),initial:g.Initial.Cells(input)})?;
-        let next=g.step(q,1)?;
-        let center=g.get(next,1,0,0)?;
-        if q.layout.lattice!="line" || center!=values.at_or(i,0) {return Ok(false);}
+        let center=centerAfter(code,i).fold(fn(v)=>v,fn(e)=>2);
+        valid=valid && center==values.at_or(i,0);
     }
-    return Ok(true);
+    return valid;
 }
 fn line()->Result<List<u32>,String> {
     let q=g.createWith(g.line(9,90),fn(p)=>choose(p.x==4,1,0))?;
@@ -29,32 +34,50 @@ fn line()->Result<List<u32>,String> {
 }
 fn test_inferred_line_and_elementary_truth_tables()->Bool {
     let cells=line().fold(fn(values)=>values,fn(e)=>[]);
-    return cells==[0,0,1,0,0,0,1,0,0] && ok(truth(30,[0,1,1,1,1,0,0,0])) &&
-        ok(truth(90,[0,1,0,1,1,0,1,0])) && ok(truth(110,[0,1,1,1,0,1,1,0]));
+    return cells==[0,0,1,0,0,0,1,0,0] && truth(30,[0,1,1,1,1,0,0,0]) &&
+        truth(90,[0,1,0,1,1,0,1,0]) && truth(110,[0,1,1,1,0,1,1,0]);
 }
-fn progress()->Result<Bool,String> {
+fn brain()->Result<Bool,String> {
     let q=g.Options{..g.options(5,5),rule:rules.brain(2)};
     let start=g.createWith(q,fn(p)=>choose(p.y==2 && (p.x==1 || p.x==3),1,0))?;
     let a=g.step(start,1)?;
     let b=g.step(a,1)?;
     let c=g.step(b,1)?;
+    return Ok(start.layout.states==3 && a.cells.at_or(12,0)==1 && b.cells.at_or(12,0)==2 &&
+        c.cells.at_or(12,1)==0);
+}
+fn chargeCycle()->Result<Bool,String> {
     let charge=k.Charge{threshold:2f64,gain:2f64,leak:1f64,refractory:1f64,recovery:1f64};
     let e=g.create(g.Options{..g.options(5,1),lattice:Some("line"),initial:g.Initial.Cells([0,1,2,3,4]),rule:rules.excitable(charge)})?;
     let f=g.step(e,1)?;
     let last=g.step(f,3)?;
+    return Ok(e.layout.states==5 && f.cells==[0,2,3,4,0] && last.cells==[4,0,0,0,0]);
+}
+fn temporary()->Result<Bool,String> {
     let wrap=g.create(g.Options{..g.options(3,1),neighborhood:g.Neighborhood.Named("line"),
         initial:g.Initial.Cells([0,3,0]),rule:rules.cyclic(4,2)})?;
     let advanced=g.step(wrap,1)?;
     let kept=g.stepRule(wrap,1,rules.counts([1],[1]))?;
-    return Ok(start.layout.states==3 && a.cells.at_or(12,0)==1 && b.cells.at_or(12,0)==2 &&
-        c.cells.at_or(12,1)==0 && e.layout.states==5 && f.cells==[0,2,3,4,0] &&
-        last.cells==[4,0,0,0,0] && advanced.cells==[0,0,0] && kept.cells==[1,0,1] &&
+    return Ok(advanced.cells==[0,0,0] && kept.cells==[1,0,1] &&
         kept.layout.rule==wrap.layout.rule);
 }
-fn test_cyclic_brain_charge_and_temporary_rule()->Bool {return ok(progress());}
+fn test_cyclic_brain_charge_and_temporary_rule()->Bool {return ok(brain()) && ok(chargeCycle()) && ok(temporary());}
 fn spread(q:g.Options)->Result<g.Grid,String> {
     let a=g.createWith(q,fn(p)=>choose(p.x==2 && p.y==2 && (q.depth==1 || p.z==2),1,0))?;
-    return g.stepWith(a,1,fn(c)=>choose(population(c.neighbors)>0,1,0));
+    return spreadOnce(a);
+}
+fn anyNeighbors(c:g.Context)->u32 {return choose(population(c.neighbors)>0,1,0);}
+fn spreadOnce(a:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(a,1,fn(c)=>anyNeighbors(c));
+}
+fn adjacent(hex:g.Grid,p:Vec2<u32>,center:r.Point)->Result<Bool,String> {
+    let q=g.position(hex,p.x,p.y,0)?;
+    let state=g.get(hex,p.x,p.y,0)?;
+    let distance=r.magnitude(r.sub(center,q));
+    return Ok(state==1 && distance>=0.999999999999f64 && distance<=1.000000000001f64);
+}
+fn selectedNeighbor(grid:g.Grid,i:u32)->Result<g.Grid,String> {
+    return g.stepWith(grid,1,fn(c)=>c.neighbors.at_or(i,0));
 }
 fn axial()->Result<Bool,String> {
     let q=g.options(5,5);
@@ -62,20 +85,21 @@ fn axial()->Result<Bool,String> {
     let hex=spread(g.Options{..q,lattice:Some("hex")})?;
     let center=g.position(hex,2,2,0)?;
     let expected:List<Vec2<u32>>=[vec2(3,2),vec2(3,1),vec2(2,1),vec2(1,2),vec2(1,3),vec2(2,3)];
+    var correct:Bool=true;
     for p in expected {
-        let q=g.position(hex,p.x,p.y,0)?;
-        let state=g.get(hex,p.x,p.y,0)?;
-        let distance=r.magnitude(r.sub(center,q));
-        if state!=1 || distance<0.999999999999f64 || distance>1.000000000001f64 {return Ok(false);}
+        correct=correct && ok(adjacent(hex,p,center));
     }
-    let seed=g.createWith(g.Options{..g.options(5,4),lattice:Some("hex"),boundary:"wrap"},
-        fn(p)=>choose(p.x==0 && p.y==3,1,0))?;
-    let wrapped=g.stepWith(seed,1,fn(c)=>c.neighbors.at_or(1,0))?;
-    let value=g.get(wrapped,4,0,0)?;
-    return Ok(population(square.cells)==4 && population(hex.cells)==6 && value==1 &&
+    return Ok(correct && population(square.cells)==4 && population(hex.cells)==6 &&
         g.restore(hex,g.snapshot(square)).fold(fn(v)=>false,fn(e)=>true));
 }
-fn test_axial_hex_order_cardinal_and_wrapping()->Bool {return ok(axial());}
+fn hexSeam()->Result<Bool,String> {
+    let seed=g.createWith(g.Options{..g.options(5,4),lattice:Some("hex"),boundary:"wrap"},
+        fn(p)=>choose(p.x==0 && p.y==3,1,0))?;
+    let wrapped=selectedNeighbor(seed,1)?;
+    let value=g.get(wrapped,4,0,0)?;
+    return Ok(value==1);
+}
+fn test_axial_hex_order_cardinal_and_wrapping()->Bool {return ok(axial()) && ok(hexSeam());}
 fn voxel(name:String,total:u32)->Result<Bool,String> {
     let o=g.Options{..g.options(5,5),depth:5,neighborhood:g.Neighborhood.Named(name)};
     let q=spread(o)?;
@@ -93,7 +117,7 @@ fn volume()->Result<Bool,String> {
     let o=g.Options{..g.options(4,3),depth:5,boundary:"wrap",
         neighborhood:g.Neighborhood.Offsets([[0f64,0f64,-1f64]])};
     let seed=g.createWith(o,fn(p)=>choose(p.z==4,1,0))?;
-    let q=g.stepWith(seed,1,fn(c)=>c.neighbors.at_or(0,0))?;
+    let q=selectedNeighbor(seed,0)?;
     let first=g.get(q,0,0,0)?;
     let last=g.get(q,0,0,4)?;
     let pos=g.position(q,2,1,3)?;

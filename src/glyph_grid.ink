@@ -2,7 +2,7 @@ module Studio.GlyphGrid;
 import "rig.ink" as r;
 import "porttype_grid.ink" as k;
 import "noise.ink" as noise;
-import "portcurve_cells.ink" as lattice;
+import "portcurve_cells.ink" as blockKernel;
 import "glyph_rules.ink" as rules;
 import "js_number.ink" as n;
 
@@ -57,8 +57,7 @@ pub fn dimensions(w:u32,h:u32,d:u32,states:u32)->Bool {
 }
 pub fn packed(cells:List<u32>,size:u32,states:u32)->Bool {
     if length(cells)!=size {return false;}
-    for value in cells {if value>=states {return false;}}
-    return true;
+    return fold_until(cells,true,fn(value)=>fn(valid)=>!valid,fn(value)=>fn(valid)=>valid && value<states);
 }
 fn size(l:Layout)->u32 {return l.width*l.height*l.depth;}
 fn axis(x:f64,y:f64)->r.Point {return r.point(x,y,0f64);}
@@ -99,15 +98,18 @@ fn named(lattice:String,name:String)->List<r.Point> {
 fn custom(rows:List<List<f64>>,volume:Bool)->List<r.Point> {
     if length(rows)>32 {return [];}
     var out:List<r.Point>=[];
+    var valid:Bool=true;
     for row in rows {
-        if length(row)!=choose(volume,3,2) {return [];}
-        for v in row {if !(v>= -16f64 && v<=16f64 && floor(v)==v) {return [];}}
-        let p=r.point(row.at_or(0,0f64),row.at_or(1,0f64),row.at_or(2,0f64));
-        if p==r.zero() {return [];}
-        for previous in out {if previous==p {return [];}}
-        out=out.concat([p]);
+        valid=valid && length(row)==choose(volume,3,2);
+        if valid {
+            for v in row {valid=valid && v>= -16f64 && v<=16f64 && floor(v)==v;}
+            let p=r.point(row.at_or(0,0f64),row.at_or(1,0f64),row.at_or(2,0f64));
+            valid=valid && p!=r.zero();
+            for previous in out {valid=valid && previous!=p;}
+            out=out.concat([p]);
+        }
     }
-    return out;
+    return if valid {out} else {[]};
 }
 fn offsets(mode:Neighborhood,lattice:String)->List<r.Point> {
     let normal=if lattice=="voxel" {"corners"} else {if lattice=="square" {"moore"} else {lattice}};
@@ -154,11 +156,15 @@ fn remember(l:Layout,patterns:List<k.Pattern>)->Result<List<k.Pattern>,String> {
     if length(patterns)>32 || length(patterns)*size(l)>1048576 {
         return Err("Glyph grid: pattern memory exceeds its budget");
     }
+    var issue:String="";
     for p in patterns {
-        if !(p.weight>=0f64 && p.weight<=1f64) {return Err("Glyph grid: pattern weight must be in [0, 1]");}
-        if length(p.cells)!=size(l) {return Err("Glyph grid: expected one state per cell");}
-        if !packed(p.cells,size(l),l.states) {return Err("Glyph grid: cell state is outside the alphabet");}
+        if issue=="" {
+            if !(p.weight>=0f64 && p.weight<=1f64) {issue="Glyph grid: pattern weight must be in [0, 1]";}
+            if issue=="" && length(p.cells)!=size(l) {issue="Glyph grid: expected one state per cell";}
+            if issue=="" && !packed(p.cells,size(l),l.states) {issue="Glyph grid: cell state is outside the alphabet";}
+        }
     }
+    if issue!="" {return Err(issue);}
     return Ok(patterns);
 }
 fn initialized(l:Layout,cells:List<u32>,patterns:List<k.Pattern>)->Result<Grid,String> {
@@ -249,26 +255,30 @@ pub fn edit(g:Grid,changes:List<Edit>)->Result<Grid,String> {
     var cells:Buffer<u32>=writable(g.cells);
     var locked:Buffer<u32>=writable(g.locked);
     var blocked:Buffer<u32>=writable(g.blocked);
+    var valid:Bool=true;
     for v in changes {
         let z:u32=match v.z {Some(c)=>c,None=>0,};
         if !inside(l,v.x,v.y,z) || (v.z!=None && l.lattice!="voxel") ||
             (v.state==None && v.locked==None && v.blocked==None) ||
             v.state.fold(fn(c)=>c>=l.states,fn(u)=>false) {
-            return Err("Glyph grid: each edit needs valid coordinates and a state, lock or obstacle");
+            valid=false;
         }
-        let i=index(l,v.x,v.y,z);
-        let block:u32=match v.blocked {Some(b)=>choose(b,1,0),None=>blocked.at_or(i,0),};
-        let pin:u32=match v.locked {Some(b)=>choose(b,1,0),None=>locked.at_or(i,0),};
-        let state=match v.state {Some(c)=>c,None=>cells.at_or(i,0),};
-        blocked=blocked.set(i,block);
-        locked=locked.set(i,pin);
-        cells=cells.set(i,choose(block==1,0,state));
+        if valid {
+            let i=index(l,v.x,v.y,z);
+            let block:u32=match v.blocked {Some(b)=>choose(b,1,0),None=>blocked.at_or(i,0),};
+            let pin:u32=match v.locked {Some(b)=>choose(b,1,0),None=>locked.at_or(i,0),};
+            let state=match v.state {Some(c)=>c,None=>cells.at_or(i,0),};
+            blocked=blocked.set(i,block);
+            locked=locked.set(i,pin);
+            cells=cells.set(i,choose(block==1,0,state));
+        }
     }
+    if !valid {return Err("Glyph grid: each edit needs valid coordinates and a state, lock or obstacle");}
     return Ok(Grid{..g,cells:cells.freeze(),locked:locked.freeze(),blocked:blocked.freeze(),revision:g.revision+1f64});
 }
 fn obstacles(bits:List<u32>)->Option<List<u32>> {
-    for bit in bits {if bit!=0 {return Some(bits);}}
-    return None;
+    let any=fold_until(bits,false,fn(bit)=>fn(found)=>found,fn(bit)=>fn(found)=>found || bit!=0);
+    return if any {Some(bits)} else {None};
 }
 pub fn snapshot(g:Grid)->Frame {
     let l=g.layout;
@@ -298,10 +308,13 @@ pub fn restore(g:Grid,f:Frame)->Result<Grid,String> {
         return Err("Glyph grid: cell state is outside the alphabet");
     }
     var i:u32=0;
+    let mask=buffer(blocked);
+    var conflict:Bool=false;
     for value in f.cells {
-        if value!=0 && blocked.at_or(i,0)!=0 {return Err("Glyph grid: snapshot has state in a blocked cell");}
+        if value!=0 && mask.at_or(i,0)!=0 {conflict=true;}
         i=i+1;
     }
+    if conflict {return Err("Glyph grid: snapshot has state in a blocked cell");}
     return Ok(Grid{..g,cells:f.cells,locked:f.locked,blocked:blocked,tick:f.tick,revision:g.revision+1f64});
 }
 pub fn reset(g:Grid)->Grid {
@@ -349,11 +362,11 @@ fn blockBatch(g:Grid,count:u32,table:List<f64>,reverse:Bool)->Result<Grid,String
     let l=g.layout;
     let end=endTick(g,count,size(l),reverse)?;
     let values=words(table);
-    let map=if reverse {lattice.inverse(values)} else {values};
+    let map=if reverse {blockKernel.inverse(values)} else {values};
     // Invert exactly the partition just applied, including on odd ticks.
     let phase=n.uint32(if reverse {g.tick-1f64} else {g.tick}) & 1;
-    let config=lattice.Grid{w:l.width,h:l.height,d:l.depth};
-    let result=lattice.blockRun(config,l.periodic,phase,count,map,g.cells,g.locked,g.blocked);
+    let config=blockKernel.Grid{w:l.width,h:l.height,d:l.depth};
+    let result=blockKernel.blockRun(config,l.periodic,phase,count,map,g.cells,g.locked,g.blocked);
     return Ok(complete(g,result,end));
 }
 pub fn stepRule(g:Grid,count:u32,update:rules.Rule)->Result<Grid,String> {
@@ -375,7 +388,9 @@ pub fn backRule(g:Grid,count:u32,update:rules.Rule)->Result<Grid,String> {
 }
 pub fn back(g:Grid,count:u32)->Result<Grid,String> {return backRule(g,count,g.layout.rule);}
 
-fn updateCells(g:Grid,cells:List<u32>,tick:f64,update:fn(Context)->u32)->Result<List<u32>,String> {
+// Build the previous generation once. An empty neighbor row marks a
+// locked or blocked cell. All active neighborhoods have positive arity.
+fn contexts(g:Grid,cells:List<u32>,tick:f64)->List<Context> {
     let l=g.layout;
     let scope=n.uint32(atTick("glyph-grid/rule/",l.seed,tick));
     let degree=length(l.offsets);
@@ -383,37 +398,48 @@ fn updateCells(g:Grid,cells:List<u32>,tick:f64,update:fn(Context)->u32)->Result<
     let blocks=buffer(g.blocked);
     let links=buffer(g.links);
     let values=buffer(cells);
-    var result:Buffer<u32>=Buffer.empty();
+    var out:Buffer<Context>=Buffer.empty();
     var i:u32=0;
     for state in cells {
-        if locks.at_or(i,0)!=0 || blocks.at_or(i,0)!=0 {result=result.push(state);}
-        else {
-            var row:Buffer<u32>=Buffer.empty();
+        var row:Buffer<u32>=Buffer.empty();
+        if locks.at_or(i,0)==0 && blocks.at_or(i,0)==0 {
             var j:u32=i*degree;
             for offset in l.offsets {
                 let other=u32_from_f64(links.at_or(j,-1f64)).fold(fn(q)=>q,fn(u)=>4294967295);
                 row=row.push(values.at_or(other,0));
                 j=j+1;
             }
-            let p=site(l,scope,i);
-            let value=update(Context{x:p.x,y:p.y,z:p.z,tick:tick,random:p.random,
-                state:state,neighbors:row.freeze()});
-            if value>=l.states {return Err("Glyph grid: a rule must return a valid cell state");}
-            result=result.push(value);
         }
+        let p=site(l,scope,i);
+        out=out.push(Context{x:p.x,y:p.y,z:p.z,tick:tick,random:p.random,
+            state:state,neighbors:row.freeze()});
         i=i+1;
     }
-    return Ok(result.freeze());
+    return out.freeze();
+}
+record Batch {valid:Bool,values:Buffer<u32>,}
+fn append(out:Batch,value:u32,states:u32)->Batch {
+    return Batch{valid:value<states,values:out.values.push(value)};
+}
+fn validated(out:Batch)->List<u32> {
+    return if out.valid {out.values.freeze()} else {[]};
+}
+fn nextCells(ready:Grid,cells:List<u32>,i:u32,update:fn(Context)->u32)->List<u32> {
+    let input=contexts(ready,cells,ready.tick+f64_from_u32(i)+1f64);
+    let start=Batch{valid:true,values:Buffer.empty()};
+    return validated(fold_until(input,start,fn(c)=>fn(out)=>!out.valid,
+        fn(c)=>fn(out)=>if out.valid {
+            append(out,if length(c.neighbors)>0 {update(c)} else {c.state},ready.layout.states)
+        } else {out}));
 }
 pub fn stepWith(g:Grid,count:u32,update:fn(Context)->u32)->Result<Grid,String> {
     let end=endTick(g,count,size(g.layout)*(length(g.layout.offsets)+1),false)?;
     let ready=connected(g);
-    var cells:List<u32>=g.cells;
-    var tick:f64=g.tick;
-    for unused in zeroes(count) {
-        tick=tick+1f64;
-        cells=updateCells(ready,cells,tick,update)?;
-    }
+    // A valid generation is always nonempty. Stop at the first invalid
+    // state and leave the caller's original grid untouched.
+    let cells=repeat_until(count,g.cells,fn(values)=>length(values)==0,
+        fn(i)=>fn(values)=>nextCells(ready,values,i,update));
+    if length(cells)==0 {return Err("Glyph grid: a rule must return a valid cell state");}
     return Ok(complete(ready,cells,end));
 }
 pub fn recall(g:Grid,count:u32,fraction:f64,temperature:f64)->Result<Grid,String> {

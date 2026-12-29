@@ -50,28 +50,41 @@ fn test_wrong_rules_and_malformed_permutations()->Bool {
         rejects(g.create(g.line(4,256))) &&
         rejects(g.create(g.Options{..row,neighborhood:g.Neighborhood.Offsets([[1f64,0f64],[-1f64,0f64]])}));
 }
-fn masks()->Result<Bool,String> {
-    let q=g.create(g.Options{..g.options(3,1),states:Some(3),initial:g.Initial.Fill(1)})?;
+fn proveLock(grid:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(grid,1,fn(c)=>if c.x==1 {9} else {0});
+}
+fn invalidEdits(q:g.Grid,p:g.Edit)->Result<Bool,String> {
     let unchanged=g.edit(q,[])?;
-    let p=g.change(1,0);
     let noEdit=g.edit(q,[g.Edit{..p,state:Some(2)},g.Edit{..p,state:Some(3)}]);
+    return Ok(unchanged==q && rejects(noEdit) && rejects(g.edit(q,[p])) &&
+        rejects(g.edit(q,[g.Edit{..p,z:Some(0),locked:Some(true)}])) &&
+        g.get(q,3,0,0).fold(fn(t)=>false,fn(e)=>true) && g.position(q,0,1,0).fold(fn(t)=>false,fn(e)=>true) && g.slice(q,1).fold(fn(t)=>false,fn(e)=>true));
+}
+fn invalidSnapshots(q:g.Grid,saved:g.Frame)->Bool {
+    return rejects(g.restore(q,g.Frame{..saved,cells:[1,2,1]})) && rejects(g.restore(q,g.Frame{..saved,locked:[0,2,0]})) &&
+        rejects(g.restore(q,g.Frame{..saved,blocked:Some([])})) && rejects(g.restore(q,g.Frame{..saved,tick:0.5f64})) &&
+        rejects(g.restore(q,g.Frame{..saved,depth:2})) && rejects(g.restore(q,g.Frame{..saved,width:4}));
+}
+fn masks(q:g.Grid)->Result<Bool,String> {
+    let p=g.change(1,0);
     let first=g.edit(q,[g.Edit{..p,blocked:Some(true),state:Some(2)},g.Edit{..p,state:Some(2),locked:Some(true)}])?;
     let saved=g.snapshot(first);
     let second=g.edit(first,[g.Edit{..p,blocked:Some(false),state:Some(2)}])?;
-    let fixed=g.stepWith(second,1,fn(c)=>if c.x==1 {9} else {0})?;
+    let fixed=proveLock(second)?;
     let restored=g.restore(second,saved)?;
     let freed=g.reset(first);
-    return Ok(unchanged==q && rejects(noEdit) && rejects(g.edit(q,[p])) &&
-        rejects(g.edit(q,[g.Edit{..p,z:Some(0),locked:Some(true)}])) &&
-        g.get(q,3,0,0).fold(fn(t)=>false,fn(e)=>true) && g.position(q,0,1,0).fold(fn(t)=>false,fn(e)=>true) && g.slice(q,1).fold(fn(t)=>false,fn(e)=>true) &&
+    return Ok(accepted(invalidEdits(q,p)) && invalidSnapshots(q,saved) &&
         q.revision==0f64 && first.revision==1f64 && saved.blocked==Some([0,1,0]) &&
         saved.cells==[1,0,1] && saved.locked==[0,1,0] && fixed.cells==[0,2,0] &&
-        g.snapshot(restored)==saved && g.snapshot(freed).blocked==None && g.snapshot(freed)==g.snapshot(q) &&
-        rejects(g.restore(q,g.Frame{..saved,cells:[1,2,1]})) && rejects(g.restore(q,g.Frame{..saved,locked:[0,2,0]})) &&
-        rejects(g.restore(q,g.Frame{..saved,blocked:Some([])})) && rejects(g.restore(q,g.Frame{..saved,tick:0.5f64})) &&
-        rejects(g.restore(q,g.Frame{..saved,depth:2})) && rejects(g.restore(q,g.Frame{..saved,width:4})));
+        g.snapshot(restored)==saved && g.snapshot(freed).blocked==None && g.snapshot(freed)==g.snapshot(q));
 }
-fn test_edit_order_obstacles_and_incompatible_restore()->Bool {return accepted(masks());}
+fn test_edit_order_obstacles_and_incompatible_restore()->Bool {
+    let q=g.create(g.Options{..g.options(3,1),states:Some(3),initial:g.Initial.Fill(1)});
+    return q.fold(fn(grid)=>accepted(masks(grid)),fn(e)=>false);
+}
+fn idle(grid:g.Grid,count:u32)->Result<g.Grid,String> {
+    return g.stepWith(grid,count,fn(c)=>c.state);
+}
 fn budgets()->Result<Bool,String> {
     let empty=g.create(g.options(1,1))?;
     let q=g.create(g.Options{..g.options(100,100),rule:rules.life()})?;
@@ -79,28 +92,44 @@ fn budgets()->Result<Bool,String> {
     let example=g.pattern([1]);
     let tooMany=buffer_fill(33,example).freeze();
     let tooBig=buffer_fill(17,example).freeze();
+    return Ok(rejects(g.step(empty,1)) && rejects(g.back(q,1)) && rejects(g.step(q,0)) &&
+        rejects(g.step(q,356)) && rejects(g.step(q,10001)) && rejects(idle(max,10000)) &&
+        rejects(g.learn(empty,tooMany)) && rejects(g.learn(max,tooBig)) && rejects(g.learn(empty,[g.pattern([2])])) &&
+        rejects(g.learn(empty,[k.Pattern{..example,weight:1.01f64}])) && rejects(g.learn(empty,[g.pattern([])])) &&
+        accepted(memory(empty,example)));
+}
+fn memory(empty:g.Grid,example:k.Pattern)->Result<Bool,String> {
     let learned=g.learn(empty,[example])?;
     let reset=g.reset(learned);
     let kept=g.restore(reset,g.snapshot(empty))?;
-    return Ok(rejects(g.step(empty,1)) && rejects(g.back(q,1)) && rejects(g.step(q,0)) &&
-        rejects(g.step(q,356)) && rejects(g.step(q,10001)) && rejects(g.stepWith(max,10000,fn(c)=>c.state)) &&
-        rejects(g.learn(empty,tooMany)) && rejects(g.learn(max,tooBig)) && rejects(g.learn(empty,[g.pattern([2])])) &&
-        rejects(g.learn(empty,[k.Pattern{..example,weight:1.01f64}])) && rejects(g.learn(empty,[g.pattern([])])) &&
-        rejects(g.recall(empty,1,1f64,0f64)) && rejects(g.recall(kept,1,0f64,0f64)) &&
+    return Ok(rejects(g.recall(empty,1,1f64,0f64)) && rejects(g.recall(kept,1,0f64,0f64)) &&
         rejects(g.recall(kept,1,1.1f64,0f64)) && rejects(g.recall(kept,1,1f64,-0.1f64)) &&
         rejects(g.recall(kept,1,1f64,1.1f64)) && kept.patterns==[example] &&
         kept.revision==3f64 && !rejects(g.recall(kept,1,1f64,0f64)));
 }
 fn test_work_limits_and_memory_lifetime()->Bool {return accepted(budgets());}
 fn second(draw:g.Roll)->u32 {return n.uint32(floor(g.next(draw).value*256f64));}
+fn nextRandom(grid:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(grid,1,fn(c)=>second(c.random));
+}
 fn longClock()->Result<Bool,String> {
     let q=g.createWith(g.Options{..g.options(3,2),seed:-2323898401f64,states:Some(256)},fn(p)=>second(p.random))?;
     let restored=g.restore(q,g.Frame{..g.snapshot(q),tick:4294967296f64})?;
-    let high=g.stepWith(restored,1,fn(c)=>second(c.random))?;
+    let high=nextRandom(restored)?;
     let end=g.restore(q,g.Frame{..g.snapshot(q),tick:9007199254740990f64})?;
-    let last=g.stepWith(end,1,fn(c)=>second(c.random))?;
+    let last=nextRandom(end)?;
     return Ok(q.cells==[210,231,194,192,195,126] && high.cells==[125,119,254,60,183,224] &&
         last.cells==[184,22,190,79,98,137] && last.tick==9007199254740991f64 &&
-        rejects(g.stepWith(last,1,fn(c)=>0)) && rejects(g.restore(q,g.Frame{..g.snapshot(q),tick:-1f64})));
+        rejects(idle(last,1)) && rejects(g.restore(q,g.Frame{..g.snapshot(q),tick:-1f64})));
 }
 fn test_second_random_draw_and_full_tick_range()->Bool {return accepted(longClock());}
+
+fn invalidFirst(q:g.Grid)->Result<g.Grid,String> {
+    return g.stepWith(q,3,fn(c)=>choose(c.x==0,2,0));
+}
+fn test_invalid_first_state_cannot_be_cleared_by_a_valid_neighbor()->Bool {
+    let options=g.options(3,1);
+    let q=g.create(options);
+    return rejects(g.create(g.Options{..options,initial:g.Initial.Cells([2,0,0])})) &&
+        q.fold(fn(grid)=>rejects(invalidFirst(grid)),fn(e)=>false);
+}

@@ -52,17 +52,19 @@ fn validLocal(p:k.Local)->Bool {
             bounded(q.leak,0f64,254f64) && bounded(q.refractory,0f64,254f64) &&
             bounded(q.recovery,0f64,254f64) && p.states==k.alphabet(q) && p.states<=256f64;
     }
-    for v in p.birth {if !bounded(v,0f64,32f64) {return false;}}
-    for v in p.survive {if !bounded(v,0f64,32f64) {return false;}}
-    return p.kind==4;
+    var valid:Bool=p.kind==4;
+    for v in p.birth {valid=valid && bounded(v,0f64,32f64);}
+    for v in p.survive {valid=valid && bounded(v,0f64,32f64);}
+    return valid;
 }
 fn permutation(table:List<f64>)->Bool {
     if length(table)!=16 {return false;}
     var mask:u32=0;
     for number in table {
-        if !bounded(number,0f64,15f64) {return false;}
-        let index=u32_from_f64(number).fold(fn(i)=>i,fn(u)=>0);
-        mask=mask | wrapping_shl(1,index);
+        if bounded(number,0f64,15f64) {
+            let index=u32_from_f64(number).fold(fn(i)=>i,fn(u)=>0);
+            mask=mask | wrapping_shl(1,index);
+        }
     }
     return mask==65535;
 }
