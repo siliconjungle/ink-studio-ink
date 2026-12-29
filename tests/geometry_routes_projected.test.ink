@@ -298,3 +298,16 @@ fn test_owner_limits()->Bool {
     return length(maximum.owners)==25 && length(maximum.ribbons)==24 &&
         rejection(many)=="Projected route: supply 1–24 strips and up to 1024 props" && many==tooMany;
 }
+fn test_calibrated_pick()->Bool {
+    let strip=t.Strip{..t.strip("road",0),repeat:5f64};
+    let options=t.Options{..t.defaults([color("#404c54")],[strip]),width:t.constant(8f64)};
+    let path=unwrap(t.fromPoints(line(50f64),options));
+    let camera0=camera.Options{..camera.defaults(),at:Some(q(0f64,2f64,0f64)),target:Some(q(0f64,2f64,1f64)),fov:v.pi()/2f64};
+    let frame=visible(view.render(path,64,48,camera0,0f64)).output;
+    let raw=output.pick(frame,32f64,32f64).fold(fn(value)=>value,fn(e)=>None);
+    let missing=output.Pick{x:0,y:0,id:0,owner:output.surface(""),depth:0f64,u:0f64,v:0f64,rgba:0,position:None};
+    let hit=raw.fold(fn(a)=>a,fn(u)=>missing);
+    let world=hit.position.fold(fn(point)=>point,fn(u)=>v.zero());
+    return hit.owner.id=="road" && m.abs(world.y)<1e-8f64 && m.abs(world.z-hit.depth)<1e-8f64 &&
+        m.abs(hit.v-world.z/5f64)<1e-8f64 && m.abs(world.x-(hit.u-0.5f64)*8f64)<1e-8f64;
+}

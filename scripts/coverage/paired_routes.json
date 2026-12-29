@@ -552,6 +552,15 @@
       "residual": "The first view checks the exported RenderGrid color directly. The separate host render graph composite is outside the route renderer."
     },
     {
+      "id": "tests/render-outputs.test.js:46:1",
+      "title": "a projected route uses calibrated depth to recover world surface positions",
+      "assertion": "assert(Math.abs(hit.position[0]-(hit.uv[0]-.5)*8)<1e-8)",
+      "candidate": "tests/geometry_routes_projected.test.ink:test_calibrated_pick",
+      "excerpt": "m.abs(world.x-(hit.u-0.5f64)*8f64)<1e-8f64",
+      "overlap": "The road hit at pixel 32,32 reconstructs the lateral position from the horizontal texture coordinate and the eight-unit width within 1e-8.",
+      "residual": "This pairing covers a calibrated, level strip. Other return terms check the road ID, world elevation, forward depth and vertical texture coordinate."
+    },
+    {
       "id": "tests/route-follower.test.js:5:1",
       "title": "a route follower seeks by distance and looks through a turn without shifting position",
       "assertion": "near(follow.sample(2.5).point,[2.5,0,0])",
