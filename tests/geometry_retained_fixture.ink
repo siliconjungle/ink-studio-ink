@@ -38,3 +38,7 @@ fn directed()->d.Document {
     let east=d.spline("east",[c,end],[d.segment("east-segment","c","d")]);
     return d.document("fixture",[west,east],[at("a-attach","west","west-segment",0.24f64),at("b-attach","east","east-segment",0.37f64)]);
 }
+fn rolled()->d.Document {
+    let points=wire().points.map(fn(p)=>d.Point{..p,tilt:1.5707963267948966f64});
+    return d.Document{..beam(),splines:[d.Spline{..wire(),points:points}]};
+}

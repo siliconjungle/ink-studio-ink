@@ -258,15 +258,23 @@ fn fit(p:Path,o:Layout,low:f64,high:f64)->Result<Fit,String> {
     }
     return Ok(Fit{low:low,start:start,scale:scale,extent:extent*scale});
 }
-fn projectStroke(p:Path,f:Fit,lift:f64,u:List<f64>)->v.Point {
-    let frame0=pose(p,station(p,f.start+(u.at_or(0,0f64)-f.low)*f.scale));
-    return m.mad(frame0.p,frame0.normal,u.at_or(1,0f64)*f.scale+lift);
+fn projectStroke(p:Path,u:XY,angle:f64)->v.Point {
+    let frame0=pose(p,station(p,u.x));
+    let normal=if angle==0f64 {frame0.normal} else {
+        v.add(v.scale(frame0.normal,math.cos(angle)),v.scale(frame0.binormal,math.sin(angle)))};
+    return m.mad(frame0.p,normal,u.y);
 }
-fn draw(p:Path,lines:List<List<XY>>,width:f64,o:Layout,f:Fit)->Result<Drawing,String> {
-    var result:Buffer<List<v.Point>>=Buffer.empty();
+// Densify in local coordinates first. Both ordinary and retained
+// curves use the same fit, point budget and station spacing.
+fn coordinate(f:Fit,u:List<f64>,lift:f64)->XY {
+    return XY{x:f.start+(u.at_or(0,0f64)-f.low)*f.scale,y:u.at_or(1,0f64)*f.scale+lift};
+}
+record LayoutPlan {strokes:List<List<XY>>,width:f64,extent:f64,}
+fn draw(p:Path,lines:List<List<XY>>,width:f64,o:Layout,f:Fit)->Result<LayoutPlan,String> {
+    var result:Buffer<List<XY>>=Buffer.empty();
     var budget:f64=0f64;
     for line in lines {
-        var out:Buffer<v.Point>=Buffer.empty();
+        var out:Buffer<XY>=Buffer.empty();
         var prev:List<f64>=[];
         for a in line {
             let pt=[a.x,a.y];
@@ -276,7 +284,7 @@ fn draw(p:Path,lines:List<List<XY>>,width:f64,o:Layout,f:Fit)->Result<Drawing,St
             if budget<=65536f64 {
                 for i in k.ids(m.unsigned(count)) {
                     let u=k.strokeSample(before,pt,f64_from_u32(i+1)/count);
-                    out=out.push(projectStroke(p,f,o.lift,u));
+                    out=out.push(coordinate(f,u,o.lift));
                 }
             }
             prev=pt;
@@ -285,9 +293,9 @@ fn draw(p:Path,lines:List<List<XY>>,width:f64,o:Layout,f:Fit)->Result<Drawing,St
     }
     if budget>65536f64 {return Err("Curve: curve drawing point budget exceeded");}
     if length(p.rotations)==0 {return Err("Quaternion: matrix must be a proper orthonormal rotation");}
-    return Ok(Drawing{strokes:result.freeze(),width:width*f.scale,extent:f.extent});
+    return Ok(LayoutPlan{strokes:result.freeze(),width:width*f.scale,extent:f.extent});
 }
-pub fn drawOnPath(p:Path,lines:List<List<XY>>,width:f64,o:Layout)->Result<Drawing,String> {
+fn drawingPlan(p:Path,lines:List<List<XY>>,width:f64,o:Layout)->Result<LayoutPlan,String> {
     if (o.align!="start" && o.align!="center" && o.align!="end") || (o.wrap && !p.closed) ||
         !is_finite(o.lift) || !(o.maxStep>=1e-5f64 && o.maxStep<=1e3f64) {return Err("Curve: invalid curve drawing settings");}
     if length(lines)>8192 || !(width>=1e-5f64 && width<=1e3f64) {return Err("Curve: drawing needs bounded strokes");}
@@ -304,6 +312,15 @@ pub fn drawOnPath(p:Path,lines:List<List<XY>>,width:f64,o:Layout)->Result<Drawin
         }
     }
     if !ok || count>32768 {return Err("Curve: drawing needs finite XY points");}
-    if count==0 {return Ok(Drawing{strokes:[],width:width,extent:0f64});}
-    return fit(p,o,low,high).fold(fn(f)=>draw(p,lines,width,o,f),fn(e)=>Err(e));
+    if count==0 {return Ok(LayoutPlan{strokes:[],width:width,extent:0f64});}
+    let fitted=fit(p,o,low,high)?;
+    return draw(p,lines,width,o,fitted);
+}
+fn drawWithTilt(p:Path,lines:List<List<XY>>,width:f64,o:Layout,tilt:fn(f64)->f64)->Result<Drawing,String> {
+    let plan=drawingPlan(p,lines,width,o)?;
+    let strokes=plan.strokes.map(fn(line)=>line.map(fn(u)=>projectStroke(p,u,tilt(u.x))));
+    return Ok(Drawing{strokes:strokes,width:plan.width,extent:plan.extent});
+}
+pub fn drawOnPath(p:Path,lines:List<List<XY>>,width:f64,o:Layout)->Result<Drawing,String> {
+    return drawWithTilt(p,lines,width,o,fn(d)=>0f64);
 }
